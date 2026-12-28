@@ -3,6 +3,8 @@
  * hit's title, the search form's checks and the new collection's. The views
  * are `vectors-dashboard.tsx` and `vector-collection-page.tsx`.
  */
+import { msg, translate, type Message, type Text } from '@/i18n/message';
+import { formatter, type Formatter } from '@/i18n/format';
 import type {
   EmbeddingModelOption,
   VectorCollection,
@@ -11,16 +13,12 @@ import type {
   VectorSearchQuery,
 } from './vectors-types';
 
-const COUNT = new Intl.NumberFormat('en-US');
+/** Shows a `Text` in the page's language: a component passes its `useText()`. */
+export type TextOf = (value: Text) => string;
 
-/** "1,200" (a count), "—" when unknown. */
-export function formatCount(value: number | null | undefined): string {
-  return typeof value === 'number' && Number.isFinite(value) ? COUNT.format(value) : '—';
-}
-
-/** "1 collection", "1,200 vectors". */
-export function plural(count: number, one: string, many: string = `${one}s`): string {
-  return `${COUNT.format(count)} ${count === 1 ? one : many}`;
+/** "1,200" (a count) in the page's language, "—" when unknown. A component passes its `useFormatter()`. */
+export function formatCount(value: number | null | undefined, format: Formatter = formatter()): string {
+  return typeof value === 'number' && Number.isFinite(value) ? format.number(value) : '—';
 }
 
 /**
@@ -28,29 +26,36 @@ export function plural(count: number, one: string, many: string = `${one}s`): st
  * platform's (or an organization's: placed in no workspace), or another workspace's (Platform
  * Settings lists those; a workspace never shows one).
  */
-/** The placement of a collection no workspace holds: the default, so a card shows no badge for it. */
-export const PLATFORM_PLACEMENT = 'Platform';
-
-export function placementLabel(collection: Pick<VectorCollection, 'workspace_id'>, workspaceId: string | null): string {
-  if (!collection.workspace_id) return PLATFORM_PLACEMENT;
-  if (workspaceId && collection.workspace_id === workspaceId) return 'This workspace';
-  return `Workspace ${collection.workspace_id}`;
+export function placementLabel(
+  collection: Pick<VectorCollection, 'workspace_id'>,
+  workspaceId: string | null,
+  text: TextOf = translate,
+): string {
+  if (!collection.workspace_id) return text(msg('vectors.placement.platform'));
+  if (workspaceId && collection.workspace_id === workspaceId) return text(msg('vectors.placement.thisWorkspace'));
+  return text(msg('vectors.placement.workspace', { id: collection.workspace_id }));
 }
 
 /**
  * Where a collection is placed, as Platform Settings says it: the workspace's name (its id when
  * the name is unknown), or "Platform" for one placed in no workspace.
  */
-export function platformPlacementLabel(collection: Pick<VectorCollection, 'workspace_id' | 'workspace_name'>): string {
-  if (!collection.workspace_id) return PLATFORM_PLACEMENT;
-  return collection.workspace_name?.trim() || `Workspace ${collection.workspace_id}`;
+export function platformPlacementLabel(
+  collection: Pick<VectorCollection, 'workspace_id' | 'workspace_name'>,
+  text: TextOf = translate,
+): string {
+  if (!collection.workspace_id) return text(msg('vectors.placement.platform'));
+  return collection.workspace_name?.trim() || text(msg('vectors.placement.workspace', { id: collection.workspace_id }));
 }
 
 /** "384 dimensions · cosine" (a card's line); what is unknown is left out. */
-export function collectionSubtitle(collection: Pick<VectorCollection, 'dimension' | 'distance'>): string {
+export function collectionSubtitle(
+  collection: Pick<VectorCollection, 'dimension' | 'distance'>,
+  text: TextOf = translate,
+): string {
   const parts: string[] = [];
   if (collection.dimension !== null && collection.dimension !== undefined)
-    parts.push(plural(collection.dimension, 'dimension'));
+    parts.push(text(msg('vectors.model.dimensions', { count: collection.dimension })));
   if (collection.distance) parts.push(collection.distance);
   return parts.join(' · ');
 }
@@ -68,7 +73,7 @@ export function filterCollections<T extends VectorCollection>(collections: T[], 
 // -- the embedding model ------------------------------------------------------------------
 
 /** What a collection without a model is listed under, last. */
-export const NO_MODEL = 'No model';
+export const NO_MODEL: Message = msg('vectors.model.noModel');
 
 /** The collection's embedding model, '' when it has none. */
 export function modelOf(collection: Pick<VectorCollection, 'embedding_model'>): string {
@@ -76,8 +81,8 @@ export function modelOf(collection: Pick<VectorCollection, 'embedding_model'>): 
 }
 
 /** What the model does for the collection, as the Info tab says it. */
-export function modelStatusLabel(collection: Pick<VectorCollection, 'embedding_model'>): string {
-  return modelOf(collection) ? 'Semantic search embeds the query with it' : 'No model: semantic search is off';
+export function modelStatusLabel(collection: Pick<VectorCollection, 'embedding_model'>): Message {
+  return modelOf(collection) ? msg('vectors.model.statusOn') : msg('vectors.model.statusOff');
 }
 
 /**
@@ -85,10 +90,10 @@ export function modelStatusLabel(collection: Pick<VectorCollection, 'embedding_m
  * model while the collection holds vectors (they would no longer compare with new ones); an empty
  * collection's changes or clears, and a collection without one takes a first one.
  */
-export function modelLock(collection: Pick<VectorCollection, 'embedding_model' | 'vectors'>): string | null {
+export function modelLock(collection: Pick<VectorCollection, 'embedding_model' | 'vectors'>): Message | null {
   const model = modelOf(collection);
   if (!model || !(collection.vectors > 0)) return null;
-  return `It holds ${plural(collection.vectors, 'vector')} embedded with ${model}: its model cannot change. Re-embed into a new collection.`;
+  return msg('vectors.model.locked', { count: collection.vectors, model });
 }
 
 export interface ModelGroup<T> {
@@ -98,8 +103,14 @@ export interface ModelGroup<T> {
   collections: T[];
 }
 
-/** The collections by embedding model: the models A to Z, then "No model"; each A to Z. */
-export function groupByModel<T extends VectorCollection>(collections: T[]): ModelGroup<T>[] {
+/**
+ * The collections by embedding model: the models A to Z, then "No model" (`noModel`, in the
+ * caller's words); each A to Z.
+ */
+export function groupByModel<T extends VectorCollection>(
+  collections: T[],
+  noModel: string = translate(NO_MODEL),
+): ModelGroup<T>[] {
   const byModel = new Map<string, T[]>();
   for (const collection of collections) {
     const model = modelOf(collection);
@@ -113,7 +124,7 @@ export function groupByModel<T extends VectorCollection>(collections: T[]): Mode
     collections: [...(byModel.get(model) ?? [])].sort(byName),
   }));
   const none = byModel.get('');
-  if (none) groups.push({ model: null, label: NO_MODEL, collections: [...none].sort(byName) });
+  if (none) groups.push({ model: null, label: noModel, collections: [...none].sort(byName) });
   return groups;
 }
 
@@ -156,12 +167,19 @@ export function matchesModelDimension(
   return choice.dimension === '' || String(collection.dimension ?? '') === choice.dimension;
 }
 
-/** "Qwen3 Embedding · ollama · 1,024 dims": a model in a picker. */
-export function modelOptionLabel(model: EmbeddingModelOption): string {
+/** "Qwen3 Embedding · ollama · 1,024 dims": a model in a picker. A component passes its `useText()`. */
+export function modelOptionLabel(model: EmbeddingModelOption, text: TextOf = translate): string {
   const parts = [model.name || model.id];
   if (model.provider) parts.push(model.provider);
-  parts.push(model.dimension === null ? 'any dimension' : `${COUNT.format(model.dimension)} dims`);
-  return parts.join(' · ') + (model.default ? ' (default)' : '');
+  parts.push(
+    text(
+      model.dimension === null
+        ? msg('vectors.model.anyDimension')
+        : msg('vectors.model.dims', { count: model.dimension }),
+    ),
+  );
+  const label = parts.join(' · ');
+  return model.default ? text(msg('vectors.model.defaultOption', { label })) : label;
 }
 
 /** The models a collection of `dimension` may take: its dimension's, and those that say none. */
@@ -177,11 +195,10 @@ export const TITLE_FIELDS = ['full_name', 'name', 'title', 'label'] as const;
 export const TEXT_FIELD = 'text';
 
 /**
- * A point's key/values are its metadata (the industry's word; Qdrant calls them its payload). The
- * label of the column and the fields that show them.
+ * A point's key/values are its metadata (the industry's word; Qdrant calls them its payload): the
+ * views name them from the catalog (`vectors.metadata`).
  */
-export const METADATA_LABEL = 'Metadata';
-/** Next to that label in Platform Settings when the vector store is Qdrant. */
+/** Next to that label in Platform Settings when the vector store is Qdrant (Qdrant's own word). */
 export const QDRANT_METADATA_HINT = 'Qdrant: payload';
 
 type PointParts = Pick<VectorHit, 'metadata'>;
@@ -274,14 +291,14 @@ export interface SearchDraft {
 export const EMPTY_SEARCH: SearchDraft = { mode: 'semantic', text: '', k: String(DEFAULT_K), minScore: '', fields: '', filters: '' };
 
 /** `metadata key = value` lines as exact filters, or the first line that is not one. */
-export function parseFilters(text: string): { filters: Record<string, string> } | { error: string } {
+export function parseFilters(text: string): { filters: Record<string, string> } | { error: Message } {
   const filters: Record<string, string> = {};
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
     const at = line.indexOf('=');
     const field = at < 0 ? '' : line.slice(0, at).trim();
     const value = at < 0 ? '' : line.slice(at + 1).trim();
-    if (!field || !value) return { error: `Write each filter as metadata key = value: "${line.trim()}" is not one.` };
+    if (!field || !value) return { error: msg('vectors.search.errors.filterLine', { line: line.trim() }) };
     filters[field] = value;
   }
   return { filters };
@@ -291,13 +308,13 @@ export function parseFilters(text: string): { filters: Record<string, string> } 
 export function searchQuery(
   draft: SearchDraft,
   { textSearch, keywordSearch }: { textSearch: boolean; keywordSearch: boolean },
-): { query: VectorSearchQuery } | { error: string } {
+): { query: VectorSearchQuery } | { error: Message } {
   const k = parseK(draft.k);
-  if (k === null) return { error: `Top k is a whole number from 1 to ${MAX_K}.` };
+  if (k === null) return { error: msg('vectors.search.errors.topK', { max: MAX_K }) };
   const text = draft.text.trim();
   if (draft.mode === 'keyword') {
     if (!keywordSearch) return { error: KEYWORD_SEARCH_UNAVAILABLE };
-    if (!text) return { error: 'Type the words to look for.' };
+    if (!text) return { error: msg('vectors.search.errors.keywordEmpty') };
     const parsed = parseFilters(draft.filters);
     if ('error' in parsed) return parsed;
     const fields = draft.fields
@@ -307,26 +324,26 @@ export function searchQuery(
     return { query: { mode: 'keyword', keyword: text, k, fields, filters: parsed.filters } };
   }
   if (!textSearch) return { error: TEXT_SEARCH_UNAVAILABLE };
-  if (!text) return { error: 'Type the text to search for.' };
+  if (!text) return { error: msg('vectors.search.errors.textEmpty') };
   let minScore: number | null = null;
   if (draft.minScore.trim()) {
     minScore = Number(draft.minScore);
-    if (!Number.isFinite(minScore)) return { error: 'The minimum score is a number, such as 0.5.' };
+    if (!Number.isFinite(minScore)) return { error: msg('vectors.search.errors.minScore') };
   }
   return { query: { mode: 'text', text, k, minScore } };
 }
 
-export const TEXT_SEARCH_UNAVAILABLE =
-  'This collection has no embedding model: set one on the Info tab to search it by meaning.';
-export const KEYWORD_SEARCH_UNAVAILABLE = 'The vector store cannot search this collection by keyword.';
+export const TEXT_SEARCH_UNAVAILABLE: Message = msg('vectors.search.errors.textUnavailable');
+export const KEYWORD_SEARCH_UNAVAILABLE: Message = msg('vectors.search.errors.keywordUnavailable');
 
 /** The rule `/api/vectors` checks a collection's name with (the vector store's). */
 export const COLLECTION_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.~-]{0,254}$/;
 export const MAX_DIMENSION = 65_536;
 
+/** A field's problem: the form's (a message) or the API's refusal (its words, as received). */
 export interface NewCollectionProblems {
-  name?: string;
-  dimension?: string;
+  name?: Text;
+  dimension?: Text;
 }
 
 /**
@@ -339,15 +356,14 @@ export function newCollectionProblems(
 ): NewCollectionProblems {
   const problems: NewCollectionProblems = {};
   const trimmed = name.trim();
-  if (!trimmed) problems.name = 'Give the collection a name.';
-  else if (!COLLECTION_NAME.test(trimmed))
-    problems.name = 'Letters, digits, _ . ~ and -, starting with a letter, a digit or _.';
-  else if (taken.includes(trimmed)) problems.name = `A collection named ${trimmed} already exists.`;
+  if (!trimmed) problems.name = msg('vectors.newCollection.errors.nameRequired');
+  else if (!COLLECTION_NAME.test(trimmed)) problems.name = msg('vectors.newCollection.errors.nameInvalid');
+  else if (taken.includes(trimmed)) problems.name = msg('vectors.newCollection.errors.nameTaken', { name: trimmed });
   const size = Number(dimension);
   if (modelDimension !== null) return problems;
-  if (!dimension.trim()) problems.dimension = 'Give the dimension of its vectors.';
+  if (!dimension.trim()) problems.dimension = msg('vectors.newCollection.errors.dimensionRequired');
   else if (!Number.isInteger(size) || size < 1 || size > MAX_DIMENSION)
-    problems.dimension = `A whole number from 1 to ${COUNT.format(MAX_DIMENSION)}.`;
+    problems.dimension = msg('vectors.newCollection.errors.dimensionRange', { max: MAX_DIMENSION });
   return problems;
 }
 

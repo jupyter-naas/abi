@@ -8,6 +8,6 @@ const source = readFileSync(join(__dirname, 'page.tsx'), 'utf8');
 describe('Graph › Create New Graph', () => {
   it('says the graph is created (or updated) in the app toast stack', () => {
     expect(source).toContain("from '@/components/ui/toast'");
-    expect(source).toMatch(/toast\.success\(isEditing \? 'Graph updated' : 'Graph created'/);
+    expect(source).toMatch(/toast\.success\(isEditing \? msg\('graph\.createGraph\.updatedToast'\) : msg\('graph\.createGraph\.createdToast'\)/);
   });
 });

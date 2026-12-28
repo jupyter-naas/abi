@@ -3,7 +3,21 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('@/stores/auth', () => ({ authFetch: vi.fn() }));
 
 import type { ArchiveJob } from './archive-jobs';
-import { prepareArchiveView } from './prepare-archive-view';
+import { prepareArchiveView as view0 } from './prepare-archive-view';
+import { testText } from '@/i18n/testing';
+
+/** What a person reads, in English: a message of the catalog translated, the API's words as they are. */
+const en = testText();
+
+/** The view as the dialog shows it, in English. */
+const prepareArchiveView = (...args: Parameters<typeof view0>) => {
+  const view = view0(...args);
+  const shown: Record<string, unknown> = { ...view, title: en(view.title) };
+  for (const key of ['description', 'detail', 'error'] as const) {
+    if (key in view) shown[key] = en(view[key]);
+  }
+  return shown;
+};
 
 const GB = 1024 ** 3;
 

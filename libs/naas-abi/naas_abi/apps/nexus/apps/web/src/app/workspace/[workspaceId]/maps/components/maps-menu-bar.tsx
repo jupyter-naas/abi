@@ -1,6 +1,8 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { useNavText } from '@/components/shell/nav-registry';
 import { Menu, MenuBar, type MenuEntry } from '@/components/ui/menu';
 import { mapsDeploymentRestrictsLayerCatalog } from '@/app/workspace/[workspaceId]/maps/lib/maps-deployment';
 import { mapsSettingsPath } from '@/app/workspace/[workspaceId]/maps/lib/maps-route';
@@ -21,22 +23,25 @@ export function MapsMenuBar({
   onGeoJsonLayers: () => void;
 }) {
   const router = useRouter();
-  const needsWorkspace = { disabled: !workspaceId, title: workspaceId ? undefined : 'Open Maps inside a workspace' };
+  const t = useTranslations('maps.menu');
+  const tc = useTranslations('common');
+  const nav = useNavText();
+  const needsWorkspace = { disabled: !workspaceId, title: workspaceId ? undefined : t('needsWorkspace') };
   const items: MenuEntry[] = [
     ...(mapsDeploymentRestrictsLayerCatalog()
       ? []
       : ([
-          { id: 'new-layer', label: 'New layer', ...needsWorkspace, keepOpen: true, onSelect: onNewLayer },
-          { id: 'new-basemap', label: 'New basemap', ...needsWorkspace, keepOpen: true, onSelect: onNewBasemap },
-          { id: 'geojson-layers', label: 'GeoJSON layers', keepOpen: true, onSelect: onGeoJsonLayers },
+          { id: 'new-layer', label: t('newLayer'), ...needsWorkspace, keepOpen: true, onSelect: onNewLayer },
+          { id: 'new-basemap', label: t('newBasemap'), ...needsWorkspace, keepOpen: true, onSelect: onNewBasemap },
+          { id: 'geojson-layers', label: t('geojsonLayers'), keepOpen: true, onSelect: onGeoJsonLayers },
           { id: 'sep-settings', kind: 'separator' },
         ] satisfies MenuEntry[])),
-    { id: 'settings', label: 'Settings', ...needsWorkspace, onSelect: () => workspaceId && router.push(mapsSettingsPath(workspaceId)) },
+    { id: 'settings', label: tc('settings'), ...needsWorkspace, onSelect: () => workspaceId && router.push(mapsSettingsPath(workspaceId)) },
   ];
 
   return (
-    <MenuBar label="Maps menus" title="Maps" testId="maps-menu-bar">
-      <Menu label="File" testId="maps-menu-file" itemTestIdPrefix="maps-menuitem-" items={items} />
+    <MenuBar label={t('menus')} title={nav.label('maps')} testId="maps-menu-bar">
+      <Menu label={t('file')} testId="maps-menu-file" itemTestIdPrefix="maps-menuitem-" items={items} />
     </MenuBar>
   );
 }

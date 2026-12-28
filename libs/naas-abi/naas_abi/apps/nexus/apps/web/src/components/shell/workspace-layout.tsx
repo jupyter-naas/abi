@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { rememberBrandColors } from '@/lib/brand-color-cache';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useTheme } from 'next-themes';
+import { useTranslations } from 'next-intl';
 import dynamic from 'next/dynamic';
 import { Sidebar } from './sidebar';
 import { SectionPanel } from './sidebar/section-panel';
@@ -14,6 +15,7 @@ import { MobileBottomNav } from './mobile/mobile-bottom-nav';
 import { MobileMoreSheet } from './mobile/mobile-more-sheet';
 import { MobileTopBar } from './mobile/mobile-top-bar';
 import { PHONE_BOTTOM_INSET, PHONE_SIDE_INSETS } from './mobile/safe-area';
+import { navFeature, useNavText } from './nav-registry';
 import { ChatExportButton } from '@/components/chat/chat-export-button';
 import {
   isMobileChatThreadOpen,
@@ -22,14 +24,16 @@ import {
 } from '@/app/workspace/[workspaceId]/chat/lib/chat-route';
 import { parseFilesRoute } from '@/app/workspace/[workspaceId]/files/lib/files-route';
 import { parseMapsRoute } from '@/app/workspace/[workspaceId]/maps/lib/maps-route';
-import { parseDatasetsRoute } from '@/app/workspace/[workspaceId]/datasets/lib/datasets-route';
 import { parseAgentSessionsRoute } from '@/app/workspace/[workspaceId]/agent-sessions/lib/agent-sessions-route';
 import { parseWorkRoute, workBack } from '@/app/workspace/[workspaceId]/work/lib/work-route';
+import { parseOfficeRoute } from '@/lib/office-route';
+import { parseOrchestrationsRoute } from '@/lib/orchestrations-route';
 import { useIsMobile } from '@/hooks/use-is-mobile';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { PresenceIndicator } from '@/components/presence-indicator';
+import { OntologyVersionsFollower } from '@/components/ontology/ontology-versions-follower';
 import { getWorkspacePath } from './sidebar/utils';
-import { pathNeedsAgentCatalog } from '@/lib/feature-access';
+import { isWorkspacePathAllowed, pathNeedsAgentCatalog } from '@/lib/feature-access';
 import { rememberWorkspacePath } from '@/lib/workspace-return-path';
 import { rememberFeatureRoute } from '@/lib/feature-return-path';
 import { isWorkspaceSettingsPath } from '@/lib/settings-scope-path';
@@ -38,6 +42,8 @@ import { OfficeCreateOverlay } from '@/components/office/office-create-overlay';
 // Says when a folder archive prepared in the background is ready, wherever the person is (#1786).
 import { ArchiveJobsWatcher } from '@/components/files/archive-jobs-watcher';
 import { ChatLauncher } from './chat-launcher';
+import { ShellDrawer } from './shell-drawer';
+import { closeShellPane, useShellPanes } from './shell-panes';
 
 const AIPane = dynamic(() => import('./ai-pane').then((m) => m.AIPane), { ssr: false });
 const ActivityPane = dynamic(() => import('./activity-pane').then((m) => m.ActivityPane), { ssr: false });
@@ -55,10 +61,6 @@ const FilesSection = dynamic(() => import('./sidebar/files-section').then((m) =>
 const MapsSection = dynamic(() => import('./sidebar/maps-section').then((m) => m.MapsSection), {
   ssr: false,
 });
-const DatasetsSection = dynamic(
-  () => import('./sidebar/datasets-section').then((m) => m.DatasetsSection),
-  { ssr: false },
-);
 const AgentSessionsSection = dynamic(
   () => import('./sidebar/agent-sessions-section').then((m) => m.AgentSessionsSection),
   { ssr: false },
@@ -66,6 +68,16 @@ const AgentSessionsSection = dynamic(
 const WorkSection = dynamic(() => import('./sidebar/work-section').then((m) => m.WorkSection), {
   ssr: false,
 });
+const DocumentsSection = dynamic(() => import('./sidebar/documents-section').then((m) => m.DocumentsSection), {
+  ssr: false,
+});
+const SlidesSection = dynamic(() => import('./sidebar/slides-section').then((m) => m.SlidesSection), {
+  ssr: false,
+});
+const SheetsSection = dynamic(() => import('./sidebar/sheets-section').then((m) => m.SheetsSection), {
+  ssr: false,
+});
+const OFFICE_LIST_SECTIONS = { documents: DocumentsSection, slides: SlidesSection, sheets: SheetsSection };
 
 interface WorkspaceLayoutProps {
   children: React.ReactNode;
@@ -99,6 +111,9 @@ function hexToHSL(hex: string): string {
 }
 
 export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
+  const navText = useNavText();
+  const t = useTranslations('shell.layout');
+  const tc = useTranslations('common');
   // Subscribe to reactive state to trigger re-render on workspace change
   const workspaces = useWorkspaceStore((state) => state.workspaces);
   const currentWorkspaceId = useWorkspaceStore((state) => state.currentWorkspaceId);
@@ -113,6 +128,9 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
   const [orgBorderRadius, setOrgBorderRadius] = useState('0');
   const [moreOpen, setMoreOpen] = useState(false);
   const isMobile = useIsMobile();
+  // Tablet: the panes are drawers over the content; wider, the content keeps 480 px (#2101).
+  const { tablet, column } = useShellPanes();
+  const drawer = contextPanelOpen ? 'ai' : activityPanelOpen ? 'activity' : column ? 'column' : null;
   const pathname = usePathname();
   const router = useRouter();
 
@@ -282,7 +300,8 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
   }, [pathname, searchKey]);
   const mapsRoute = parseMapsRoute(pathname, searchParams);
   const { isMapsRoute, isMapView: isMapsDataset } = mapsRoute;
-  const { isDatasetsRoute, isTable: isDatasetsTable } = parseDatasetsRoute(pathname);
+  const officeRoute = parseOfficeRoute(pathname);
+  const orchestrationsRoute = parseOrchestrationsRoute(pathname, searchKey);
   const showMobileChatThread = isMobile && isMobileChatThreadOpen(chatRoute, mobilePendingChatSlug);
   const showMobileChatList = isMobile && isChatRoute && !showMobileChatThread;
   const mobileThreadConversationId = resolveMobileThreadConversationId(
@@ -290,52 +309,49 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
     mobilePendingChatSlug,
   );
   const showMobileFilesList = isMobile && isFilesRoute && !isFilesBrowse;
-  const showMobileFilesDetail = isMobile && isFilesRoute && isFilesBrowse;
   const showMobileMapsList = isMobile && isMapsRoute && !isMapsDataset;
-  const showMobileMapsDetail = isMobile && isMapsRoute && isMapsDataset;
-  const showMobileDatasetsList = isMobile && isDatasetsRoute && !isDatasetsTable;
-  const showMobileDatasetsDetail = isMobile && isDatasetsRoute && isDatasetsTable;
   const { isAgentSessionsRoute, isDetail: isAgentSessionDetail } = parseAgentSessionsRoute(pathname);
   const showMobileAgentSessionsList = isMobile && isAgentSessionsRoute && !isAgentSessionDetail;
-  const showMobileAgentSessionDetail = isMobile && isAgentSessionsRoute && isAgentSessionDetail;
   // Work: `/work` with no board query is the section list; each other Work URL is a detail.
   const workRoute = parseWorkRoute(pathname, searchKey);
   const showMobileWorkList = isMobile && workRoute.isWorkRoute && !workRoute.isDetail;
-  const showMobileWorkDetail = isMobile && workRoute.isWorkRoute && workRoute.isDetail;
   const workBackLink = currentWorkspaceId ? workBack(workRoute, currentWorkspaceId) : null;
-  const showMobileDetail =
-    showMobileChatThread ||
-    showMobileFilesDetail ||
-    showMobileMapsDetail ||
-    showMobileDatasetsDetail ||
-    showMobileAgentSessionDetail ||
-    showMobileWorkDetail;
+  // Documents, Slides and Sheets list their items, then open one (#2100). A kind the
+  // workspace turns off goes to the page, which sends it to "Feature not available".
+  const officeAllowed =
+    !currentWorkspace ||
+    isWorkspacePathAllowed({
+      pathname: pathname ?? '',
+      role: currentWorkspace.currentUserRole,
+      workspaceFlags: currentWorkspace.featureFlags,
+    });
+  const mobileOffice = isMobile && officeRoute.kind && officeAllowed ? navFeature(officeRoute.kind) : undefined;
+  const MobileOfficeSection =
+    officeRoute.kind && mobileOffice && !officeRoute.isDetail ? OFFICE_LIST_SECTIONS[officeRoute.kind] : null;
+  // Where a detail view's back button goes (a chat thread's is the top bar's own), and what
+  // it says. Orchestrations lists on its page (overview, runs, jobs); a job or a run is the detail.
+  const mobileDetailBack: { href: string; label: string } | null = !isMobile
+    ? null
+    : isFilesRoute && isFilesBrowse
+      ? { href: getWorkspacePath(currentWorkspaceId, '/files'), label: t('backToFiles') }
+      : isMapsRoute && isMapsDataset
+        ? { href: getWorkspacePath(currentWorkspaceId, '/maps'), label: t('backToMaps') }
+        : mobileOffice && officeRoute.isDetail
+          ? { href: getWorkspacePath(currentWorkspaceId, mobileOffice.href), label: t('backToOffice', { kind: mobileOffice.id }) }
+          : isAgentSessionsRoute && isAgentSessionDetail
+            ? { href: getWorkspacePath(currentWorkspaceId, '/agent-sessions'), label: t('backToAgentSessions') }
+            : workRoute.isWorkRoute && workRoute.isDetail && workBackLink
+              ? workBackLink
+              : orchestrationsRoute.backHref
+                ? { href: orchestrationsRoute.backHref, label: t('backToOrchestrations') }
+                : null;
+  const showMobileDetail = showMobileChatThread || mobileDetailBack !== null;
 
   useEffect(() => {
     if (mobilePendingChatSlug && isThread) {
       setMobilePendingChatSlug(null);
     }
   }, [mobilePendingChatSlug, isThread, setMobilePendingChatSlug]);
-
-  const handleFilesListBack = () => {
-    router.replace(getWorkspacePath(currentWorkspaceId, '/files'));
-  };
-
-  const handleMapsListBack = () => {
-    router.replace(getWorkspacePath(currentWorkspaceId, '/maps'));
-  };
-
-  const handleDatasetsListBack = () => {
-    router.replace(getWorkspacePath(currentWorkspaceId, '/datasets'));
-  };
-
-  const handleAgentSessionsListBack = () => {
-    router.replace(getWorkspacePath(currentWorkspaceId, '/agent-sessions'));
-  };
-
-  const handleWorkBack = () => {
-    if (workBackLink) router.replace(workBackLink.href);
-  };
 
   // Detail views are immersive: dismiss More if it was open.
   useEffect(() => {
@@ -365,43 +381,21 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
           variant={showMobileDetail ? 'detail' : 'top'}
           // List screens are shell-owned, so no page Header is mounted to name them.
           title={
-            showMobileChatList ? 'Chat'
-              : showMobileFilesList ? 'Files'
-                : showMobileMapsList ? 'Maps'
-                  : showMobileDatasetsList ? 'Datasets'
-                    : showMobileAgentSessionsList ? 'Agent sessions'
-                      : showMobileWorkList ? 'Work'
-                        : undefined
+            showMobileChatList ? navText.label('chat')
+              : showMobileFilesList ? navText.label('files')
+                : showMobileMapsList ? navText.label('maps')
+                  : MobileOfficeSection && mobileOffice ? navText.label(mobileOffice.id)
+                    : showMobileAgentSessionsList ? navText.label('agent-sessions')
+                      : showMobileWorkList ? navText.label('work')
+                        // The page registers no title: its runs and jobs are named in it.
+                        : orchestrationsRoute.isOrchestrationsRoute ? navText.label('orchestrations')
+                          : undefined
           }
           // The page passes its actions to the desktop Header, but mobile chrome
           // is shell-owned, so the route decides what the bar carries.
           actions={showMobileChatThread ? <ChatExportButton /> : undefined}
-          onDetailBack={
-            showMobileFilesDetail
-              ? handleFilesListBack
-              : showMobileMapsDetail
-                ? handleMapsListBack
-                : showMobileDatasetsDetail
-                  ? handleDatasetsListBack
-                  : showMobileAgentSessionDetail
-                    ? handleAgentSessionsListBack
-                    : showMobileWorkDetail && workBackLink
-                      ? handleWorkBack
-                      : undefined
-          }
-          detailBackLabel={
-            showMobileFilesDetail
-              ? 'Back to files'
-              : showMobileMapsDetail
-                ? 'Back to maps'
-                : showMobileDatasetsDetail
-                  ? 'Back to datasets'
-                  : showMobileAgentSessionDetail
-                    ? 'Back to agent sessions'
-                    : showMobileWorkDetail
-                      ? workBackLink?.label
-                      : undefined
-          }
+          onDetailBack={mobileDetailBack ? () => router.replace(mobileDetailBack.href) : undefined}
+          detailBackLabel={mobileDetailBack?.label}
         />
         {/* A detail view has no bottom bar: the shell clears the home indicator for it. */}
         <main
@@ -409,6 +403,7 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
           style={showMobileDetail ? PHONE_BOTTOM_INSET : undefined}
         >
           {currentWorkspaceId && <PresenceIndicator workspaceId={currentWorkspaceId} />}
+          {currentWorkspaceId && <OntologyVersionsFollower workspaceId={currentWorkspaceId} />}
           <ArchiveJobsWatcher />
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {showMobileChatList ? (
@@ -423,16 +418,16 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
               <nav className="min-h-0 flex-1 overflow-y-auto p-2">
                 <MapsSection collapsed={false} detailOnly />
               </nav>
-            ) : showMobileDatasetsList ? (
+            ) : MobileOfficeSection ? (
               <nav className="min-h-0 flex-1 overflow-y-auto p-2">
-                <DatasetsSection collapsed={false} detailOnly />
+                <MobileOfficeSection collapsed={false} detailOnly phoneList />
               </nav>
             ) : showMobileAgentSessionsList ? (
-              <nav className="min-h-0 flex-1 overflow-y-auto p-2" aria-label="Agent sessions">
+              <nav className="min-h-0 flex-1 overflow-y-auto p-2" aria-label={navText.label('agent-sessions')}>
                 <AgentSessionsSection />
               </nav>
             ) : showMobileWorkList ? (
-              <nav className="min-h-0 flex-1 overflow-y-auto p-2" aria-label="Work">
+              <nav className="min-h-0 flex-1 overflow-y-auto p-2" aria-label={navText.label('work')}>
                 <WorkSection />
               </nav>
             ) : showMobileChatThread ? (
@@ -472,8 +467,9 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
       data-org-branded="true"
     >
       {/* Workspaces list: left of the dock when the mark is open. Other
-          feature columns stay to the right of the dock, below TopNav. */}
-      {activePanelSection === 'workspaces' ? <SectionPanel /> : null}
+          feature columns stay to the right of the dock, below TopNav.
+          On a tablet, both open as a drawer over the content instead (#2101). */}
+      {!tablet && activePanelSection === 'workspaces' ? <SectionPanel /> : null}
 
       {/* Dock: workspace mark, nav, profile — a full top-to-bottom column of
           its own. Width matches the feature column by default and is resizable. */}
@@ -486,14 +482,15 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
             instead of each painting their own. */}
         <TopNav />
 
-        <div className="flex min-h-0 flex-1 overflow-hidden">
+        <div className="relative flex min-h-0 flex-1 overflow-hidden">
           {/* Feature column: Chat, Files, Events, ... */}
-          {activePanelSection === 'workspaces' ? null : <SectionPanel />}
+          {tablet || activePanelSection === 'workspaces' ? null : <SectionPanel />}
 
           {/* Main content + the AI chat pane, opening below TopNav instead of
               beside a per-page-scoped header. */}
           <main className="flex flex-1 flex-col overflow-hidden">
             {currentWorkspaceId && <PresenceIndicator workspaceId={currentWorkspaceId} />}
+          {currentWorkspaceId && <OntologyVersionsFollower workspaceId={currentWorkspaceId} />}
             <ArchiveJobsWatcher />
             <div className="relative min-h-0 flex-1 overflow-hidden">
               {children}
@@ -502,9 +499,25 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
             </div>
           </main>
 
-          {/* Recent changes of the page or the workspace, beside the Abi pane. */}
-          {activityPanelOpen && <ActivityPane />}
-          {contextPanelOpen && <AIPane />}
+          {tablet ? (
+            // One drawer at a time (useShellPanes), over the content, which keeps its width.
+            drawer && (
+              <ShellDrawer
+                key={drawer}
+                side={drawer === 'column' ? 'start' : 'end'}
+                label={drawer === 'column' && column ? navText.section(column) : drawer === 'ai' ? t('abiPane') : tc('activity')}
+                onClose={() => closeShellPane(drawer)}
+              >
+                {drawer === 'column' ? <SectionPanel /> : drawer === 'ai' ? <AIPane /> : <ActivityPane />}
+              </ShellDrawer>
+            )
+          ) : (
+            <>
+              {/* Recent changes of the page or the workspace, beside the Abi pane. */}
+              {activityPanelOpen && <ActivityPane />}
+              {contextPanelOpen && <AIPane />}
+            </>
+          )}
         </div>
 
         {/* Footer: Repo / Branch / Code workspace. Same region as TopNav, pushed by the dock.

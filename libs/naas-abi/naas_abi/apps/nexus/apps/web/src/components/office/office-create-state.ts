@@ -7,11 +7,13 @@ import {
   type OfficeCreateKind,
   type OfficeCreatePhase,
 } from './office-create';
+import { msg, type Text } from '@/i18n/message';
 
 type OfficeCreateState = {
   kind: OfficeCreateKind | null;
   phase: OfficeCreatePhase;
-  error: string | null;
+  /** Why the create failed: the API's words, or a message of the catalog. */
+  error: Text | null;
 };
 
 const idle: OfficeCreateState = {
@@ -81,11 +83,7 @@ export function pushOfficeCreate(
         await startNewPresentation(workspaceId, openDeck);
       }
     } catch (error) {
-      const fallback =
-        kind === 'document'
-          ? 'Could not create the document.'
-          : 'Could not create the deck.';
-      failOfficeCreate((error as Error).message || fallback);
+      failOfficeCreate((error as Error).message || msg('documents.office.create.failed', { kind }));
     }
   })();
   return true;
@@ -108,7 +106,7 @@ export function setOfficeCreatePhase(phase: OfficeCreatePhase): void {
   useOfficeCreateStore.setState({ phase, error: null });
 }
 
-export function failOfficeCreate(error: string): void {
+export function failOfficeCreate(error: Text): void {
   if (!useOfficeCreateStore.getState().kind) return;
   useOfficeCreateStore.setState({ error, phase: 'creating' });
 }

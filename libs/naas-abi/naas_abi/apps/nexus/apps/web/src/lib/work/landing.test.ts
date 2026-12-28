@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import {
   NO_BUTTONS,
@@ -10,8 +11,11 @@ import {
   mergeableWords,
   safeLink,
 } from './landing';
-import { FAKE_DEFINITION } from './testing';
+import { FAKE_DEFINITION } from './work.testkit';
 import type { Landing, PullRequest, TaskLandingState, WorkflowDefinition } from './types';
+import { registerTestCatalog } from '@/i18n/testing';
+
+registerTestCatalog();
 
 /** Standard's shape for the landing: QA opens the pull request, Done lands. */
 const DEFINITION: WorkflowDefinition = {

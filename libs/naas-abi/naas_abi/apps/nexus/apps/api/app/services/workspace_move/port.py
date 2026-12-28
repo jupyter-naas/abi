@@ -161,6 +161,8 @@ class AccessSnapshot:
     container: str
     parent: str
     policy: Any | None = None
+    # "<O2> access" as it was, when the move opened created ontologies in it (#2295).
+    organization_policy: Any | None = None
     detached: list[Any] = field(default_factory=list)
     grants: list[Any] = field(default_factory=list)
     moved_to: str | None = None

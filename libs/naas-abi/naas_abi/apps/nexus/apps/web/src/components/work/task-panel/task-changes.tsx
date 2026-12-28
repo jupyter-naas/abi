@@ -12,6 +12,8 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GitCompare, RefreshCw, Send, X } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { dateTime, formatter } from '@/i18n/format';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/input';
 import { Notice } from '@/components/ui/notice';
@@ -55,6 +57,7 @@ import { PullRequestCard } from './pull-request-card';
 import { newId, useDiff, useDrafts, useLanding, useRounds } from './use-changes';
 
 export function TaskChanges({ panel }: { panel: PanelState }) {
+  const t = useTranslations('work.changes');
   const { api, task, definition, allowed, workspaceId } = panel;
   const [since, setSince] = useState<number | null>(null);
   const [roundGone, setRoundGone] = useState<{ round: number; reason: string } | null>(null);
@@ -139,15 +142,15 @@ export function TaskChanges({ panel }: { panel: PanelState }) {
       update((current) => afterSend(current, keyed));
       setSelection(null);
       if (sent.repeated) {
-        toast({ tone: 'info', title: 'This round was sent already', detail: 'The task did not move again.' });
+        toast({ tone: 'info', title: t('alreadySent'), detail: t('notMovedAgain') });
       } else {
-        toast({ tone: 'success', title: `Sent back to ${columnLabel(definition, sent.task.stage)}` });
+        toast({ tone: 'success', title: t('sentBackTo', { column: columnLabel(definition, sent.task.stage) }) });
       }
       rounds.reload();
       landing.reload();
       panel.done();
     } catch (error) {
-      panel.report(error, 'The task was not sent back');
+      panel.report(error, t('notSentBack'));
     } finally {
       setSending(false);
     }
@@ -165,13 +168,13 @@ export function TaskChanges({ panel }: { panel: PanelState }) {
       <section className="work-panel-section" aria-labelledby="work-changes-title">
         <div className="work-panel-section-head">
           <h2 id="work-changes-title" className="work-panel-section-title">
-            Changes{' '}
+            {t('title')}{' '}
             {shown && shown.files.length > 0 && <span className="work-panel-count">{shown.files.length}</span>}
           </h2>
           <span className="work-panel-header-spacer" />
           {choices.length > 1 && (
             <label className="work-changes-round">
-              <span className="sr-only">Changes to show</span>
+              <span className="sr-only">{t('toShow')}</span>
               <select
                 value={since === null ? '' : String(since)}
                 onChange={(event) => {
@@ -191,8 +194,8 @@ export function TaskChanges({ panel }: { panel: PanelState }) {
           <Button
             variant="ghost"
             size="icon"
-            aria-label="Read the changes again"
-            title="Read the changes again"
+            aria-label={t('reload')}
+            title={t('reload')}
             onClick={diff.reload}
             disabled={diff.loading}
             data-testid="work-changes-reload"
@@ -204,16 +207,16 @@ export function TaskChanges({ panel }: { panel: PanelState }) {
         {roundGone !== null && (
           <Notice tone="warning">
             <span data-testid="work-round-gone">
-              Round {roundGone.round} cannot show: {roundGone.reason} All the changes show.
+              {t('roundGone', { round: roundGone.round, reason: roundGone.reason })}
             </span>
           </Notice>
         )}
         {moved && (
           <Notice tone="info">
             <span data-testid="work-changes-moved">
-              The branch moved to <code>{shortSha(moved)}</code> since this diff was read.{' '}
+              {t.rich('moved', { commit: shortSha(moved), code: (chunks) => <code>{chunks}</code> })}{' '}
               <Button variant="link" size="sm" onClick={diff.reload}>
-                Show the new changes
+                {t('showNew')}
               </Button>
             </span>
           </Notice>
@@ -222,14 +225,14 @@ export function TaskChanges({ panel }: { panel: PanelState }) {
         {!shown ? (
           diff.error ? (
             <Notice tone={diff.refused ? 'warning' : 'error'}>
-              {diff.refused ? `You may not read the changes of this repository. ${diff.error}` : diff.error}
+              {diff.refused ? t('mayNotRead', { error: diff.error }) : diff.error}
             </Notice>
           ) : (
-            <Loading label="Reading the changes…" />
+            <Loading label={t('loading')} />
           )
         ) : shown.nothing ? (
           <p className="work-panel-none" data-testid="work-changes-nothing">
-            {shown.reason ?? 'There is nothing to show.'}
+            {shown.reason ?? t('nothing')}
             {shown.nothing === 'landed' && shown.commit && (
               <>
                 {' '}
@@ -246,27 +249,27 @@ export function TaskChanges({ panel }: { panel: PanelState }) {
               {shown.head && (
                 <>
                   {' '}
-                  at <code data-testid="work-changes-head">{shortSha(shown.head)}</code>
+                  {t.rich('at', { commit: shortSha(shown.head), code: (chunks) => <code data-testid="work-changes-head">{chunks}</code> })}
                 </>
               )}
               {shown.since !== null
-                ? ` · since round ${shown.since}`
+                ? ` · ${t('sinceRound', { number: shown.since })}`
                 : shown.base && (
                     <>
                       {' '}
-                      against <code>{shown.base}</code>
+                      {t.rich('against', { base: shown.base, code: (chunks) => <code>{chunks}</code> })}
                     </>
                   )}
               {' · '}
               <span className="work-diff-add">+{sum.additions}</span> <span className="work-diff-del">−{sum.deletions}</span>
             </p>
             {shown.truncated && (
-              <Notice tone="warning">Some files are not shown: the diff has more files than the tab reads.</Notice>
+              <Notice tone="warning">{t('truncated')}</Notice>
             )}
             {shown.files.length === 0 ? (
-              <p className="work-panel-none">No file changed.</p>
+              <p className="work-panel-none">{t('noFile')}</p>
             ) : (
-              <ol className="work-changes-files" aria-label="Changed files">
+              <ol className="work-changes-files" aria-label={t('files')}>
                 {shown.files.map((file, index) => (
                   <li key={`${index}:${file.path}`} data-testid="work-changes-file">
                     <button
@@ -277,7 +280,7 @@ export function TaskChanges({ panel }: { panel: PanelState }) {
                       <span className="work-diff-path">{file.path}</span>
                     </button>
                     <span className="work-changes-file-status">
-                      {file.binary ? 'Binary' : file.too_large ? 'Too large' : fileStatusLabel(file.status)}
+                      {file.binary ? t('binaryShort') : file.too_large ? t('tooLargeShort') : fileStatusLabel(file.status)}
                     </span>
                     <span className="work-diff-counts">
                       <span className="work-diff-add">+{file.additions}</span>{' '}
@@ -289,8 +292,8 @@ export function TaskChanges({ panel }: { panel: PanelState }) {
             )}
             {canComment && (
               <p className="work-panel-hint">
-                Click a line number to comment on it; Shift-click another number of the same side for a range.
-                {!oldSide && ' Since a round, comments go on the new side only.'}
+                {t('commentHint')}
+                {!oldSide && ` ${t('newSideOnly')}`}
               </p>
             )}
             {parsed.map(({ file, hunks }, index) => (
@@ -317,21 +320,21 @@ export function TaskChanges({ panel }: { panel: PanelState }) {
       {(canSendBack(allowed, definition, task.stage) || hasDrafts(drafts)) && (
         <section className="work-panel-section work-review" aria-labelledby="work-review-title" data-testid="work-review">
           <h2 id="work-review-title" className="work-panel-section-title">
-            Your review {draftList.length > 0 && <span className="work-panel-count">{draftList.length}</span>}
+            {t('review')}{' '} {draftList.length > 0 && <span className="work-panel-count">{draftList.length}</span>}
           </h2>
           {draftList.length > 0 && (
-            <ul className="work-review-drafts" aria-label="Draft comments">
+            <ul className="work-review-drafts" aria-label={t('drafts')}>
               {draftList.map((comment) => (
                 <li key={comment.id} data-testid="work-review-draft">
                   <span className="work-review-anchor">
                     {anchorLabel(comment)}
-                    {head && !sameCommit(comment.commit, head) && ` · on ${shortSha(comment.commit)}`}
+                    {head && !sameCommit(comment.commit, head) && ` · ${t('onCommit', { commit: shortSha(comment.commit) })}`}
                   </span>
                   <span className="work-review-body">{comment.body}</span>
                   <button
                     type="button"
                     className="work-diff-inline-remove"
-                    aria-label={`Remove the draft on ${anchorLabel(comment)}`}
+                    aria-label={t('removeDraft', { place: anchorLabel(comment) })}
                     onClick={() => update((d) => removeDraft(d, comment.id))}
                   >
                     <X size={12} aria-hidden="true" />
@@ -349,8 +352,8 @@ export function TaskChanges({ panel }: { panel: PanelState }) {
               }}
             >
               <Textarea
-                aria-label="The round's note (Markdown)"
-                placeholder="What the builder must change (Markdown)"
+                aria-label={t('roundNote')}
+                placeholder={t('roundNotePlaceholder')}
                 rows={3}
                 value={drafts.body}
                 onChange={(event) => update((d) => setDraftBody(d, event.target.value))}
@@ -364,25 +367,25 @@ export function TaskChanges({ panel }: { panel: PanelState }) {
               <div className="work-diff-composer-actions">
                 <Button type="submit" size="sm" disabled={sending || !hasDrafts(drafts)} data-testid="work-send-back">
                   {sending ? <Spinner size={12} /> : <Send size={12} aria-hidden="true" />}
-                  Send back with comments
+                  {t('sendBack')}
                 </Button>
                 {hasDrafts(drafts) && (
                   <Button type="button" size="sm" variant="ghost" onClick={clear} disabled={sending} data-testid="work-review-clear">
-                    Discard the drafts
+                    {t('discardDrafts')}
                   </Button>
                 )}
               </div>
               {target && (
                 <p className="work-panel-hint">
-                  The task goes back to {columnLabel(definition, target)} with this note and its comments.
+                  {t('goesBackTo', { column: columnLabel(definition, target) })}
                 </p>
               )}
             </form>
           ) : (
             <p className="work-panel-hint">
-              The task cannot be sent back from {columnLabel(definition, task.stage)}: these drafts stay in this browser.{' '}
+              {t('cannotSendBack', { column: columnLabel(definition, task.stage) })}{' '}
               <Button variant="link" size="sm" onClick={clear}>
-                Discard them
+                {t('discardThem')}
               </Button>
             </p>
           )}
@@ -391,22 +394,22 @@ export function TaskChanges({ panel }: { panel: PanelState }) {
 
       <section className="work-panel-section" aria-labelledby="work-rounds-title">
         <h2 id="work-rounds-title" className="work-panel-section-title">
-          Review rounds {roundList.length > 0 && <span className="work-panel-count">{roundList.length}</span>}
+          {t('rounds')}{' '} {roundList.length > 0 && <span className="work-panel-count">{roundList.length}</span>}
         </h2>
         {rounds.error && !rounds.value ? (
           <Notice tone="error">{rounds.error}</Notice>
         ) : roundList.length === 0 ? (
-          <p className="work-panel-none">{rounds.value ? 'No round yet: no one sent the task back.' : 'Reading the rounds…'}</p>
+          <p className="work-panel-none">{rounds.value ? t('noRound') : t('loadingRounds')}</p>
         ) : (
-          <ol className="work-panel-notes" aria-label="Review rounds">
+          <ol className="work-panel-notes" aria-label={t('rounds')}>
             {roundsInOrder(roundList).map((round) => (
               <li key={round.number} className="work-panel-note" data-testid="work-round">
                 <p className="work-panel-note-meta">
-                  <span className="work-panel-note-author">Round {round.number}</span>
+                  <span className="work-panel-note-author">{t('roundNumber', { number: round.number })}</span>
                   <span>
-                    {authorLabel(round, definition)} sent it back from {columnLabel(definition, round.source)}
+                    {t('sentBackFrom', { author: authorLabel(round, definition), column: columnLabel(definition, round.source) })}
                   </span>
-                  <time dateTime={round.at} title={new Date(round.at).toLocaleString()}>
+                  <time dateTime={round.at} title={dateTime(formatter(), round.at)}>
                     {timeAgo(round.at)}
                   </time>
                   {round.head && <code>{shortSha(round.head)}</code>}
@@ -424,12 +427,13 @@ export function TaskChanges({ panel }: { panel: PanelState }) {
 
 /** A note's line comments, as a list: where each is, the lines it quotes, and its text. */
 export function CommentList({ comments }: { comments: readonly LineComment[] }) {
+  const t = useTranslations('work.changes');
   return (
-    <ul className="work-comments" aria-label="Line comments">
+    <ul className="work-comments" aria-label={t('lineComments')}>
       {comments.map((comment, index) => (
         <li key={index} className="work-comment" data-testid="work-line-comment">
           <p className="work-comment-anchor">
-            <code>{anchorLabel(comment)}</code> <span className="work-comment-commit">on {shortSha(comment.commit)}</span>
+            <code>{anchorLabel(comment)}</code> <span className="work-comment-commit">{t('onCommit', { commit: shortSha(comment.commit) })}</span>
           </p>
           {comment.text && <pre className="work-comment-quote">{comment.text}</pre>}
           <Markdown text={comment.body} />

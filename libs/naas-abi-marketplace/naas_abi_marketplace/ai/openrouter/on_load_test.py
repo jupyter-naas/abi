@@ -94,3 +94,51 @@ def test_gemma_4_chat_models_register_on_openrouter() -> None:
         assert isinstance(got, ChatModel)
         assert got.provider == ModelProvider.OPENROUTER
         assert got.model_id == model_id
+
+
+def test_qwen_models_register_on_openrouter() -> None:
+    """The qwen folder: Qwen4 chat models, and Qwen3 embeddings that carry the
+    instruction their search queries need."""
+    module, registry = _make_module()
+    module.on_load()
+
+    chats = {
+        CanonicalModelId.QWEN4_MAX: "qwen/qwen4-max",
+        CanonicalModelId.QWEN4_35B_A3B: "qwen/qwen4-35b-a3b",
+    }
+    for canonical_id, model_id in chats.items():
+        got = registry.get_chat_model(canonical_id, provider=ModelProvider.OPENROUTER)
+        assert isinstance(got, ChatModel)
+        assert got.model_id == model_id
+
+    embeddings = {
+        CanonicalModelId.QWEN3_EMBEDDING_0_6B: ("qwen/qwen3-embedding-0.6b", 1024),
+        CanonicalModelId.QWEN3_EMBEDDING_4B: ("qwen/qwen3-embedding-4b", 2560),
+        CanonicalModelId.QWEN3_EMBEDDING_8B: ("qwen/qwen3-embedding-8b", 4096),
+    }
+    for canonical_id, (model_id, dimensions) in embeddings.items():
+        got = registry.get_embedding_model(
+            canonical_id, provider=ModelProvider.OPENROUTER
+        )
+        assert isinstance(got, EmbeddingModel)
+        assert got.model_id == model_id
+        assert got.dimensions == dimensions
+        assert got.query_text("hello", task="Find it") == (
+            "Instruct: Find it\nQuery:hello"
+        )
+
+
+def test_every_model_file_has_its_own_canonical_id() -> None:
+    """Two files on one canonical id would shadow each other in the registry."""
+    import re
+    from collections import Counter
+    from pathlib import Path
+
+    models_dir = Path(__file__).parent / "models"
+    ids = [
+        m.group(1)
+        for f in models_dir.rglob("*.py")
+        if (m := re.search(r"CANONICAL_ID = (\S+)", f.read_text()))
+    ]
+    assert len(ids) > 100
+    assert [i for i, n in Counter(ids).items() if n > 1] == []

@@ -3,6 +3,8 @@
 /** The task's notes, newest last, with who wrote each and when; a person who may add one writes it in Markdown. */
 import { useState } from 'react';
 import { Send } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { dateTime, formatter } from '@/i18n/format';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
@@ -14,6 +16,7 @@ import type { PanelState } from './panel-state';
 import { CommentList } from './task-changes';
 
 export function TaskNotes({ panel }: { panel: PanelState }) {
+  const t = useTranslations('work.notes');
   const { api, task, detail, definition, allowed } = panel;
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
@@ -29,7 +32,7 @@ export function TaskNotes({ panel }: { panel: PanelState }) {
       setDraft('');
       panel.done();
     } catch (error) {
-      panel.report(error, 'The note was not added');
+      panel.report(error, t('notAdded'));
     } finally {
       setSending(false);
     }
@@ -38,17 +41,17 @@ export function TaskNotes({ panel }: { panel: PanelState }) {
   return (
     <section className="work-panel-section" aria-labelledby="work-panel-notes">
       <h2 id="work-panel-notes" className="work-panel-section-title">
-        Notes {notes.length > 0 && <span className="work-panel-count">{notes.length}</span>}
+        {t('title')}{' '} {notes.length > 0 && <span className="work-panel-count">{notes.length}</span>}
       </h2>
       {notes.length === 0 ? (
-        <p className="work-panel-none">No note yet.</p>
+        <p className="work-panel-none">{t('none')}</p>
       ) : (
-        <ol className="work-panel-notes" aria-label="Notes">
+        <ol className="work-panel-notes" aria-label={t('title')}>
           {notes.map((note) => (
             <li key={note.id} className="work-panel-note" data-testid="work-note">
               <p className="work-panel-note-meta">
                 <span className="work-panel-note-author">{authorLabel(note, definition)}</span>
-                <time dateTime={note.created_at} title={new Date(note.created_at).toLocaleString()}>
+                <time dateTime={note.created_at} title={dateTime(formatter(), note.created_at)}>
                   {timeAgo(note.created_at)}
                 </time>
               </p>
@@ -67,8 +70,8 @@ export function TaskNotes({ panel }: { panel: PanelState }) {
           }}
         >
           <Textarea
-            aria-label="New note (Markdown)"
-            placeholder="Add a note (Markdown, Ctrl+Enter adds it)"
+            aria-label={t('new')}
+            placeholder={t('placeholder')}
             rows={3}
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
@@ -82,7 +85,7 @@ export function TaskNotes({ panel }: { panel: PanelState }) {
           />
           <Button type="submit" size="sm" disabled={sending || !draft.trim()} data-testid="work-note-add">
             {sending ? <Spinner size={12} /> : <Send size={12} aria-hidden="true" />}
-            Add note
+            {t('add')}
           </Button>
         </form>
       )}

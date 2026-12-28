@@ -2,19 +2,22 @@
 
 import dynamic from 'next/dynamic';
 import type { EditorProps } from '@monaco-editor/react';
+import { useTranslations } from 'next-intl';
 import { useWorkspaceStore } from '@/stores/workspace';
 
 /**
  * Shared Monaco mount used by Slides View → Code and Events View → JSON.
  * Loads `@monaco-editor/react` on the client only.
  */
+/** What shows while the editor's code loads. */
+function EditorLoading() {
+  const t = useTranslations('ui.codeEditor');
+  return <div className="flex h-full items-center justify-center text-xs text-muted-foreground">{t('loading')}</div>;
+}
+
 const Monaco = dynamic(() => import('@monaco-editor/react'), {
   ssr: false,
-  loading: () => (
-    <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
-      Loading editor…
-    </div>
-  ),
+  loading: () => <EditorLoading />,
 });
 
 export const MONACO_EDITOR_DEFAULTS = {

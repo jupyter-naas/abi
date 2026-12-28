@@ -1,12 +1,13 @@
+import { testText } from '@/i18n/testing';
 import { describe, expect, it } from 'vitest';
 
 import {
   getMapsDataset,
   getMapsDatasetsByGroup,
   isMapsDatasetId,
-  mapsCustomFeedUrl,
   MAPS_DATASETS,
   MAPS_PUBLIC_FEEDS,
+  mapsDatasets,
 } from './datasets';
 import { CONFLICT_SITES } from './conflict-sites';
 
@@ -52,7 +53,17 @@ describe('MAPS_DATASETS taxonomy', () => {
 
 describe('getMapsDataset', () => {
   it('returns a built-in dataset', () => {
-    expect(getMapsDataset('iss')?.title).toBe('ISS');
+    expect(getMapsDataset('iss')?.group).toBe('SIGINT');
+  });
+
+  it('reads every title and description from the catalog', () => {
+    const datasets = mapsDatasets(testText());
+    expect(datasets.find((d) => d.id === 'iss')?.title).toBe('ISS');
+    expect(datasets.find((d) => d.id === 'openaq')?.title).toBe('Air Quality');
+    for (const dataset of datasets) {
+      expect(dataset.title).not.toMatch(/^shell\./);
+      expect(dataset.description).not.toMatch(/^shell\./);
+    }
   });
 });
 
@@ -74,14 +85,5 @@ describe('MAPS_PUBLIC_FEEDS', () => {
     expect(MAPS_PUBLIC_FEEDS.news).toBe('/api/maps/news');
     expect(MAPS_PUBLIC_FEEDS.ais).toBe('/api/maps/ais');
     expect(MAPS_PUBLIC_FEEDS.iss).toBe('/api/maps/iss');
-  });
-
-  it('routes Custom datasets through the authed /api/maps/custom proxy', () => {
-    expect(mapsCustomFeedUrl('acme-sites', 'ws-1')).toBe(
-      '/api/maps/custom/acme-sites?workspace_id=ws-1',
-    );
-    expect(mapsCustomFeedUrl('acme sites/../x', 'ws 1')).toBe(
-      '/api/maps/custom/acme%20sites%2F..%2Fx?workspace_id=ws+1',
-    );
   });
 });

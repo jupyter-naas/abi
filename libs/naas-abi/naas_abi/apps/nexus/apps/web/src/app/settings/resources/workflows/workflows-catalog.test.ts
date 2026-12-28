@@ -22,8 +22,9 @@ afterEach(async () => {
 
 describe('Platform settings › Resources › Workflows', () => {
   it('says whether Orchestrations shows each, or agents and the API alone run it', () => {
-    expect(orchestrationLabel(row({}))).toBe('Shown');
-    expect(catalogCellValues(row({ orchestration: false }), 'orchestration')).toEqual(['Agents and API only']);
+    const words = { shown: 'Shown', apiOnly: 'Agents and API only' };
+    expect(orchestrationLabel(row({}), words)).toBe('Shown');
+    expect(catalogCellValues(row({ orchestration: false }), 'orchestration', words)).toEqual(['Agents and API only']);
   });
 
   it('lists every workflow and pipeline, read only, with one total', async () => {

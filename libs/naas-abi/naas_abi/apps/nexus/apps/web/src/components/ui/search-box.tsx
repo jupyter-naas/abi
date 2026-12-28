@@ -1,6 +1,7 @@
 'use client';
 
 import { forwardRef } from 'react';
+import { useTranslations } from 'next-intl';
 import { Search, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -19,13 +20,19 @@ export const SearchBox = forwardRef<
     label?: string;
     size?: 'sm' | 'md';
     autoFocus?: boolean;
+    disabled?: boolean;
     className?: string;
     onKeyDown?: (event: React.KeyboardEvent<HTMLInputElement>) => void;
+    /** A field that opens suggestions when it takes the caret. */
+    onFocus?: () => void;
   }
 >(function SearchBox(
-  { value, onChange, placeholder = 'Search…', label, size = 'md', autoFocus, className, onKeyDown },
+  { value, onChange, placeholder: placeholderText, label, size = 'md', autoFocus, disabled, className, onKeyDown, onFocus },
   ref
 ) {
+  const t = useTranslations('ui.searchBox');
+  const tc = useTranslations('common');
+  const placeholder = placeholderText ?? t('placeholder');
   return (
     <label
       className={cn(
@@ -41,6 +48,9 @@ export const SearchBox = forwardRef<
         type="search"
         value={value}
         autoFocus={autoFocus}
+        disabled={disabled}
+        onFocus={onFocus}
+        autoComplete="off"
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === 'Escape' && value) {
@@ -53,11 +63,11 @@ export const SearchBox = forwardRef<
         aria-label={label ?? placeholder}
         className="min-w-0 flex-1 border-0 bg-transparent p-0 coarse:h-10 text-foreground shadow-none outline-none ring-0 placeholder:text-muted-foreground focus:outline-none focus:ring-0 focus-visible:ring-0 [&::-webkit-search-cancel-button]:hidden"
       />
-      {value ? (
+      {value && !disabled ? (
         <button
           type="button"
           onClick={() => onChange('')}
-          aria-label="Clear search"
+          aria-label={tc('clearSearch')}
           className="touch-target inline-flex shrink-0 items-center text-muted-foreground hover:text-foreground"
         >
           <X size={size === 'sm' ? 12 : 14} />

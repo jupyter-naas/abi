@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Archive } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, useText } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Notice } from '@/components/ui/notice';
@@ -17,7 +19,6 @@ import {
   saveArchiveJob,
 } from '../lib/archive-jobs';
 import {
-  PREPARE_ACTION_LABELS,
   prepareArchiveView,
   type PrepareAction,
   type PrepareState,
@@ -46,6 +47,8 @@ export function PrepareArchiveDialog({
   const [busy, setBusy] = useState(false);
   const jobId = state.phase === 'job' ? state.job.id : null;
   const open = useRef(true);
+  const t = useTranslations('files.prepareArchive');
+  const text = useText();
 
   // Asked once, when it opens. A job asked for after the dialog closed is still watched.
   useEffect(() => {
@@ -81,7 +84,7 @@ export function PrepareArchiveDialog({
       if (signal.aborted) return;
       if (!job) {
         useArchiveJobsStore.getState().unwatch(jobId);
-        setState({ phase: 'refused', message: 'This archive was removed.' });
+        setState({ phase: 'refused', message: msg('files.prepareArchive.removed') });
         return;
       }
       // The dialog shows how it ended: nothing left for the shell to say.
@@ -124,8 +127,8 @@ export function PrepareArchiveDialog({
 
   return (
     <Dialog
-      title={view.title}
-      description={view.description}
+      title={text(view.title)}
+      description={view.description ? text(view.description) : undefined}
       icon={<Archive size={18} />}
       tone={view.tone === 'danger' ? 'danger' : 'neutral'}
       onClose={onClose}
@@ -140,19 +143,19 @@ export function PrepareArchiveDialog({
           data-testid={`prepare-archive-${action}`}
         >
           {busy && action !== 'background' && action !== 'close' ? <Spinner size={14} /> : null}
-          {PREPARE_ACTION_LABELS[action]}
+          {t(`actions.${action}`)}
         </Button>
       ))}
     >
       {view.progress ? (
         <div className="flex flex-col gap-2">
-          <Progress value={view.progress.value} max={view.progress.max} label={view.title} />
-          {view.detail ? <p className="text-xs text-muted-foreground">{view.detail}</p> : null}
+          <Progress value={view.progress.value} max={view.progress.max} label={text(view.title)} />
+          {view.detail ? <p className="text-xs text-muted-foreground">{text(view.detail)}</p> : null}
         </div>
       ) : null}
       {view.error ? (
         <Notice tone="error" className="mt-3">
-          {view.error}
+          {text(view.error)}
         </Notice>
       ) : null}
     </Dialog>

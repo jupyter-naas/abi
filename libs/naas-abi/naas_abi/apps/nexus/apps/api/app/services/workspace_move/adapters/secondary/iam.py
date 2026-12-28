@@ -17,6 +17,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam import runtime
 from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
     CONTAINER_DEFAULTS,
     ContainerDefaults,
+    open_ontologies,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.levels import MEMBER
 from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS, Memberships
@@ -27,7 +28,10 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     org_below,
     org_container,
 )
-from naas_abi.apps.nexus.apps.api.app.services.workspace_move.offer_cut import next_document
+from naas_abi.apps.nexus.apps.api.app.services.workspace_move.offer_cut import (
+    created_ontologies,
+    next_document,
+)
 from naas_abi.apps.nexus.apps.api.app.services.workspace_move.port import (
     AccessChange,
     AccessSnapshot,
@@ -195,6 +199,11 @@ class WorkspaceMoveAccessIam(MoveAccessPort):
 
         def work(iam: Any) -> None:
             if change.policy_id is not None and change.document is not None:
+                refs = created_ontologies(change.document)
+                if refs and change.parent_id:
+                    # Opened in the new organization first, as giving one does (#2295).
+                    snapshot.organization_policy = iam.get_policy(change.parent_id)
+                    open_ontologies(iam, change.parent_id, refs)
                 current = iam.get_policy(change.policy_id)
                 iam.update_policy(
                     change.policy_id,
@@ -239,8 +248,9 @@ class WorkspaceMoveAccessIam(MoveAccessPort):
                     iam.store.add_pending_grant(grant)
             for detached in snapshot.detached:
                 iam.attach_policy(detached.policy_id, detached.principal_id, detached.scope)
-            policy = snapshot.policy
-            if policy is not None:
+            for policy in (snapshot.policy, snapshot.organization_policy):
+                if policy is None:
+                    continue
                 current = iam.get_policy(policy.id)
                 if current.document != policy.document or current.parent_id != policy.parent_id:
                     iam.update_policy(

@@ -1,20 +1,24 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import re
 import shutil
 import traceback
 import unicodedata
+import uuid
 from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager, nullcontext
 from contextvars import ContextVar
+from dataclasses import replace
 from datetime import datetime, timedelta
+from functools import lru_cache, partial
 from pathlib import Path
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.core.workspace_catalog_seed import (
     filter_ontology_catalog,
     ontology_matches_seed,
+    with_platform_ontology,
 )
 from naas_abi.apps.nexus.apps.api.app.services.coordination.runtime import INVALIDATION
 from naas_abi.apps.nexus.apps.api.app.services.graph.graph__schema import GraphQuerySpecError
@@ -25,10 +29,14 @@ from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.port import (
     IGraphReadModelReader,
     OntologyRecord,
 )
+from naas_abi.apps.nexus.apps.api.app.services.ontology.history import Announce, OntologyHistory
 from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import (
+    ONTOLOGY_IMPORT_EXTENSIONS,
     CreatedOntologyData,
+    ImportedOntologyData,
     OntologyExportData,
     OntologyFileItemData,
+    OntologyImportError,
     OntologyItemData,
     OntologyNameInvalidError,
     OntologyNameTakenError,
@@ -42,10 +50,26 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import 
     OntologyQueryError,
     OntologyReadOnlyError,
     OntologyServiceUnavailableError,
+    OntologyTermNotFoundError,
+    OntologyTooLargeError,
     OntologyTypeCountsData,
-    ReferenceClassData,
-    ReferenceOntologyData,
-    ReferencePropertyData,
+    TermReferenceData,
+    ontology_entry_name,
+)
+from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_edit import (
+    DEFINITION,
+    LABEL,
+    ONTOLOGY_DESCRIPTION,
+    ONTOLOGY_LABEL,
+    PROPERTY_KINDS,
+    axioms_of,
+    bind_prefixes,
+    date_literal,
+    set_links,
+    set_text,
+    shown_text,
+    term_kind,
+    term_label,
 )
 from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_imports import (
     clear_catalog_import_caches,
@@ -64,12 +88,19 @@ from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_source import (
     parse_remote_graph,
     parse_remote_id,
 )
+from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_versions import (
+    OntologyVersionData,
+    VersionComparison,
+    difference,
+)
 from naas_abi.apps.nexus.apps.api.app.services.ontology.port import (
     OntologyGraphs,
     OntologyRegistry,
+    OntologyVersions,
 )
 from naas_abi.apps.nexus.ontology_iri import (
     InvalidOntologyNameError,
+    graph_namespace,
     join_iri,
     ontology_iri,
     ontology_name,
@@ -79,7 +110,7 @@ from naas_abi_core.services.cache.CacheFactory import CacheFactory
 from naas_abi_core.services.cache.CachePort import DataType
 from naas_abi_core.services.triple_store.TripleStoreService import TripleStoreService
 from naas_abi_core.utils import rdf_upload
-from rdflib import Graph, Literal
+from rdflib import BNode, Graph, Literal
 from rdflib.namespace import DC, DCTERMS, OWL, RDF, RDFS, SKOS
 from rdflib.query import ResultRow
 from rdflib.term import URIRef
@@ -164,13 +195,18 @@ INVALIDATION.on(CHANNEL, _drop_heard)
 # ── Pure utility functions ────────────────────────────────────────────────────
 
 
-def _load_ontology_graph(ontology_path: str, add_imports: bool = False) -> Graph:
+def _load_ontology_graph(ontology_path: str) -> Graph:
+    """What an ontology path holds: a file's triples, a remote text's, a created
+    ontology's named graph, or, for the platform ontology, all of ABI (#2234: the bundle
+    of every platform file it imports, shared and read only: copy it to change it)."""
     if is_remote_id(ontology_path):
         # A remote id is a key of the schema graph, never a file to open.
         return load_remote_graph(ontology_path)
     if is_created_id(ontology_path):
         # A created ontology is a named graph at its IRI, never fetched from the web.
         return load_created_graph(ontology_path)
+    if _is_platform_ontology_file(ontology_path):
+        return _platform_ontology_graph()
     extension = Path(ontology_path).suffix.lower()
     parse_format = {
         ".ttl": "turtle",
@@ -184,24 +220,6 @@ def _load_ontology_graph(ontology_path: str, add_imports: bool = False) -> Graph
         graph.parse(ontology_path, format=parse_format)
     except Exception:
         graph.parse(ontology_path)
-
-    if add_imports:
-        for import_uri in graph.objects(None, OWL.imports):
-            graph_imports = Graph()
-            try:
-                import_path = str(import_uri)
-                import_extension = Path(import_path).suffix.lower()
-                import_parse_format = {
-                    ".ttl": "turtle",
-                    ".owl": "xml",
-                    ".rdf": "xml",
-                    ".nt": "nt",
-                }.get(import_extension)
-                graph_imports.parse(import_path, format=import_parse_format)
-            except Exception as e:
-                logger.error(f"Error parsing import {import_uri}: {e}")
-                continue
-            graph += graph_imports
     return graph
 
 
@@ -232,6 +250,81 @@ _IMPORTS_GITHUB_RAW_BASE = (
 # service.py lives at: naas_abi/apps/nexus/apps/api/app/services/ontology/service.py
 # parents[7] = naas_abi/ package root.
 _ABI_IMPORTS_DIR = Path(__file__).parents[7] / "ontologies" / "imports"
+
+
+@lru_cache(maxsize=1)
+def _platform_imports() -> tuple[tuple[str, str], ...]:
+    """The platform ontology and what it imports, transitively, by IRI: its file (#2234).
+    Every workspace reads the platform ontology, so these resolve in every one, listed or
+    not; no other file of the platform does."""
+    from naas_abi import PLATFORM_ONTOLOGY_FILE, platform_ontology_files
+    from naas_abi_core.utils.onto2py.consolidate import parse_ttl
+
+    parsed = {path: parse_ttl(Path(path)) for path in platform_ontology_files()}
+    by_iri = {p.ontology_iri: path for path, p in parsed.items() if p.ontology_iri}
+    found: dict[str, str] = {}
+    pending = [str(PLATFORM_ONTOLOGY_FILE)]
+    while pending:
+        path = pending.pop()
+        iri = parsed[path].ontology_iri if path in parsed else None
+        if iri is None or iri in found:
+            continue
+        found[iri] = path
+        pending.extend(by_iri[i] for i in parsed[path].imports if i in by_iri)
+    return tuple(sorted(found.items()))
+
+
+def _same_file(path: str, target: Path) -> bool:
+    return Path(path).resolve() == target
+
+
+def _is_platform_ontology_file(path: str) -> bool:
+    """The platform ontology as the package ships it (``PLATFORM_ONTOLOGY_FILE``): a copy
+    elsewhere is a file like any other, read without its bundle."""
+    from naas_abi import PLATFORM_ONTOLOGY_FILE
+
+    return _same_file(path, PLATFORM_ONTOLOGY_FILE)
+
+
+def _platform_ontology_files() -> list[str]:
+    """The files the platform ontology is read from: itself and what it imports."""
+    return [path for _, path in _platform_imports()]
+
+
+def _platform_ontology_graph() -> Graph:
+    """All of ABI: the platform ontology and every platform file it imports (no BFO or
+    CCO, not ABI's), as one ontology, its own header the only one. Built once for every
+    workspace (again when one of its files changes), shared and read only."""
+    from naas_abi import PLATFORM_ONTOLOGY_FILE
+
+    root = str(PLATFORM_ONTOLOGY_FILE)
+    return _bundle(load_catalog_import_graph(root, [root], {}, extra=_platform_imports()))
+
+
+_PLATFORM_ONTOLOGY = URIRef("http://ontology.naas.ai/abi/PlatformOntology")
+
+
+@lru_cache(maxsize=1)
+def _bundle(closure: Graph) -> Graph:
+    """``closure`` with the headers of the ontologies it imports left out: one card, one
+    ontology (the IAM ontology and the others are its parts, never listed on their own)."""
+    bundle = Graph() + closure
+    for header in set(bundle.subjects(RDF.type, OWL.Ontology)) - {_PLATFORM_ONTOLOGY}:
+        bundle.remove((header, None, None))
+    return bundle
+
+
+def _import_graph(root: str, paths: list[str]) -> Graph:
+    """``root`` and its imports within ``paths``, the bundled BFO/CCO and the platform
+    ontology's files (``load_catalog_import_graph``)."""
+    return load_catalog_import_graph(
+        root,
+        paths,
+        _IMPORT_URI_TO_LOCAL,
+        bundled_dir=str(_ABI_IMPORTS_DIR),
+        extra=_platform_imports(),
+    )
+
 
 # Runtime map: owl:Ontology IRI → absolute local file path.
 # Populated from registered module ontologies so that workspace-specific
@@ -599,9 +692,7 @@ class _ImportResolver:
 
     def graph(self, path: str) -> Graph:
         if path not in self._graphs:
-            self._graphs[path] = load_catalog_import_graph(
-                path, self._paths, _IMPORT_URI_TO_LOCAL, bundled_dir=str(_ABI_IMPORTS_DIR)
-            )
+            self._graphs[path] = _import_graph(path, self._paths)
         return self._graphs[path]
 
     def _ordered(self, preferred: list[str]) -> list[Graph]:
@@ -675,45 +766,15 @@ def _compute_ontology_stats_for_graph(graph: Graph) -> tuple[int, int, int, int,
 
 
 ONTOLOGY_IMPORT_PARSE_SECONDS = 60.0
-
-
-def _first_text(graph: Graph, subject: URIRef, predicate: URIRef) -> str | None:
-    for value in graph.objects(subject, predicate):
-        if isinstance(value, Literal) and str(value):
-            return str(value)
-    return None
-
-
-def _reference_ontology_from_graph(graph: Graph, file_path: str) -> ReferenceOntologyData:
-    """The classes and object properties of a parsed reference ontology."""
-    classes = [
-        ReferenceClassData(
-            iri=str(iri),
-            label=_first_text(graph, iri, RDFS.label) or str(iri).split("/")[-1],
-            definition=_first_text(graph, iri, SKOS.definition),
-            examples=_first_text(graph, iri, SKOS.example),
-        )
-        for iri in sorted({s for s in graph.subjects(RDF.type, OWL.Class) if isinstance(s, URIRef)})
-    ]
-    properties = [
-        ReferencePropertyData(
-            iri=str(iri),
-            label=_first_text(graph, iri, RDFS.label) or str(iri).split("/")[-1],
-            definition=_first_text(graph, iri, SKOS.definition),
-        )
-        for iri in sorted(
-            {s for s in graph.subjects(RDF.type, OWL.ObjectProperty) if isinstance(s, URIRef)}
-        )
-    ]
-    return ReferenceOntologyData(
-        id=f"ref-{int(datetime.now().timestamp() * 1000)}",
-        name=_ontology_title(graph) or os.path.splitext(os.path.basename(file_path))[0],
-        file_path=file_path,
-        format=_format_label(file_path),
-        classes=classes,
-        properties=properties,
-        imported_at=datetime.now(),
-    )
+# What an ontology import accepts (#2199): the file's extension names its format.
+ONTOLOGY_IMPORT_MAX_BYTES = 10_000_000  # 10 MB, as the page says it
+_FORMAT_NAMES = {
+    "turtle": "Turtle",
+    "xml": "RDF/XML",
+    "nt": "N-Triples",
+    "n3": "N3",
+    "json-ld": "JSON-LD",
+}
 
 
 def _ontology_title(graph: Graph) -> str | None:
@@ -739,36 +800,66 @@ def _ontology_title(graph: Graph) -> str | None:
     return found[0] if found else None
 
 
-_FORMAT_LABELS = {"turtle": "ttl", "xml": "rdf", "nt": "nt", "n3": "n3", "json-ld": "jsonld"}
+def _parse_import(data: bytes, filename: str) -> Graph:
+    """An ontology file, parsed with rdflib in a child process with a time limit.
 
-
-def _format_label(file_path: str) -> str:
-    extension = os.path.splitext(file_path)[1].lstrip(".").lower()
-    if extension in {"ttl", "owl", "rdf", "nt", "n3", "jsonld"}:
-        return extension
-    return _FORMAT_LABELS[rdf_upload.format_for_filename(file_path)]
-
-
-def _parse_ontology(content: str, file_path: str) -> ReferenceOntologyData:
-    """Parse an ontology with rdflib, in a child process with a time limit.
-
-    The format comes from the file name, as for graph uploads; an ``.owl``
-    file, which is often written in Turtle, is read as Turtle when it does not
-    parse as RDF/XML.
-    """
-    data = content.encode("utf-8")
-    formats = [rdf_upload.format_for_filename(file_path)]
-    if file_path.lower().endswith(".owl"):
+    The format comes from the file name, as for graph uploads; an ``.owl`` file, which
+    is often written in Turtle, is read as Turtle when it does not parse as RDF/XML.
+    Raises ``OntologyParseError`` with what went wrong."""
+    formats = [rdf_upload.format_for_filename(filename)]
+    if filename.lower().endswith(".owl"):
         formats.append("turtle")
     for fmt in dict.fromkeys(formats):
         try:
-            graph = rdf_upload.parse_upload(data, fmt, timeout=ONTOLOGY_IMPORT_PARSE_SECONDS)
+            return rdf_upload.parse_upload(data, fmt, timeout=ONTOLOGY_IMPORT_PARSE_SECONDS)
         except rdf_upload.RdfUploadError as exc:
-            if str(exc) != rdf_upload.NOT_PARSED or fmt == formats[-1]:
-                raise
-            continue
-        return _reference_ontology_from_graph(graph, file_path)
-    raise rdf_upload.RdfUploadError(rdf_upload.NOT_PARSED)
+            if str(exc) == rdf_upload.NOT_PARSED and fmt != formats[-1]:
+                continue
+            said = " or ".join(_FORMAT_NAMES.get(f, f) for f in dict.fromkeys(formats))
+            raise OntologyParseError(f"{filename} could not be read as {said}: {exc}.") from exc
+    raise OntologyParseError(f"{filename} could not be read.")
+
+
+def _fresh_blank_nodes(graph: Graph) -> Graph:
+    """``graph`` with each blank node given a label of its own (a file's ``_:b0`` is
+    not another file's)."""
+    labels: dict[BNode, BNode] = {}
+
+    def fresh(node: Any) -> Any:
+        if isinstance(node, BNode):
+            return labels.setdefault(node, BNode(uuid.uuid4().hex))
+        return node
+
+    out = Graph()
+    for s, p, o in graph:
+        out.add((fresh(s), p, fresh(o)))
+    return out
+
+
+def _declared_ontology(graph: Graph, namespace: str) -> URIRef:
+    """The IRI of the one ``owl:Ontology`` a file declares: an http(s) IRI that can name
+    a graph, outside the graphs' namespace (``<namespace>graph/``)."""
+    declared = sorted(set(graph.subjects(RDF.type, OWL.Ontology)), key=str)
+    named = [subject for subject in declared if isinstance(subject, URIRef)]
+    if not named:
+        raise OntologyImportError(
+            "The file declares no ontology: it needs one owl:Ontology named by an IRI."
+        )
+    if len(named) > 1:
+        raise OntologyImportError(
+            f"The file declares {len(named)} ontologies ({', '.join(map(str, named))}): "
+            "import them one file each."
+        )
+    iri = str(named[0])
+    if not iri.startswith(("http://", "https://")):
+        raise OntologyImportError(f"{iri} is not an http(s) IRI: it cannot name the ontology.")
+    try:
+        sparql_iri(iri)
+    except GraphQuerySpecError as exc:
+        raise OntologyImportError(f"{iri} is not an IRI a graph can have.") from exc
+    if iri.startswith(graph_namespace(namespace)):
+        raise OntologyImportError(f"{iri} is in the graphs' namespace: it names a graph.")
+    return named[0]
 
 
 def _class_iri_values(class_iris: list[str]) -> str:
@@ -935,14 +1026,14 @@ class OntologyService:
         registry: OntologyRegistry | None = None,
         graphs: OntologyGraphs | None = None,
         read_model: IGraphReadModelReader | None = None,
+        versions: OntologyVersions | None = None,
+        announce_versions: Announce | None = None,
     ) -> None:
         self._triple_store_getter = triple_store_getter
         # The graph read model (#1737): the ontologies' list and stats, read from Nexus's
         # tables once built. None: listed from the modules and the registry each time.
         self.read_model = read_model
         self._abi_module_getter = abi_module_getter
-        # In-memory storage (replace with persistence later)
-        self._ontology_items: list[OntologyItemData] = []
         # Remote modules' ontologies live in the schema graph of the engine's
         # triple store; the module-level graph loaders read them through this.
         self._remote = RemoteOntologyReader(self._get_triple_store)
@@ -962,6 +1053,17 @@ class OntologyService:
         self._registry: OntologyRegistry = registry
         self._graphs: OntologyGraphs = graphs
         install_created_store(self._graphs)
+        # The version history of each (#2200), in Nexus's database. None: no history kept
+        # (tests of other things).
+        self.history: OntologyHistory | None = (
+            OntologyHistory(
+                versions,
+                partial(asyncio.to_thread, self._graphs.graph),
+                announce=announce_versions,
+            )
+            if versions is not None
+            else None
+        )
         # The listing row of each remote file, by id, for the content it was
         # built from: a file nobody changed is not parsed again.
         self._remote_items: dict[str, tuple[tuple[int, int], OntologyFileItemData | None]] = {}
@@ -1031,7 +1133,8 @@ class OntologyService:
         for file in files:
             source = {"path": file.path, "name": file.name, "moduleName": file.module_name}
             try:
-                # Never follow imports: imported files must independently be visible.
+                # A file's own triples, imports never followed (imported files must be
+                # visible on their own); the platform ontology is read whole (#2234).
                 sources.append((source, _load_ontology_graph(file.path)))
             except Exception:
                 logger.exception("Could not read dictionary source %s", file.path)
@@ -1360,15 +1463,18 @@ class OntologyService:
     async def list_ontology_files(
         self, catalog_refs: list[str] | None = None
     ) -> list[OntologyFileItemData]:
-        """List ontology files from registered modules, optionally seed-filtered;
-        once per request and catalog refs after ``remember_listings``."""
-        if catalog_refs == []:
-            return []
+        """List ontology files from registered modules, optionally seed-filtered (and the
+        platform ontology, every workspace's); once per request and catalog refs after
+        ``remember_listings``."""
         memo = _listings.get()
         key = None if catalog_refs is None else tuple(catalog_refs)
         if memo is not None and key in memo:
             return list(memo[key])
-        files = await self._list_ontology_files(catalog_refs)
+        # Every workspace reads the platform ontology (#2234), whatever names its scope (an
+        # offer, a stored list, a seed): no scope leaves it out.
+        files = await self._list_ontology_files(
+            None if catalog_refs is None else with_platform_ontology(catalog_refs)
+        )
         if memo is not None:
             memo[key] = list(files)
         return files
@@ -1395,6 +1501,8 @@ class OntologyService:
     ) -> list[OntologyFileItemData]:
         """The ontologies as the modules, the schema graph and the registry list them
         now: what the read model is built from."""
+        from naas_abi import IAM_ONTOLOGY_FILE
+
         try:
             abi_module = self._get_abi_module()
             abi_ontologies: list[str] = list(abi_module.ontologies)
@@ -1423,6 +1531,8 @@ class OntologyService:
                     "sandbox" in ontology.lower()
                     or "ontologies" not in catalog_folders
                     or "processes" in catalog_folders
+                    # The IAM ontology is read through the platform ontology's card (#2234).
+                    or _same_file(ontology, IAM_ONTOLOGY_FILE)
                 ):
                     continue
 
@@ -1612,15 +1722,10 @@ class OntologyService:
                 """
 
                 for path in target_paths:
-                    # module-only graph: used for all queries (classes, properties, restrictions)
+                    # the ontology's graph (``_load_ontology_graph``): used for all queries
                     graph = _load_ontology_graph(path)
                     # imports graph: used only for BFO ancestor resolution — not for queries
-                    ancestor_graph = load_catalog_import_graph(
-                        path,
-                        [item.path for item in ontologies],
-                        _IMPORT_URI_TO_LOCAL,
-                        bundled_dir=str(_ABI_IMPORTS_DIR),
-                    )
+                    ancestor_graph = _import_graph(path, [item.path for item in ontologies])
 
                     for prefix, namespace in graph.namespaces():
                         p = str(prefix)
@@ -1974,12 +2079,7 @@ class OntologyService:
 
         ontologies = await self.list_ontology_files(catalog_refs=catalog_refs)
         self._resolve_ontology_paths(ontology_path, ontologies)
-        ancestor_graph = load_catalog_import_graph(
-            ontology_path,
-            [item.path for item in ontologies],
-            _IMPORT_URI_TO_LOCAL,
-            bundled_dir=str(_ABI_IMPORTS_DIR),
-        )
+        ancestor_graph = _import_graph(ontology_path, [item.path for item in ontologies])
 
         # Build equivalence normalisation map: BFO IRI → canonical ABI IRI
         _cp_equiv: dict[str, str] = {}
@@ -2096,12 +2196,7 @@ class OntologyService:
 
         ontologies = await self.list_ontology_files(catalog_refs=catalog_refs)
         self._resolve_ontology_paths(ontology_path, ontologies)
-        ancestor_graph = load_catalog_import_graph(
-            ontology_path,
-            [item.path for item in ontologies],
-            _IMPORT_URI_TO_LOCAL,
-            bundled_dir=str(_ABI_IMPORTS_DIR),
-        )
+        ancestor_graph = _import_graph(ontology_path, [item.path for item in ontologies])
 
         # 1. Collect every (sub, super) edge in the upward closure with one SPARQL query.
         closure_query = f"""
@@ -2300,6 +2395,9 @@ class OntologyService:
         except Exception:
             await asyncio.to_thread(self._graphs.drop, iri)
             raise
+        if self.history is not None:
+            header = await asyncio.to_thread(self._graphs.graph, iri)
+            await self.history.first(data, header, "created")
         return data
 
     async def _iri_taken(self, iri: str) -> bool:
@@ -2313,8 +2411,11 @@ class OntologyService:
 
     async def discard_ontology(self, iri: str) -> None:
         """Take back an ontology this request made, when sharing it failed."""
+        entry = await asyncio.to_thread(self._registry.get, iri)
         await asyncio.to_thread(self._registry.remove, iri)
         await asyncio.to_thread(self._graphs.drop, iri)
+        if entry is not None and self.history is not None:
+            await self.history.retire(entry)
 
     async def editable_ontology(self, path: str | None, workspace_id: str) -> CreatedOntologyData:
         """The created ontology a class or a property goes to, from ``workspace_id``.
@@ -2344,6 +2445,7 @@ class OntologyService:
         name: str,
         description: str | None,
         base_class: str | None,
+        base_version: int | None = None,
     ) -> OntologyItemData:
         """Add the class ``<ontology IRI>/<PascalName>`` to the created ontology."""
         local = _term_name(name, upper=True)
@@ -2351,7 +2453,7 @@ class OntologyService:
         iri = URIRef(join_iri(ontology.iri, local))
         if base_class:
             triples.add((iri, RDFS.subClassOf, URIRef(_checked_iri(base_class))))
-        await self._add_term(ontology, iri, triples)
+        await self._add_term(ontology, iri, triples, name, base_version)
         return OntologyItemData(
             id=str(iri),
             name=name.strip(),
@@ -2368,6 +2470,7 @@ class OntologyService:
         base_property: str | None,
         domain: str | None = None,
         range_: str | None = None,
+        base_version: int | None = None,
     ) -> OntologyItemData:
         """Add the object property ``<ontology IRI>/<camelName>`` to the created
         ontology, with its parent property, domain and range when given."""
@@ -2381,7 +2484,7 @@ class OntologyService:
         ):
             if value:
                 triples.add((iri, predicate, URIRef(_checked_iri(value))))
-        await self._add_term(ontology, iri, triples)
+        await self._add_term(ontology, iri, triples, name, base_version)
         return OntologyItemData(
             id=str(iri),
             name=name.strip(),
@@ -2407,17 +2510,357 @@ class OntologyService:
             triples.add((iri, SKOS.definition, Literal(description.strip())))
         return triples
 
-    async def _add_term(self, ontology: CreatedOntologyData, iri: URIRef, triples: Graph) -> None:
-        graph = await asyncio.to_thread(self._graphs.graph, ontology.iri)
-        if (iri, None, None) in graph:
-            raise OntologyNameTakenError(
-                f"{iri.rsplit('/', 1)[-1]} exists already in {ontology.name}: choose another name."
+    async def _add_term(
+        self,
+        ontology: CreatedOntologyData,
+        iri: URIRef,
+        triples: Graph,
+        label: str,
+        base_version: int | None,
+    ) -> None:
+        async with self._writing(ontology, base_version):
+            graph = await asyncio.to_thread(self._graphs.graph, ontology.iri)
+            if (iri, None, None) in graph:
+                raise OntologyNameTakenError(
+                    f"{iri.rsplit('/', 1)[-1]} exists already in {ontology.name}: "
+                    "choose another name."
+                )
+            await self._change(
+                ontology, graph, Graph(), triples, action="added", subject=iri, label=label.strip()
             )
+
+    def _writing(
+        self, ontology: CreatedOntologyData, base_version: int | None
+    ) -> AbstractAsyncContextManager[None]:
+        """One save of ``ontology`` at a time, refused when ``base_version`` is not its
+        latest version (``OntologyChangedError``); no history kept, nothing held."""
+        if self.history is None:
+            return nullcontext()
+        return self.history.writing(ontology, base_version)
+
+    async def _change(
+        self,
+        ontology: CreatedOntologyData,
+        graph: Graph,
+        removed: Graph,
+        added: Graph,
+        *,
+        action: str = "updated",
+        subject: URIRef | None = None,
+        label: str = "",
+        restored_from: int | None = None,
+    ) -> bool:
+        """Write a change to ``ontology`` (``graph``: its content before it, read in
+        ``_writing``); False when there is none. Each change is a version of its history
+        (``action``, the term it is about), recorded before the content is written and
+        taken back if that fails. The registry says it changed; an ontology made in Nexus
+        has its header say so too (``dcterms:modified``), an imported one's header is its
+        author's."""
+        # Against the change's own triples, never by walking the whole graph.
+        kept = Graph()
+        for triple in removed:
+            if triple in graph and triple not in added:
+                kept.add(triple)
+        removed = kept
+        added = added - graph
+        if not len(removed) and not len(added):
+            return False
         when = datetime.now()
-        await asyncio.to_thread(self._graphs.add, ontology.iri, triples, when)
+        if ontology.source_file is None:
+            # Exactly what changes: a stamp of the same second is neither removed nor added.
+            header, stamp = URIRef(ontology.iri), date_literal(when)
+            for stale in graph.objects(header, DCTERMS.modified):
+                if stale != stamp:
+                    removed.add((header, DCTERMS.modified, stale))
+            if (header, DCTERMS.modified, stamp) not in graph:
+                added.add((header, DCTERMS.modified, stamp))
+        version = (
+            await self.history.record(
+                ontology,
+                graph,
+                removed,
+                added,
+                action=action,
+                subject=str(subject) if subject is not None else None,
+                label=label,
+                restored_from=restored_from,
+            )
+            if self.history is not None
+            else None
+        )
+        try:
+            await asyncio.to_thread(self._graphs.change, ontology.iri, removed, added)
+        except Exception:
+            if version is not None:
+                await self.history.discard(ontology, version)
+            raise
+        if version is not None:
+            await self.history.saved(ontology, version)
         await asyncio.to_thread(self._registry.touch, ontology.iri, when)
         # What the workspace's dictionary and imports read of it is read again.
         clear_catalog_import_caches()
+        return True
+
+    async def ontology_graph(self, ontology: CreatedOntologyData) -> Graph:
+        """The content of ``ontology``, its blank nodes as ``change`` takes them back."""
+        return await asyncio.to_thread(self._graphs.graph, ontology.iri)
+
+    @staticmethod
+    def _declared(graph: Graph, ontology: CreatedOntologyData, iri: str) -> tuple[URIRef, str]:
+        """``iri`` and its kind, when ``ontology`` declares it; else
+        ``OntologyTermNotFoundError``."""
+        subject = URIRef(_checked_iri(iri))
+        kind = term_kind(graph, subject)
+        if kind is None:
+            raise OntologyTermNotFoundError(f"{ontology.label} declares no term {iri}.")
+        return subject, kind
+
+    async def update_term(
+        self,
+        ontology: CreatedOntologyData,
+        iri: str,
+        *,
+        label: str | None = None,
+        definition: str | None = None,
+        parents: list[str] | None = None,
+        domain: list[str] | None = None,
+        range_: list[str] | None = None,
+        base_version: int | None = None,
+    ) -> tuple[OntologyItemData, bool]:
+        """Change a term of ``ontology``: what is given (``None``: left as it is). The
+        label and the definition are the values the dictionary shows (an empty
+        definition removes it); ``parents``, ``domain`` and ``range_`` are the named
+        values, anonymous ones kept. Answers the term and whether anything changed.
+
+        Raises ``OntologyTermNotFoundError`` (404) and ``OntologyQueryError`` (400): an
+        empty label, a value that is not an IRI, a term its own parent, a domain or a
+        range on what is not a property, parents of an individual.
+        ``OntologyChangedError`` (409) when ``base_version`` is no longer the latest."""
+        async with self._writing(ontology, base_version):
+            graph = await self.ontology_graph(ontology)
+            subject, kind = self._declared(graph, ontology, iri)
+            removed, added = Graph(), Graph()
+            if label is not None:
+                if not label.strip():
+                    raise OntologyQueryError("A term's label cannot be empty.")
+                set_text(graph, subject, LABEL, label, removed, added)
+            if definition is not None:
+                set_text(graph, subject, DEFINITION, definition, removed, added)
+            parent = RDFS.subClassOf if kind == "entity" else RDFS.subPropertyOf
+            if parents is not None:
+                if kind == "individual":
+                    raise OntologyQueryError("An individual's classes are not changed here.")
+                checked = [_checked_iri(value) for value in parents]
+                if str(subject) in checked:
+                    raise OntologyQueryError("A term cannot be its own parent.")
+                set_links(graph, subject, parent, checked, removed, added)
+            for predicate, values in ((RDFS.domain, domain), (RDFS.range, range_)):
+                if values is None:
+                    continue
+                if kind not in PROPERTY_KINDS:
+                    raise OntologyQueryError("Only a property has a domain and a range.")
+                checked = [_checked_iri(value) for value in values]
+                set_links(graph, subject, predicate, checked, removed, added)
+            # The term as it is now: its own triples only, the change applied.
+            after = Graph()
+            for triple in graph.triples((subject, None, None)):
+                after.add(triple)
+            after -= removed
+            after += added
+            changed = await self._change(
+                ontology, graph, removed, added, subject=subject, label=term_label(after, subject)
+            )
+            parent_ids = sorted(
+                str(o) for o in after.objects(subject, parent) if isinstance(o, URIRef)
+            )
+            item = OntologyItemData(
+                id=str(subject),
+                name=term_label(after, subject),
+                type=kind,
+                description=shown_text(after, subject, DEFINITION),
+                parent_id=parent_ids[0] if parent_ids else None,
+            )
+            return item, changed
+
+    async def term_references(
+        self, ontology: CreatedOntologyData, iri: str
+    ) -> list[TermReferenceData]:
+        """The other terms of ``ontology`` that name ``iri``: what deleting it takes from
+        them. ``OntologyTermNotFoundError`` when it declares no such term."""
+        graph = await self.ontology_graph(ontology)
+        subject, _kind = self._declared(graph, ontology, iri)
+        _removed, others = axioms_of(graph, subject)
+        return self._references(graph, others)
+
+    @staticmethod
+    def _references(graph: Graph, others: list[URIRef]) -> list[TermReferenceData]:
+        return [
+            TermReferenceData(
+                iri=str(other),
+                label=term_label(graph, other),
+                type=term_kind(graph, other) or "term",
+            )
+            for other in others
+        ]
+
+    async def delete_term(
+        self, ontology: CreatedOntologyData, iri: str, base_version: int | None = None
+    ) -> list[TermReferenceData]:
+        """Delete a term of ``ontology`` with every axiom that names it (its triples, the
+        ones naming it, the anonymous structures holding it). Answers the other terms it
+        took something from. ``OntologyTermNotFoundError`` when it declares no such term:
+        nothing changes."""
+        async with self._writing(ontology, base_version):
+            graph = await self.ontology_graph(ontology)
+            subject, _kind = self._declared(graph, ontology, iri)
+            removed, others = axioms_of(graph, subject)
+            await self._change(
+                ontology,
+                graph,
+                removed,
+                Graph(),
+                action="deleted",
+                subject=subject,
+                label=term_label(graph, subject),
+            )
+            return self._references(graph, others)
+
+    async def update_ontology(
+        self,
+        ontology: CreatedOntologyData,
+        *,
+        label: str | None = None,
+        description: str | None = None,
+        base_version: int | None = None,
+    ) -> tuple[CreatedOntologyData, bool]:
+        """Change the label or the description of ``ontology`` (``None``: left as it is;
+        an empty description removes it): its registry entry and its header (its title
+        where it has one, else its ``rdfs:label``). Its name and IRI stay."""
+        if label is not None and not label.strip():
+            raise OntologyQueryError("An ontology's label cannot be empty.")
+        async with self._writing(ontology, base_version):
+            graph = await self.ontology_graph(ontology)
+            subject = URIRef(ontology.iri)
+            removed, added = Graph(), Graph()
+            if label is not None:
+                set_text(graph, subject, ONTOLOGY_LABEL, label, removed, added, new_on=RDFS.label)
+            if description is not None:
+                set_text(graph, subject, ONTOLOGY_DESCRIPTION, description, removed, added)
+            new_label = label.strip() if label is not None else ontology.label
+            new_description = (
+                (description.strip() or None) if description is not None else ontology.description
+            )
+            entry_changed = (new_label, new_description) != (ontology.label, ontology.description)
+            changed = await self._change(
+                ontology, graph, removed, added, action="renamed", subject=subject, label=new_label
+            )
+            updated = replace(ontology, label=new_label, description=new_description)
+            if entry_changed:
+                await asyncio.to_thread(self._registry.update, updated)
+            return updated, changed or entry_changed
+
+    async def lost_ontologies(self) -> list[CreatedOntologyData]:
+        """The ontologies made in Nexus whose content is still there but whose registry
+        entry is not (a platform rebuild removed them before #2199): each as its header
+        says it, with no workspace yet."""
+        known = {entry.iri for entry in await asyncio.to_thread(self._registry.list)}
+        headers = await asyncio.to_thread(self._graphs.nexus_headers)
+        return [entry for entry in headers if entry.iri not in known]
+
+    async def restore_entry(self, entry: CreatedOntologyData, workspace_id: str) -> None:
+        """Register again a lost ontology (``lost_ontologies``) in ``workspace_id``."""
+        await asyncio.to_thread(self._registry.add, replace(entry, workspace_id=workspace_id))
+        if entry.updated is not None:
+            await asyncio.to_thread(self._registry.touch, entry.iri, entry.updated)
+        clear_catalog_import_caches()
+
+    async def delete_ontology(self, ontology: CreatedOntologyData) -> None:
+        """Delete ``ontology``: its registry entry (the catalog's) and its content. The
+        access given to workspaces is taken back by the caller first (``sharing``)."""
+        await asyncio.to_thread(self._registry.remove, ontology.iri)
+        await asyncio.to_thread(self._graphs.drop, ontology.iri)
+        clear_catalog_import_caches()
+        if self.history is not None:
+            # Kept, read by nobody, for RETIRED_HISTORY_DAYS days (ADR 20261223).
+            await self.history.retire(ontology)
+
+    # ── Version history (#2200) ──────────────────────────────────────────────────────────
+
+    def _kept_history(self) -> OntologyHistory:
+        if self.history is None:
+            raise OntologyServiceUnavailableError("No version history is kept here.")
+        return self.history
+
+    async def list_versions(
+        self, ontology: CreatedOntologyData, *, before: int | None = None, limit: int = 50
+    ) -> tuple[list[OntologyVersionData], int]:
+        """The versions of ``ontology``, newest first, numbered below ``before``; and how
+        many it has. One that predates the history gets its first version now."""
+        return await self._kept_history().page(ontology, before=before, limit=limit)
+
+    async def head_version(self, ontology: CreatedOntologyData) -> OntologyVersionData | None:
+        """The latest version of ``ontology`` (None: no history kept)."""
+        return await self.history.head(ontology) if self.history is not None else None
+
+    def saved_version(self, ontology: CreatedOntologyData) -> int | None:
+        """The version this call's last save of ``ontology`` left it at, made or found
+        unchanged: what the caller names next (``base_version``), never a later save's."""
+        return self.history.saved_version(ontology) if self.history is not None else None
+
+    async def version_turtle(
+        self, ontology: CreatedOntologyData, version_id: str
+    ) -> OntologyExportData:
+        """A version of ``ontology`` as Turtle: ``<Name>-v<number>.ttl``."""
+        history = self._kept_history()
+        version = await history.version(ontology, version_id)
+        graph = bind_prefixes(await history.content(ontology, version), ontology.iri)
+        content = await asyncio.to_thread(graph.serialize, format="turtle")
+        return OntologyExportData(
+            filename=f"{ontology.name}-v{version.number}.ttl", content=content.encode("utf-8")
+        )
+
+    async def compare_versions(
+        self, ontology: CreatedOntologyData, target_id: str, base_id: str | None = None
+    ) -> VersionComparison:
+        """The terms added, removed and changed from ``base_id`` (default: the version
+        before) to ``target_id``."""
+        return await self._kept_history().compare(ontology, target_id, base_id)
+
+    async def restore_version(
+        self, ontology: CreatedOntologyData, version_id: str, base_version: int | None = None
+    ) -> tuple[CreatedOntologyData, bool]:
+        """Give ``ontology`` the content of ``version_id`` again: a new version, the later
+        ones kept. Its catalog entry follows the header restored (label, description). An
+        ontology made in Nexus keeps saying when it changed (``dcterms:modified``: now).
+        Answers the entry and whether anything changed (nothing: no version)."""
+        history = self._kept_history()
+        async with self._writing(ontology, base_version):
+            version = await history.version(ontology, version_id)
+            target = await history.content(ontology, version)
+            graph = await self.ontology_graph(ontology)
+            removed, added = difference(graph, target)
+            header = URIRef(ontology.iri)
+            if ontology.source_file is None:
+                for side in (removed, added):
+                    side.remove((header, DCTERMS.modified, None))
+            changed = await self._change(
+                ontology,
+                graph,
+                removed,
+                added,
+                action="restored",
+                restored_from=version.number,
+            )
+            label = shown_text(target, header, ONTOLOGY_LABEL) or ontology.label
+            description = shown_text(target, header, ONTOLOGY_DESCRIPTION)
+            updated = replace(ontology, label=label, description=description)
+            if (label, description) != (ontology.label, ontology.description):
+                await asyncio.to_thread(self._registry.update, updated)
+            return updated, changed
+
+    async def purge_histories(self) -> int:
+        """Delete the histories of ontologies deleted long enough ago (``history.purge``)."""
+        return await self.history.purge() if self.history is not None else 0
 
     async def ontology_turtle(self, iri: str) -> OntologyExportData:
         """The created ontology ``iri`` as Turtle: ``<Name>.ttl``."""
@@ -2428,46 +2871,77 @@ class OntologyService:
         content = graph.serialize(format="turtle")
         return OntologyExportData(filename=f"{record.name}.ttl", content=content.encode("utf-8"))
 
-    async def create_entity(
+    async def import_ontology(
         self,
-        name: str,
-        description: str | None,
-        base_class: str | None,
-    ) -> OntologyItemData:
-        item = OntologyItemData(
-            id=f"entity-{int(datetime.now().timestamp() * 1000)}",
-            name=name,
-            type="entity",
-            description=description,
-            parent_id=base_class,
+        *,
+        namespace: str,
+        workspace_id: str,
+        user_id: str,
+        content: bytes,
+        filename: str,
+    ) -> ImportedOntologyData:
+        """Import an ontology file into ``workspace_id``: every triple of it, blank nodes
+        included, in a named graph at the IRI of the ``owl:Ontology`` it declares, and its
+        registry entry (label: its title, else its ``rdfs:label``; ``source_file``: the
+        file's name). Nothing is given yet: the route gives it to the workspace.
+
+        Raises ``OntologyImportError`` (400: a format not accepted, no ontology or
+        several, an IRI that cannot name it), ``OntologyTooLargeError`` (413),
+        ``OntologyParseError`` (400) and ``OntologyNameTakenError`` (409: an IRI another
+        ontology, any graph or a module ontology holds). Nothing is saved then."""
+        name = filename.strip()
+        if not name.lower().endswith(ONTOLOGY_IMPORT_EXTENSIONS):
+            raise OntologyImportError(
+                f"{name or 'The file'} is not an ontology file: "
+                f"import one of {', '.join(ONTOLOGY_IMPORT_EXTENSIONS)}."
+            )
+        if len(content) > ONTOLOGY_IMPORT_MAX_BYTES:
+            raise OntologyTooLargeError(
+                f"{name} is larger than {ONTOLOGY_IMPORT_MAX_BYTES // 1_000_000} MB."
+            )
+        if not content.strip():
+            raise OntologyParseError(f"{name} is empty.")
+        graph = await asyncio.to_thread(lambda: _fresh_blank_nodes(_parse_import(content, name)))
+        subject = _declared_ontology(graph, namespace)
+        iri = str(subject)
+        if await self._iri_taken(iri):
+            raise OntologyNameTakenError(
+                f"An ontology or a graph at {iri} exists already: nothing was imported."
+            )
+        label = (
+            _ontology_title(graph)
+            or shown_text(graph, subject, (RDFS.label,))
+            or ontology_entry_name(iri)
         )
-        self._ontology_items.append(item)
-        return item
-
-    async def create_relationship(
-        self,
-        name: str,
-        description: str | None,
-        base_property: str | None,
-    ) -> OntologyItemData:
-        item = OntologyItemData(
-            id=f"rel-{int(datetime.now().timestamp() * 1000)}",
-            name=name,
-            type="relationship",
-            description=description,
-            parent_id=base_property,
+        entry = CreatedOntologyData(
+            iri=iri,
+            name=ontology_entry_name(iri),
+            label=label,
+            workspace_id=workspace_id,
+            creator=user_id,
+            created=datetime.now(),
+            description=shown_text(graph, subject, ONTOLOGY_DESCRIPTION),
+            source_file=name,
         )
-        self._ontology_items.append(item)
-        return item
-
-    async def delete_item(self, item_id: str) -> None:
-        self._ontology_items = [i for i in self._ontology_items if i.id != item_id]
-
-    async def import_ontology(self, content: str, filename: str) -> ReferenceOntologyData:
+        await asyncio.to_thread(self._graphs.change, iri, Graph(), graph)
         try:
-            return await asyncio.to_thread(_parse_ontology, content, filename)
-        except Exception as exc:
-            raise OntologyParseError("Failed to parse ontology file") from exc
+            await asyncio.to_thread(self._registry.add, entry)
+        except Exception:
+            await asyncio.to_thread(self._graphs.drop, iri)
+            raise
+        clear_catalog_import_caches()
+        if self.history is not None:
+            await self.history.first(entry, graph, "imported")
+
+        def declared(rdf_type: URIRef) -> int:
+            return len({s for s in graph.subjects(RDF.type, rdf_type) if isinstance(s, URIRef)})
+
+        return ImportedOntologyData(
+            entry=entry,
+            triples=len(graph),
+            classes=declared(OWL.Class),
+            properties=declared(OWL.ObjectProperty) + declared(OWL.DatatypeProperty),
+        )
 
     async def export_ontology_file(self, ontology_path: str) -> Path:
         """The file of an in-engine ontology. A remote id is not a file."""
@@ -2485,6 +2959,12 @@ class OntologyService:
         ontology serialized as Turtle (``<Name>.ttl``)."""
         if is_created_id(ontology_path):
             return await self.ontology_turtle(ontology_path)
+        if _is_platform_ontology_file(ontology_path):
+            # What its card shows: all of ABI, its imports included (#2234).
+            text = await asyncio.to_thread(
+                lambda: _load_ontology_graph(ontology_path).serialize(format="turtle")
+            )
+            return OntologyExportData(filename=Path(ontology_path).name, content=text.encode())
         if not is_remote_id(ontology_path):
             path = await self.export_ontology_file(ontology_path)
             return OntologyExportData(filename=path.name, path=path)

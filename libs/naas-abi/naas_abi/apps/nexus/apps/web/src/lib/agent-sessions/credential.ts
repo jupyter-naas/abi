@@ -6,6 +6,7 @@
  * machine (its node's credentials), have no choice. The start checks the choice
  * again; the session's `credential` says what it runs on (an id, never a value).
  */
+import { msg, translate } from '@/i18n/message';
 import { ORGANISATION, formatClock, formatIn, orderOf, stateLabel, type LoginList } from '@/lib/agent-logins';
 import type { AgentProfile } from './types';
 
@@ -30,7 +31,7 @@ export function credentialChoices(
   if (own.length === 0) return [];
   const byId = new Map(own.map((login) => [login.id, login]));
   const ordered = kinds.flatMap((kind) => orderOf(logins, kind)).filter((entry) => byId.has(entry));
-  const choices: CredentialChoice[] = [{ value: BY_ORDER, label: 'Your order (Account › Logins)', disabled: false }];
+  const choices: CredentialChoice[] = [{ value: BY_ORDER, label: translate(msg('agentSessions.credential.yourOrder')), disabled: false }];
   for (const id of ordered) {
     const login = byId.get(id)!;
     const usable = login.state === 'ok' || login.state === 'out';
@@ -41,7 +42,7 @@ export function credentialChoices(
     });
   }
   if (!profile.login_only) {
-    choices.push({ value: ORGANISATION, label: 'Organisation key', disabled: false });
+    choices.push({ value: ORGANISATION, label: translate(msg('agentSessions.credential.organisationKey')), disabled: false });
   }
   return choices;
 }
@@ -59,9 +60,9 @@ export function credentialToSend(value: string, choices: readonly CredentialChoi
  */
 export function runsOnText(credential: string | null | undefined, logins: LoginList | null): string | null {
   if (!credential) return null;
-  if (credential === ORGANISATION) return 'Runs on the organisation key';
+  if (credential === ORGANISATION) return translate(msg('agentSessions.credential.runsOnOrganisation'));
   const login = logins?.logins.find((each) => each.id === credential);
-  return `Runs on ${login ? login.name : 'one of your logins'}`;
+  return translate(login ? msg('agentSessions.credential.runsOn', { name: login.name }) : msg('agentSessions.credential.runsOnOne'));
 }
 
 /**
@@ -71,6 +72,6 @@ export function runsOnText(credential: string | null | undefined, logins: LoginL
  */
 export function usageWaitText(until: string | null | undefined, now: number = Date.now()): string | null {
   if (!until) return null;
-  if (Date.parse(until) <= now) return `Usage limit until ${formatClock(until)}: it continues now`;
-  return `Usage limit until ${formatClock(until)}: it continues by itself ${formatIn(until, now)}`;
+  if (Date.parse(until) <= now) return translate(msg('agentSessions.credential.limitNow', { clock: formatClock(until) }));
+  return translate(msg('agentSessions.credential.limitIn', { clock: formatClock(until), in: formatIn(until, now) }));
 }

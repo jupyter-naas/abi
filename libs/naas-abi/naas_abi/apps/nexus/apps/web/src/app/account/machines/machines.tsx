@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Plus } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, translate, type Message } from '@/i18n/message';
 import {
   EnrolCode,
   Machine,
@@ -22,11 +24,13 @@ import './machines.css';
 // appears when it enrols, and the online state follows the heartbeats.
 const REFRESH_MS = 5000;
 
-function messageOf(error: unknown, fallback: string): string {
-  return error instanceof MachinesError || error instanceof Error ? error.message : fallback;
+function messageOf(error: unknown, fallback: Message): string {
+  return error instanceof MachinesError || error instanceof Error ? error.message : translate(fallback);
 }
 
 export default function MachinesPage() {
+  const t = useTranslations('account.machines');
+  const tCommon = useTranslations('common');
   const [machines, setMachines] = useState<Machine[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   // The code just made: in memory until dismissed, never in storage.
@@ -44,7 +48,7 @@ export default function MachinesPage() {
     try {
       setMachines(await listMachines());
     } catch (error) {
-      setLoadError(messageOf(error, 'Could not load your machines.'));
+      setLoadError(messageOf(error, msg('account.machines.errors.load')));
     }
   }, []);
 
@@ -70,7 +74,7 @@ export default function MachinesPage() {
       setCopied(false);
       setNow(Date.now());
     } catch (error) {
-      setCodeError(messageOf(error, 'Could not make an enrol code.'));
+      setCodeError(messageOf(error, msg('account.machines.errors.code')));
     } finally {
       setMaking(false);
     }
@@ -95,7 +99,7 @@ export default function MachinesPage() {
       setMachines((current) => (current ?? []).filter((machine) => machine.id !== id));
       setConfirmingId(null);
     } catch (error) {
-      setRemoveError(messageOf(error, 'Could not remove the machine.'));
+      setRemoveError(messageOf(error, msg('account.machines.errors.remove')));
     } finally {
       setRemovingId(null);
     }
@@ -104,8 +108,8 @@ export default function MachinesPage() {
   return (
     <div className="account-api-keys-page">
       <AccountPageHeader
-        title="Machines"
-        subtitle="Your computers that run agent sessions with abi-node"
+        title={t('title')}
+        subtitle={t('subtitle')}
         actions={
           <button
             onClick={() => void handleMakeCode()}
@@ -113,7 +117,7 @@ export default function MachinesPage() {
             className="account-api-keys-create-button"
           >
             <Plus size={16} />
-            Add a machine
+            {t('add')}
           </button>
         }
       />
@@ -127,7 +131,7 @@ export default function MachinesPage() {
       {code && (
         <CodePanel
           code={code}
-          left={timeLeft(code.expires_at, now)}
+          timeLeft={timeLeft(code.expires_at, now)}
           copied={copied}
           onCopy={() => void handleCopy()}
           onDismiss={() => setCode(null)}
@@ -147,12 +151,12 @@ export default function MachinesPage() {
               {loadError}
             </p>
             <button onClick={() => void load()} className="account-api-keys-create-form-cancel">
-              Try again
+              {tCommon('tryAgain')}
             </button>
           </div>
         ) : machines === null ? (
           <div className="account-api-keys-empty" aria-busy="true">
-            <p className="account-api-keys-empty-text">Loading your machines…</p>
+            <p className="account-api-keys-empty-text">{t('loading')}</p>
           </div>
         ) : (
           <MachinesTable
@@ -168,11 +172,9 @@ export default function MachinesPage() {
       </AccountSectionCard>
 
       <div className="account-api-keys-usage">
-        <h3 className="account-api-keys-usage-title">About machines</h3>
+        <h3 className="account-api-keys-usage-title">{t('about.title')}</h3>
         <p className="account-api-keys-usage-description">
-          A machine runs your agent sessions on your own computer, in a sandbox. It has its own
-          key, which reaches only that machine&apos;s messages. Remove a machine and its key stops
-          working at once.
+          {t('about.text')}
         </p>
       </div>
     </div>

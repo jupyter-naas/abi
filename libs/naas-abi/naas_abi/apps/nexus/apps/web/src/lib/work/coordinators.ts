@@ -11,6 +11,7 @@
  * collections (`PANEL_COLLECTIONS`), sent only to their person, and a request also to who may
  * approve it. `panelReadsOf` says what a change asks the panel to read again.
  */
+import { msg, translate } from '@/i18n/message';
 import { query, type WorkClient } from './api';
 import type { BoardChange } from './types';
 
@@ -289,7 +290,7 @@ export function sortCoordinators(items: readonly Coordinator[]): Coordinator[] {
  */
 export function coordinatorTitle(c: Pick<Coordinator, 'kind' | 'label' | 'project_id'>, projectNames: ReadonlyMap<number, string>): string {
   if (c.kind === 'project' && c.project_id !== null) return projectNames.get(c.project_id) ?? c.label;
-  if (c.kind === 'workspace') return 'This Business workspace';
+  if (c.kind === 'workspace') return translate(msg('work.coordinators.place.workspace'));
   return c.label;
 }
 
@@ -303,10 +304,10 @@ export function requestPlace(
   projectNames: ReadonlyMap<number, string>,
 ): string {
   const [kind, id] = request.coordinator.split(':');
-  if (kind === 'organisation') return 'The organisation';
+  if (kind === 'organisation') return translate(msg('work.coordinators.place.organisation'));
   if (request.workspace_id !== workspaceId) return request.coordinator;
-  if (kind === 'workspace') return 'This Business workspace';
-  if (kind === 'project') return projectNames.get(Number(id)) ?? `Project ${id}`;
+  if (kind === 'workspace') return translate(msg('work.coordinators.place.workspace'));
+  if (kind === 'project') return projectNames.get(Number(id)) ?? translate(msg('work.coordinators.place.project', { id }));
   return request.coordinator;
 }
 
@@ -316,9 +317,9 @@ export function profileOf(provider: string, providers: Readonly<Record<string, s
 }
 
 export function kindLabel(kind: string): string {
-  if (kind === 'organisation') return 'Organisation';
-  if (kind === 'workspace') return 'Business workspace';
-  if (kind === 'project') return 'Project';
+  if (kind === 'organisation') return translate(msg('work.coordinators.kind.organisation'));
+  if (kind === 'workspace') return translate(msg('work.coordinators.kind.workspace'));
+  if (kind === 'project') return translate(msg('work.coordinators.kind.project'));
   return kind;
 }
 
@@ -333,7 +334,7 @@ export interface CoordinatorStateView {
 
 /** Off, with a conversation it resumes: its agent session stays open, idle, and acts no more. */
 export const OFF_IDLE =
-  'Its last session stays open, idle: it acts no more. Switch it on again to go on with the same conversation.';
+  msg('work.coordinators.offIdle');
 
 /**
  * What a coordinator (or a thread's agent) is now: off (saying so when its last session stays
@@ -343,19 +344,19 @@ export const OFF_IDLE =
 export function coordinatorState(
   c: Pick<Coordinator, 'enabled' | 'live' | 'starting' | 'error'> & Partial<Pick<Coordinator, 'resumes'>>,
 ): CoordinatorStateView {
-  if (!c.enabled) return { state: 'off', label: 'Off', reason: c.resumes ? OFF_IDLE : null };
-  if (c.live) return { state: 'live', label: 'Live', reason: null };
-  if (c.starting) return { state: 'starting', label: 'Starting', reason: null };
-  if (c.error) return { state: 'refused', label: 'Refused', reason: c.error };
-  return { state: 'asleep', label: 'Asleep', reason: null };
+  if (!c.enabled) return { state: 'off', label: translate(msg('common.off')), reason: c.resumes ? translate(OFF_IDLE) : null };
+  if (c.live) return { state: 'live', label: translate(msg('work.coordinators.state.live')), reason: null };
+  if (c.starting) return { state: 'starting', label: translate(msg('work.coordinators.state.starting')), reason: null };
+  if (c.error) return { state: 'refused', label: translate(msg('work.coordinators.state.refused')), reason: c.error };
+  return { state: 'asleep', label: translate(msg('work.coordinators.state.asleep')), reason: null };
 }
 
 export function masterState(m: MasterState | null): CoordinatorStateView {
-  if (!m) return { state: 'off', label: 'Off', reason: null };
-  if (m.live) return { state: 'live', label: 'Live', reason: null };
-  if (m.starting) return { state: 'starting', label: 'Starting', reason: null };
-  if (m.error) return { state: 'refused', label: 'Refused', reason: m.error };
-  return { state: 'off', label: 'Stopped', reason: null };
+  if (!m) return { state: 'off', label: translate(msg('common.off')), reason: null };
+  if (m.live) return { state: 'live', label: translate(msg('work.coordinators.state.live')), reason: null };
+  if (m.starting) return { state: 'starting', label: translate(msg('work.coordinators.state.starting')), reason: null };
+  if (m.error) return { state: 'refused', label: translate(msg('work.coordinators.state.refused')), reason: m.error };
+  return { state: 'off', label: translate(msg('work.coordinators.state.stopped')), reason: null };
 }
 
 /** A thread that has ended reads as a log: it takes no message. */
@@ -387,8 +388,8 @@ export function newestEntry(entries: readonly LogEntry[]): number {
 
 /** Who wrote an entry, as the chat shows it. */
 export function entryAuthor(entry: LogEntry): string {
-  if (entry.kind === 'you') return 'You';
-  if (entry.kind === 'coordinator') return 'Coordinator';
+  if (entry.kind === 'you') return translate(msg('work.author.you'));
+  if (entry.kind === 'coordinator') return translate(msg('work.coordinators.author.coordinator'));
   return entry.kind.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
 }
 
@@ -555,10 +556,10 @@ export function settingsErrors(draft: CoordinatorSettings): Partial<Record<Setti
   for (const name of Object.keys(SETTINGS_BOUNDS) as SettingsNumber[]) {
     const { min, max } = SETTINGS_BOUNDS[name];
     const value = draft[name];
-    if (!Number.isInteger(value) || value < min || value > max) errors[name] = `A whole number from ${min} to ${max}`;
+    if (!Number.isInteger(value) || value < min || value > max) errors[name] = translate(msg('work.coordinators.settings.wholeNumber', { min, max }));
   }
   if (draft.home_project !== null && (!Number.isInteger(draft.home_project) || draft.home_project < 1)) {
-    errors.home_project = 'Choose a project';
+    errors.home_project = translate(msg('work.coordinators.settings.chooseProject'));
   }
   return errors;
 }

@@ -43,9 +43,9 @@ def test_compact_stubs_prior_turn_reads_keeps_last_list_and_write() -> None:
     write_body = '{"slug": "deck", "ok": true}'
     messages: list[AnyMessage] = [
         HumanMessage(content="first", id="h1"),
-        _tool(prior_read, "read_slides_section", "c1"),
-        _tool(list_body, "list_slides_sections", "c2"),
-        _tool(write_body, "write_slides_sections", "c3"),
+        _tool(prior_read, "read_document_section", "c1"),
+        _tool(list_body, "list_document_sections", "c2"),
+        _tool(write_body, "write_document_sections", "c3"),
         HumanMessage(content="next", id="h2"),
     ]
 
@@ -57,7 +57,7 @@ def test_compact_stubs_prior_turn_reads_keeps_last_list_and_write() -> None:
     assert isinstance(stubbed, ToolMessage)
     assert stubbed.content == _OLD_TOOL_RESULT_STUB
     assert stubbed.tool_call_id == "c1"
-    assert stubbed.name == "read_slides_section"
+    assert stubbed.name == "read_document_section"
     assert out[2].content == list_body
     assert out[3].content == write_body
     assert out[4] is messages[4]
@@ -67,7 +67,7 @@ def test_compact_truncates_huge_current_turn_read() -> None:
     huge = "<html>" + ("A" * (_MAX_TOOL_RESULT_CHARS + 500))
     messages: list[AnyMessage] = [
         HumanMessage(content="edit slide 2", id="h1"),
-        _tool(huge, "read_slides_deck", "c1"),
+        _tool(huge, "read_document", "c1"),
     ]
 
     out = compact_old_tool_messages(messages)
@@ -85,7 +85,7 @@ def test_compact_keeps_small_current_turn_reads() -> None:
     section = "<section>one slide</section>"
     messages: list[AnyMessage] = [
         HumanMessage(content="tweak cover", id="h1"),
-        _tool(section, "read_slides_section", "c1"),
+        _tool(section, "read_document_section", "c1"),
     ]
 
     out = compact_old_tool_messages(messages)
@@ -98,7 +98,7 @@ def test_compact_truncates_huge_last_write() -> None:
     huge_write = "W" * (_MAX_TOOL_RESULT_CHARS + 10)
     messages: list[AnyMessage] = [
         HumanMessage(content="old", id="h1"),
-        _tool(huge_write, "write_slides_deck", "c1"),
+        _tool(huge_write, "write_document", "c1"),
         HumanMessage(content="new", id="h2"),
     ]
 
@@ -106,7 +106,7 @@ def test_compact_truncates_huge_last_write() -> None:
 
     truncated = out[1]
     assert isinstance(truncated, ToolMessage)
-    assert truncated.name == "write_slides_deck"
+    assert truncated.name == "write_document"
     assert isinstance(truncated.content, str)
     assert truncated.content.endswith("...[truncated]...")
     assert len(truncated.content) <= _MAX_TOOL_RESULT_CHARS + len("\n...[truncated]...")
@@ -128,8 +128,8 @@ def test_compact_keeps_last_replace_in_as_write() -> None:
     replace_body = '{"ok": true, "replacements": 1}'
     messages: list[AnyMessage] = [
         HumanMessage(content="old", id="h1"),
-        _tool("<section>old</section>", "read_slides_section", "c1"),
-        _tool(replace_body, "replace_in_slides_deck", "c2"),
+        _tool("<section>old</section>", "read_document_section", "c1"),
+        _tool(replace_body, "replace_in_document", "c2"),
         HumanMessage(content="new", id="h2"),
     ]
 
@@ -142,9 +142,9 @@ def test_compact_keeps_last_replace_in_as_write() -> None:
 def test_compact_stubs_older_list_when_a_newer_list_exists() -> None:
     messages: list[AnyMessage] = [
         HumanMessage(content="old", id="h1"),
-        _tool('{"sections": ["A"]}', "list_slides_sections", "c1"),
+        _tool('{"sections": ["A"]}', "list_document_sections", "c1"),
         HumanMessage(content="new", id="h2"),
-        _tool('{"sections": ["A", "B"]}', "list_slides_sections", "c2"),
+        _tool('{"sections": ["A", "B"]}', "list_document_sections", "c2"),
     ]
 
     out = compact_old_tool_messages(messages)
@@ -185,7 +185,7 @@ def test_compact_never_stubs_history_that_carries_thinking_blocks() -> None:
     messages: list[AnyMessage] = [
         HumanMessage(content="first", id="h1"),
         _thinking_ai("a1", "c1"),
-        _tool(prior_read, "read_slides_section", "c1"),
+        _tool(prior_read, "read_document_section", "c1"),
         _thinking_ai("a2"),
         HumanMessage(content="next", id="h2"),
     ]
@@ -200,7 +200,7 @@ def test_compact_with_thinking_view_is_stable_across_turns() -> None:
     turn_1: list[AnyMessage] = [
         HumanMessage(content="first", id="h1"),
         _thinking_ai("a1", "c1"),
-        _tool(huge, "read_slides_deck", "c1"),
+        _tool(huge, "read_document", "c1"),
     ]
     view_1 = compact_old_tool_messages(turn_1)
 

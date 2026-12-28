@@ -141,8 +141,15 @@ ACCOUNT_ACTIONS: tuple[str, ...] = (
 DRIVE_ACTIONS: tuple[str, ...] = ("nexus:ListDrives",)
 # The platform's colors (Platform Settings > General): answered at the platform only.
 BRANDING_ACTIONS: tuple[str, ...] = ("nexus:UpdatePlatformColors",)
+# The web app's languages and texts (Platform Settings > Language): answered at the platform only.
+LANGUAGE_ACTIONS: tuple[str, ...] = ("nexus:UpdatePlatformLanguages",)
 # The ``nexus`` actions Platform Settings asks of the platform, each on ``<type>/-``.
-PLATFORM_NEXUS_ACTIONS: tuple[str, ...] = (*ACCOUNT_ACTIONS, *DRIVE_ACTIONS, *BRANDING_ACTIONS)
+PLATFORM_NEXUS_ACTIONS: tuple[str, ...] = (
+    *ACCOUNT_ACTIONS,
+    *DRIVE_ACTIONS,
+    *BRANDING_ACTIONS,
+    *LANGUAGE_ACTIONS,
+)
 
 # Each module's key and the ``module`` catalog types it exposes (its agents, apps,
 # workflows, pipelines), for ``publishers``.
@@ -435,10 +442,11 @@ class IamAdminService:
         return await AUTHZ.allowed("ReadSystem", user=user)
 
     async def _platform_nexus_actions(self, user: Any) -> dict[str, bool]:
-        """Platform Settings > Users (``services/accounts``), Drives (``services/drives``) and
-        General's colors (``services/tenant``): each ``nexus`` action on the platform's
-        accounts, drives and branding, as its routes ask it (``abi:nexus:user/-``,
-        ``abi:nexus:drive/-``, ``abi:nexus:platform_branding/-``)."""
+        """Platform Settings > Users (``services/accounts``), Drives (``services/drives``),
+        General's colors (``services/tenant``) and Language (``services/languages``): each
+        ``nexus`` action on the platform's accounts, drives, branding and languages, as its
+        routes ask it (``abi:nexus:user/-``, ``abi:nexus:drive/-``,
+        ``abi:nexus:platform_branding/-``, ``abi:nexus:platform_languages/-``)."""
         from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
 
         held = await asyncio.gather(

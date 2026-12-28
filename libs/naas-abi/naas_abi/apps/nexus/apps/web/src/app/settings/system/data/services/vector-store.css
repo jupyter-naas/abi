@@ -20,14 +20,14 @@
 
 .data-vector-spark-empty {
   justify-content: center;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   color: var(--muted-foreground-hex);
 }
 
 .data-vector-fields {
   overflow: hidden;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
+  font-size: var(--font-size-caption);
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--muted-foreground-hex);
@@ -42,7 +42,7 @@
 .data-vector-excerpt {
   margin: 0;
   border: 1px solid var(--border-hex);
-  border-left: 3px solid var(--color-primary);
+  border-inline-start: 3px solid var(--color-primary);
   border-radius: var(--org-border-radius, 0px);
   background-color: var(--background-hex);
 }
@@ -51,8 +51,9 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 8px 0 12px;
-  font-size: 10px;
+  padding-block: 6px 0;
+  padding-inline: 12px 8px;
+  font-size: var(--font-size-micro);
   font-weight: var(--font-weight-semibold);
   letter-spacing: 0.06em;
   text-transform: uppercase;

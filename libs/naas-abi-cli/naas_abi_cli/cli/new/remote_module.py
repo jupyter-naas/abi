@@ -139,28 +139,8 @@ def is_remote_module(path: Path) -> bool:
     return module_package_root(path) is not None
 
 
-# What a remote module does instead of the in-engine scaffolds that stay
-# refused (naas_abi_core). Workflows, pipelines and integrations have SDK ones.
-_REMOTE_ALTERNATIVES = {
-    "orchestration": "declare a @job on ABIModule with Every/Cron/OnEvent "
-    "triggers: remote modules schedule work on JetStream, not Dagster",
-}
-
-
 def target_dir(path: str) -> Path:
     return Path(os.getcwd()) if path == "." else Path(path).resolve()
-
-
-def refuse_in_remote_module(scaffold: str, path: str) -> None:
-    """``abi new <scaffold>`` writes naas_abi_core code, which a remote module
-    must never import."""
-    if is_remote_module(target_dir(path)):
-        raise click.ClickException(
-            f"{target_dir(path)} is in a remote module (naas_abi_sdk), and "
-            f"`abi new {scaffold}` scaffolds naas_abi_core code it cannot "
-            f"import. Instead, {_REMOTE_ALTERNATIVES[scaffold]}. Or create an "
-            "in-engine module: `abi new module <name> --in-engine`."
-        )
 
 
 def component_destination(path: str, folder: str, noun: str) -> tuple[str, bool]:

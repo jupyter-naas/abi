@@ -2,6 +2,9 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useTranslations } from 'next-intl';
+import { msg, useText, type Text } from '@/i18n/message';
+import { failureText } from '@/lib/invitations';
 import { AlertCircle, ArrowLeft, UserPlus } from 'lucide-react';
 import { AccountPageHeader } from '@/app/account/components/account-page-header';
 import { AccountSectionCard } from '@/app/account/components/account-section-card';
@@ -63,6 +66,9 @@ export function WorkspaceCreateUserForm({
   api?: Pick<PeopleApi, 'createInWorkspace'>;
   rolesApi?: Pick<MemberRolesApi, 'options' | 'set'>;
 }) {
+  const t = useTranslations('people.createUser');
+  const tc = useTranslations('common');
+  const text = useText();
   const people = useMemo(() => api ?? createPeopleApi(), [api]);
   const roles = useMemo(() => rolesApi ?? createMemberRolesApi(), [rolesApi]);
   const scope = useMemo(() => ({ kind: 'workspace' as const, id: workspaceId }), [workspaceId]);
@@ -70,8 +76,8 @@ export function WorkspaceCreateUserForm({
   const [name, setName] = useState(prefill?.name ?? '');
   const [options, setOptions] = useState<RoleOptions>(NO_OPTIONS);
   const [role, setRole] = useState<RoleSelection>({ groups: [], policies: [] });
-  const [loadError, setLoadError] = useState('');
-  const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState<Text>('');
+  const [error, setError] = useState<Text>('');
   const [creating, setCreating] = useState(false);
   const [notify, setNotify] = useState(true);
 
@@ -84,7 +90,7 @@ export function WorkspaceCreateUserForm({
         setOptions(found);
         setRole(defaultRole(found));
       })
-      .catch((e: unknown) => live && setLoadError(e instanceof Error ? e.message : 'Could not load the roles'));
+      .catch((e: unknown) => live && setLoadError(failureText(e, msg('people.createUser.errors.loadRoles'))));
     return () => {
       live = false;
     };
@@ -93,7 +99,7 @@ export function WorkspaceCreateUserForm({
   const submit = async () => {
     setError('');
     if (!looksLikeEmail(email.trim())) {
-      setError('Enter a valid email address.');
+      setError(msg('people.createUser.errors.invalidEmail'));
       return;
     }
     const problem = roleProblem(options, role);
@@ -116,13 +122,15 @@ export function WorkspaceCreateUserForm({
       try {
         await roles.set(scope, created.user.id, role);
       } catch (e) {
-        warning = `${created.user.name || created.user.email} was added to ${workspaceName}, but their Role is not all made: ${
-          e instanceof Error ? e.message : 'unknown error'
-        }. Open their page to finish it.`;
+        warning = t('workspaceRoleIncomplete', {
+          who: created.user.name || created.user.email,
+          workspace: workspaceName,
+          reason: e instanceof Error ? e.message : t('errors.unknown'),
+        });
       }
       onCreated(created, warning);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to create the user');
+      setError(failureText(e, msg('people.createUser.errors.createFailed')));
     } finally {
       setCreating(false);
     }
@@ -136,8 +144,8 @@ export function WorkspaceCreateUserForm({
       </Link>
 
       <AccountPageHeader
-        title="Create user"
-        subtitle={`Add someone to ${workspaceName}. They are created at once and invited until they first sign in; an email that already has an account is linked to it.`}
+        title={t('title')}
+        subtitle={t('workspaceSubtitle', { workspace: workspaceName })}
         actions={
           <div className="org-member-detail-actions">
             <button
@@ -147,7 +155,7 @@ export function WorkspaceCreateUserForm({
               className="org-settings-users-secondary-button"
               data-action="cancel"
             >
-              Cancel
+              {tc('cancel')}
             </button>
             <button
               type="button"
@@ -157,7 +165,7 @@ export function WorkspaceCreateUserForm({
               data-action="create"
             >
               <UserPlus size={16} />
-              {creating ? 'Creating…' : 'Create user'}
+              {creating ? tc('creating') : t('title')}
             </button>
           </div>
         }
@@ -165,7 +173,7 @@ export function WorkspaceCreateUserForm({
 
       {(loadError || error) && (
         <Notice tone="error" icon={<AlertCircle size={14} />}>
-          <span role="alert">{loadError || error}</span>
+          <span role="alert">{text(loadError || error)}</span>
         </Notice>
       )}
 
@@ -173,7 +181,7 @@ export function WorkspaceCreateUserForm({
         <div className="account-profile-form-grid">
           <div className="account-profile-field">
             <label className="account-profile-field-label" htmlFor="create-user-email">
-              Email
+              {tc('email')}
             </label>
             <input
               id="create-user-email"
@@ -188,32 +196,32 @@ export function WorkspaceCreateUserForm({
           </div>
           <div className="account-profile-field">
             <label className="account-profile-field-label" htmlFor="create-user-name">
-              Full name
+              {t('fullName')}
             </label>
             <input
               id="create-user-name"
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Used for a new account; an existing account keeps its name"
+              placeholder={t('namePlaceholder')}
               className="account-profile-field-input"
               data-field="name"
             />
           </div>
         </div>
         <div className="account-profile-field" data-field="role">
-          <span className="account-profile-field-label">Role</span>
+          <span className="account-profile-field-label">{tc('role')}</span>
           <RoleEditor options={options} value={role} onChange={setRole} disabled={creating} />
         </div>
         <div className="account-profile-field" data-field="notify">
-          <span className="account-profile-field-label">Invitation</span>
+          <span className="account-profile-field-label">{t('invitation')}</span>
           <Checkbox
-            label="Send them an invitation email now"
+            label={t('notify')}
             checked={notify}
             onCheckedChange={setNotify}
             disabled={creating}
           />
-          <p className="org-settings-footnote">Unchecked: Nexus sends no email; they are created and given access, and Resend on their row sends the invitation when they should sign in. An identity provider that mails its own verification link (Keycloak) still sends it when it creates the account.</p>
+          <p className="org-settings-footnote">{t('notifyNote')}</p>
         </div>
       </AccountSectionCard>
     </div>

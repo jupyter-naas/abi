@@ -1,6 +1,10 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { appendPage, groupSessions, mergeFirstPage, sessionLabel, upsertSession, waitingBadge } from './list-model';
 import type { AgentSession, SessionState } from './types';
+import { registerTestCatalog } from '@/i18n/testing';
+
+registerTestCatalog();
 
 function session(id: string, state: SessionState, minutesAgo = 0, title: string | null = null): AgentSession {
   const at = new Date(Date.UTC(2026, 11, 7, 10, 0) - minutesAgo * 60_000).toISOString();

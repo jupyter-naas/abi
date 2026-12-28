@@ -750,6 +750,19 @@ def test_upsert_files_reads_again_and_tries_once_more_after_a_race() -> None:
     assert [p["json"]["actions"][0]["action"] for p in posts] == ["create", "update"]
 
 
+def test_a_conditional_write_is_refused_and_sends_nothing() -> None:
+    session = FakeSession([])
+    with pytest.raises(NotImplementedError, match="expected_head"):
+        _adapter(session).upsert_files(
+            repo_id="g/r",
+            files=[FileWrite(path="a", content="a")],
+            message="m",
+            branch="dev",
+            expected_head="0" * 40,
+        )
+    assert session.calls == []
+
+
 def test_upsert_files_with_only_missing_deletes_changes_nothing() -> None:
     session = FakeSession(
         [("HEAD", "/repository/files/", FakeResponse(404, None, text=""))]

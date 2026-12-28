@@ -253,6 +253,41 @@ def test_ddgs_search_falls_back_when_ddgs_fails() -> None:
     assert results[0]["title"] == "Fallback"
 
 
+def test_a_failing_ddgs_search_reports_its_error_not_a_missing_package() -> None:
+    """ddgs installed, its search failing (rate limit, timeout), no legacy backend:
+    the error is the search's, which a retry may clear. It used to read "requires the
+    'ddgs' package", because the legacy fallback was not importable."""
+    from ddgs.exceptions import RatelimitException
+
+    with (
+        patch("ddgs.DDGS") as backend,
+        patch.dict("sys.modules", {"duckduckgo_search": None}),
+    ):
+        backend.return_value.text.side_effect = RatelimitException("202 Ratelimit")
+        with pytest.raises(RuntimeError) as raised:
+            _ddgs_search("anything", max_results=3)
+
+    assert "requires" not in str(raised.value)
+    assert "202 Ratelimit" in str(raised.value)
+    assert "try again" in str(raised.value)
+
+
+def test_a_ddgs_search_that_finds_nothing_is_no_results() -> None:
+    """ddgs raises "No results found." when every engine answered empty: that is an
+    empty result, which web_search words as such."""
+    from ddgs.exceptions import DDGSException
+
+    with (
+        patch("ddgs.DDGS") as backend,
+        patch.dict("sys.modules", {"duckduckgo_search": None}),
+    ):
+        backend.return_value.text.side_effect = DDGSException("No results found.")
+        assert _ddgs_search("anything", max_results=3) == []
+        result = make_web_search_tool().invoke({"query": "zzqx", "max_results": 3})
+
+    assert result.startswith("No results found for 'zzqx'")
+
+
 def test_web_search_floors_max_results_at_one() -> None:
     tool = make_web_search_tool()
     with patch("naas_abi.tools.web_tools._ddgs_search", return_value=[]) as mock:

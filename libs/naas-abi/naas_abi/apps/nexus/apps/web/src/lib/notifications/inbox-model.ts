@@ -5,6 +5,8 @@
  * "Needs you" holds the open waits, oldest first; "Recent" every other item, newest
  * first. An item is in one list only: the list whose page brought it last.
  */
+import { formatter } from '@/i18n/format';
+import { msg, translate } from '@/i18n/message';
 import type { InboxList, InboxPage, NotificationCounts, NotificationItem } from './api';
 
 export type InboxSection = {
@@ -133,12 +135,11 @@ export function bellView(counts: NotificationCounts | null): BellView {
   const waits = counts?.open_waits ?? 0;
   const unread = counts?.unread ?? 0;
   if (waits > 0) {
-    const parts = [`${waits} waiting for you`];
-    if (unread > 0) parts.push(`${unread} unread`);
-    return { count: countText(waits), dot: false, label: `Notifications, ${parts.join(', ')}` };
+    const label = unread > 0 ? msg('shell.notifications.bell.waitingAndUnread', { waits, unread }) : msg('shell.notifications.bell.waiting', { waits });
+    return { count: countText(waits), dot: false, label: translate(label) };
   }
-  if (unread > 0) return { count: null, dot: true, label: `Notifications, ${unread} unread` };
-  return { count: null, dot: false, label: 'Notifications' };
+  if (unread > 0) return { count: null, dot: true, label: translate(msg('shell.notifications.bell.unread', { unread })) };
+  return { count: null, dot: false, label: translate(msg('shell.notifications.title')) };
 }
 
 /** "just now", "5 min ago", "3 h ago", "yesterday", "4 days ago", then the date. */
@@ -147,16 +148,16 @@ export function timeAgo(iso: string | null | undefined, now: number = Date.now()
   const at = Date.parse(iso);
   if (Number.isNaN(at)) return '';
   const minutes = Math.floor((now - at) / 60_000);
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 1) return translate(msg('shell.time.now'));
+  if (minutes < 60) return translate(msg('shell.time.minutesAgo', { minutes }));
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} h ago`;
+  if (hours < 24) return translate(msg('shell.time.hoursAgo', { hours }));
   const days = Math.floor(hours / 24);
-  if (days < 2) return 'yesterday';
-  if (days < 7) return `${days} days ago`;
+  if (days < 2) return translate(msg('shell.time.yesterday'));
+  if (days < 7) return translate(msg('shell.time.daysAgo', { days }));
   const date = new Date(at);
   const sameYear = date.getFullYear() === new Date(now).getFullYear();
-  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) });
+  return formatter().dateTime(date, { month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) });
 }
 
 /** The path an item opens in Nexus, or null: only a path of this site, never another one. */

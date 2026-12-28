@@ -2,9 +2,12 @@
 
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useRouter, useSearchParams, useParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { useText } from '@/i18n/message';
+import { BFO_BUCKET_BY_TYPE } from '@/lib/bfo-buckets';
 import { ontologySpacing } from '@/lib/ontology-spacing';
 import dynamic from 'next/dynamic';
-import { OntologyDictionaryEntry } from '@/components/shell/sidebar/ontology-dictionary-entry';
+import { OntologyDictionaryEntry, OntologyTermHeader } from '@/components/shell/sidebar/ontology-dictionary-entry';
 import { OntologySystemView } from '@/components/ontology/ontology-system-view';
 import { OntologyTermNetwork } from '@/components/ontology/ontology-term-network';
 import { OntologyMenuBar } from '@/components/ontology/ontology-menu-bar';
@@ -13,6 +16,8 @@ import { OntologyTermPage } from '@/components/ontology/ontology-term-page';
 import { NewOntologyDialog, type CreatedOntology } from '@/components/ontology/new-ontology-dialog';
 import { toast } from '@/components/ui/toast';
 import '@/components/ontology/ontology-detail.css';
+import '@/components/ontology/ontology-page.css';
+import '@/components/access/policies/policies.css';
 import { Header } from '@/components/shell/header';
 import { Tabs } from '@/components/ui/tabs';
 import { SettingsBackButton } from '@/components/settings/settings-ui';
@@ -21,6 +26,7 @@ import { authFetch } from '@/stores/auth';
 import { getApiUrl } from '@/lib/config';
 import { ontologyApiParams, ontologyApiQuery } from '@/lib/ontology-query';
 import {
+  ArrowLeft,
   Network,
   X,
   Box,
@@ -35,12 +41,13 @@ import {
   Palette,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { useOntologyStore } from '@/stores/ontology';
+import { refreshOntologies, useOntologyStore } from '@/stores/ontology';
 import { useOntologyIconsStore } from '@/stores/ontology-icons';
 import { useOntologyDictionaryStore } from '@/stores/ontology-dictionary';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { usePublishFeatureResource } from '@/stores/feature-pane';
 import { termTabs, termViews, kindForView, termRoute, viewRoute, ontologyBrowser, normalizeOntologyRoute, lastOntologyRoute } from '@/lib/ontology-navigation';
+import { routerNavigationPending } from '@/lib/router-navigation';
 import type { DictionaryTerm } from '@/lib/ontology-dictionary-tree';
 import { referencedClasses } from '@/lib/ontology-bfo-groups';
 import { buildHoverTitle } from '@/components/graph/vis-network';
@@ -61,9 +68,14 @@ type OntologyOverviewGraphEdge = {
   properties?: Record<string, unknown>;
 };
 
+function GraphLoading() {
+  const t = useTranslations('ontology.page');
+  return <div className="flex h-full items-center justify-center text-muted-foreground">{t('loadingGraph')}</div>;
+}
+
 const VisNetwork = dynamic(
   () => import('@/components/graph/vis-network').then((mod) => mod.VisNetwork),
-  { ssr: false, loading: () => <div className="flex h-full items-center justify-center text-muted-foreground">Loading graph...</div> }
+  { ssr: false, loading: () => <GraphLoading /> }
 );
 
 const BFOBucketFilters = dynamic(
@@ -72,6 +84,10 @@ const BFOBucketFilters = dynamic(
 );
 
 export default function OntologyPage() {
+  const t = useTranslations('ontology.page');
+  const tc = useTranslations('common');
+  const tViews = useTranslations('ontology.views');
+  const tDetail = useTranslations('ontology.detail');
   const searchParams = useSearchParams();
   const router = useRouter();
   const query = searchParams?.toString() || '';
@@ -118,14 +134,14 @@ export default function OntologyPage() {
       : null,
   );
   // A bare /ontology reopens this tab's last Ontology route; the shell remembers each one.
+  // Written in place, not with `router.replace`, which at times crashed Next's Router on arrival
+  // (#2231); never while a navigation is in flight (lib/router-navigation.ts).
   useEffect(() => {
     const next = query ? normalizeOntologyRoute(query) : lastOntologyRoute(routeWorkspaceId);
-    if (view !== requestedView) {
-      router.replace(`?${viewRoute(next.toString(), view)}`, { scroll: false });
-    } else if (next.toString() !== query) {
-      router.replace(`?${next}`, { scroll: false });
-    }
-  }, [query, requestedView, routeWorkspaceId, router, view]);
+    const route = (view !== requestedView ? viewRoute(next.toString(), view) : next).toString();
+    if (route === query || routerNavigationPending()) return;
+    window.history.replaceState(null, '', `?${route}`);
+  }, [query, requestedView, routeWorkspaceId, view]);
   const terms = useMemo(() => dictionary.workspaceId === workspaceId
     ? dictionary.terms.filter(term => !selectedOntologyPath || term.sources?.some(source => source.path === selectedOntologyPath))
     : [], [dictionary.workspaceId, dictionary.terms, workspaceId, selectedOntologyPath]);
@@ -139,8 +155,8 @@ export default function OntologyPage() {
   const [creatingOntology, setCreatingOntology] = useState(false);
   const ontologyCreated = (created: CreatedOntology) => {
     setCreatingOntology(false);
-    toast.success('Ontology created', `"${created.label}"`);
-    useOntologyStore.setState(state => ({ graphRefreshTrigger: state.graphRefreshTrigger + 1 }));
+    toast.success(t('created'), t('createdName', { name: created.label }));
+    refreshOntologies();
     router.push(`?${dashboardRoute(query, created.path)}`, { scroll: false });
   };
   const [graph, setGraph] = useState<{nodes: OntologyOverviewGraphNode[]; edges: OntologyOverviewGraphEdge[]; prefixes: Record<string, string>}>({nodes: [], edges: [], prefixes: {}});
@@ -155,49 +171,84 @@ export default function OntologyPage() {
     void (async () => {
       try {
         const response = await authFetch(`${getApiUrl()}/api/ontology/overview/graph${ontologyApiQuery({ ontology_path: selectedOntologyPath })}`);
-        if (!response.ok) throw new Error('Could not load the ontology graph.');
+        if (!response.ok) throw new Error(String(response.status));
         const data = await response.json();
         if (!cancelled) setGraph({nodes: data.nodes || [], edges: data.edges || [], prefixes: data.prefixes || {}});
-      } catch (error) {
-        if (!cancelled) setGraphError(error instanceof Error ? error.message : 'Could not load the ontology graph.');
+      } catch {
+        // The API's refusal or the network's: the overview could not be drawn.
+        if (!cancelled) setGraphError(t('graphFailed'));
       } finally { if (!cancelled) setLoadingGraph(false); }
     })();
     return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `t` follows the language, not the graph to load
   }, [view, selectedOntologyPath, workspaceId, refresh, requestedTermId, fileOpen]);
   // A term or the imports network, outside an open ontology: the same tabs (`ui/tabs`).
-  const tabs = (dictionaryMode ? [['details', 'Details'], ['network', 'Network']] : [['network', 'Network'], ...termTabs]).map(([id, label]) => ({ id, label }));
+  const tabIds: Array<'details' | 'network' | (typeof termTabs)[number]> = dictionaryMode ? ['details', 'network'] : ['network', ...termTabs];
+  const tabs = tabIds.map((id) => ({ id: id as string, label: tViews(id) }));
   const tab = dictionaryMode && kind ? 'details' : view;
+  const toOntologies = () => router.push(`?${dashboardRoute(query)}`, { scroll: false });
+  const dictionaryLoading = dictionary.loading || dictionary.workspaceId !== workspaceId;
+  // A term opened from the dictionary (Details · Network), laid out as an ontology's or a graph's
+  // page: back and close, the term's header, its tabs, then the tab.
+  const termTabsPage = dictionaryMode && !termPage && !showDashboard && Boolean(requestedTermId) && (Boolean(kind) || view === 'network');
+  if (termTabsPage) return <div className="flex h-full flex-col overflow-hidden">
+    <Header title={tc('ontology')} nav={<OntologyMenuBar />} />
+    <div className="ontology-page ontology-page--detail">
+      <div className="ontology-detail-chrome">
+        <div className="ontology-detail-toolbar">
+          <button type="button" className="access-policy-back shrink-0" data-action="back" onClick={toOntologies}>
+            <ArrowLeft size={14} aria-hidden /> {tDetail('allOntologies')}
+          </button>
+          <button type="button" className="ontology-page-close shrink-0" aria-label={tc('close')} onClick={toOntologies}>
+            <X size={18} aria-hidden />
+          </button>
+        </div>
+        {focusTerm && <OntologyTermHeader term={focusTerm} workspaceId={workspaceId} />}
+        <Tabs label={t('views')} items={tabs} value={tab} onChange={navigate} className="ontology-detail-tabs w-full min-w-0" />
+      </div>
+      <main className="ontology-page-body ontology-page-body--detail" aria-label={focusTerm?.name}>
+        {view !== 'network' ? <div className="ontology-page-entry"><OntologyDictionaryEntry layout="page" showBack={false} showHeader={false} /></div>
+          : dictionaryLoading ? <p className="text-sm text-muted-foreground" role="status">{t('loadingConnections')}</p>
+          : dictionary.error ? <p className="text-sm text-destructive" role="alert">{dictionary.error}</p>
+          : focusTerm ? <div className="ontology-page-network flex min-h-0 min-w-0 flex-1 flex-col border border-border">
+            {!!dictionary.errors.length && <p className="border-b px-4 py-2 text-xs text-destructive">{t('partialConnections')}</p>}
+            <OntologyTermNetwork key={`${workspaceId}:${focusTerm.type}:${focusTerm.id}`} term={focusTerm} terms={workspaceTerms} />
+          </div>
+          : <p className="text-sm text-muted-foreground">{t('termUnavailable')}</p>}
+      </main>
+    </div>
+  </div>;
   return <div className="flex h-full flex-col overflow-hidden">
-    <Header title="Ontology" nav={<OntologyMenuBar />} />
+    <Header title={tc('ontology')} nav={<OntologyMenuBar />} />
     {view !== 'system' && !showDashboard && !termPage && <><div className="flex shrink-0 items-end gap-3 px-6 pt-4">
-      <SettingsBackButton label="Ontologies" onClick={() => router.push(`?${dashboardRoute(query)}`, { scroll: false })} />
-      <Tabs label="Ontology views" items={tabs} value={tab} onChange={navigate} className="min-w-0 flex-1 overflow-x-auto" />
+      <SettingsBackButton label={tc('ontologies')} onClick={() => router.push(`?${dashboardRoute(query)}`, { scroll: false })} />
+      <Tabs label={t('views')} items={tabs} value={tab} onChange={navigate} className="min-w-0 flex-1 overflow-x-auto" />
     </div>
     <div className="shrink-0 truncate border-b px-6 py-2 text-xs text-muted-foreground" title={selectedOntologyPath || undefined}>
-      {view === 'network' && requestedTermId ? 'Connections across workspace ontology files' : selectedOntologyPath ? selectedOntologyPath.split('/').pop() : 'All workspace ontology files'}
-      {view === 'network' && !selectedOntologyPath && !requestedTermId ? ' · File imports' : ''}
+      {view === 'network' && requestedTermId ? t('connectionsAcross') : selectedOntologyPath ? selectedOntologyPath.split('/').pop() : t('allFiles')}
+      {view === 'network' && !selectedOntologyPath && !requestedTermId ? t('fileImports') : ''}
     </div>
     </>}
     <div className="flex min-h-0 flex-1 overflow-hidden">
       {creatingOntology && workspaceId && <NewOntologyDialog workspaceId={workspaceId} onClose={() => setCreatingOntology(false)} onCreated={ontologyCreated} />}
       {termPage ? <OntologyTermPage /> : showDashboard ? <OntologyOverview onNewOntology={workspaceId ? () => setCreatingOntology(true) : undefined} /> : view === 'system' ? <OntologySystemView terms={workspaceTerms} loading={dictionary.loading || dictionary.workspaceId !== workspaceId} error={dictionary.error} partial={dictionary.errors.length > 0} />
-        : view === 'network' && requestedTermId ? dictionary.loading || dictionary.workspaceId !== workspaceId ? <p className="p-5 text-sm text-muted-foreground" role="status">Loading term connections…</p>
+        : view === 'network' && requestedTermId ? dictionary.loading || dictionary.workspaceId !== workspaceId ? <p className="p-5 text-sm text-muted-foreground" role="status">{t('loadingConnections')}</p>
         : dictionary.error ? <p className="p-5 text-sm text-destructive" role="alert">{dictionary.error}</p>
-        : focusTerm ? <div className="flex min-w-0 flex-1 flex-col">{!!dictionary.errors.length && <p className="border-b px-5 py-2 text-xs text-destructive">Some workspace files could not be read. Connections may be incomplete.</p>}<OntologyTermNetwork key={`${workspaceId}:${focusTerm.type}:${focusTerm.id}`} term={focusTerm} terms={workspaceTerms} /></div>
-        : <p className="p-5 text-sm text-muted-foreground">This term is not available in this workspace.</p>
+        : focusTerm ? <div className="flex min-w-0 flex-1 flex-col">{!!dictionary.errors.length && <p className="border-b px-5 py-2 text-xs text-destructive">{t('partialConnections')}</p>}<OntologyTermNetwork key={`${workspaceId}:${focusTerm.type}:${focusTerm.id}`} term={focusTerm} terms={workspaceTerms} /></div>
+        : <p className="p-5 text-sm text-muted-foreground">{t('termUnavailable')}</p>
         : view === 'network' ? <OntologyNetworkView key={`${workspaceId}:${selectedOntologyPath || 'all'}:${refresh}`} ontologyPath={selectedOntologyPath}
         graphNodes={graph.nodes} graphEdges={graph.edges} graphPrefixes={graph.prefixes} loadingGraph={loadingGraph} graphError={graphError} />
         : kind ? <>
-          {!dictionaryMode && <aside className="w-64 shrink-0 overflow-auto border-r p-3 lg:w-72">
-            <input aria-label="Search terms and definitions" placeholder="Search terms…" value={queryText} onChange={event => setQueryText(event.target.value)} className="mb-3 w-full rounded border bg-background px-2 py-2 text-xs" />
+          {!dictionaryMode && <aside className="w-64 shrink-0 overflow-auto border-e p-3 lg:w-72">
+            <input aria-label={t('searchTerms')} placeholder={t('searchTermsPlaceholder')} value={queryText} onChange={event => setQueryText(event.target.value)} className="mb-3 w-full rounded border bg-background px-2 py-2 text-xs" />
             {matches.map(term => <button key={`${term.type}:${term.id}`} type="button" onClick={() => select(term)} title={term.id}
               aria-current={searchParams?.get('term') === term.id && searchParams?.get('termType') === term.type ? 'page' : undefined}
-              className={cn('block w-full truncate rounded px-2 py-1 text-left text-[13px] leading-5 hover:bg-muted', term.referenced && 'text-muted-foreground', searchParams?.get('term') === term.id && searchParams?.get('termType') === term.type && 'bg-workspace-accent-10 text-workspace-accent')}>
-              {term.name}{term.referenced && <span className="ml-1 text-xs" title="Declared elsewhere; a restriction in this file points at it">(referenced)</span>}</button>)}
-            {!dictionary.loading && !dictionary.error && !matches.length && <p className="text-xs text-muted-foreground">No matching terms in this scope.</p>}
+              className={cn('block w-full truncate rounded px-2 py-1 text-start text-[13px] leading-5 hover:bg-muted', term.referenced && 'text-muted-foreground', searchParams?.get('term') === term.id && searchParams?.get('termType') === term.type && 'bg-workspace-accent-10 text-workspace-accent')}>
+              {term.name}{term.referenced && <span className="ms-1 text-xs" title={t('referencedTitle')}>{t('referenced')}</span>}</button>)}
+            {!dictionary.loading && !dictionary.error && !matches.length && <p className="text-xs text-muted-foreground">{t('noMatchingTerms')}</p>}
           </aside>}
           <OntologyDictionaryEntry />
-        </> : <div className="p-5 text-sm text-muted-foreground">Ontology file editing is not available in this view. <button type="button" onClick={() => navigate('classes')} className="text-workspace-accent hover:underline">Browse classes</button></div>}
+        </> : <div className="p-5 text-sm text-muted-foreground">{t('editingUnavailable')} <button type="button" onClick={() => navigate('classes')} className="text-workspace-accent hover:underline">{t('browseClasses')}</button></div>}
     </div>
   </div>;
 }
@@ -307,6 +358,9 @@ function OntologyNetworkView({
   loadingGraph: boolean;
   graphError: string | null;
 }) {
+  const t = useTranslations('ontology.page.network');
+  const tCommon = useTranslations('common');
+  const text = useText();
   const searchParams = useSearchParams();
   const spacing = ontologySpacing(searchParams?.toString() || '');
   const [graphSearchQuery, setGraphSearchQuery] = useState('');
@@ -773,7 +827,7 @@ function OntologyNetworkView({
   const selectedGraphNodeDescription =
     selectedGraphNode?.properties?.comment ||
     selectedGraphNode?.properties?.description ||
-    (selectedGraphNodeIsOntology ? 'No comment' : 'No definition');
+    (selectedGraphNodeIsOntology ? t('noComment') : t('noDefinition'));
   const selectedGraphEdge = selectedGraphEdgeId
     ? graphEdges.find((edge) => edge.id === selectedGraphEdgeId) || null
     : null;
@@ -782,19 +836,20 @@ function OntologyNetworkView({
     <div className="flex min-h-full flex-1 flex-col overflow-hidden bg-card">
       <div className="flex flex-1 overflow-hidden">
         <div className="relative flex flex-1 flex-col bg-zinc-50 dark:bg-zinc-900">
-          <div className="absolute left-4 top-4 z-10 flex gap-2">
+          <div className="absolute start-4 top-4 z-10 flex gap-2">
             <div className="flex items-center gap-2 rounded-lg border bg-card px-3 py-1.5 shadow-sm">
               <Search size={14} className="text-muted-foreground" />
               <input
                 type="text"
                 value={graphSearchQuery}
                 onChange={(e) => setGraphSearchQuery(e.target.value)}
-                placeholder={isAllOntologiesOverview ? 'Search ontologies...' : 'Search classes...'}
+                placeholder={isAllOntologiesOverview ? t('searchOntologies') : t('searchClasses')}
                 className="w-52 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
               />
               {graphSearchQuery && (
                 <button
                   onClick={() => setGraphSearchQuery('')}
+                  aria-label={tCommon('clearSearch')}
                   className="text-muted-foreground hover:text-foreground"
                 >
                   <X size={14} />
@@ -813,7 +868,7 @@ function OntologyNetworkView({
                       setSubclassOfEnabled(false);
                       setSubclassOfHiddenTopLevels(0);
                     }}
-                    title={subclassOfEnabled ? "Hide SubclassOf hierarchy" : "Show full SubclassOf hierarchy (rdfs:subClassOf)"}
+                    title={subclassOfEnabled ? t('hideHierarchy') : t('showHierarchy')}
                     disabled={loadingSubclassOfHierarchy}
                     className={cn(
                       'flex items-center gap-1.5 px-3 py-1.5 text-xs',
@@ -824,7 +879,7 @@ function OntologyNetworkView({
                     )}
                   >
                     {loadingSubclassOfHierarchy ? <Loader2 size={12} className="animate-spin" /> : <GitBranch size={12} />}
-                    SubclassOf{subclassOfEnabled && totalSubclassOfLevels > 0 && ` (${totalSubclassOfLevels - subclassOfHiddenTopLevels})`}
+                    {subclassOfEnabled && totalSubclassOfLevels > 0 ? t('subclassOfLevels', { count: totalSubclassOfLevels - subclassOfHiddenTopLevels }) : t('subclassOf')}
                   </button>
                   {subclassOfEnabled && totalSubclassOfLevels > 1 && (
                     <button
@@ -833,9 +888,9 @@ function OntologyNetworkView({
                           Math.min(totalSubclassOfLevels - 1, v + 1)
                         )
                       }
-                      title="Hide top level (−1)"
+                      title={t('hideTopLevel')}
                       disabled={loadingSubclassOfHierarchy || subclassOfHiddenTopLevels >= totalSubclassOfLevels - 1}
-                      className="border-l px-2 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-60"
+                      className="border-s px-2 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-60"
                     >
                       −
                     </button>
@@ -843,9 +898,9 @@ function OntologyNetworkView({
                   {subclassOfEnabled && totalSubclassOfLevels > 1 && (
                     <button
                       onClick={() => setSubclassOfHiddenTopLevels((v) => Math.max(0, v - 1))}
-                      title="Show one more top level (+1)"
+                      title={t('showTopLevel')}
                       disabled={loadingSubclassOfHierarchy || subclassOfHiddenTopLevels === 0}
-                      className="border-l px-2 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-60 disabled:cursor-not-allowed"
+                      className="border-s px-2 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-60 disabled:cursor-not-allowed"
                     >
                       +
                     </button>
@@ -855,9 +910,9 @@ function OntologyNetworkView({
                   <div className="flex items-center rounded-lg border bg-card shadow-sm overflow-hidden">
                     <button
                       onClick={() => setLayoutDirection('TD')}
-                      title="Top-down hierarchy (entity on top)"
+                      title={t('topDown')}
                       className={cn(
-                        'border-l px-3 py-1.5 text-xs',
+                        'border-s px-3 py-1.5 text-xs',
                         layoutDirection === 'TD'
                           ? 'bg-foreground text-background'
                           : 'text-muted-foreground hover:text-foreground',
@@ -867,7 +922,7 @@ function OntologyNetworkView({
                     </button>
                     <button
                       onClick={() => setLayoutDirection('LR')}
-                      title="Left-to-right hierarchy (entity on left)"
+                      title={t('leftRight')}
                       className={cn(
                         'px-3 py-1.5 text-xs',
                         layoutDirection === 'LR'
@@ -881,7 +936,7 @@ function OntologyNetworkView({
                 )}
                 <button
                   onClick={() => setShowRestrictions((v) => !v)}
-                  title="Toggle OWL Restrictions (owl:Restriction)"
+                  title={t('restrictionsTitle')}
                   className={cn(
                     'flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs shadow-sm',
                     showRestrictions
@@ -890,11 +945,11 @@ function OntologyNetworkView({
                   )}
                 >
                   <AlertCircle size={12} />
-                  Restrictions
+                  {tCommon('restrictions')}
                 </button>
                 <button
                   onClick={() => setShowObjectProperties((v) => !v)}
-                  title="Toggle Object Properties (rdfs:domain / rdfs:range)"
+                  title={t('propertiesTitle')}
                   className={cn(
                     'flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs shadow-sm',
                     showObjectProperties
@@ -903,12 +958,12 @@ function OntologyNetworkView({
                   )}
                 >
                   <ArrowRight size={12} />
-                  Object Properties
+                  {tCommon('objectProperties')}
                 </button>
                 <button
                   onClick={toggleBfoLegend}
                   aria-pressed={showBfoLegend}
-                  title="Show or hide the BFO 7 buckets legend and its filters"
+                  title={t('legendTitle')}
                   className={cn(
                     'flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs shadow-sm',
                     showBfoLegend
@@ -917,17 +972,15 @@ function OntologyNetworkView({
                   )}
                 >
                   <Palette size={12} />
-                  BFO legend
+                  {t('legend')}
                 </button>
               </>
             )}
             {(graphSearchQuery.trim() || activeBuckets.size > 0 || focusedNodeId || hiddenNodeIds.size > 0) && (
               <span className="flex items-center rounded-lg border bg-card/80 px-3 py-1.5 text-xs text-muted-foreground shadow-sm">
-                Showing {filteredGraphNodes.length} of{' '}
-                {expandedNodes.length}{' '}
-                {isAllOntologiesOverview ? 'ontologies' : 'classes'}
-                {focusedNodeId ? ' (focused)' : ''}
-                {hiddenNodeIds.size > 0 ? ` · ${hiddenNodeIds.size} hidden` : ''}
+                {t('showing', { shown: filteredGraphNodes.length, total: expandedNodes.length, kind: isAllOntologiesOverview ? 'ontologies' : 'classes' })}
+                {focusedNodeId ? t('focused') : ''}
+                {hiddenNodeIds.size > 0 ? t('hidden', { count: hiddenNodeIds.size }) : ''}
               </span>
             )}
           </div>
@@ -946,7 +999,7 @@ function OntologyNetworkView({
           {loadingGraph ? (
             <div className="flex h-full items-center justify-center gap-2 text-muted-foreground">
               <Loader2 size={16} className="animate-spin" />
-              Loading ontology graph...
+              {t('loading')}
             </div>
           ) : graphError ? (
             <div className="flex h-full items-center justify-center px-6">
@@ -956,7 +1009,7 @@ function OntologyNetworkView({
             </div>
           ) : filteredGraphNodes.length === 0 ? (
             <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-              {isAllOntologiesOverview ? 'No ontologies found for this selection.' : 'No classes found for this ontology.'}
+              {isAllOntologiesOverview ? t('noOntologies') : t('noClasses')}
             </div>
           ) : (
             <VisNetwork
@@ -985,9 +1038,9 @@ function OntologyNetworkView({
         </div>
 
         {(selectedGraphNode || selectedGraphEdge) && (
-          <div className="w-80 flex-shrink-0 border-l bg-card">
+          <div className="w-80 flex-shrink-0 border-s bg-card">
             <div className="flex h-10 items-center justify-between border-b px-4">
-              <span className="text-sm font-medium">Inspector</span>
+              <span className="text-sm font-medium">{tCommon('inspector')}</span>
               <button
                 onClick={() => {
                   setSelectedGraphNodeId(null);
@@ -995,7 +1048,8 @@ function OntologyNetworkView({
                   setFocusedNodeId(null);
                 }}
                 className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-                title="Close inspector"
+                title={tCommon('closeInspector')}
+                aria-label={tCommon('closeInspector')}
               >
                 <X size={14} />
               </button>
@@ -1008,50 +1062,50 @@ function OntologyNetworkView({
                     <span className="font-medium">{selectedGraphNode.label}</span>
                   </div>
                   <div>
-                    <p className="text-xs uppercase tracking-wide text-muted-foreground">Type</p>
-                    <p>{isAllOntologiesOverview ? 'Ontology' : 'Class'}</p>
+                    <p className="text-xs uppercase tracking-wide text-muted-foreground">{tCommon('type')}</p>
+                    <p>{isAllOntologiesOverview ? tCommon('ontology') : tCommon('class')}</p>
                   </div>
                   <div>
-                    <p className="text-xs uppercase tracking-wide text-muted-foreground">URIRef</p>
+                    <p className="text-xs uppercase tracking-wide text-muted-foreground">{t('uriRef')}</p>
                     <p className="break-all font-mono text-xs">
                       {String(selectedGraphNode.properties?.iri || selectedGraphNode.id)}
                     </p>
                   </div>
                   <div>
                     <p className="text-xs uppercase tracking-wide text-muted-foreground">
-                      {selectedGraphNodeIsOntology ? 'Comment' : 'Definition'}
+                      {selectedGraphNodeIsOntology ? t('comment') : t('definition')}
                     </p>
-                    <p>{String(selectedGraphNodeIsOntology ? selectedGraphNodeDescription : selectedGraphNode.properties?.definition || 'No definition')}</p>
+                    <p>{String(selectedGraphNodeIsOntology ? selectedGraphNodeDescription : selectedGraphNode.properties?.definition || t('noDefinition'))}</p>
                   </div>
                   <div>
                     <p className="text-xs uppercase tracking-wide text-muted-foreground">
-                      {isAllOntologiesOverview ? 'Version Info' : 'Subclass Of'}
+                      {isAllOntologiesOverview ? t('versionInfo') : t('subclassOfField')}
                     </p>
                     <p>
                       {String(
                         isAllOntologiesOverview
-                          ? selectedGraphNode.properties?.version_info || 'N/A'
-                          : selectedGraphNode.properties?.parent_label || selectedGraphNode.properties?.parent_iri || 'None'
+                          ? selectedGraphNode.properties?.version_info || t('notAvailable')
+                          : selectedGraphNode.properties?.parent_label || selectedGraphNode.properties?.parent_iri || t('none')
                       )}
                     </p>
                   </div>
                   {isAllOntologiesOverview && (
                   <div>
-                    <p className="text-xs uppercase tracking-wide text-muted-foreground">Source Path</p>
+                    <p className="text-xs uppercase tracking-wide text-muted-foreground">{t('sourcePath')}</p>
                     <p className="break-all font-mono text-xs">
-                      {String(selectedGraphNode.properties?.source_path || 'N/A')}
+                      {String(selectedGraphNode.properties?.source_path || t('notAvailable'))}
                     </p>
                   </div>
                   )}
                   {!isAllOntologiesOverview && (
                     <div>
-                      <p className="text-xs uppercase tracking-wide text-muted-foreground">BFO Bucket</p>
-                      <p>{resolveNodeBucket(selectedGraphNode, nodesByIri) ?? 'Unknown'}</p>
+                      <p className="text-xs uppercase tracking-wide text-muted-foreground">{t('bfoBucket')}</p>
+                      <p>{text((BFO_BUCKET_BY_TYPE[resolveNodeBucket(selectedGraphNode, nodesByIri) ?? 'Unknown'] ?? BFO_BUCKET_BY_TYPE.Unknown).name)}</p>
                     </div>
                   )}
                   {!isAllOntologiesOverview && selectedGraphNodeLevel !== null && (
                     <div>
-                      <p className="text-xs uppercase tracking-wide text-muted-foreground">Level</p>
+                      <p className="text-xs uppercase tracking-wide text-muted-foreground">{t('level')}</p>
                       <p>{selectedGraphNodeLevel}</p>
                     </div>
                   )}
@@ -1077,14 +1131,14 @@ function OntologyNetworkView({
                     )}
                     title={
                       !nodesMatchingSearchAndBuckets.some((n) => n.id === selectedGraphNode.id)
-                        ? 'This node is hidden by the current search or BFO filters'
+                        ? t('nodeHidden')
                         : focusedNodeId === selectedGraphNode.id
-                          ? 'Show all nodes matching the current filters'
-                          : 'Show only this node (same relation toggles and filters)'
+                          ? t('showAllTitle')
+                          : t('focusTitle')
                     }
                   >
                     <Focus size={16} />
-                    {focusedNodeId === selectedGraphNode.id ? 'Show all nodes' : 'Focus'}
+                    {focusedNodeId === selectedGraphNode.id ? t('showAll') : t('focus')}
                   </button>
                 </>
               )}
@@ -1095,36 +1149,36 @@ function OntologyNetworkView({
                     <span className="font-medium">{selectedGraphEdge.label || selectedGraphEdge.type}</span>
                   </div>
                   <div>
-                    <p className="text-xs uppercase tracking-wide text-muted-foreground">Type</p>
-                    <p>{isAllOntologiesOverview ? 'Dependency' : 'Relation'}</p>
+                    <p className="text-xs uppercase tracking-wide text-muted-foreground">{tCommon('type')}</p>
+                    <p>{isAllOntologiesOverview ? t('dependency') : t('relation')}</p>
                   </div>
                   <div>
-                    <p className="text-xs uppercase tracking-wide text-muted-foreground">Kind</p>
+                    <p className="text-xs uppercase tracking-wide text-muted-foreground">{t('kind')}</p>
                     <p>{String(selectedGraphEdge.properties?.relation_kind || (isAllOntologiesOverview ? 'imports' : 'object_property'))}</p>
                   </div>
                   <div>
-                    <p className="text-xs uppercase tracking-wide text-muted-foreground">URIRef</p>
+                    <p className="text-xs uppercase tracking-wide text-muted-foreground">{t('uriRef')}</p>
                     <p className="break-all font-mono text-xs">
                       {String(selectedGraphEdge.properties?.iri || selectedGraphEdge.id)}
                     </p>
                   </div>
                   <div>
                     <p className="text-xs uppercase tracking-wide text-muted-foreground">
-                      {isAllOntologiesOverview ? 'Importer' : 'From'}
+                      {isAllOntologiesOverview ? t('importer') : t('from')}
                     </p>
                     <p>{graphNodesById.get(selectedGraphEdge.source)?.label || selectedGraphEdge.source}</p>
                   </div>
                   <div>
                     <p className="text-xs uppercase tracking-wide text-muted-foreground">
-                      {isAllOntologiesOverview ? 'Imported Ontology' : 'To'}
+                      {isAllOntologiesOverview ? t('imported') : t('to')}
                     </p>
                     <p>{graphNodesById.get(selectedGraphEdge.target)?.label || selectedGraphEdge.target}</p>
                   </div>
                   <div>
                     <p className="text-xs uppercase tracking-wide text-muted-foreground">
-                      {isAllOntologiesOverview ? 'Description' : 'Definition'}
+                      {isAllOntologiesOverview ? tCommon('description') : t('definition')}
                     </p>
-                    <p>{String(selectedGraphEdge.properties?.definition || 'No definition')}</p>
+                    <p>{String(selectedGraphEdge.properties?.definition || t('noDefinition'))}</p>
                   </div>
                 </>
               )}

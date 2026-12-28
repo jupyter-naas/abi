@@ -35,6 +35,7 @@ from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__prima
 from naas_abi.apps.nexus.apps.api.app.services.identity_events.middleware import (
     RequestIdentityMiddleware,
 )
+from naas_abi.apps.nexus.apps.api.app.services.identity_events.session import OpenSession
 from naas_abi.apps.nexus.apps.api.app.services.oidc import runtime, sign_in_log
 from naas_abi.apps.nexus.apps.api.app.services.oidc.adapters.primary.oidc__primary_adapter__FastAPI import (  # noqa: E501
     BINDING_COOKIE,
@@ -242,7 +243,16 @@ class NexusSignInContract(NexusHarness):
             principal,
             "code",
         )
-        signed_out, refused = recorded.nexus()
+        # The session Nexus opened after the exchange, once: its own fact (#2136). No
+        # analytics login or logout is queued beside the identity records any more.
+        (opened,) = [e for e in recorded.nexus() if isinstance(e, OpenSession)]
+        assert (opened.user_id, opened.provider, opened.method) == (
+            principal,
+            harness.provider_name,
+            "code",
+        )
+        assert not [e for e in recorded.nexus() if getattr(e, "event_name", None)]
+        signed_out, refused = [e for e in recorded.nexus() if isinstance(e, (SignIn, SignOut))]
         assert isinstance(signed_out, SignOut)
         assert (signed_out.provider, signed_out.user_id, signed_out.method) == (
             harness.provider_name,

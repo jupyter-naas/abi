@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -12,6 +13,9 @@ import {
   workWorkflowsPath,
 } from './work-route';
 import { WORK_VIEWS } from './work-views';
+import { registerTestCatalog } from '@/i18n/testing';
+
+registerTestCatalog();
 
 const WS = 'ws1';
 

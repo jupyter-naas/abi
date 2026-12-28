@@ -9,6 +9,8 @@
  */
 import { useCallback, useMemo } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { msg } from '@/i18n/message';
 import { Header } from '@/components/shell/header';
 import { toast } from '@/components/ui/toast';
 import type { SearchRun } from '@/components/vectors/vector-search';
@@ -32,6 +34,7 @@ import {
 import './vectors.css';
 
 export default function VectorCollection({ name }: { name: string }) {
+  const t = useTranslations('vectors.page');
   const router = useRouter();
   const searchParams = useSearchParams();
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
@@ -64,7 +67,7 @@ export default function VectorCollection({ name }: { name: string }) {
 
   return (
     <div className="vectors-root">
-      <Header title="Vectors" subtitle={name} />
+      <Header title={t('title')} subtitle={name} />
       <div className="vectors-body">
         {api && name ? (
           <VectorCollectionPage
@@ -80,7 +83,7 @@ export default function VectorCollection({ name }: { name: string }) {
             onSearched={searched}
             onModelChanged={() => void fetchCollections(workspaceId)}
             onDropped={() => {
-              toast.success(`${name} deleted`);
+              toast.success(msg('vectors.page.deleted', { name }));
               void fetchCollections(workspaceId);
               back();
             }}

@@ -30,24 +30,33 @@ from naas_abi.apps.nexus.sheets.model import SheetTab, SheetWorkbook
 from naas_abi.tools import sheets_workbook_storage as store
 
 
-def _load_model(slug: str) -> tuple[SheetWorkbook, str, str] | dict[str, Any]:
-    html, source = store.load_workbook_text(slug)
+def _load_model(
+    slug: str,
+) -> tuple[SheetWorkbook, str, str | None] | dict[str, Any]:
+    """The model, the HTML it is in and the revision it was read at."""
+    html, revision = store.load_workbook_text(slug)
     if isinstance(html, dict):
         return html
     try:
-        return parse_workbook_html(html), html, source
+        return parse_workbook_html(html), html, revision
     except ValueError as exc:
         return {"error": str(exc)}
 
 
 def _persist_model(
-    slug: str, workbook: SheetWorkbook, html_template: str, message: str
+    slug: str,
+    workbook: SheetWorkbook,
+    html_template: str,
+    message: str,
+    *,
+    base: str | None,
 ) -> dict[str, Any]:
     new_html = serialize_workbook_html(workbook, template_html=html_template)
     return store.persist_workbook(
         slug,
         new_html,
         message,
+        base=base,
         default_type="feat",
     )
 
@@ -122,14 +131,14 @@ def sheets_tools() -> list[BaseTool]:
             seed = store.load_seed_workbook_html(stem)
             if not seed:
                 return {"error": "Sheets template is missing; cannot seed a workbook."}
-            commit = sc.upsert_file(
-                repo_id=repo_id,
-                path=paths["workbook_path"],
-                content=store.seed_workbook_with_title(seed, clean_title),
-                message=f"feat(sheets): create {slug} from {stem}",
-                branch=paths["branch"],
-                **store.agent_author(),
+            created = store.commit_workbook(
+                slug,
+                store.seed_workbook_with_title(seed, clean_title),
+                f"feat(sheets): create {slug} from {stem}",
+                base=None,
             )
+            if created.get("error"):
+                return {"error": created["error"]}
             sheets_active_slug.set(slug)
             store.remember_active_slug(slug)
             return {
@@ -138,7 +147,8 @@ def sheets_tools() -> list[BaseTool]:
                 "title": clean_title,
                 "path": paths["workbook_path"],
                 "template_id": qualified,
-                "commit_sha": commit.sha,
+                "commit_sha": created["commit_sha"],
+                "revision": created["revision"],
                 "hint": (
                     "Finance seed loaded. Edit Assumptions inputs; keep formula "
                     "cells as formulas. Confirm Checks tab Status = OK."
@@ -151,7 +161,8 @@ def sheets_tools() -> list[BaseTool]:
 
     @tool
     def read_sheets_workbook(slug: str = "") -> dict[str, Any]:
-        """Read the JSON sheet model (tabs, rows). Omit slug when a workbook is open."""
+        """Read the JSON sheet model (tabs, rows) and its ``revision``, which
+        write_sheets_workbook takes. Omit slug when a workbook is open."""
         if not agent_user_id.get():
             return {"error": "No authenticated user on this agent session."}
         resolved = store.resolve_slug(slug)
@@ -160,10 +171,11 @@ def sheets_tools() -> list[BaseTool]:
         loaded = _load_model(resolved)
         if isinstance(loaded, dict) and "error" in loaded:
             return loaded
-        workbook, _html, source = loaded
+        workbook, _html, revision = loaded
         return {
             "slug": resolved,
-            "source": source,
+            "source": "forgejo",
+            "revision": revision or "",
             "title": workbook.title,
             "sheets": [tab.model_dump() for tab in workbook.sheets],
         }
@@ -171,10 +183,16 @@ def sheets_tools() -> list[BaseTool]:
     @tool
     def write_sheets_workbook(
         workbook_json: str,
+        revision: str,
         slug: str = "",
         message: str = "feat(sheets): update workbook model",
     ) -> dict[str, Any]:
-        """Replace the workbook JSON model. Prefer update_sheets_cells for bounded edits."""
+        """Replace the workbook JSON model. Prefer update_sheets_cells for bounded edits.
+
+        ``revision`` is the one read_sheets_workbook (or the last write) returned
+        for the model you started from. If the workbook changed since, nothing is
+        written: read it again and redo the change on that version.
+        """
         if not agent_user_id.get():
             return {"error": "No authenticated user on this agent session."}
         resolved = store.resolve_slug(slug)
@@ -185,10 +203,12 @@ def sheets_tools() -> list[BaseTool]:
             workbook = SheetWorkbook.model_validate(data)
         except (json.JSONDecodeError, ValueError) as exc:
             return {"error": f"invalid workbook_json: {exc}"}
-        html, _src = store.load_workbook_text(resolved)
+        html, _revision = store.load_workbook_text(resolved)
         if isinstance(html, dict):
             return html
-        result = _persist_model(resolved, workbook, html, message)
+        result = _persist_model(
+            resolved, workbook, html, message, base=revision.strip() or None
+        )
         if "error" not in result:
             note_sheets_write("workbook")
             result["ok"] = True
@@ -209,7 +229,7 @@ def sheets_tools() -> list[BaseTool]:
         loaded = _load_model(resolved)
         if isinstance(loaded, dict):
             return loaded
-        workbook, html, _source = loaded
+        workbook, html, revision = loaded
         try:
             edits = json.loads(cells_json)
             if not isinstance(edits, dict):
@@ -218,7 +238,11 @@ def sheets_tools() -> list[BaseTool]:
         except (ValueError, TypeError) as exc:
             return {"error": str(exc)}
         result = _persist_model(
-            resolved, updated, html, f"feat(sheets): edit {sheet_name} cells"
+            resolved,
+            updated,
+            html,
+            f"feat(sheets): edit {sheet_name} cells",
+            base=revision,
         )
         if "error" not in result:
             note_sheets_write("workbook")
@@ -236,7 +260,7 @@ def sheets_tools() -> list[BaseTool]:
         loaded = _load_model(resolved)
         if isinstance(loaded, dict) and "error" in loaded:
             return loaded
-        workbook, _html, source = loaded
+        workbook, _html, _revision = loaded
         try:
             evaluated, errors = calculate_workbook(workbook)
         except ValueError as exc:
@@ -258,7 +282,7 @@ def sheets_tools() -> list[BaseTool]:
             "ok": len(errors) == 0
             and all(check["status"] != "BREAK" for check in checks),
             "slug": resolved,
-            "source": source,
+            "source": "forgejo",
             "errors": errors,
             "checks": checks,
             "note": "Formulas left intact in workbook.html; this is a read-only check.",
@@ -299,7 +323,7 @@ def sheets_tools() -> list[BaseTool]:
         loaded = _load_model(resolved)
         if isinstance(loaded, dict) and "error" in loaded:
             return loaded
-        workbook, html, _source = loaded
+        workbook, html, revision = loaded
         tab = next((t for t in workbook.sheets if t.name == sheet_name), None)
         if tab is None:
             workbook.sheets.append(SheetTab(name=sheet_name, rows=rows))
@@ -310,6 +334,7 @@ def sheets_tools() -> list[BaseTool]:
             workbook,
             html,
             f"feat(sheets): import dataset {namespace}/{dataset_name}",
+            base=revision,
         )
         if "error" not in result:
             note_sheets_write(f"dataset {namespace}/{dataset_name}")

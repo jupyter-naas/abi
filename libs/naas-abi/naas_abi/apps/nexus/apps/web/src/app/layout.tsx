@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next';
+import { getLocale, getMessages, getTranslations } from 'next-intl/server';
 import localFont from 'next/font/local';
 import Script from 'next/script';
 import { AnalyticsPageTracker } from '@/components/analytics-page-tracker';
@@ -12,7 +13,13 @@ import { WebSocketProvider } from '@/contexts/websocket-context';
 import { parseDevAppUrls } from '@/lib/app-html';
 import { VIEW_STORAGE_GUARD } from '@/lib/view-storage-guard';
 import { BRAND_COLOR_BOOT } from '@/lib/brand-color-cache';
-import { DARK_BACKGROUND, LIGHT_BACKGROUND } from '@/lib/web-app-manifest';
+import { appleTouchIcon, viewportThemeColor } from '@/lib/web-app-manifest';
+import { fetchTenantBranding } from '@/lib/tenant-branding';
+import { IntlRootProvider } from '@/i18n/client-provider';
+import { localeDirection } from '@/i18n/direction';
+import { LocaleSync } from '@/i18n/locale-sync';
+import { requestLanguages } from '@/i18n/request';
+import { pickMessages, ROOT_NAMESPACES, type CatalogMessages } from '@/i18n/messages';
 import './globals.css';
 
 const inter = localFont({
@@ -20,6 +27,28 @@ const inter = localFont({
   variable: '--font-inter',
   display: 'swap',
   weight: '100 900',
+  // The file holds Latin alone: Cyrillic, Han, kana, Hangul and Devanagari take the system's
+  // sans-serif (picked by `<html lang>`), never the browser's serif.
+  fallback: ['system-ui', 'sans-serif'],
+});
+
+// Arabic letters (#2241, D6): IBM Plex Sans Arabic (OFL, public/fonts/IBMPlexSansArabic-OFL.txt),
+// the Arabic glyphs alone. First in the stack (tailwind.config.ts, `fontFamily.sans`) but limited to
+// the Arabic blocks by its unicode-range, so Latin letters stay in Inter and the browser fetches it
+// only for a page that shows Arabic: never preloaded, and no fallback face of its own, which would
+// otherwise take the Latin letters from Inter.
+const plexArabic = localFont({
+  src: [
+    { path: '../../public/fonts/IBMPlexSansArabic-Regular.woff2', weight: '400' },
+    { path: '../../public/fonts/IBMPlexSansArabic-Medium.woff2', weight: '500' },
+    { path: '../../public/fonts/IBMPlexSansArabic-SemiBold.woff2', weight: '600' },
+    { path: '../../public/fonts/IBMPlexSansArabic-Bold.woff2', weight: '700' },
+  ],
+  variable: '--font-arabic',
+  display: 'swap',
+  preload: false,
+  adjustFontFallback: false,
+  declarations: [{ prop: 'unicode-range', value: 'U+0600-06FF, U+0750-077F, U+0870-08FF, U+FB50-FDFF, U+FE70-FEFC' }],
 });
 
 const jetbrainsMono = localFont({
@@ -27,67 +56,24 @@ const jetbrainsMono = localFont({
   variable: '--font-mono',
   display: 'swap',
   weight: '100 800',
+  fallback: ['ui-monospace', 'monospace'],
 });
 
-const DEFAULT_TITLE = 'ABI Nexus | naas.ai';
-const DEFAULT_DESCRIPTION =
-  'The coordination platform where AI agents, knowledge, and humans connect into actionable intelligence.';
 const DEFAULT_OG_IMAGE = '/abi-logo-rounded.png';
-const DEFAULT_APP_NAME = 'Nexus';
-const DEFAULT_APPLE_ICON = '/icons/app/apple-touch-icon.png';
 
-const THEMES = new Set(['light', 'dark', 'system']);
 // The theme of a browser that has none stored yet, when the platform sets none.
 const DEFAULT_THEME = 'light';
-// Past it, a page renders with the defaults (title, light) rather than wait.
-const TENANT_FETCH_TIMEOUT_MS = 2000;
-
-async function fetchTenantBranding(): Promise<{
-  title: string;
-  /** The name the Home Screen shows: the site's name, else the tab title. */
-  appName: string;
-  description: string | null;
-  ogImageUrl: string | null;
-  faviconUrl: string | null;
-  defaultTheme: string | null;
-}> {
-  const apiBase =
-    process.env.NEXUS_INTERNAL_API_URL ||
-    process.env.NEXUS_API_URL ||
-    process.env.NEXT_PUBLIC_API_URL ||
-    'http://localhost:9879';
-
-  try {
-    // The root layout waits on it: an API that hangs must not hold every page.
-    const res = await fetch(`${apiBase}/api/tenant`, {
-      next: { revalidate: 60 },
-      signal: AbortSignal.timeout(TENANT_FETCH_TIMEOUT_MS),
-    });
-    if (!res.ok) {
-      return { title: DEFAULT_TITLE, appName: DEFAULT_APP_NAME, description: null, ogImageUrl: null, faviconUrl: null, defaultTheme: null };
-    }
-    const data = await res.json();
-    return {
-      title: (data.og_title ?? data.tab_title ?? DEFAULT_TITLE) as string,
-      appName: (data.name || data.tab_title || DEFAULT_APP_NAME) as string,
-      description: (data.og_description ?? null) as string | null,
-      ogImageUrl: (data.og_image_url ?? null) as string | null,
-      faviconUrl: (data.favicon_url ?? null) as string | null,
-      // Platform Settings: the configuration's `tenant.default_theme`.
-      defaultTheme: THEMES.has(data.default_theme) ? (data.default_theme as string) : null,
-    };
-  } catch {
-    return { title: DEFAULT_TITLE, appName: DEFAULT_APP_NAME, description: null, ogImageUrl: null, faviconUrl: null, defaultTheme: null };
-  }
-}
 
 export async function generateMetadata(): Promise<Metadata> {
   const metadataBase = new URL(
     process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3042'
   );
 
-  const { title, appName, description, ogImageUrl, faviconUrl } = await fetchTenantBranding();
-  const resolvedDescription = description ?? DEFAULT_DESCRIPTION;
+  const [branding, t] = await Promise.all([fetchTenantBranding(), getTranslations('shell.metadata')]);
+  const { appName, ogImageUrl, faviconUrl, logoUrl } = branding;
+  // The configuration's title and description, else the catalog's, in the page's language.
+  const title = branding.title ?? t('title');
+  const resolvedDescription = branding.description ?? t('description');
   const ogImage = ogImageUrl || DEFAULT_OG_IMAGE;
   const iconUrl = faviconUrl || '/favicon.ico';
 
@@ -109,8 +95,8 @@ export async function generateMetadata(): Promise<Metadata> {
     icons: {
       icon: iconUrl,
       shortcut: iconUrl,
-      // The home screen icon of an iPhone: the 180 px touch icon, not the 35 px favicon.
-      apple: faviconUrl || DEFAULT_APPLE_ICON,
+      // The home screen icon of an iPhone: the tenant's logo, else ABI's at 180 px, never the favicon.
+      apple: appleTouchIcon({ logo_url: logoUrl }),
     },
     // Added to the home screen, it opens full screen (`app/manifest.ts`), named after the tenant.
     appleWebApp: { capable: true, title: appName },
@@ -119,18 +105,20 @@ export async function generateMetadata(): Promise<Metadata> {
 
 // `cover`: the page runs under the notch and the home indicator, so the safe-area insets
 // the phone shell pads with (`env(safe-area-inset-*)`) are no longer 0. The browser's bar
-// takes the page's background. `resizes-content`: Android's keyboard shrinks the page (by
-// default it only covers it), so a bottom sheet and its field stay above the keyboard.
-export const viewport: Viewport = {
-  width: 'device-width',
-  initialScale: 1,
-  viewportFit: 'cover',
-  interactiveWidget: 'resizes-content',
-  themeColor: [
-    { media: '(prefers-color-scheme: light)', color: LIGHT_BACKGROUND },
-    { media: '(prefers-color-scheme: dark)', color: DARK_BACKGROUND },
-  ],
-};
+// takes the page's background in the app's theme: the platform's default theme here, then
+// the theme the page shows (`ThemeColorSync`), not the phone's light or dark setting.
+// `resizes-content`: Android's keyboard shrinks the page (by default it only covers it), so
+// a bottom sheet and its field stay above the keyboard.
+export async function generateViewport(): Promise<Viewport> {
+  const { defaultTheme } = await fetchTenantBranding();
+  return {
+    width: 'device-width',
+    initialScale: 1,
+    viewportFit: 'cover',
+    interactiveWidget: 'resizes-content',
+    themeColor: viewportThemeColor(defaultTheme ?? DEFAULT_THEME),
+  };
+}
 
 function getServerRuntimeConfig() {
   return {
@@ -168,10 +156,24 @@ export default async function RootLayout({
   // A browser with no theme stored yet starts in the platform's (the sign-in landing
   // and the pages outside a workspace); a workspace then applies its organization's.
   // Same cached request as generateMetadata.
-  const { defaultTheme } = await fetchTenantBranding();
+  const [{ defaultTheme }, locale, messages, languages] = await Promise.all([
+    fetchTenantBranding(),
+    getLocale(),
+    getMessages(),
+    requestLanguages(),
+  ]);
 
   return (
-    <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable}`} suppressHydrationWarning>
+    // The page's direction comes from its language (#2241, D1), on the server: no flash.
+    <html
+      lang={locale}
+      dir={localeDirection(locale)}
+      // globals.css scrolls smoothly; without this, Next 16 would animate the jump to the top of
+      // each new page too.
+      data-scroll-behavior="smooth"
+      className={`${inter.variable} ${plexArabic.variable} ${jetbrainsMono.variable}`}
+      suppressHydrationWarning
+    >
       <head>
         {/* The workspace's or organization's colors this page last showed, before it paints: no
             flash of the platform's colors on a hard refresh (lib/brand-color-cache.ts). A plain
@@ -179,7 +181,7 @@ export default async function RootLayout({
             Next's runtime, after the first paint. */}
         <script id="nexus-brand-colors-boot" dangerouslySetInnerHTML={{ __html: BRAND_COLOR_BOOT }} />
       </head>
-      <body className={`${inter.className} antialiased`}>
+      <body className="font-sans antialiased">
         {/* During a view ("View as") the browser keeps nothing: before any store exists. */}
         <Script
           id="nexus-view-storage-guard"
@@ -200,17 +202,26 @@ export default async function RootLayout({
           enableSystem
           disableTransitionOnChange
         >
-          <TenantProvider>
-            <AuthSessionManager />
-            <ViewBanner />
-            <WebSocketProvider>
-              <AnalyticsPageTracker />
-              <NotificationsLive />
-              {children}
-            </WebSocketProvider>
-            {/* The app's one toast stack: any component calls toast() from components/ui/toast. */}
-            <Toaster />
-          </TenantProvider>
+          {/* The page's language (D4, #2186) and the namespaces every page needs; a feature adds its own
+              (IntlScope, src/i18n/README.md). */}
+          <IntlRootProvider
+            locale={locale}
+            messages={pickMessages(messages as CatalogMessages, ROOT_NAMESPACES)}
+            languages={languages.map(({ code, name }) => ({ code, name }))}
+          >
+            <TenantProvider>
+              <LocaleSync />
+              <AuthSessionManager />
+              <ViewBanner />
+              <WebSocketProvider>
+                <AnalyticsPageTracker />
+                <NotificationsLive />
+                {children}
+              </WebSocketProvider>
+              {/* The app's one toast stack: any component calls toast() from components/ui/toast. */}
+              <Toaster />
+            </TenantProvider>
+          </IntlRootProvider>
         </ThemeProvider>
       </body>
     </html>

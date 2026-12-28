@@ -8,6 +8,7 @@
  */
 import { memo } from 'react';
 import { ChevronDown, ChevronRight, Hand, Link2, ListTree } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Badge } from '@/components/ui/badge';
 import { agentLabel, runMark, runsHere, type NeedsYou } from '@/lib/work/board-model';
 import type { Task, TaskState, WorkflowDefinition } from '@/lib/work/types';
@@ -24,6 +25,7 @@ export interface CardInfo {
 }
 
 function Marks({ info }: { info: CardInfo }) {
+  const t = useTranslations('work.card');
   const { task, state, definition } = info;
   const runs = runsHere(task, state);
   const subtasks = task.subtask_ids.length;
@@ -43,7 +45,7 @@ function Marks({ info }: { info: CardInfo }) {
       {state?.held && (
         <Badge variant="warning" title={state.held} data-mark="held">
           <Hand size={11} aria-hidden="true" />
-          Held
+          {t('held')}
         </Badge>
       )}
       {after.length > 0 && (
@@ -52,18 +54,18 @@ function Marks({ info }: { info: CardInfo }) {
           data-mark="after"
           title={
             state?.after_hold === 'lands'
-              ? `Lands after ${after.map((id) => `#${id}`).join(', ')}`
-              : `Comes after ${after.map((id) => `#${id}`).join(', ')}`
+              ? t('landsAfter', { tasks: after.map((id) => `#${id}`).join(', ') })
+              : t('comesAfter', { tasks: after.map((id) => `#${id}`).join(', ') })
           }
         >
           <Link2 size={11} aria-hidden="true" />
-          After {after.map((id) => `#${id}`).join(', ')}
+          {t('after', { tasks: after.map((id) => `#${id}`).join(', ') })}
         </Badge>
       )}
       {subtasks > 0 && (
         <Badge variant="neutral" data-mark="subtasks">
           <ListTree size={11} aria-hidden="true" />
-          {subtasks} {subtasks === 1 ? 'subtask' : 'subtasks'}
+          {t('subtasks', { count: subtasks })}
         </Badge>
       )}
     </span>
@@ -105,6 +107,7 @@ export const TaskRowBody = memo(function TaskRowBody({
   folded: boolean;
   onFold?: (taskId: number) => void;
 }) {
+  const t = useTranslations('work.card');
   const { task, project, needs, stage } = info;
   return (
     <>
@@ -113,7 +116,7 @@ export const TaskRowBody = memo(function TaskRowBody({
           <button
             type="button"
             className="work-row-fold-button"
-            aria-label={folded ? `Show the ${subtasks} subtasks of #${task.id}` : `Hide the subtasks of #${task.id}`}
+            aria-label={folded ? t('showSubtasks', { count: subtasks, id: task.id }) : t('hideSubtasks', { id: task.id })}
             aria-expanded={!folded}
             tabIndex={-1}
             onClick={(event) => {

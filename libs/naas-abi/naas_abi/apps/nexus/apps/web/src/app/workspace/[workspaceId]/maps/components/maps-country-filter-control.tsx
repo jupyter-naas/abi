@@ -1,7 +1,10 @@
 'use client';
 
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
+import { useDismiss } from '@/hooks/use-dismiss';
 import { Filter, Search } from 'lucide-react';
+import { msg, useText, type Text } from '@/i18n/message';
+import { useTranslations } from 'next-intl';
 
 export type MapsCountryFilter =
   | { mode: 'all' }
@@ -19,12 +22,12 @@ export function isCountryFilterActive(filter: MapsCountryFilter): boolean {
 export function mapsCountryFilterLabel(
   selected: MapsCountryFilter,
   allCount: number,
-): string {
-  if (selected.mode === 'all') return 'All countries';
-  if (selected.mode === 'none') return 'No countries';
+): Text {
+  if (selected.mode === 'all') return msg('maps.countryFilter.all');
+  if (selected.mode === 'none') return msg('maps.countryFilter.none');
   if (selected.countries.size === 1) return [...selected.countries][0];
-  if (selected.countries.size === allCount) return 'All countries';
-  return `${selected.countries.size} countries`;
+  if (selected.countries.size === allCount) return msg('maps.countryFilter.all');
+  return msg('maps.countryFilter.some', { count: selected.countries.size });
 }
 
 export function pinMatchesCountryFilter(
@@ -52,7 +55,10 @@ export function MapsCountryFilterControl({
   open,
   onOpenChange,
 }: MapsCountryFilterControlProps) {
-  const rootRef = useRef<HTMLSpanElement>(null);
+  const { ref: rootRef } = useDismiss<HTMLSpanElement>(open, onOpenChange);
+  const t = useTranslations('maps.countryFilter');
+  const tc = useTranslations('common');
+  const text = useText();
   const panelId = useId();
   const [draft, setDraft] = useState('');
 
@@ -65,22 +71,6 @@ export function MapsCountryFilterControl({
   useEffect(() => {
     if (!open) setDraft('');
   }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: MouseEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) onOpenChange(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onOpenChange(false);
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [open, onOpenChange]);
 
   function isChecked(country: string): boolean {
     if (selected.mode === 'all') return true;
@@ -118,14 +108,14 @@ export function MapsCountryFilterControl({
         onClick={() => onOpenChange(!open)}
       >
         <Filter size={15} aria-hidden />
-        {mapsCountryFilterLabel(selected, countries.length)}
+        {text(mapsCountryFilterLabel(selected, countries.length))}
       </button>
       {open ? (
         <div
           id={panelId}
           className="maps-country-filter__panel"
           role="dialog"
-          aria-label="Filter by country"
+          aria-label={t('filterBy')}
           onMouseDown={(event) => event.stopPropagation()}
         >
           <label className="maps-country-filter__search">
@@ -133,8 +123,8 @@ export function MapsCountryFilterControl({
             <input
               type="text"
               value={draft}
-              placeholder="Search countries…"
-              aria-label="Search countries"
+              placeholder={t('searchPlaceholder')}
+              aria-label={t('searchLabel')}
               autoComplete="off"
               onChange={(event) => setDraft(event.target.value)}
             />
@@ -145,14 +135,14 @@ export function MapsCountryFilterControl({
               className="maps-country-filter__reset"
               onClick={() => onChange({ mode: 'all' })}
             >
-              Select all
+              {tc('selectAll')}
             </button>
             <button
               type="button"
               className="maps-country-filter__reset"
               onClick={() => onChange({ mode: 'none' })}
             >
-              Deselect all
+              {t('deselectAll')}
             </button>
           </div>
           <ul className="maps-country-filter__list">
@@ -169,7 +159,7 @@ export function MapsCountryFilterControl({
               </li>
             ))}
             {!filtered.length ? (
-              <li className="maps-country-filter__empty">No country matches</li>
+              <li className="maps-country-filter__empty">{t('noMatch')}</li>
             ) : null}
           </ul>
         </div>

@@ -1,6 +1,10 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { contentSummary, initialValues, questionContent, questionFields } from './question-form';
 import type { QuestionSchema } from './reducer';
+import { registerTestCatalog } from '@/i18n/testing';
+
+registerTestCatalog();
 
 const schema: QuestionSchema = {
   type: 'object',

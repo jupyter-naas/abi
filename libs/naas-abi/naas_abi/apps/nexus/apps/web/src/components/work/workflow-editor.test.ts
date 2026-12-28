@@ -3,6 +3,7 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { testText, withIntl } from '@/i18n/testing';
 import { WorkApiError } from '@/lib/work/api';
 import type { Workflow, WorkflowOptions } from '@/lib/work/types';
 import { CONFLICT_MESSAGE } from '@/lib/work/workflow-save';
@@ -54,7 +55,7 @@ async function render(props: WorkflowEditorProps) {
     document.body.append(host);
     root = createRoot(host);
   }
-  await act(async () => root!.render(createElement(WorkflowEditor, props)));
+  await act(async () => root!.render(withIntl(createElement(WorkflowEditor, props))));
 }
 
 const button = (text: string) =>
@@ -117,7 +118,7 @@ describe('the workflow editor', () => {
     await click('Save');
     expect(updateWorkflow).toHaveBeenCalledOnce();
     expect(updateWorkflow.mock.calls[0][3]).toBe(3);
-    expect(editor().textContent).toContain(CONFLICT_MESSAGE);
+    expect(editor().textContent).toContain(testText()(CONFLICT_MESSAGE));
     expect(onReload).toHaveBeenCalledOnce();
     // The draft starts again from the newest read.
     expect(editor().getAttribute('data-dirty')).toBe('false');

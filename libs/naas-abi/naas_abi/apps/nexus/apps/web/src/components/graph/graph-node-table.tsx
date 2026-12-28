@@ -12,7 +12,10 @@ import {
   Search,
   X,
 } from 'lucide-react';
+import { useFormatter, useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
+import { isRtlElement } from '@/i18n/bidi';
+import { dropsAfter } from './drop-after';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
@@ -99,18 +102,13 @@ type SortDir = 'asc' | 'desc';
 export type CsvEncoding = 'utf-8' | 'utf-8-bom' | 'latin-1' | 'windows-1252' | 'iso-8859-15';
 export type CsvOptions = { encoding: CsvEncoding; separator: string; decimal: string };
 
-const CSV_ENCODINGS: { value: CsvEncoding; label: string }[] = [
-  { value: 'utf-8', label: 'UTF-8' },
-  { value: 'utf-8-bom', label: 'UTF-8 with BOM (Excel)' },
-  { value: 'windows-1252', label: 'Windows-1252 (Western Europe)' },
-  { value: 'latin-1', label: 'Latin-1 / ISO-8859-1' },
-  { value: 'iso-8859-15', label: 'ISO-8859-15 (Latin-9, € sign)' },
-];
+/** The encodings offered, in this order; their names are the catalog's (`graph.nodeTable.csv.encodings`). */
+const CSV_ENCODINGS: CsvEncoding[] = ['utf-8', 'utf-8-bom', 'windows-1252', 'latin-1', 'iso-8859-15'];
 
 /** Export CSV options: encoding (among `encodings`), column and decimal separators, then Export. */
 export function CsvExportDialog({
   open,
-  encodings = CSV_ENCODINGS.map((e) => e.value),
+  encodings = CSV_ENCODINGS,
   onClose,
   onExport,
 }: {
@@ -119,47 +117,49 @@ export function CsvExportDialog({
   onClose: () => void;
   onExport: (options: CsvOptions) => void;
 }) {
+  const t = useTranslations('graph.nodeTable.csv');
+  const tc = useTranslations('common');
   const [options, setOptions] = useState<CsvOptions>({ encoding: 'utf-8', separator: ';', decimal: ',' });
   const set = (patch: Partial<CsvOptions>) => setOptions((o) => ({ ...o, ...patch }));
   return (
     <Dialog
       open={open}
       size="sm"
-      title="Export CSV options"
+      title={t('title')}
       onClose={onClose}
       onSubmit={() => onExport(options)}
       footer={
         <>
           <Button variant="secondary" size="sm" onClick={onClose}>
-            Cancel
+            {tc('cancel')}
           </Button>
           <Button size="sm" onClick={() => onExport(options)}>
-            Export
+            {tc('export')}
           </Button>
         </>
       }
     >
-      <Field label="Encoding" htmlFor="csv-export-encoding">
+      <Field label={t('encoding')} htmlFor="csv-export-encoding">
         <Select id="csv-export-encoding" value={options.encoding} onChange={(e) => set({ encoding: e.target.value as CsvEncoding })}>
-          {CSV_ENCODINGS.filter((e) => encodings.includes(e.value)).map((e) => (
-            <option key={e.value} value={e.value}>
-              {e.label}
+          {CSV_ENCODINGS.filter((e) => encodings.includes(e)).map((e) => (
+            <option key={e} value={e}>
+              {t(`encodings.${e}`)}
             </option>
           ))}
         </Select>
       </Field>
-      <Field label="Column separator" htmlFor="csv-export-separator">
+      <Field label={t('columnSeparator')} htmlFor="csv-export-separator">
         <Select id="csv-export-separator" value={options.separator} onChange={(e) => set({ separator: e.target.value })}>
-          <option value=";">Semicolon ( ; )</option>
-          <option value=",">Comma ( , )</option>
-          <option value={'\t'}>Tab</option>
-          <option value="|">Pipe ( | )</option>
+          <option value=";">{t('semicolon')}</option>
+          <option value=",">{t('comma')}</option>
+          <option value={'\t'}>{t('tab')}</option>
+          <option value="|">{t('pipe')}</option>
         </Select>
       </Field>
-      <Field label="Decimal separator" htmlFor="csv-export-decimal">
+      <Field label={t('decimalSeparator')} htmlFor="csv-export-decimal">
         <Select id="csv-export-decimal" value={options.decimal} onChange={(e) => set({ decimal: e.target.value })}>
-          <option value=",">Comma ( , )</option>
-          <option value=".">Period ( . )</option>
+          <option value=",">{t('comma')}</option>
+          <option value=".">{t('period')}</option>
         </Select>
       </Field>
     </Dialog>
@@ -250,6 +250,8 @@ function FilterDropdown({
   onClose: () => void;
   anchorRef: React.MutableRefObject<HTMLButtonElement | null>;
 }) {
+  const t = useTranslations('graph.nodeTable');
+  const tCommon = useTranslations('common');
   const dropRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState('');
@@ -258,7 +260,11 @@ function FilterDropdown({
   useEffect(() => {
     if (anchorRef.current) {
       const rect = anchorRef.current.getBoundingClientRect();
-      const left = Math.max(4, rect.right + window.scrollX - 208);
+      // Lined up with the anchor's end (its right edge left to right, its left edge right to left), 4px inside the page.
+      const width = 208; // w-52
+      const left = isRtlElement(anchorRef.current)
+        ? Math.min(rect.left, document.documentElement.clientWidth - width - 4) + window.scrollX
+        : Math.max(4, rect.right + window.scrollX - width);
       setPos({ top: rect.bottom + window.scrollY + 2, left });
     }
     inputRef.current?.focus();
@@ -319,7 +325,7 @@ function FilterDropdown({
           ref={inputRef}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search values…"
+          placeholder={tCommon('searchValues')}
           className="flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
           onKeyDown={(e) => e.key === 'Escape' && onClose()}
         />
@@ -340,14 +346,14 @@ function FilterDropdown({
             onChange={toggleAll}
             className="h-3.5 w-3.5 cursor-pointer accent-workspace-accent"
           />
-          (Select All)
+          {t('selectAll')}
         </label>
       )}
 
       {/* Value list */}
       <div className="overflow-y-auto">
         {displayed.length === 0 ? (
-          <p className="px-2 py-3 text-center text-xs text-muted-foreground">No values</p>
+          <p className="px-2 py-3 text-center text-xs text-muted-foreground">{tCommon('noValues')}</p>
         ) : (
           displayed.map((val) => (
             <label
@@ -370,8 +376,8 @@ function FilterDropdown({
       <div className="flex items-center justify-between border-t border-border px-2 py-1 shrink-0">
         <span className="text-[10px] text-muted-foreground">
           {selectedValues === undefined
-            ? 'All selected'
-            : `${selectedValues.length} / ${availableValues.length}`}
+            ? t('allSelected')
+            : t('selectedCount', { selected: selectedValues.length, total: availableValues.length })}
         </span>
         <button
           onClick={onClose}
@@ -388,6 +394,9 @@ function FilterDropdown({
 // ─── Inner table renderer ─────────────────────────────────────────────────────
 
 function DataTable({ columns, rows, exportFilename, statsSlot }: { columns: ColDef[]; rows: RowData[]; exportFilename?: string; statsSlot?: ReactNode }) {
+  const t = useTranslations('graph.nodeTable');
+  const tc = useTranslations('common');
+  const format = useFormatter();
   const [sortKey, setSortKey] = useState<string>(columns[0]?.key ?? '');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
   const [filters, setFilters] = useState<Record<string, string[]>>({});
@@ -484,20 +493,20 @@ function DataTable({ columns, rows, exportFilename, statsSlot }: { columns: ColD
         {hasFilters && (
           <div className="flex flex-1 items-center gap-2 rounded border border-amber-200 bg-amber-50/70 dark:border-amber-800 dark:bg-amber-950/20 px-3 py-1.5 text-xs text-muted-foreground">
             <ListFilter className="h-3 w-3 shrink-0" />
-            <span>{sorted.length} of {rows.length.toLocaleString()} row(s) shown</span>
-            <button onClick={clearAllFilters} className="ml-auto underline hover:text-foreground">
-              Clear all filters
+            <span>{t('rowsShown', { shown: sorted.length, total: rows.length })}</span>
+            <button onClick={clearAllFilters} className="ms-auto underline hover:text-foreground">
+              {tc('clearAllFilters')}
             </button>
           </div>
         )}
         <button
           onClick={() => setCsvExportOpen(true)}
           disabled={sorted.length === 0}
-          className="ml-auto flex items-center gap-1.5 rounded border border-border px-2.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-          title="Export visible rows as CSV"
+          className="ms-auto flex items-center gap-1.5 rounded border border-border px-2.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          title={t('exportTitle')}
         >
           <Download className="h-3 w-3" />
-          Export CSV
+          {t('exportCsv')}
         </button>
       </div>
 
@@ -522,9 +531,8 @@ function DataTable({ columns, rows, exportFilename, statsSlot }: { columns: ColD
                       e.preventDefault();
                       e.dataTransfer.dropEffect = 'move';
                       if (key === dragCol) return;
-                      const rect = e.currentTarget.getBoundingClientRect();
                       setDragOverCol(key);
-                      setDragInsertAfter(e.clientX > rect.left + rect.width / 2);
+                      setDragInsertAfter(dropsAfter(e));
                     }}
                     onDragLeave={(e) => {
                       if (!e.currentTarget.contains(e.relatedTarget as Node)) {
@@ -534,8 +542,7 @@ function DataTable({ columns, rows, exportFilename, statsSlot }: { columns: ColD
                     onDrop={(e) => {
                       e.preventDefault();
                       if (!dragCol || dragCol === key) { setDragCol(null); setDragOverCol(null); return; }
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      const insertAfter = e.clientX > rect.left + rect.width / 2;
+                      const insertAfter = dropsAfter(e);
                       setColOrder((prev) => {
                         const next = [...prev];
                         let from = next.indexOf(dragCol);
@@ -550,10 +557,10 @@ function DataTable({ columns, rows, exportFilename, statsSlot }: { columns: ColD
                     }}
                     onDragEnd={() => { setDragCol(null); setDragOverCol(null); }}
                     className={cn(
-                      'border border-border px-0 py-0 text-left cursor-grab select-none',
+                      'border border-border px-0 py-0 text-start cursor-grab select-none',
                       isDragging && 'opacity-40',
-                      isDropTarget && !dragInsertAfter && 'border-l-[3px] border-l-blue-500',
-                      isDropTarget && dragInsertAfter && 'border-r-[3px] border-r-blue-500',
+                      isDropTarget && !dragInsertAfter && 'border-s-[3px] border-s-blue-500',
+                      isDropTarget && dragInsertAfter && 'border-e-[3px] border-e-blue-500',
                     )}
                   >
                     <div className="flex items-stretch">
@@ -582,12 +589,12 @@ function DataTable({ columns, rows, exportFilename, statsSlot }: { columns: ColD
                           setOpenFilter((prev) => (prev === key ? null : key));
                         }}
                         className={cn(
-                          'flex shrink-0 items-center border-l border-border px-1.5 py-2 transition-colors hover:bg-workspace-accent-10',
+                          'flex shrink-0 items-center border-s border-border px-1.5 py-2 transition-colors hover:bg-workspace-accent-10',
                           isActiveFilter
                             ? 'text-workspace-accent bg-workspace-accent/5'
                             : 'text-muted-foreground hover:text-foreground',
                         )}
-                        title={isActiveFilter ? `Filter active (${(filters[key] ?? []).length} value(s))` : 'Filter'}
+                        title={isActiveFilter ? t('filterActive', { count: (filters[key] ?? []).length }) : tc('filter')}
                       >
                         <ListFilter className={cn('h-3 w-3', isActiveFilter && 'fill-workspace-accent/20')} />
                       </button>
@@ -617,7 +624,7 @@ function DataTable({ columns, rows, exportFilename, statsSlot }: { columns: ColD
                     key={key}
                     className={cn(
                       'border border-border px-2 py-1.5 max-w-[240px] truncate',
-                      align === 'right' && 'text-right tabular-nums',
+                      align === 'right' && 'text-end tabular-nums',
                     )}
                     title={row.cells[key] ?? ''}
                   >
@@ -633,7 +640,7 @@ function DataTable({ columns, rows, exportFilename, statsSlot }: { columns: ColD
                   colSpan={displayColumns.length}
                   className="border border-border px-5 py-10 text-center text-sm text-muted-foreground"
                 >
-                  No rows match the current filters.
+                  {t('noRows')}
                 </td>
               </tr>
             )}
@@ -654,12 +661,16 @@ function DataTable({ columns, rows, exportFilename, statsSlot }: { columns: ColD
       <div className="flex items-center justify-between gap-4 pt-1 text-xs text-muted-foreground shrink-0">
         <span>
           {sorted.length === 0
-            ? 'No results'
-            : `${pageStart + 1}–${Math.min(pageStart + pageSize, sorted.length)} of ${sorted.length.toLocaleString()} row(s)`}
+            ? tc('noResults')
+            : t('range', {
+                from: format.number(pageStart + 1),
+                to: format.number(Math.min(pageStart + pageSize, sorted.length)),
+                total: sorted.length,
+              })}
         </span>
         <div className="flex items-center gap-4">
           <div className="flex items-center gap-1.5">
-            <span>Rows:</span>
+            <span>{t('rows')}</span>
             <div className="flex items-center gap-0.5">
               {PAGE_SIZES.map((size) => (
                 <button
@@ -717,6 +728,7 @@ export function GraphNodeTable({
   chainSelectedPropUrisPerClass,
   statsSlot,
 }: GraphNodeTableProps) {
+  const relationColumn = useTranslations('graph.nodeTable')('relationColumn');
   const { columns, rows } = useMemo<{ columns: ColDef[]; rows: RowData[] }>(() => {
     if (mode === 'single') {
       const cls = classLabel ?? 'Node';
@@ -843,7 +855,7 @@ export function GraphNodeTable({
         const colKey = `${domCls}.${uriFragment(propUri)}`;
         return { key: colKey, label: colKey, align: 'left' as const };
       }),
-      { key: 'Relation', label: 'Relation', align: 'left' },
+      { key: 'Relation', label: relationColumn, align: 'left' },
       { key: `${rngCls}.uri`, label: `${rngCls}.uri`, align: 'left' },
       { key: `${rngCls}.label`, label: `${rngCls}.label`, align: 'left' },
       ...rngExtraUris.map((propUri) => {
@@ -888,6 +900,7 @@ export function GraphNodeTable({
     chainPairs,
     chainRows,
     chainSelectedPropUrisPerClass,
+    relationColumn,
   ]);
 
   const filename = mode === 'single'

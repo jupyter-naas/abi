@@ -1,7 +1,7 @@
 """Slides chat policy: research first, then write, on the configured model.
 
 Used by SlidesAgent, slides tools, and Nexus chat so a current-events brief cannot
-skip web_search and dump template filler into deck.html.
+skip web_search and fill a deck with template filler.
 
 The server owns the model for a slides turn. Whatever the composer had
 selected, slides run on ``abi_slides_agent_model`` when it is set and on
@@ -26,10 +26,9 @@ from naas_abi_core.services.agent.context import (
     slides_active_slug,
     slides_brief,
     slides_creation_intent,
-    slides_list_calls,
+    slides_reads,
     slides_research_queries,
     slides_research_required,
-    slides_section_read_indexes,
     slides_writes_completed,
 )
 
@@ -75,28 +74,25 @@ _UNRESEARCHED_WRITE_ERROR = (
 )
 
 MAX_SLIDES_SEARCHES = 4
-MAX_SLIDES_SECTION_READS = 3
+MAX_SLIDE_READS = 3
 _SEARCH_BUDGET_MESSAGE = (
     "Search budget reached (4 queries). Do not call web_search or web_fetch "
-    "again. Call list_slides_sections once, then write the open deck.html in "
-    "one write_slides_sections or write_slides_deck. Do not read every section."
+    "again. Write the deck now: list_layouts once, then add_slide or set_slots "
+    "for each slide."
 )
-_LIST_ONCE_MESSAGE = (
-    "list_slides_sections already ran this turn. Use that outline. "
-    "Do not list again. Write with write_slides_sections or write_slides_deck."
+_DECK_READ_ONCE_MESSAGE = (
+    "read_deck already ran this turn. Use that outline. "
+    "Do not read it again. Write with add_slide or set_slots."
 )
-_SECTION_READ_BUDGET_MESSAGE = (
-    f"read_slides_section budget reached ({MAX_SLIDES_SECTION_READS} slides "
-    "this turn). Do not read every section. Write the deck with "
-    "write_slides_sections or write_slides_deck, or replace_in_slides_deck "
-    "for one copy edit."
+_SLIDE_READ_BUDGET_MESSAGE = (
+    f"read_slide budget reached ({MAX_SLIDE_READS} slides "
+    "this turn). Do not read every slide. Write with set_slots or add_slide."
 )
-_SECTION_REREAD_MESSAGE = (
-    "You already read this section this turn. Do not re-read it. "
-    "Write or replace instead."
+_SLIDE_REREAD_MESSAGE = (
+    "You already read this slide this turn. Do not re-read it. Write instead."
 )
-_SECTION_READ_AFTER_WRITE_MESSAGE = (
-    "You already wrote this section this turn. Do not re-read it. "
+_SLIDE_READ_AFTER_WRITE_MESSAGE = (
+    "You already wrote this slide this turn. Do not re-read it. "
     "Report what changed, or write a different slide."
 )
 
@@ -243,7 +239,7 @@ def apply_slides_model_override(
 
 
 def slides_brief_requires_research(message: str, has_prior_assistant: bool) -> bool:
-    """True when the model must call web_search before writing HTML."""
+    """True when the model must call web_search before writing the deck."""
     text = (message or "").strip()
     if not text:
         return False
@@ -323,39 +319,45 @@ def bind_slides_research_policy(
 
 
 def _reset_slides_read_budget() -> None:
-    slides_list_calls.set(0)
-    slides_section_read_indexes.set([])
+    slides_reads.set([])
 
 
-def reject_repeat_list_slides_sections() -> dict[str, Any] | None:
-    """Refuse a second list_slides_sections on this turn."""
-    if slides_list_calls.get() >= 1:
-        return {"error": _LIST_ONCE_MESSAGE}
+# Marks the outline as read in the turn's read bucket. A tool runs in a copy of the
+# turn's context, so a counter it sets is lost; the bucket is the turn's own list.
+_OUTLINE_READ = "#outline"
+
+
+def reject_repeat_deck_read() -> dict[str, Any] | None:
+    """Refuse a second read_deck (the outline) on this turn."""
+    if _OUTLINE_READ in (slides_reads.get() or []):
+        return {"error": _DECK_READ_ONCE_MESSAGE}
     return None
 
 
-def note_slides_list() -> None:
-    slides_list_calls.set(slides_list_calls.get() + 1)
+def note_slides_deck_read() -> None:
+    note_slide_read(_OUTLINE_READ)
 
 
-def reject_slides_section_read(index: int) -> dict[str, Any] | None:
-    """Refuse a re-read, a read after write, or a fourth unique section read."""
+def reject_slide_read(slide: int | str) -> dict[str, Any] | None:
+    """Refuse a re-read, a read after write, or a fourth unique slide read. A slide is
+    its id (``s4``), or a 0-based index."""
     written = slides_writes_completed.get() or []
-    slide_label = f"slide {index + 1}"
+    slide_label = f"slide {slide + 1}" if isinstance(slide, int) else f"slide {slide}"
+    index = slide
     if slide_label in written or "full deck" in written:
-        return {"error": _SECTION_READ_AFTER_WRITE_MESSAGE}
-    seen = slides_section_read_indexes.get() or []
+        return {"error": _SLIDE_READ_AFTER_WRITE_MESSAGE}
+    seen = [i for i in slides_reads.get() or [] if i != _OUTLINE_READ]
     if index in seen:
-        return {"error": _SECTION_REREAD_MESSAGE}
-    if len(seen) >= MAX_SLIDES_SECTION_READS:
-        return {"error": _SECTION_READ_BUDGET_MESSAGE}
+        return {"error": _SLIDE_REREAD_MESSAGE}
+    if len(seen) >= MAX_SLIDE_READS:
+        return {"error": _SLIDE_READ_BUDGET_MESSAGE}
     return None
 
 
-def note_slides_section_read(index: int) -> None:
-    bucket = slides_section_read_indexes.get()
+def note_slide_read(index: int | str) -> None:
+    bucket = slides_reads.get()
     if bucket is None:
-        slides_section_read_indexes.set([index])
+        slides_reads.set([index])
         return
     if index not in bucket:
         bucket.append(index)
@@ -573,7 +575,9 @@ def bind_slides_reasoning(
     if not force and not (slides_active_slug.get() or "").strip():
         return chat_model
     hay = (model_id or "").lower()
-    if not any(token in hay for token in ("gpt-5", "o3", "o4", "sonnet", "opus", "gemini")):
+    if not any(
+        token in hay for token in ("gpt-5", "o3", "o4", "sonnet", "opus", "gemini")
+    ):
         return chat_model
     lc = getattr(chat_model, "model", chat_model)
     if not hasattr(lc, "reasoning_effort"):

@@ -7,6 +7,7 @@
  * layer drops the move (`settleMove`); a refusal drops the move only, so the task shows where
  * it was read. A move never changes the tasks read: a refused move leaves nothing to undo.
  */
+import { msg, translate, type Message } from '@/i18n/message';
 import { WorkApiError, errorMessage, isWorkError, type WorkApi } from './api';
 import { columnOf, rankAt, type TaskMap } from './board-model';
 import { authorLabel, historyInOrder, personName } from './task-panel';
@@ -65,15 +66,17 @@ export interface MoveRefusal {
 }
 
 /**
- * " by …" for the newest change, whoever made it: "you", the person's name, Work or the agent.
- * A person the reader may not see (no name) gives nothing: never another line's author.
+ * "#12 changed by … before your move", for the newest change, whoever made it: "you", the
+ * person's name, Work or the agent. A person the reader may not see (no name) is not named:
+ * never another line's author.
  */
-function changedBy(event: TaskEvent, definition: WorkflowDefinition | null): string {
-  if (event.by_you) return ' by you';
+function changedBy(id: number, event: TaskEvent | undefined, definition: WorkflowDefinition | null): Message {
+  if (!event) return msg('work.moves.changed', { id });
+  if (event.by_you) return msg('work.moves.changedByYou', { id });
   const name = personName(event);
-  if (name) return ` by ${name}`;
-  if (event.author === 'you' || !event.author) return '';
-  return ` by ${authorLabel(event, definition)}`;
+  if (name) return msg('work.moves.changedBy', { id, name });
+  if (event.author === 'you' || !event.author) return msg('work.moves.changed', { id });
+  return msg('work.moves.changedBy', { id, name: authorLabel(event, definition) });
 }
 
 /**
@@ -87,18 +90,16 @@ export function moveRefusal(
   definition: WorkflowDefinition | null = null,
 ): MoveRefusal {
   if (isWorkError(error, 'conflict')) {
-    if (!current) return { title: `#${task.id} changed since you read it`, detail: 'Your move was not made.' };
+    if (!current) return { title: translate(msg('work.moves.changedSinceRead', { id: task.id })), detail: translate(msg('work.moves.notMade')) };
     const where = columnOf(definition, current.task.stage)?.label ?? current.task.stage;
     const [last] = historyInOrder(current.history);
-    const by = last ? changedBy(last, definition) : '';
     return {
-      title: `#${task.id} changed${by} before your move`,
-      detail: `That change was kept: the task is in ${where}. Your move was not made.`,
+      title: translate(changedBy(task.id, last, definition)),
+      detail: translate(msg('work.moves.changeKept', { where })),
     };
   }
-  if (isWorkError(error, 'forbidden')) return { title: `You may not move #${task.id}`, detail: errorMessage(error) };
-  if (error instanceof WorkApiError) return { title: `#${task.id} did not move`, detail: errorMessage(error) };
-  return { title: `#${task.id} did not move`, detail: errorMessage(error) };
+  if (isWorkError(error, 'forbidden')) return { title: translate(msg('work.moves.mayNotMove', { id: task.id })), detail: errorMessage(error) };
+  return { title: translate(msg('work.moves.notMoved', { id: task.id })), detail: errorMessage(error) };
 }
 
 /** What `runMove` acts through: the routes, and the board's state. */

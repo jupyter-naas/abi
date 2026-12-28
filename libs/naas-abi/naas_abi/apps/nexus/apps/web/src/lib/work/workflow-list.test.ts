@@ -1,7 +1,11 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 
 import type { Project, Workflow } from './types';
 import { projectsByWorkflow, standardOf, usedBy, workflowOrder } from './workflow-list';
+import { registerTestCatalog } from '@/i18n/testing';
+
+registerTestCatalog();
 
 const workflow = (id: number, name: string, isDefault = false): Workflow => ({
   id,

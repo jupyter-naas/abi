@@ -8,6 +8,9 @@ import type { ResourceDetail, ResourceEntry } from '../data-types';
 import { Notice } from '@/components/ui/notice';
 import { Preview, type PreviewContext } from '../viewers/preview';
 import { EncodingBadge, PrefixBadge, TtlBadge, ValueLine, keyFamily, keyPrefix } from './keyvalue-parts';
+import { useTranslations } from 'next-intl';
+import type { Text } from '@/i18n/message';
+import { dm, navLabel, noun } from '../data-text';
 import type { ServiceView } from './types';
 
 export function keyIcon(entry: ResourceEntry): LucideIcon {
@@ -20,13 +23,8 @@ export function keyIcon(entry: ResourceEntry): LucideIcon {
   return KeyRound;
 }
 
-const FAMILY_NOTES = {
-  lock: 'This key looks like a lock: its value is the holder’s token. Deleting it releases the lock while the holder may still be working.',
-  session: 'This key looks like a session or a sign-in token. Deleting it ends that session.',
-  job: 'This key looks like job bookkeeping. Changing it can make a job run again or be skipped.',
-} as const;
-
 export function KeyValuePreview({ detail, ctx }: { detail: ResourceDetail; ctx: PreviewContext }) {
+  const t = useTranslations('settings.platform.system.data.services.keyvalue');
   const expiresAt = detail.entry.attributes.expires_at;
   const family = keyFamily(detail.entry.id);
   return (
@@ -35,75 +33,69 @@ export function KeyValuePreview({ detail, ctx }: { detail: ResourceDetail; ctx: 
         <Notice tone="info">
           <Timer size={14} aria-hidden="true" />
           <span>
-            Expires <TtlBadge expiresAt={expiresAt} /> · {absoluteTime(expiresAt)}
+            {t.rich('expires', { badge: () => <TtlBadge expiresAt={expiresAt} />, at: absoluteTime(expiresAt) })}
           </span>
         </Notice>
       )}
-      {family && family !== 'other' && <Notice tone="warning">{FAMILY_NOTES[family]}</Notice>}
+      {family && family !== 'other' && <Notice tone="warning">{t(`familyNotes.${family}`)}</Notice>}
       <Preview detail={detail} ctx={ctx} />
     </div>
   );
 }
 
-export function keyDeleteWarning(entry: ResourceEntry): string {
+export function keyDeleteWarning(entry: ResourceEntry): Text {
   const family = keyFamily(entry.id);
-  if (family === 'lock') {
-    return 'Deleting a lock releases it at once: another process can take it while the current holder still believes it owns it.';
-  }
-  if (family === 'session') {
-    return 'Deleting a session key signs that session out; whoever holds it has to authenticate again.';
-  }
-  if (family === 'job') {
-    return 'Jobs reading this key lose their bookkeeping and may run again.';
-  }
-  return 'Modules reading this key get "not found" afterwards, as if it had expired.';
+  if (family === 'lock') return dm('services.keyvalue.deleteWarnings.lock');
+  if (family === 'session') return dm('services.keyvalue.deleteWarnings.session');
+  if (family === 'job') return dm('services.keyvalue.deleteWarnings.job');
+  return dm('services.keyvalue.deleteWarnings.other');
 }
 
 export const keyValueView: ServiceView = {
   name: 'keyvalue',
-  label: 'Key-value',
-  description: 'Small values, sessions and locks modules keep by key, with optional expiry.',
+  label: navLabel('keyValue'),
+  description: dm('services.keyvalue.description'),
   icon: Hash,
-  noun: { one: 'key', many: 'keys' },
+  noun: noun('key'),
   entryIcon: keyIcon,
   badges: (entry) => <PrefixBadge id={entry.id} />,
-  summary: (entry) => <ValueLine entry={entry} opaque={entry.attributes.encoding === 'binary' ? 'Binary value' : undefined} />,
+  summary: (entry) => <ValueLine entry={entry} opaque={entry.attributes.encoding === 'binary' ? dm('services.keyvalue.binaryValue') : undefined} />,
   level: () => ({
     columns: [
       {
         id: 'encoding',
-        label: 'Value',
+        label: dm('columns.value'),
         width: '72px',
         render: (e) => <EncodingBadge encoding={e.attributes.encoding} />,
       },
       {
         id: 'size',
-        label: 'Size',
+        label: dm('columns.size'),
         width: '76px',
         align: 'end',
         render: (e) => <span className="data-num">{formatBytes(e.size)}</span>,
       },
       {
         id: 'expiry',
-        label: 'Expiry',
+        label: dm('columns.expiry'),
         width: '150px',
         render: (e) => <TtlBadge expiresAt={e.attributes.expires_at} />,
       },
     ],
-    emptyTitle: 'No keys',
-    emptyText: 'Keys appear when modules store values, open sessions or take locks.',
+    emptyTitle: dm('services.keyvalue.emptyTitle'),
+    emptyText: dm('services.keyvalue.emptyText'),
   }),
   facts: (detail) => {
     const prefix = keyPrefix(detail.entry.id);
     return [
-      { label: 'Size', value: formatBytes(detail.entry.size) },
-      { label: 'Expiry', value: <TtlBadge expiresAt={detail.entry.attributes.expires_at} /> },
-      { label: 'Value', value: <EncodingBadge encoding={detail.entry.attributes.encoding} /> },
-      ...(prefix ? [{ label: 'Family', value: <span className="data-mono">{prefix}</span> }] : []),
+      { label: dm('columns.size'), value: formatBytes(detail.entry.size) },
+      { label: dm('columns.expiry'), value: <TtlBadge expiresAt={detail.entry.attributes.expires_at} /> },
+      { label: dm('columns.value'), value: <EncodingBadge encoding={detail.entry.attributes.encoding} /> },
+      ...(prefix ? [{ label: dm('services.keyvalue.familyLabel'), value: <span className="data-mono">{prefix}</span> }] : []),
     ];
   },
   preview: (detail, ctx) => <KeyValuePreview detail={detail} ctx={ctx} />,
-  createLabel: 'New key',
+  createLabel: dm('services.keyvalue.create'),
   editor: {
     language: (id, entry) => (entry?.attributes.encoding === 'json' ? 'json' : detectLanguage(id)),
     // Short text values edit in a single field; JSON and long values get Monaco.

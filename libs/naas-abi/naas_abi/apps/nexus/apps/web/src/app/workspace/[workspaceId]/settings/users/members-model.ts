@@ -2,6 +2,7 @@
 // they are in and the policies attached to them that bear on the workspace; their level (Member or
 // Viewer, in all their workspaces) is one of those groups.
 
+import { msg, type Message, type Text } from '@/i18n/message';
 import { LEVEL_LABELS, memberStatus, readLevel, type Level, type MemberStatus } from '@/lib/people';
 
 /** One of a member's roles here: a group they are in, or a policy attached to them. */
@@ -73,7 +74,7 @@ export function readWorkspaceMember(m: Record<string, unknown>): WorkspaceMember
   };
 }
 
-export function levelLabel(level: Level | null): string {
+export function levelLabel(level: Level | null): Text {
   return level ? LEVEL_LABELS[level] : '—';
 }
 
@@ -81,22 +82,30 @@ export function levelLabel(level: Level | null): string {
 
 export type MemberColumnId = 'member' | 'role' | 'joined';
 
-export const MEMBER_COLUMNS: { id: MemberColumnId; label: string }[] = [
-  { id: 'member', label: 'Member' },
-  { id: 'role', label: 'Role' },
-  { id: 'joined', label: 'Joined' },
-];
+/** Shows a `Text` in the page's language (`useText()`). */
+export type ShowText = (text: Text) => string;
 
-export const NO_ROLE = 'No role';
-export const NO_DATE = 'No date';
-const INVITED = 'Invited';
+export const MEMBER_COLUMNS: { id: MemberColumnId }[] = [{ id: 'member' }, { id: 'role' }, { id: 'joined' }];
+
+const COLUMN_LABELS: Record<MemberColumnId, Message> = {
+  member: msg('settings.workspace.users.columns.member'),
+  role: msg('common.role'),
+  joined: msg('settings.workspace.users.columns.joined'),
+};
+
+/** A column's name (Member, Role, Joined). */
+export const memberColumnLabel = (column: MemberColumnId): Message => COLUMN_LABELS[column];
+
+export const NO_ROLE = msg('settings.workspace.users.noRole');
+export const NO_DATE = msg('settings.workspace.users.noDate');
+const INVITED = msg('settings.workspace.users.invited');
 
 const day = (at: Date | null) => (at && !Number.isNaN(at.getTime()) ? at.toISOString().slice(0, 10) : '');
 
 /** `YYYY-MM-DD` of the day they joined, "before YYYY-MM-DD" for a membership older than its date; '' when unknown. */
-export function joinedDay(row: Pick<WorkspaceMemberRow, 'joinedAt' | 'joinedBefore'>): string {
+export function joinedDay(row: Pick<WorkspaceMemberRow, 'joinedAt' | 'joinedBefore'>, text: ShowText): string {
   if (day(row.joinedAt)) return day(row.joinedAt);
-  return day(row.joinedBefore) ? `before ${day(row.joinedBefore)}` : '';
+  return day(row.joinedBefore) ? text(msg('settings.workspace.users.joinedBefore', { day: day(row.joinedBefore) })) : '';
 }
 
 /** The day to sort by: the day they joined, else the day they joined before. */
@@ -105,55 +114,68 @@ function joinedSortDay(row: Pick<WorkspaceMemberRow, 'joinedAt' | 'joinedBefore'
 }
 
 /** The texts of a cell, as the column filters and their facets see them. */
-export function memberCellValues(row: WorkspaceMemberRow, column: MemberColumnId): string[] {
+export function memberCellValues(row: WorkspaceMemberRow, column: MemberColumnId, text: ShowText): string[] {
   switch (column) {
     case 'member':
       return [row.name, row.email].filter((v, i, all) => v && all.indexOf(v) === i);
     case 'role':
-      return row.roles.length > 0 ? [...new Set(row.roles.map((r) => r.name))] : [NO_ROLE];
+      return row.roles.length > 0 ? [...new Set(row.roles.map((r) => r.name))] : [text(NO_ROLE)];
     case 'joined':
-      return [joinedDay(row) || NO_DATE];
+      return [joinedDay(row, text) || text(NO_DATE)];
   }
 }
 
 /** Everything the search looks in: every column, their level, and whether they are invited. */
-export function memberSearchTexts(row: WorkspaceMemberRow): string[] {
+export function memberSearchTexts(row: WorkspaceMemberRow, text: ShowText): string[] {
   return [
-    ...MEMBER_COLUMNS.flatMap((column) => memberCellValues(row, column.id)),
-    row.level ? levelLabel(row.level) : '',
-    row.status === 'invited' ? INVITED : '',
+    ...MEMBER_COLUMNS.flatMap((column) => memberCellValues(row, column.id, text)),
+    row.level ? text(levelLabel(row.level)) : '',
+    row.status === 'invited' ? text(INVITED) : '',
   ];
 }
 
 /** Users › Export: the table's columns (the member as their name and email), and their status. */
-export const MEMBER_EXPORT_HEADERS = ['Name', 'Email', 'Status', 'Role', 'Joined'] as const;
+export function memberExportHeaders(text: ShowText): string[] {
+  return [
+    msg('common.name'),
+    msg('common.email'),
+    msg('common.status'),
+    msg('common.role'),
+    msg('settings.workspace.users.columns.joined'),
+  ].map(text);
+}
 
-export function memberExportRow(row: WorkspaceMemberRow): string[] {
+export function memberExportRow(row: WorkspaceMemberRow, text: ShowText): string[] {
   return [
     row.name,
     row.email,
-    row.status === 'invited' ? INVITED : 'Active',
+    text(row.status === 'invited' ? INVITED : msg('common.active')),
     [...new Set(row.roles.map((r) => r.name))].join('; '),
-    joinedDay(row),
+    joinedDay(row, text),
   ];
 }
 
 export type SortDir = 'asc' | 'desc';
 
-function sortText(row: WorkspaceMemberRow, column: MemberColumnId): string {
+function sortText(row: WorkspaceMemberRow, column: MemberColumnId, text: ShowText): string {
   if (column === 'member') return (row.name || row.email).toLowerCase();
   if (column === 'joined') return joinedSortDay(row);
-  return memberCellValues(row, column).join(' ').toLowerCase();
+  return memberCellValues(row, column, text).join(' ').toLowerCase();
 }
 
 /** Sorted by a column, those with no date last whichever way; ties by email. */
-export function sortMembers(rows: WorkspaceMemberRow[], column: MemberColumnId, dir: SortDir): WorkspaceMemberRow[] {
+export function sortMembers(
+  rows: WorkspaceMemberRow[],
+  column: MemberColumnId,
+  dir: SortDir,
+  text: ShowText
+): WorkspaceMemberRow[] {
   const sign = dir === 'asc' ? 1 : -1;
   const undated = (row: WorkspaceMemberRow) => (column === 'joined' && !joinedSortDay(row) ? 1 : 0);
   return [...rows].sort(
     (a, b) =>
       undated(a) - undated(b) ||
-      sign * sortText(a, column).localeCompare(sortText(b, column)) ||
+      sign * sortText(a, column, text).localeCompare(sortText(b, column, text)) ||
       a.email.localeCompare(b.email)
   );
 }

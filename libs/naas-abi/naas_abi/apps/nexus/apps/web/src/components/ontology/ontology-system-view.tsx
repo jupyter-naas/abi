@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import type { DictionaryTerm } from '@/lib/ontology-dictionary-tree';
 import { buildOntologySystems, buildSystemGraph, buildSystemsGraph, systemProcessLabel } from '@/lib/ontology-system-graph';
 import { dictionaryFiles, filterTermsByFiles } from '@/lib/ontology-file-filter';
@@ -20,6 +21,8 @@ const COUNT_BADGE = 'inline-flex shrink-0 items-center bg-primary/10 px-2 py-0.5
 const VisNetwork = dynamic(() => import('@/components/graph/vis-network').then(module => module.VisNetwork), { ssr: false });
 
 export function OntologySystemView({ terms, loading, error, partial }: { terms: DictionaryTerm[]; loading: boolean; error: string | null; partial: boolean }) {
+  const t = useTranslations('ontology.systemView');
+  const tc = useTranslations('common');
   const router = useRouter(); const params = useSearchParams();
   const query = params?.toString() || '';
   const spacing = ontologySpacing(query);
@@ -65,34 +68,34 @@ export function OntologySystemView({ terms, loading, error, partial }: { terms: 
   }
   usePublishOntologySystemTree(Boolean(!loading && !error && graph.nodes.length && (!requestedSystem || system) && !processId && (!subsystemId || subsystem)), {
     nodes: graph?.nodes || [], edges: graph?.edges || [], selectedNodeId: selectedNode?.id || null,
-    onSelect: selectNode, onOpen: selectNode, canOpen: id => Boolean(graph?.nodes.some(node => node.id === id)), openLabel: 'Inspect',
+    onSelect: selectNode, onOpen: selectNode, canOpen: id => Boolean(graph?.nodes.some(node => node.id === id)), openLabel: tc('inspect'),
   });
 
-  if (loading) return <p className="ontology-system-message" role="status">Loading systems…</p>;
+  if (loading) return <p className="ontology-system-message" role="status">{t('loading')}</p>;
   if (error) return <p className="ontology-system-message" role="alert">{error}</p>;
-  if (!visibleSystems.length || (requestedSystem && !system)) return <section className="ontology-system-message"><h1>System</h1><p>{requestedSystem ? 'This system is no longer available in this selection.' : selectedSystems(query).length ? 'No selected systems are available in this workspace.' : 'No system overview is declared in the workspace ontologies.'}</p>{(requestedSystem || selectedSystems(query).length > 0) && <button type="button" onClick={() => router.push(`?${systemFilterRoute(query, [])}`, {scroll: false})}>Show available systems</button>}</section>;
+  if (!visibleSystems.length || (requestedSystem && !system)) return <section className="ontology-system-message"><h1>{tc('system')}</h1><p>{requestedSystem ? t('systemGone') : selectedSystems(query).length ? t('noSelectedSystems') : t('noSystems')}</p>{(requestedSystem || selectedSystems(query).length > 0) && <button type="button" onClick={() => router.push(`?${systemFilterRoute(query, [])}`, {scroll: false})}>{t('showSystems')}</button>}</section>;
   const unavailable = (!!subsystemId && !subsystem) || (!!processId && !process);
-  return <section className="ontology-system-view" aria-label="System view">
+  return <section className="ontology-system-view" aria-label={t('label')}>
     {!process && <div className="ontology-system-head">
       <div className="flex min-w-0 items-center gap-2">
-        <h2 className="truncate text-lg font-semibold text-foreground">{process ? systemProcessLabel(process) : subsystem ? subsystem.term.name.replace(/ processes$/, '') : system ? system.term.name : 'Systems'}</h2>
-        {!system && <span className={COUNT_BADGE}>{visibleSystems.length.toLocaleString()} {visibleSystems.length === 1 ? 'system' : 'systems'}</span>}
-        {system && !subsystem && !process && <span className={COUNT_BADGE}>{system.subsystems.length.toLocaleString()} {system.subsystems.length === 1 ? 'subsystem' : 'subsystems'}</span>}
-        {!process && <span className={COUNT_BADGE}>{processCount.toLocaleString()} {processCount === 1 ? 'process' : 'processes'}</span>}
+        <h2 className="truncate text-lg font-semibold text-foreground">{process ? systemProcessLabel(process) : subsystem ? subsystem.term.name.replace(/ processes$/, '') : system ? system.term.name : t('systems')}</h2>
+        {!system && <span className={COUNT_BADGE}>{t('systemCount', { count: visibleSystems.length })}</span>}
+        {system && !subsystem && !process && <span className={COUNT_BADGE}>{t('subsystemCount', { count: system.subsystems.length })}</span>}
+        {!process && <span className={COUNT_BADGE}>{t('processCount', { count: processCount })}</span>}
       </div>
-      <p className="mt-0.5 text-sm text-muted-foreground">{process ? 'This process and the ledger groupings it carries.' : subsystem ? 'This subsystem and the processes it groups.' : system ? 'This system, its subsystems and the processes each one groups.' : 'The systems the workspace ontologies declare, each with its subsystems and processes.'}</p>
+      <p className="mt-0.5 text-sm text-muted-foreground">{t('scope', { level: process ? 'process' : subsystem ? 'subsystem' : system ? 'system' : 'all' })}</p>
     </div>}
     <div className="ontology-system-toolbar">
-      {system && <><label>Subsystem<select aria-label="Subsystem" value={subsystem?.term.id || ''} onChange={event => navigate(system.term.id, event.target.value)}>
-        <option value="">All subsystems</option>{system.subsystems.map(group => <option key={group.term.id} value={group.term.id}>{group.term.name.replace(/ processes$/, '')}</option>)}
+      {system && <><label>{t('subsystem')}<select aria-label={t('subsystem')} value={subsystem?.term.id || ''} onChange={event => navigate(system.term.id, event.target.value)}>
+        <option value="">{t('allSubsystems')}</option>{system.subsystems.map(group => <option key={group.term.id} value={group.term.id}>{group.term.name.replace(/ processes$/, '')}</option>)}
       </select></label>
-      <label>Process<select aria-label="Process" value={process?.id || ''} disabled={!processes.length} onChange={event => navigate(system.term.id, subsystem?.term.id, event.target.value)}>
-        <option value="">All processes</option>{processes.map(term => <option key={term.id} value={term.id}>{systemProcessLabel(term)}</option>)}
+      <label>{tc('process')}<select aria-label={tc('process')} value={process?.id || ''} disabled={!processes.length} onChange={event => navigate(system.term.id, subsystem?.term.id, event.target.value)}>
+        <option value="">{t('allProcesses')}</option>{processes.map(term => <option key={term.id} value={term.id}>{systemProcessLabel(term)}</option>)}
       </select></label></>}
     </div>
-    {partial && <p className="ontology-system-notice" role="status">Some workspace files could not be read. This overview may be incomplete.</p>}
-    {unavailable ? <div className="ontology-system-message"><p>This selection is not available in the current file filter.</p><button type="button" onClick={() => navigate(system?.term.id)}>Show available processes</button></div>
-      : !processCount ? <p className="ontology-system-message">No processes in the selected files. Change the ontology checkboxes in the sidebar.</p>
+    {partial && <p className="ontology-system-notice" role="status">{t('partial')}</p>}
+    {unavailable ? <div className="ontology-system-message"><p>{t('selectionUnavailable')}</p><button type="button" onClick={() => navigate(system?.term.id)}>{t('showProcesses')}</button></div>
+      : !processCount ? <p className="ontology-system-message">{t('noProcesses')}</p>
       : process ? <OntologyTermNetwork key={process.id} term={process} terms={terms} systemSidebar />
       : <>
         <div className="ontology-system-body" onKeyDown={event => { if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); setSelected(null); } }}>
@@ -108,7 +111,7 @@ export function OntologySystemView({ terms, loading, error, partial }: { terms: 
           onClose={() => setSelected(null)} onSelect={selectNode} onFocus={() => setFocusRequestKey(value => value + 1)}
           onOpenFullPage={target => router.push(`?${termRoute(query, target)}`, { scroll: false })}
           onExplore={selectedTerm ? () => drill(selectedNode.id) : undefined}
-          exploreLabel={selectedNode.properties.system_level === 'process' ? 'Explore process' : selectedNode.properties.system_level === 'subsystem' ? 'Explore subsystem' : 'All subsystems'} />}
+          exploreLabel={t('explore', { level: selectedNode.properties.system_level === 'process' || selectedNode.properties.system_level === 'subsystem' ? selectedNode.properties.system_level : 'system' })} />}
         </div>
       </>}
   </section>;

@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { analyticsTabs, shownTab } from './tabs';
 
 const org = { kind: 'organization', orgId: 'org-1' } as const;
+const platform = { kind: 'platform' } as const;
 const ws = { kind: 'workspace', workspaceId: 'ws-1' } as const;
 const keys = (tabs: { key: string }[]) => tabs.map((t) => t.key);
 
 describe('analytics tabs', () => {
-  it('shows the Workspaces tab in an organization only', () => {
+  it('shows the Workspaces tab in an organization and on the platform', () => {
     expect(keys(analyticsTabs(org))).toEqual(['overview', 'users', 'sessions', 'pages', 'workspaces', 'chats', 'events']);
+    expect(keys(analyticsTabs(platform))).toEqual(keys(analyticsTabs(org)));
     expect(keys(analyticsTabs(ws))).toEqual(['overview', 'users', 'sessions', 'pages', 'chats', 'events']);
   });
 

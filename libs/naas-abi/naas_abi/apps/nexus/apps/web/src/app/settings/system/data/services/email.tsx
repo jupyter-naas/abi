@@ -13,6 +13,8 @@ import { Input, Textarea } from '@/components/ui/input';
 import { Tabs } from '@/components/ui/tabs';
 import { Kbd, RelativeTime } from '../data-ui';
 import { EmailView } from '../viewers/email-view';
+import { useTranslations } from 'next-intl';
+import { dm, navLabel, noun, Say } from '../data-text';
 import type { CreateProps, ServiceView } from './types';
 
 const ADDRESS = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
@@ -57,6 +59,8 @@ function slug(subject: string): string {
 }
 
 export function Composer({ busy, submit, close }: CreateProps) {
+  const t = useTranslations('settings.platform.system.data.services.email');
+  const tc = useTranslations('common');
   const [to, setTo] = useState('');
   const [cc, setCc] = useState('');
   const [subject, setSubject] = useState('');
@@ -70,13 +74,13 @@ export function Composer({ busy, submit, close }: CreateProps) {
   const copies = parseAddresses(cc);
   const errors = {
     to: !recipients.valid.length
-      ? 'Add at least one recipient.'
+      ? t('errors.noRecipient')
       : recipients.invalid.length
-        ? `Not an address: ${recipients.invalid.join(', ')}`
+        ? t('errors.notAddress', { addresses: recipients.invalid.join(', ') })
         : null,
-    cc: copies.invalid.length ? `Not an address: ${copies.invalid.join(', ')}` : null,
-    subject: subject.trim() ? null : 'Add a subject.',
-    body: text.trim() || (withHtml && html.trim()) ? null : 'Write a message.',
+    cc: copies.invalid.length ? t('errors.notAddress', { addresses: copies.invalid.join(', ') }) : null,
+    subject: subject.trim() ? null : t('errors.noSubject'),
+    body: text.trim() || (withHtml && html.trim()) ? null : t('errors.noBody'),
   };
   const ready = !errors.to && !errors.cc && !errors.subject && !errors.body && !busy;
 
@@ -104,37 +108,37 @@ export function Composer({ busy, submit, close }: CreateProps) {
       }}
     >
       <label className="data-mail-field">
-        <span className="data-mail-label">To</span>
+        <span className="data-mail-label">{t('to')}</span>
         <Input
           {...invalid(errors.to)}
           value={to}
           onChange={(e) => setTo(e.target.value)}
           placeholder="ops@example.com, cto@example.com"
-          aria-label="To"
+          aria-label={t('to')}
           autoComplete="off"
           data-autofocus
         />
       </label>
       {show(errors.to)}
       <label className="data-mail-field">
-        <span className="data-mail-label">Cc</span>
+        <span className="data-mail-label">{t('cc')}</span>
         <Input
           {...invalid(errors.cc)}
           value={cc}
           onChange={(e) => setCc(e.target.value)}
-          placeholder="Optional"
-          aria-label="Cc"
+          placeholder={tc('optional')}
+          aria-label={t('cc')}
           autoComplete="off"
         />
       </label>
       {show(errors.cc)}
       <label className="data-mail-field">
-        <span className="data-mail-label">Subject</span>
+        <span className="data-mail-label">{t('subject')}</span>
         <Input
           {...invalid(errors.subject)}
           value={subject}
           onChange={(e) => setSubject(e.target.value)}
-          aria-label="Subject"
+          aria-label={t('subject')}
           autoComplete="off"
         />
       </label>
@@ -143,33 +147,33 @@ export function Composer({ busy, submit, close }: CreateProps) {
         className="data-mail-body"
         value={text}
         onChange={(e) => setText(e.target.value)}
-        placeholder="Write your message…"
-        aria-label="Message"
+        placeholder={t('bodyPlaceholder')}
+        aria-label={t('message')}
         rows={9}
       />
-      <Checkbox className="w-fit" checked={withHtml} onCheckedChange={setWithHtml} label="Also send an HTML version" />
+      <Checkbox className="w-fit" checked={withHtml} onCheckedChange={setWithHtml} label={t('withHtml')} />
       {withHtml && (
         <div className="data-mail-html">
           <Tabs
             variant="segmented"
-            label="HTML version"
+            label={t('htmlVersion')}
             className="w-fit"
             value={previewHtml ? 'preview' : 'html'}
             onChange={(id) => setPreviewHtml(id === 'preview')}
             items={[
-              { id: 'html', label: 'HTML' },
-              { id: 'preview', label: 'Preview' },
+              { id: 'html', label: t('html') },
+              { id: 'preview', label: tc('preview') },
             ]}
           />
           {previewHtml ? (
-            <iframe className="data-mail-html-preview" title="HTML preview" sandbox="" srcDoc={html} />
+            <iframe className="data-mail-html-preview" title={t('htmlPreview')} sandbox="" srcDoc={html} />
           ) : (
             <Textarea
               className="data-mail-body data-mail-html-source"
               value={html}
               onChange={(e) => setHtml(e.target.value)}
-              placeholder="<p>Hello</p>"
-              aria-label="HTML version"
+              placeholder={t('htmlPlaceholder', { open: '<p>', close: '</p>' })}
+              aria-label={t('htmlVersion')}
               rows={7}
               spellCheck={false}
             />
@@ -179,14 +183,14 @@ export function Composer({ busy, submit, close }: CreateProps) {
       {show(errors.body)}
       <footer className="data-mail-footer">
         <span className="data-modal-hint">
-          Sent from the platform sender · recorded in the audit log · <Kbd>⌘</Kbd>
+          {t('footer')} · <Kbd>⌘</Kbd>
           <Kbd>↵</Kbd>
         </span>
         <Button variant="secondary" onClick={close}>
-          Cancel
+          {tc('cancel')}
         </Button>
         <Button type="submit" disabled={busy}>
-          <Send size={14} aria-hidden="true" /> {busy ? 'Sending…' : 'Send'}
+          <Send size={14} aria-hidden="true" /> {busy ? t('sending') : t('send')}
         </Button>
       </footer>
     </form>
@@ -194,6 +198,7 @@ export function Composer({ busy, submit, close }: CreateProps) {
 }
 
 function EmailPreview({ detail }: { detail: ResourceDetail }) {
+  const t = useTranslations('settings.platform.system.data.services.email');
   if (!detail.view || detail.view.type !== 'email') return null;
   const { attachments, ...mail } = detail.view as Parameters<typeof EmailView>[0] & {
     attachments?: { name: string; type: string }[];
@@ -203,7 +208,7 @@ function EmailPreview({ detail }: { detail: ResourceDetail }) {
       <EmailView {...mail} />
       {attachments && attachments.length > 0 && (
         <section className="data-section">
-          <h4 className="data-section-title">Attachments · {attachments.length}</h4>
+          <h4 className="data-section-title">{t('attachments', { count: attachments.length })}</h4>
           <span className="data-mail-attachments">
             {attachments.map((a, i) => (
               <Badge key={`${a.name}-${i}`} title={a.type}>
@@ -219,17 +224,17 @@ function EmailPreview({ detail }: { detail: ResourceDetail }) {
 
 export const emailView: ServiceView = {
   name: 'email',
-  label: 'Email',
-  description: 'Send mail as the platform, and read the sent mail the email adapter keeps.',
+  label: navLabel('email'),
+  description: dm('services.email.description'),
   icon: Mail,
-  noun: { one: 'email', many: 'emails' },
+  noun: noun('email'),
   entryIcon: () => Mail,
   level: () => ({
-    noun: { one: 'email', many: 'emails' },
+    noun: noun('email'),
     columns: [
       {
         id: 'to',
-        label: 'To',
+        label: dm('services.email.to'),
         width: 'minmax(140px, 0.6fr)',
         render: (e) => (
           <span className="data-mail-to" title={e.attributes.to}>
@@ -239,26 +244,25 @@ export const emailView: ServiceView = {
       },
       {
         id: 'size',
-        label: 'Size',
+        label: dm('columns.size'),
         width: '72px',
         align: 'end',
         render: (e) => <span className="data-num">{formatBytes(e.size)}</span>,
       },
-      { id: 'sent', label: 'Sent', width: '110px', render: (e) => <RelativeTime iso={e.modified} /> },
+      { id: 'sent', label: dm('services.email.sent'), width: '110px', render: (e) => <RelativeTime iso={e.modified} /> },
     ],
-    emptyTitle: 'No sent mail to show',
-    emptyText:
-      'Compose sends through the configured email adapter. Sent messages are listed here only when the adapter keeps a copy: the filesystem adapter does, SMTP, SES and SendGrid do not.',
+    emptyTitle: dm('services.email.emptyTitle'),
+    emptyText: dm('services.email.emptyText'),
   }),
-  summary: (entry) => (entry.attributes.from ? `From ${entry.attributes.from}` : entry.attributes.summary),
+  summary: (entry) =>
+    entry.attributes.from ? <Say text={dm('services.email.from', { from: entry.attributes.from })} /> : entry.attributes.summary,
   facts: (detail) => [
-    { label: 'To', value: detail.entry.attributes.to ?? '—' },
-    { label: 'Sent', value: <RelativeTime iso={detail.entry.modified} /> },
-    { label: 'Size', value: formatBytes(detail.entry.size) },
+    { label: dm('services.email.to'), value: detail.entry.attributes.to ?? '—' },
+    { label: dm('services.email.sent'), value: <RelativeTime iso={detail.entry.modified} /> },
+    { label: dm('columns.size'), value: formatBytes(detail.entry.size) },
   ],
   preview: (detail) => (detail.view?.type === 'email' ? <EmailPreview detail={detail} /> : null),
-  createLabel: 'Compose',
+  createLabel: dm('services.email.compose'),
   create: (props) => <Composer {...props} />,
-  deleteWarning: () =>
-    'This deletes the kept copy only. The message was already delivered and is not recalled.',
+  deleteWarning: () => dm('services.email.deleteWarning'),
 };

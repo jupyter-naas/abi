@@ -24,6 +24,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import (
     features,
     files,
     knowledge,
+    languages,
     office,
     organizations,
     platform,
@@ -100,7 +101,16 @@ SERVICE = "nexus"
 #     workspace's own, decided in it); the others are given by its offer (``GivenDatasets``,
 #     ``GivenVectors``) or shared by the deployment. Version 27 on ``main`` before it met
 #     the work platform's 27 above: 28 holds both.
-VERSION = 28
+# 29: the web app's languages and texts (``platform_languages``, platform-level:
+#     ``UpdatePlatformLanguages``, Platform Settings > Language), no role's. Version 28 on
+#     ``main``.
+# 30: a workspace's ontologies maintained (#2199): ``UpdateOntologyEntity``,
+#     ``UpdateOntology`` and ``DeleteOntology``, ``write`` (its members). Version 29 on
+#     ``main``.
+# 31: a workspace's ontologies versioned (#2200): ``ListOntologyVersions`` and
+#     ``GetOntologyVersion``, ``read``; ``RestoreOntologyVersion``, ``write``. Version 30 on
+#     ``main`` before it met the work platform's 28 above: 31 holds both.
+VERSION = 31
 
 _MODULES = (
     organizations,
@@ -122,6 +132,7 @@ _MODULES = (
     users,
     drives,
     branding,
+    languages,
     realtime,
 )
 

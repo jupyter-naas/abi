@@ -16,6 +16,7 @@ import {
   type ReactNode,
 } from 'react';
 import { Keyboard } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Dialog } from '@/components/ui/dialog';
 import {
   createShortcutRegistry,
@@ -33,12 +34,13 @@ export const HELP_KEY = '?';
 
 /** The registry of the page open, and the "?" dialog. */
 export function WorkShortcutsProvider({ children }: { children: ReactNode }) {
+  const t = useTranslations('work.shortcuts');
   const registry = useMemo(() => createShortcutRegistry(), []);
   const [open, setOpen] = useState(false);
 
   useEffect(
-    () => registry.register([{ keys: [HELP_KEY], label: 'Keyboard shortcuts', run: () => setOpen(true) }]),
-    [registry],
+    () => registry.register([{ keys: [HELP_KEY], label: t('title'), run: () => setOpen(true) }]),
+    [registry, t],
   );
 
   useEffect(() => {
@@ -120,20 +122,21 @@ export function ShortcutsDialog({
   onClose: () => void;
   registry: ShortcutRegistry;
 }) {
+  const t = useTranslations('work.shortcuts');
   const shortcuts = useRegistered(registry);
   const mac = useMemo(() => isMacPlatform(), []);
   if (!open) return null;
   return (
     <Dialog
-      title="Keyboard shortcuts"
-      description="No key acts while you type in a field."
+      title={t('title')}
+      description={t('description')}
       icon={<Keyboard size={18} aria-hidden="true" />}
       onClose={onClose}
       size="md"
       data-testid="work-shortcuts-dialog"
     >
       {shortcutGroups(shortcuts).map((group) => (
-        <section key={group.label || 'other'} className="work-shortcuts-group" aria-label={group.label || 'Other keys'}>
+        <section key={group.label || 'other'} className="work-shortcuts-group" aria-label={group.label || t('other')}>
           {group.label && <p className="work-shortcuts-group-label">{group.label}</p>}
           <ul className="work-shortcuts-list">
             {group.items.map((shortcut) => (

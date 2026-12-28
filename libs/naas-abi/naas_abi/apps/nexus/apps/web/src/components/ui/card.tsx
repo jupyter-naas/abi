@@ -1,7 +1,11 @@
 import type { ReactNode } from 'react';
 import { cn } from '@/lib/utils';
+import { headerWrap } from './page-header';
 
-/** A titled block of a page: heading, description and actions on top, then the body. */
+/**
+ * A titled block of a page: heading, description and actions on top, then the body. The header
+ * wraps as `PageHeader` does: the title keeps 20rem, then the actions go under it.
+ */
 export function Card({
   title,
   description,
@@ -23,8 +27,8 @@ export function Card({
   return (
     <section className={cn('border border-border bg-card', className)}>
       {title || actions ? (
-        <div className="flex items-start justify-between gap-4 border-b border-border px-4 py-3">
-          <div className="min-w-0">
+        <div className={cn(headerWrap.row, 'items-start gap-x-4 gap-y-2 border-b border-border px-4 py-3')}>
+          <div className={headerWrap.text}>
             {title ? <h3 className="text-sm font-semibold text-foreground">{title}</h3> : null}
             {description ? <p className="mt-0.5 text-xs text-muted-foreground">{description}</p> : null}
           </div>

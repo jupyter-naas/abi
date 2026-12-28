@@ -9,11 +9,13 @@ import {
   type CSSProperties,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { useFormatter, useTranslations } from 'next-intl';
 import {
   API_HEALTH_OFFLINE_POLL_MS,
   API_HEALTH_POLL_MS,
   createHealthCheckGate,
 } from '@/lib/api-health-check';
+import { isRtlElement } from '@/i18n/bidi';
 import { cn } from '@/lib/utils';
 import { getApiUrl } from '@/lib/config';
 import { useNetworkActivityStore } from '@/stores/network-activity';
@@ -46,14 +48,18 @@ function makeOrbitProfile(): OrbitProfile {
   };
 }
 
-function formatDuration(ms: number): string {
-  const totalSeconds = Math.floor(ms / 1000);
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-  if (hours > 0) return `${hours}h ${minutes}m`;
-  if (minutes > 0) return `${minutes}m ${seconds}s`;
-  return `${seconds}s`;
+/** A session's length in hours and minutes, minutes and seconds, or seconds, in the page's language. */
+function useUptime(): (ms: number) => string {
+  const t = useTranslations('shell.apiStatus.uptime');
+  return (ms: number) => {
+    const totalSeconds = Math.floor(ms / 1000);
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const seconds = totalSeconds % 60;
+    if (hours > 0) return t('hoursMinutes', { hours, minutes });
+    if (minutes > 0) return t('minutesSeconds', { minutes, seconds });
+    return t('seconds', { seconds });
+  };
 }
 
 type PopoverPos = {
@@ -61,10 +67,15 @@ type PopoverPos = {
   placement: 'above' | 'below';
   top?: number;
   bottom?: number;
-  right: number;
+  /** From the page's end: the panel's end lines up with the trigger's. */
+  end: number;
 };
 
 export function ApiStatusIndicator({ compact = false }: { compact?: boolean } = {}) {
+  const t = useTranslations('shell.apiStatus');
+  const tc = useTranslations('common');
+  const format = useFormatter();
+  const uptime = useUptime();
   const apiUrl = getApiUrl();
   const [status, setStatus] = useState<Status>('checking');
   const [lastCheckedAt, setLastCheckedAt] = useState<Date | null>(null);
@@ -171,21 +182,22 @@ export function ApiStatusIndicator({ compact = false }: { compact?: boolean } = 
       setPopoverPos(null);
       return;
     }
+    const rtl = isRtlElement(triggerRef.current);
     const updatePos = () => {
       const rect = triggerRef.current?.getBoundingClientRect();
       if (!rect) return;
-      const right = Math.max(8, window.innerWidth - rect.right);
+      const end = Math.max(8, rtl ? rect.left : window.innerWidth - rect.right);
       if (compact) {
         setPopoverPos({
           placement: 'above',
           bottom: Math.max(8, window.innerHeight - rect.top + 6),
-          right,
+          end,
         });
       } else {
         setPopoverPos({
           placement: 'below',
           top: rect.bottom + 8,
-          right,
+          end,
         });
       }
     };
@@ -200,10 +212,10 @@ export function ApiStatusIndicator({ compact = false }: { compact?: boolean } = 
 
   const label =
     status === 'online'
-      ? 'API: connected'
+      ? t('labelConnected')
       : status === 'offline'
-        ? 'API: unreachable; click to open it in a new tab'
-        : 'API: checking…';
+        ? t('labelUnreachable')
+        : t('labelChecking');
 
   const dotClass = cn(
     status === 'online' && 'bg-green-500',
@@ -233,7 +245,7 @@ export function ApiStatusIndicator({ compact = false }: { compact?: boolean } = 
 
   const panelStyle: CSSProperties = {
     position: 'fixed',
-    right: popoverPos?.right,
+    insetInlineEnd: popoverPos?.end,
     zIndex: 2147483647,
     ...(popoverPos?.placement === 'above'
       ? { bottom: popoverPos.bottom }
@@ -260,7 +272,7 @@ export function ApiStatusIndicator({ compact = false }: { compact?: boolean } = 
           'hover:bg-muted',
           status === 'offline' ? 'text-destructive' : 'text-muted-foreground',
           compact
-            ? 'h-6 gap-1 rounded px-1.5 text-[11px]'
+            ? 'h-6 gap-1 rounded px-1.5 text-caption'
             : 'h-8 gap-4 rounded-md px-2 text-xs',
         )}
       >
@@ -302,12 +314,12 @@ export function ApiStatusIndicator({ compact = false }: { compact?: boolean } = 
           />
         </span>
         <span className="hidden sm:inline">
-          {status === 'online' ? 'API' : status === 'offline' ? 'API offline' : 'API…'}
+          {status === 'online' ? t('short') : status === 'offline' ? t('shortOffline') : t('shortChecking')}
         </span>
         {compact && inflight > 0 && status === 'online' ? (
           <span
             className="tabular-nums text-foreground/80"
-            title={`${inflight} in flight`}
+            title={t('inFlightCount', { count: inflight })}
           >
             {inflight}
           </span>
@@ -317,7 +329,7 @@ export function ApiStatusIndicator({ compact = false }: { compact?: boolean } = 
       {open && popoverPos && typeof document !== 'undefined' && createPortal(
         <div
           role="dialog"
-          aria-label="API status details"
+          aria-label={t('detailsLabel')}
           onMouseEnter={keepOpen}
           onMouseLeave={scheduleClose}
           onFocusCapture={keepOpen}
@@ -326,72 +338,73 @@ export function ApiStatusIndicator({ compact = false }: { compact?: boolean } = 
           className={cn(
             'border bg-card text-muted-foreground shadow-lg',
             compact
-              ? 'w-64 rounded-md border-border/70 p-2.5 text-[11px]'
+              ? 'w-64 rounded-md border-border/70 p-2.5 text-caption'
               : 'glass-card w-72 rounded-lg p-3 text-xs',
           )}
         >
           <div className={cn('flex items-center justify-between', compact ? 'mb-1.5' : 'mb-2')}>
-            <span className="font-medium text-foreground">API status</span>
+            <span className="font-medium text-foreground">{t('title')}</span>
             <span
               className={cn(
                 'font-medium',
                 compact
-                  ? 'text-[10px] uppercase tracking-wide'
-                  : 'rounded-full px-2 py-0.5 text-[10px]',
+                  ? 'text-micro uppercase tracking-wide'
+                  : 'rounded-full px-2 py-0.5 text-micro',
                 status === 'online' && (compact ? 'text-green-600' : 'bg-green-500/15 text-green-500'),
                 status === 'offline' && (compact ? 'text-red-600' : 'bg-red-500/15 text-red-500'),
                 status === 'checking' && (compact ? 'text-amber-600' : 'bg-amber-500/15 text-amber-500'),
               )}
             >
-              {status === 'online' ? 'connected' : status === 'offline' ? 'unreachable' : 'checking'}
+              {status === 'online' ? t('stateConnected') : status === 'offline' ? t('stateUnreachable') : t('stateChecking')}
             </span>
           </div>
 
           <dl className={cn('text-muted-foreground', compact ? 'space-y-1' : 'space-y-1.5')}>
             <div className="flex items-baseline justify-between gap-2">
-              <dt>URL</dt>
+              <dt>{tc('url')}</dt>
               <dd
                 className={cn(
                   'min-w-0 truncate font-mono text-foreground',
-                  compact ? 'text-[10px]' : 'text-[11px]',
+                  compact ? 'text-micro' : 'text-caption',
                 )}
                 title={apiUrl}
+                dir="ltr"
               >
                 {apiUrl}
               </dd>
             </div>
             <div className="flex items-baseline justify-between gap-2">
-              <dt>In flight</dt>
+              <dt>{t('inFlight')}</dt>
               <dd className="tabular-nums text-foreground">
                 {inflight}
                 {!compact && inflight > MAX_VISIBLE_SATELLITES && (
-                  <span className="ml-1 text-muted-foreground">
-                    ({MAX_VISIBLE_SATELLITES} shown)
+                  <span className="ms-1 text-muted-foreground">
+                    {t('shown', { count: MAX_VISIBLE_SATELLITES })}
                   </span>
                 )}
               </dd>
             </div>
             <div className="flex items-baseline justify-between gap-2">
-              <dt>Requests this session</dt>
+              <dt>{t('requests')}</dt>
               <dd className="tabular-nums text-foreground">
                 {totalStarted}
-                <span className="ml-1 text-muted-foreground">
-                  ({totalCompleted} done)
+                <span className="ms-1 text-muted-foreground">
+                  {t('done', { count: totalCompleted })}
                 </span>
               </dd>
             </div>
             <div className="flex items-baseline justify-between gap-2">
-              <dt>Session uptime</dt>
-              <dd className="tabular-nums text-foreground">{formatDuration(sessionMs)}</dd>
+              <dt>{t('sessionUptime')}</dt>
+              <dd className="tabular-nums text-foreground">{uptime(sessionMs)}</dd>
             </div>
             <div className="flex items-baseline justify-between gap-2">
-              <dt>Last health check</dt>
+              <dt>{t('lastHealthCheck')}</dt>
               <dd className="tabular-nums text-foreground">
-                {lastCheckedMs === null
-                  ? 'never'
+                {lastCheckedAt === null || lastCheckedMs === null
+                  ? t('never')
                   : lastCheckedMs < 1000
-                    ? 'just now'
-                    : `${formatDuration(lastCheckedMs)} ago`}
+                    ? t('justNow')
+                    : format.relativeTime(lastCheckedAt, now)}
               </dd>
             </div>
           </dl>
@@ -400,10 +413,10 @@ export function ApiStatusIndicator({ compact = false }: { compact?: boolean } = 
             <p
               className={cn(
                 'border-t border-border/50 text-destructive',
-                compact ? 'mt-1.5 pt-1.5 text-[10px]' : 'mt-2 pt-2 text-[11px]',
+                compact ? 'mt-1.5 pt-1.5 text-micro' : 'mt-2 pt-2 text-caption',
               )}
             >
-              Click the indicator to open the API URL in a new tab.
+              {t('offlineHint')}
             </p>
           )}
         </div>,

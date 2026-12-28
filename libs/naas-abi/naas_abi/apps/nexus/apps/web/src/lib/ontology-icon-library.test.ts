@@ -19,11 +19,17 @@ test('object identity uses IRI and kind, not its editable label or source order'
 
 test('picker fits near the right and bottom edges and on narrow screens', () => {
   for (const width of [320, 1440]) {
-    const position = pickerPosition({ left: width - 40, bottom: 690 }, { width, height: 700 });
+    const position = pickerPosition({ left: width - 40, right: width - 20, bottom: 690 }, { width, height: 700 });
     assert.ok(position.left >= 12);
     assert.ok(position.left + position.width <= width - 12);
     assert.ok(position.top + position.maxHeight <= 688);
   }
+});
+
+test('right to left, the picker lines up with the trigger\'s right edge', () => {
+  const trigger = { left: 900, right: 940, bottom: 100 };
+  assert.equal(pickerPosition(trigger, { width: 1440, height: 900 }).left, 900);
+  assert.equal(pickerPosition(trigger, { width: 1440, height: 900 }, true).left, 940 - 360);
 });
 
 test('only SVG path coordinates may enter the renderer', () => {

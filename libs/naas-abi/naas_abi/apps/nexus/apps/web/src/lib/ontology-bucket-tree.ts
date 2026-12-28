@@ -1,5 +1,6 @@
 import type { GraphNode, GraphEdge } from '../stores/knowledge-graph';
 import { BFO_BUCKET_DEFS, type BfoBucketDef } from './bfo-buckets';
+import type { Text } from '@/i18n/message';
 
 export type BucketTreeNode = { node: GraphNode; children: BucketTreeNode[] };
 export type BucketTree = { bucket: BfoBucketDef; roots: BucketTreeNode[]; count: number };
@@ -48,8 +49,11 @@ export function buildBucketTree(nodes: GraphNode[], edges: GraphEdge[], definiti
   }).filter(({ bucket, count }) => !['Entity', 'Unknown'].includes(bucket.type) || count > 0);
 }
 
-/** Keep the ancestors of a search match so its position remains understandable. */
-export function filterBucketTree(tree: BucketTree[], query: string): BucketTree[] {
+/**
+ * Keep the ancestors of a search match so its position remains understandable. A bucket matches by
+ * its question and name as the page shows them (`text`: the component's `useText()`).
+ */
+export function filterBucketTree(tree: BucketTree[], query: string, text: (value: Text) => string): BucketTree[] {
   const search = query.trim().toLowerCase();
   if (!search) return tree;
   function filter(entry: BucketTreeNode): BucketTreeNode | null {
@@ -57,6 +61,6 @@ export function filterBucketTree(tree: BucketTree[], query: string): BucketTree[
     const children = entry.children.map(filter).filter((item): item is BucketTreeNode => item !== null);
     return children.length ? { ...entry, children } : null;
   }
-  return tree.map(group => ({ ...group, roots: `${group.bucket.label} ${group.bucket.type}`.toLowerCase().includes(search) ? group.roots : group.roots.map(filter).filter((item): item is BucketTreeNode => item !== null) }))
+  return tree.map(group => ({ ...group, roots: `${text(group.bucket.label)} ${text(group.bucket.name)} ${group.bucket.type}`.toLowerCase().includes(search) ? group.roots : group.roots.map(filter).filter((item): item is BucketTreeNode => item !== null) }))
     .filter(group => group.roots.length > 0);
 }

@@ -5,6 +5,7 @@
  * (its sandbox policy's direct mode) and the machine's node does (`abi-node up --allow-direct`).
  * The start checks both again: the session's first status says where it really runs.
  */
+import { msg, translate, type Message } from '@/i18n/message';
 import type { Machine } from '@/lib/machines';
 import type { SessionEvent } from './types';
 
@@ -21,10 +22,10 @@ export interface RunOnChoice {
 export function runOnChoices(machines: readonly Machine[]): RunOnChoice[] {
   const active = machines.filter((m) => m.state === 'active');
   return [
-    { value: ON_ABI, label: 'ABI (a sandbox on the platform)', disabled: false },
+    { value: ON_ABI, label: translate(msg('agentSessions.runOn.abi')), disabled: false },
     ...active.map((m) => ({
       value: m.id,
-      label: `${m.name || m.id}${m.online ? '' : ' (offline)'}`,
+      label: m.online ? m.name || m.id : translate(msg('agentSessions.runOn.offline', { name: m.name || m.id })),
       disabled: !m.online,
     })),
   ];
@@ -38,8 +39,8 @@ export function directOffered(machine: Machine | undefined, organisationAllows: 
 /** Why "directly as you" is not offered on this machine, or null when it is (or no machine). */
 export function directUnavailableReason(machine: Machine | undefined, organisationAllows: boolean): string | null {
   if (!machine || directOffered(machine, organisationAllows)) return null;
-  if (!organisationAllows) return 'The agent runs in a sandbox on the machine: your organization does not allow direct mode.';
-  return 'The agent runs in a sandbox on the machine: its node does not allow direct mode (abi-node up --allow-direct).';
+  if (!organisationAllows) return translate(msg('agentSessions.runOn.organizationNoDirect'));
+  return translate(msg('agentSessions.runOn.nodeNoDirect'));
 }
 
 /** Where a session on a machine runs, from its first `starting` status. */
@@ -64,20 +65,19 @@ export function placementOf(event: SessionEvent): SessionPlacement | null {
   };
 }
 
-const REFUSED: Record<string, string> = {
-  organisation: 'your organization does not allow direct mode',
-  machine: "the machine's node does not allow it (abi-node up --allow-direct)",
+const REFUSED: Record<string, Message> = {
+  organisation: msg('agentSessions.runOn.refused.organisation'),
+  machine: msg('agentSessions.runOn.refused.machine'),
 };
 
 /** The placement, in words for the session page. */
 export function placementText(placement: SessionPlacement, machineName?: string | null): string {
   // The owner's machine; a viewer who cannot read it (another user) gets no name.
-  const where = machineName ? `on the machine ${machineName}` : 'on an enrolled machine';
-  if (placement.direct) return `Runs directly as you ${where}, with no sandbox.`;
+  const where = { named: machineName ? 'yes' : 'no', machine: machineName ?? '' };
+  if (placement.direct) return translate(msg('agentSessions.runOn.direct', where));
   if (placement.directRefused.length) {
-    return `Runs in a sandbox ${where}: direct mode was asked, and ${placement.directRefused
-      .map((part) => REFUSED[part] ?? part)
-      .join('; ')}.`;
+    const reasons = placement.directRefused.map((part) => (REFUSED[part] ? translate(REFUSED[part]) : part)).join('; ');
+    return translate(msg('agentSessions.runOn.directRefused', { ...where, reasons }));
   }
-  return `Runs in a sandbox ${where}.`;
+  return translate(msg('agentSessions.runOn.sandbox', where));
 }

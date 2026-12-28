@@ -3,6 +3,7 @@ import time
 import pytest
 from naas_abi_core.services.triple_store.adaptors.secondary.Oxigraph import Oxigraph
 from naas_abi_core.services.triple_store.tests.triple_store__secondary_adapter__generic_test import (
+    FaithfulWriteContract,
     GenericTripleStoreSecondaryAdapterTest,
 )
 from testcontainers.core.container import DockerContainer
@@ -34,10 +35,12 @@ def oxigraph_url():
 
 
 @pytest.mark.integration
-class TestOxigraphIntegration(GenericTripleStoreSecondaryAdapterTest):
+class TestOxigraphIntegration(
+    GenericTripleStoreSecondaryAdapterTest, FaithfulWriteContract
+):
     @pytest.fixture
     def adapter(self, oxigraph_url):
-        return Oxigraph(oxigraph_url=oxigraph_url, timeout=10)
+        return Oxigraph(oxigraph_url=oxigraph_url, timeout=60)
 
     @pytest.fixture
     def supports_named_graphs(self) -> bool:

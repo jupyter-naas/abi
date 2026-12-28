@@ -159,7 +159,7 @@
 }
 
 .work-panel-count {
-  margin-left: 4px;
+  margin-inline-start: 4px;
   font-weight: var(--font-weight-normal);
 }
 
@@ -196,7 +196,7 @@
 
 .work-panel-markdown ul,
 .work-panel-markdown ol {
-  padding-left: 1.25em;
+  padding-inline-start: 1.25em;
 }
 
 .work-panel-markdown ul {
@@ -239,8 +239,8 @@
 }
 
 .work-panel-markdown blockquote {
-  padding-left: var(--space-3);
-  border-left: 2px solid var(--border-hex);
+  padding-inline-start: var(--space-3);
+  border-inline-start: 2px solid var(--border-hex);
   color: var(--muted-foreground-hex);
 }
 
@@ -311,7 +311,7 @@
   border: 0;
   background: none;
   font-size: var(--font-size-sm);
-  text-align: left;
+  text-align: start;
   color: var(--foreground-hex);
   cursor: pointer;
 }
@@ -356,7 +356,8 @@
 }
 
 .work-panel-file {
-  padding: 2px var(--space-1) 2px var(--space-3);
+  padding-block: 2px;
+  padding-inline: var(--space-3) var(--space-1);
 }
 
 .work-panel-file-name {
@@ -369,7 +370,7 @@
   border: 0;
   background: none;
   font-size: var(--font-size-sm);
-  text-align: left;
+  text-align: start;
   color: var(--foreground-hex);
   cursor: pointer;
 }
@@ -525,7 +526,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 .work-panel-run-error {
@@ -616,7 +617,7 @@
   flex: 1;
   min-width: 0;
   padding: 0;
-  text-align: left;
+  text-align: start;
   color: var(--foreground-hex);
   background: none;
   border: 0;
@@ -731,7 +732,7 @@
 
 .work-diff-number {
   padding: 0 4px;
-  text-align: right;
+  text-align: end;
   color: var(--muted-foreground-hex);
   user-select: none;
 }
@@ -740,7 +741,7 @@
   width: 100%;
   padding: 0;
   font: inherit;
-  text-align: right;
+  text-align: end;
   color: inherit;
   background: none;
   border: 0;
@@ -761,7 +762,7 @@
 .work-diff-code {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  padding-right: var(--space-2);
+  padding-inline-end: var(--space-2);
 }
 
 .work-diff-row-mark .work-diff-code {
@@ -795,7 +796,7 @@
 
 .work-diff-inline-remove {
   display: inline-flex;
-  margin-left: auto;
+  margin-inline-start: auto;
   padding: 2px;
   color: var(--muted-foreground-hex);
   background: none;
@@ -871,8 +872,8 @@
 }
 
 .work-comment {
-  padding-left: var(--space-2);
-  border-left: 2px solid var(--border-hex);
+  padding-inline-start: var(--space-2);
+  border-inline-start: 2px solid var(--border-hex);
 }
 
 .work-comment-anchor {

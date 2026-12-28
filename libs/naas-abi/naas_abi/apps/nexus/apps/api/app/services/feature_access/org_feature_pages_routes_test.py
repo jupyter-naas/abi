@@ -415,3 +415,47 @@ def test_an_item_write_to_an_allow_list_access_still_applies(api, nexus, acme_or
     )
     assert state["allow_list"] is True
     assert offer_of(_access_document(nexus, acme_org)).offers("agents", "acme.sales", "Helper")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("headers", [OLIVIA, ROOT])
+async def test_an_access_the_access_move_left_with_wildcards_is_editable_once_converted(
+    api, nexus, nexus_db, acme_org, headers
+):
+    """Issue #2137: "Acme access" as the access move left it, the older ceiling's wildcards
+    beside its sections, reads as no allow-list and says a start converts it; once the start's
+    conversion ran (``organization_allow_lists``), its owner and the platform admin switch
+    its features."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam import organization_allow_lists
+    from naas_abi.apps.nexus.apps.api.app.services.iam.access_model import Universe
+    from naas_abi.apps.nexus.apps.api.app.services.iam.organization_allow_lists_test import (
+        WILDCARDS,
+    )
+
+    current = _access_document(nexus, acme_org).to_dict()
+    with use_call_context(NexusIam.context("root")):
+        policy = nexus.iam.get_policy(acme_org.access_policy_id)
+        nexus.iam.update_policy(
+            policy.id,
+            expected_revision=policy.revision,
+            document={**current, "statements": [*WILDCARDS, *current["statements"]]},
+        )
+    AUTHZ.forget_offers()
+    path = f"{ORG}/access-levels?kind=feature"
+    levels = _ok(api.get(path, headers=headers))
+    assert levels["editable"] is False
+    assert "converts into an allow-list when it starts" in levels["reason"]
+    assert "access migration" not in levels["reason"]
+    async with nexus_db() as db:
+        report = await organization_allow_lists.migrate(
+            db,
+            nexus.iam,
+            universe=Universe(agents=frozenset({("acme.sales", "Helper")})),
+            features=FEATURES,
+        )
+    assert report is not None and list(report.converted) == [org_container("acme")]
+    levels = _ok(api.get(path, headers=headers))
+    assert levels["allow_list"] is True and levels["editable"] is True
+    key = levels["rows"][0]["key"]
+    written = api.put(path, json={"changes": {key: "none"}}, headers=headers)
+    assert written.status_code == 200, written.text

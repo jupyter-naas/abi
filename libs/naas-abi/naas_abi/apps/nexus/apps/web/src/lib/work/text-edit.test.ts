@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { WorkApiError } from './api';
 import { editBase, keepMine, saveText, takeTheirs } from './text-edit';
-import { fakeDetail, fakeTask } from './testing';
+import { fakeDetail, fakeTask } from './work.testkit';
 
 const stale = (edits: Record<string, number>) =>
   new WorkApiError('conflict', 409, 'Someone changed it since you read it', { code: 'CONFLICT', version: 5, edits });

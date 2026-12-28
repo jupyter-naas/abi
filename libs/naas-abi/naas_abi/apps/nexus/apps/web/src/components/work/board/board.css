@@ -34,7 +34,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 .work-board-views {
@@ -339,7 +339,7 @@
   width: 96px;
   overflow: hidden;
   font-size: var(--font-size-xs);
-  text-align: right;
+  text-align: end;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--muted-foreground-hex);
@@ -365,7 +365,7 @@
   border: 0;
   background: transparent;
   font-size: var(--font-size-sm);
-  text-align: left;
+  text-align: start;
   color: var(--foreground-hex);
   cursor: pointer;
 }
@@ -414,7 +414,7 @@
   }
 
   .work-board-bar-end {
-    margin-left: 0;
+    margin-inline-start: 0;
   }
 
   .work-columns {

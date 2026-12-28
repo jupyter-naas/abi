@@ -10,14 +10,18 @@ import {
   matchingActions,
   moveStatement,
   sameDocument,
-  suggestActions,
-  suggestResources,
+  suggestActions as suggestActionMessages,
+  suggestResources as suggestResourceMessages,
   toDocument,
   toText,
   toYaml,
   typedStep,
   typesOfActions,
 } from './policy-editor-model';
+import { shown } from '../text.testkit';
+
+const suggestActions = (...args: Parameters<typeof suggestActionMessages>) => shown(suggestActionMessages(...args));
+const suggestResources = (...args: Parameters<typeof suggestResourceMessages>) => shown(suggestResourceMessages(...args));
 
 const catalogs = catalogsView.catalogs;
 

@@ -13,6 +13,7 @@ import { useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Copy, MoreHorizontal, Plus, Star, Trash2, Workflow as WorkflowIcon } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Header } from '@/components/shell/header';
 import { PageHeader } from '@/components/ui/page-header';
 import { Badge } from '@/components/ui/badge';
@@ -35,6 +36,9 @@ import './workflows.css';
 
 
 export default function WorkWorkflowsRoute() {
+  const t = useTranslations('work.workflows');
+  const tWork = useTranslations('work');
+  const tCommon = useTranslations('common');
   const shared = useWorkspaceWork();
   const router = useRouter();
   const list = useRef<HTMLUListElement>(null);
@@ -44,8 +48,8 @@ export default function WorkWorkflowsRoute() {
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   useShortcuts([
-    { keys: ['j'], label: 'Next workflow', group: 'Workflows', run: () => moveRowFocus(list.current, 1, document.activeElement) },
-    { keys: ['k'], label: 'Previous workflow', group: 'Workflows', run: () => moveRowFocus(list.current, -1, document.activeElement) },
+    { keys: ['j'], label: t('next'), group: tCommon('workflows'), run: () => moveRowFocus(list.current, 1, document.activeElement) },
+    { keys: ['k'], label: t('previous'), group: tCommon('workflows'), run: () => moveRowFocus(list.current, -1, document.activeElement) },
   ]);
 
   if (!shared) return null;
@@ -80,7 +84,7 @@ export default function WorkWorkflowsRoute() {
     setDeleteError(null);
     try {
       await api.deleteWorkflow(workspaceId, deleting.id);
-      toast({ title: `${deleting.name} is deleted`, tone: 'success' });
+      toast({ title: t('deleted', { name: deleting.name }), tone: 'success' });
       setDeleting(null);
       shared.reload();
     } catch (err) {
@@ -94,14 +98,14 @@ export default function WorkWorkflowsRoute() {
   const newItems: MenuEntry[] = [
     {
       id: 'standard',
-      label: standard ? `A copy of ${standard.name}` : 'A copy of Standard',
+      label: standard ? t('copyOf', { name: standard.name }) : t('copyOfStandard'),
       icon: <Copy size={14} aria-hidden="true" />,
       disabled: !standard || busy,
       onSelect: () => void create(standard),
     },
     {
       id: 'empty',
-      label: 'An empty workflow',
+      label: t('empty'),
       icon: <Plus size={14} aria-hidden="true" />,
       disabled: busy,
       onSelect: () => void create(null),
@@ -113,7 +117,7 @@ export default function WorkWorkflowsRoute() {
     if (canCreateWorkflow) {
       items.push({
         id: 'duplicate',
-        label: 'Duplicate',
+        label: t('duplicate'),
         icon: <Copy size={14} aria-hidden="true" />,
         disabled: busy,
         onSelect: () => void create(workflow),
@@ -122,16 +126,16 @@ export default function WorkWorkflowsRoute() {
     if (may(workflow.allowed, 'UpdateWorkflow') && !workflow.default) {
       items.push({
         id: 'default',
-        label: 'Make default',
+        label: t('makeDefault'),
         icon: <Star size={14} aria-hidden="true" />,
         disabled: busy,
-        onSelect: () => void run(() => api.setDefaultWorkflow(workspaceId, workflow.id), `${workflow.name} is the default`),
+        onSelect: () => void run(() => api.setDefaultWorkflow(workspaceId, workflow.id), t('isDefault', { name: workflow.name })),
       });
     }
     if (may(workflow.allowed, 'DeleteWorkflow')) {
       items.push({
         id: 'delete',
-        label: 'Delete',
+        label: tCommon('delete'),
         icon: <Trash2 size={14} aria-hidden="true" />,
         destructive: true,
         disabled: busy,
@@ -147,12 +151,12 @@ export default function WorkWorkflowsRoute() {
 
   return (
     <div className="work-page" data-testid="work-workflows">
-      <Header title="Work" subtitle="Workflows" />
+      <Header title={tWork('board.title')} subtitle={tCommon('workflows')} />
       <PageHeader
         className="work-page-header"
-        title="Workflows"
+        title={tCommon('workflows')}
         badge={sorted ? String(sorted.length) : undefined}
-        description="A workflow is the columns a task moves through, the agents at each, and who moves it on."
+        description={t('description')}
         actions={
           canCreateWorkflow ? (
             <Menu
@@ -161,7 +165,7 @@ export default function WorkWorkflowsRoute() {
               testId="work-workflows-new"
               trigger={
                 <Button size="sm" disabled={busy}>
-                  <Plus size={14} aria-hidden="true" /> New
+                  <Plus size={14} aria-hidden="true" /> {' '}{tCommon('new')}
                 </Button>
               }
             />
@@ -171,12 +175,12 @@ export default function WorkWorkflowsRoute() {
       <div className="work-page-body">
         {error && <Notice tone="error">{error}</Notice>}
         {problem && <Notice tone="error">{problem}</Notice>}
-        {sorted === null && !error && <Loading label="Loading workflows…" />}
+        {sorted === null && !error && <Loading label={t('loading')} />}
         {sorted !== null && sorted.length === 0 && (
-          <EmptyState framed icon={<WorkflowIcon size={28} aria-hidden="true" />} title="No workflow yet" />
+          <EmptyState framed icon={<WorkflowIcon size={28} aria-hidden="true" />} title={t('none')} />
         )}
         {sorted !== null && sorted.length > 0 && (
-          <ul ref={list} className="work-workflows-list" aria-label="Workflows">
+          <ul ref={list} className="work-workflows-list" aria-label={tCommon('workflows')}>
             {sorted.map((workflow) => {
               const items = rowItems(workflow);
               const projects = uses.get(workflow.id) ?? [];
@@ -190,7 +194,7 @@ export default function WorkWorkflowsRoute() {
                   >
                     <WorkflowIcon size={14} aria-hidden="true" />
                     <span className="work-workflows-name">{workflow.name}</span>
-                    {workflow.default && <Badge>Default</Badge>}
+                    {workflow.default && <Badge>{t('default')}</Badge>}
                     <span className="work-workflows-columns">
                       {workflow.definition.columns.map((column) => column.label).join(' → ')}
                     </span>
@@ -202,7 +206,7 @@ export default function WorkWorkflowsRoute() {
                       align="end"
                       testId={`work-workflow-menu-${workflow.id}`}
                       trigger={
-                        <Button variant="ghost" size="icon" aria-label={`Actions for ${workflow.name}`} className="work-workflows-menu">
+                        <Button variant="ghost" size="icon" aria-label={t('actionsFor', { name: workflow.name })} className="work-workflows-menu">
                           <MoreHorizontal size={16} aria-hidden="true" />
                         </Button>
                       }
@@ -216,9 +220,9 @@ export default function WorkWorkflowsRoute() {
       </div>
       <ConfirmDialog
         open={deleting !== null}
-        title={deleting ? `Delete ${deleting.name}?` : 'Delete the workflow?'}
-        description="The workflow is deleted for all the workspace. A workflow that projects, other workflows or tasks use cannot be deleted."
-        confirmLabel="Delete"
+        title={deleting ? t('deleteTitle', { name: deleting.name }) : t('deleteUnnamed')}
+        description={t('deleteDetail')}
+        confirmLabel={tCommon('delete')}
         busy={busy}
         error={deleteError}
         onConfirm={() => void confirmDelete()}

@@ -3,6 +3,9 @@
 import { StatusLine } from '@/components/ui/status-line';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { useTranslations } from 'next-intl';
+import { UserError, msg, useText, type Message, type Text } from '@/i18n/message';
+import { useWorkspaceSettingsText } from '@/components/shell/settings-nav';
 import { AlertCircle, ChevronDown, ChevronRight } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -21,7 +24,7 @@ import { SettingsPageHeader, SettingsTableToolbar } from '@/components/settings/
 import { EmptyState } from '@/components/ui/empty-state';
 import { Loading } from '@/components/ui/spinner';
 import { LoadError, Notice } from '@/components/ui/notice';
-import { countBadge, listStatus } from '@/lib/list-status';
+import { listStatus } from '@/lib/list-status';
 import {
   SettingsTableClear,
   SettingsTableHead,
@@ -43,6 +46,7 @@ import {
   WHOLE_MODULE,
   createOfferApi,
   isAllowList,
+  useOfferKindLabel,
   type OfferApi,
   type OfferKind,
   type OfferState,
@@ -52,9 +56,9 @@ import { ActionEmitsChips, useActionEmits } from '@/components/activity/action-e
 import type { ActionEmitsApi } from '@/components/activity/action-emits';
 import type { PublishersView } from '@/lib/iam-admin/types';
 import {
-  MODULE_COLUMNS,
+  MODULE_COLUMN_IDS,
   MODULE_EMITS_SERVICES,
-  MODULE_EXPORT_HEADERS,
+  MODULE_EXPORT_COLUMNS,
   MODULE_USE_ACTION,
   groupCellValues,
   groupSearchTexts,
@@ -65,26 +69,24 @@ import {
   offerSummary,
   type ModuleGroup,
   type ModuleRow,
+  type ModuleText,
 } from './modules-model';
 
-/** The batch actions on modules: each one offered whole, or all of it taken back. */
-const BULK_ACTIONS: BulkAction[] = [
-  {
-    id: 'offer',
-    label: 'Offer',
-    question: (count, plural) => `Offer ${count} ${plural} whole?`,
-    detail: (count) =>
-      `Every kind of ${count === 1 ? 'it' : 'each'} is offered, what ${count === 1 ? 'it adds' : 'they add'} later too, in one save.`,
-    confirm: 'Offer',
-  },
-  {
-    id: 'take-back',
-    label: 'Take back',
-    question: (count, plural) => `Take back ${count} ${plural}?`,
-    detail: () => 'Every kind and every item offered one by one is taken back, in one save.',
-    confirm: 'Take back',
-  },
-];
+/** The page's words for the model's texts (cells, search, export, summaries). */
+export function useModuleText(): ModuleText {
+  const t = useTranslations('settings.workspace.modules');
+  const kind = useOfferKindLabel();
+  return useMemo<ModuleText>(
+    () => ({
+      kind,
+      offer: (offer) => t(`offer.${offer}`),
+      group: (offer) => t(`group.${offer}`),
+      items: (names) => t('itemsSummary', { count: names.length, names: names.join(', ') }),
+      kindPart: (k, whole, count) => t('kindPart', { kind: kind(k), whole: String(whole), count }),
+    }),
+    [t, kind]
+  );
+}
 
 const DEFAULT_OFFER_API = createOfferApi();
 const DEFAULT_IAM_API = createIamAdminApi();
@@ -93,9 +95,9 @@ const ITEM_LIMIT = 200;
 type Items =
   | { status: 'loading' }
   | { status: 'ready'; listed: boolean; items: { name: string; label: string }[] }
-  | { status: 'failed'; error: string };
+  | { status: 'failed'; error: Text };
 
-const message = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
+const message = (e: unknown, fallback: Message): Text => (e instanceof UserError ? e.text : e instanceof Error && e.message ? e.message : fallback);
 
 /** Whether the state read is "<W> access", the workspace's offer (not another policy of it). */
 const editsOffer = (state: OfferState | null) =>
@@ -135,11 +137,36 @@ export function WorkspaceModules({
    *  nothing. Left out: read for a platform administrator (#1869). */
   emitsApi?: ActionEmitsApi | null;
 }) {
+  const t = useTranslations('settings.workspace.modules');
+  const tc = useTranslations('common');
+  const text = useText();
+  const pages = useWorkspaceSettingsText();
+  const moduleText = useModuleText();
+  /** The batch actions on modules: each one offered whole, or all of it taken back. */
+  const bulkActions = useMemo<BulkAction[]>(
+    () => [
+      {
+        id: 'offer',
+        label: t('bulk.offer'),
+        question: (count, plural) => t('bulk.offerQuestion', { count, noun: plural }),
+        detail: (count) => t('bulk.offerDetail', { count }),
+        confirm: t('bulk.offer'),
+      },
+      {
+        id: 'take-back',
+        label: t('bulk.takeBack'),
+        question: (count, plural) => t('bulk.takeBackQuestion', { count, noun: plural }),
+        detail: () => t('bulk.takeBackDetail'),
+        confirm: t('bulk.takeBack'),
+      },
+    ],
+    [t]
+  );
   const [policyId, setPolicyId] = useState<string | null>(initialPolicy);
   const [offer, setOffer] = useState<OfferState | null>(null);
   const [publishers, setPublishers] = useState<PublishersView | null>(null);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [error, setError] = useState<Text>('');
+  const [notice, setNotice] = useState<Text>('');
   const [saving, setSaving] = useState(false);
   // The modules unfolded by their contents, and the kinds unfolded item by item.
   const [openModules, setOpenModules] = useState<Record<string, boolean>>({});
@@ -158,7 +185,7 @@ export function WorkspaceModules({
       setPublishers(published);
       setError('');
     } catch (e) {
-      setError(message(e, 'Could not read what this workspace offers.'));
+      setError(message(e, msg('settings.workspace.modules.errors.read')));
     } finally {
       setReading(false);
     }
@@ -186,11 +213,15 @@ export function WorkspaceModules({
   const rows = useMemo(() => (offered ? moduleGroups(publishers, offered, ceiling) : []), [offered, publishers, ceiling]);
   // One read for the page: what each kind's action emits, shown in its row's Contents cell.
   const emits = useActionEmits(MODULE_EMITS_SERVICES, emitsApi);
+  const columns = useMemo(
+    () => MODULE_COLUMN_IDS.map((id) => ({ id, label: t(`columns.${id}`) })),
+    [t]
+  );
   const table = useSettingsTable({
     rows,
-    columns: MODULE_COLUMNS,
-    cellValues: groupCellValues,
-    searchTexts: groupSearchTexts,
+    columns,
+    cellValues: (group, column) => groupCellValues(group, column, moduleText),
+    searchTexts: (group) => groupSearchTexts(group, moduleText),
     initialSort: 'module',
   });
   // A link from Agents, Apps or Workflows opens on its module's row: the search set once.
@@ -219,7 +250,7 @@ export function WorkspaceModules({
         },
       }));
     } catch (e) {
-      setItems((current) => ({ ...current, [row.key]: { status: 'failed', error: message(e, 'Could not list them.') } }));
+      setItems((current) => ({ ...current, [row.key]: { status: 'failed', error: message(e, msg('settings.workspace.modules.errors.list')) } }));
     }
   };
 
@@ -243,12 +274,18 @@ export function WorkspaceModules({
       const next = await offerApi.save(workspaceId, changes, policyId);
       setOffer(next);
       setError('');
-      const name = editsOffer(next) ? 'the offer' : (next.policy?.name ?? 'the policy');
-      setNotice(`${label} ${on ? 'added to' : 'removed from'} ${name}.`);
+      setNotice(
+        msg('settings.workspace.modules.saved', {
+          label,
+          on: String(on),
+          target: editsOffer(next) ? 'offer' : next.policy?.name ? 'named' : 'policy',
+          policy: next.policy?.name ?? '',
+        })
+      );
       // The nav and the pages under Features follow what is offered.
       if (editsOffer(next) && !isOrgOfferTarget(workspaceId)) void reloadWorkspaceResources(workspaceId);
     } catch (e) {
-      setError(message(e, 'Could not save the offer.'));
+      setError(message(e, msg('settings.workspace.modules.errors.save')));
     } finally {
       setSaving(false);
     }
@@ -268,19 +305,26 @@ export function WorkspaceModules({
     const on = id === 'offer';
     const groups = bulkGroups(id);
     const drafts = Object.assign({}, ...groups.map((group) => moduleDrafts(group, on)));
-    await saveDrafts(drafts, `${groups.length} module${groups.length === 1 ? '' : 's'}`, on);
+    await saveDrafts(drafts, t('count', { count: groups.length }), on);
   };
 
   const exportShown = (format: UsersExportFormat) => {
     const date = new Date().toISOString().slice(0, 10);
     const kinds = table.shown.flatMap((group) => group.kinds);
-    downloadTableExport(MODULE_EXPORT_HEADERS, kinds.map(moduleExportRow), format, `modules_${date}`, 'Modules');
+    const headers = MODULE_EXPORT_COLUMNS.map((id) => t(`columns.${id}`));
+    downloadTableExport(
+      headers,
+      kinds.map((row) => moduleExportRow(row, moduleText)),
+      format,
+      `modules_${date}`,
+      pages.item('modules')
+    );
   };
 
   const editable = (offer?.editable ?? false) && allowList;
   const moduleCount = rows.length;
   // An error once the offer is read is a save's: said above the table, which stays.
-  const status = listStatus({ loading: reading, error: offer ? null : error, count: moduleCount });
+  const status = listStatus({ loading: reading, error: offer || !error ? null : text(error), count: moduleCount });
   const onOffer = editsOffer(offer);
   const access = offer?.access_policy ?? null;
   const edited = offer?.policy ?? access;
@@ -291,26 +335,32 @@ export function WorkspaceModules({
     onPolicyChange?.(next);
   };
   // The select column, then the table's own.
-  const colSpan = MODULE_COLUMNS.length + 1;
+  const colSpan = MODULE_COLUMN_IDS.length + 1;
 
   return (
     <div className="space-y-6">
       <SettingsPageHeader
-        title="Modules"
+        title={pages.item('modules')}
         // One value: how many modules (one row each).
-        badge={countBadge(status, moduleCount, 'module')}
+        badge={status === 'ready' || status === 'empty' ? t('count', { count: moduleCount }) : undefined}
         description={
           !onOffer && edited ? (
             <>
-              What {editedHref ? <Link href={editedHref}>{edited.name}</Link> : edited.name} grants whoever holds it of
-              each module, whole or item by item, within the workspace&apos;s offer{access ? ` (${access.name})` : ''}.
+              {t.rich('descriptionGrant', {
+                name: edited.name,
+                access: access ? 'yes' : 'no',
+                accessName: access?.name ?? '',
+                link: (chunks) => (editedHref ? <Link href={editedHref}>{chunks}</Link> : chunks),
+              })}
             </>
           ) : (
-            isNewOrganizationsTarget(workspaceId)
-              ? 'What a new organization starts offering of each module (a copy, made once), whole or item by item'
-              : isOrgOfferTarget(workspaceId)
-                ? 'What the workspaces of this organization may offer of each module, whole or item by item'
-                : 'What this workspace offers of each module, whole or item by item'
+            t('descriptionOffer', {
+              target: isNewOrganizationsTarget(workspaceId)
+                ? 'newOrganizations'
+                : isOrgOfferTarget(workspaceId)
+                  ? 'organization'
+                  : 'workspace',
+            })
           )
         }
         actions={
@@ -328,37 +378,38 @@ export function WorkspaceModules({
 
       {error && offer && (
         <Notice tone="error" icon={<AlertCircle size={14} />}>
-          {error}
+          {text(error)}
         </Notice>
       )}
-      <StatusLine marker="modules-notice">{notice}</StatusLine>
+      <StatusLine marker="modules-notice">{text(notice)}</StatusLine>
       {offer && !allowList ? (
         <UnnarrowedNotice policy={edited?.name} />
       ) : offer && !editable ? (
         <Notice tone="info">
-          {edited ? `Read-only: IAM does not let you change ${edited.name}.` : noAccessPolicyText(workspaceId)}
+          {edited ? t('readOnly', { name: edited.name }) : text(noAccessPolicyText(workspaceId))}
         </Notice>
       ) : null}
 
       {status === 'error' ? (
-        <LoadError onRetry={() => void load()}>{error}</LoadError>
+        <LoadError onRetry={() => void load()}>{text(error)}</LoadError>
       ) : status === 'loading' || !offer ? (
-        <Loading label="Loading modules…" />
+        <Loading label={t('loading')} />
       ) : rows.length === 0 ? (
-        <EmptyState framed title="No module you may offer here." />
+        <EmptyState framed title={t('empty')} />
       ) : (
         <div className="space-y-4">
           <SettingsTableToolbar
             search={table.search}
             onSearchChange={table.setSearch}
-            searchPlaceholder="Search module, agents, apps, workflows, offered…"
+            searchPlaceholder={t('search')}
             meta={<SettingsTableClear table={table} />}
           />
           {allowList ? (
             <BulkBar
               selection={selection}
-              noun="module"
-              actions={BULK_ACTIONS}
+              noun={t('noun')}
+              plural={t('plural')}
+              actions={bulkActions}
               onApply={applyBulk}
               skippedFor={(id) => selection.selected.size - bulkGroups(id).length}
               disabled={!editable || saving}
@@ -372,13 +423,13 @@ export function WorkspaceModules({
                   <SelectAllCell
                     selection={selection}
                     keys={table.shown.map((group) => group.key)}
-                    noun="module"
+                    noun={t('noun')}
                     disabled={!editable || saving}
                   />
                 }
               />
               <tbody>
-                {table.shown.length === 0 && <SettingsTableNoMatch colSpan={colSpan} noun="modules" />}
+                {table.shown.length === 0 && <SettingsTableNoMatch colSpan={colSpan} noun={t('plural')} />}
                 {table.paged.pageRows.map((group) => (
                   <Fragment key={group.key}>
                     <ModuleLine
@@ -400,7 +451,6 @@ export function WorkspaceModules({
                       group.kinds.map((row) => {
                         const whole = row.offer === 'whole';
                         const shown = items[row.key];
-                        const single = row.kindLabel.toLowerCase().replace(/s$/, '');
                         return (
                           <Fragment key={row.key}>
                             <tr data-module-kind={row.key} className="align-top access-offer-kind-row">
@@ -410,12 +460,12 @@ export function WorkspaceModules({
                                   type="button"
                                   className="access-offer-expand access-offer-expand-label text-muted-foreground"
                                   aria-expanded={!!open[row.key]}
-                                  aria-label={`${open[row.key] ? 'Fold' : 'Unfold'} the ${row.kindLabel.toLowerCase()} of ${row.module}`}
+                                  aria-label={t('foldKind', { open: String(!!open[row.key]), kind: row.kind, module: row.module })}
                                   data-action="items"
                                   onClick={() => toggleOpen(row)}
                                 >
                                   {open[row.key] ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                                  {row.kindLabel}
+                                  {moduleText.kind(row.kind)}
                                 </button>
                               </td>
                               <td data-field="emits">
@@ -429,14 +479,14 @@ export function WorkspaceModules({
                               <td data-field="offer">
                                 <div className="flex items-center gap-2">
                                   <OfferBox
-                                    label={`Offer every ${single} of ${row.module}`}
+                                    label={t('offerEvery', { kind: row.kind, module: row.module })}
                                     on={whole}
                                     disabled={!editable || saving || (!(row.grantable && row.wholeAllowed) && !whole)}
                                     onChange={(next) =>
-                                      void toggle(row.kind, row.module, WHOLE_MODULE, `Every ${single} of ${row.module}`, next)
+                                      void toggle(row.kind, row.module, WHOLE_MODULE, t('every', { kind: row.kind, module: row.module }), next)
                                     }
                                   />
-                                  <span className="text-xs text-muted-foreground">{offerSummary(row)}</span>
+                                  <span className="text-xs text-muted-foreground">{offerSummary(row, moduleText)}</span>
                                 </div>
                               </td>
                             </tr>
@@ -444,13 +494,13 @@ export function WorkspaceModules({
                               (!shown || shown.status === 'loading' ? (
                                 <tr data-module-items={row.key}>
                                   <td colSpan={colSpan} className="access-offer-indent-2 access-policy-muted">
-                                    Loading…
+                                    {tc('loading')}
                                   </td>
                                 </tr>
                               ) : shown.status === 'failed' ? (
                                 <tr data-module-items={row.key}>
                                   <td colSpan={colSpan} className="access-offer-indent-2 access-policy-error">
-                                    {shown.error}
+                                    {text(shown.error)}
                                   </td>
                                 </tr>
                               ) : (
@@ -474,7 +524,7 @@ export function WorkspaceModules({
                                       <td />
                                       <td data-field="offer">
                                         <OfferBox
-                                          label={`Offer ${item.label}`}
+                                          label={t('offerItem', { name: item.label })}
                                           on={isOffered(offered ?? offer.offered, row.kind, row.module, item.name)}
                                           disabled={!editable || saving || whole}
                                           onChange={(next) => void toggle(row.kind, row.module, item.name, item.label, next)}
@@ -485,7 +535,7 @@ export function WorkspaceModules({
                                   {!shown.listed && (
                                     <tr data-module-items={row.key}>
                                       <td colSpan={colSpan} className="access-offer-indent-2 access-policy-muted">
-                                        Its items are not listed: offer them all.
+                                        {t('notListed')}
                                       </td>
                                     </tr>
                                   )}
@@ -523,6 +573,8 @@ function ModuleLine({
   onUnfold: () => void;
   onSwitch: (on: boolean) => void;
 }) {
+  const t = useTranslations('settings.workspace.modules');
+  const moduleText = useModuleText();
   const whole = group.offer === 'whole';
   return (
     <tr data-module={group.key} className="align-top">
@@ -532,7 +584,7 @@ function ModuleLine({
           type="button"
           className="access-offer-expand access-offer-expand-label font-medium text-foreground"
           aria-expanded={unfolded}
-          aria-label={`${unfolded ? 'Fold' : 'Unfold'} the contents of ${group.module}`}
+          aria-label={t('foldContents', { open: String(unfolded), module: group.module })}
           data-action="contents"
           onClick={onUnfold}
         >
@@ -540,16 +592,16 @@ function ModuleLine({
           {group.module}
         </button>
       </td>
-      <td className="text-muted-foreground">{group.kinds.map((k) => k.kindLabel).join(', ')}</td>
+      <td className="text-muted-foreground">{group.kinds.map((k) => moduleText.kind(k.kind)).join(', ')}</td>
       <td data-field="offer">
         <div className="flex items-center gap-2">
           <OfferBox
-            label={`Offer all of ${group.module}`}
+            label={t('offerAll', { module: group.module })}
             on={whole}
             disabled={disabled || (!(group.grantable && group.wholeAllowed) && !whole)}
             onChange={onSwitch}
           />
-          <span className="text-xs text-muted-foreground">{groupSummary(group)}</span>
+          <span className="text-xs text-muted-foreground">{groupSummary(group, moduleText)}</span>
         </div>
       </td>
     </tr>

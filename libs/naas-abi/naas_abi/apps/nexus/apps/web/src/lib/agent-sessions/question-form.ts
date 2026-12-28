@@ -2,6 +2,7 @@
  * The form of a question (an ACP elicitation in form mode): one field for each property of
  * its flat schema (string, number, integer, boolean, and an enum as a select).
  */
+import { msg, translate } from '@/i18n/message';
 import type { QuestionSchema } from './reducer';
 
 export type QuestionFieldType = 'string' | 'number' | 'integer' | 'boolean' | 'enum';
@@ -68,13 +69,13 @@ export function questionContent(
     }
     const text = typeof value === 'string' ? value.trim() : '';
     if (!text) {
-      if (field.required) errors[field.name] = 'Required';
+      if (field.required) errors[field.name] = translate(msg('common.required'));
       continue;
     }
     if (field.type === 'number' || field.type === 'integer') {
       const number = Number(text);
       if (!Number.isFinite(number) || (field.type === 'integer' && !Number.isInteger(number))) {
-        errors[field.name] = field.type === 'integer' ? 'A whole number' : 'A number';
+        errors[field.name] = field.type === 'integer' ? translate(msg('agentSessions.requests.wholeNumber')) : translate(msg('agentSessions.requests.aNumber'));
         continue;
       }
       content[field.name] = number;

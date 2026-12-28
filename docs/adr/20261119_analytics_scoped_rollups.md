@@ -1,6 +1,6 @@
 # Analytics scoped by IAM to an organization or a workspace, computed from SQL rollups
 
-- **Status:** Accepted
+- **Status:** Accepted, amended on 2026-12-22 (#2192: the platform scope)
 - **Date:** 2026-11-19
 
 ## Context
@@ -203,3 +203,29 @@ the removal of the app and its object-storage files #1536.
   raw log (unbounded); keeping the consumer cursor beside the rollups instead of the
   EventService's (exactly-once without idempotence, but a second cursor nobody else
   sees, and the archive job waits on the EventService's).
+
+## Amendment: the platform scope (2026-12-22, #2192)
+
+Platform settings › Analytics shows the platform's usage across every organization. It does
+not bring back the platform-wide reads removed by #1536: it is a third scope of the same
+service, routes and responses.
+
+- **Right:** `/api/admin/analytics/...` is behind `require_superadmin` (`ReadSystem`), as
+  every platform page; `access` answers false flags, never 403. No action is added to the
+  catalog. A conversation's messages still need `ReadAnalyticsConversation` in its workspace.
+- **What counts:** `AnalyticsScope.platform` holds each organization's own scope, and an event
+  counts when it counts in one of them (`OR` of the organizations' predicates). So the
+  platform's events, page views and chats are the sum of its organizations'; a person or a
+  session seen in two organizations is one. A member of one organization passing through
+  another, a page of neither an organization nor a workspace, and a workspace in no
+  organization are not counted, as in the organizations' own figures.
+- **Filters:** `organization_id`, then `workspace_id` and `user_id`; one the platform does not
+  hold is 404. Cut to an organization, or to a workspace, the answer is that organization's own.
+- **Time zone:** the one the organizations share, else UTC; cut to an organization, its own.
+  With several time zones, "today" is therefore not the same day as in each organization.
+- **View as:** every `/api/admin/` route is outside a view, whatever `workspace_id` it is given.
+- **Cost:** on the seeded benchmark (`analytics/benchmark.py`: 1M events of the month over 10
+  organizations, PostgreSQL 17, 10 runs) the slowest figure, this month's overview, is
+  758 ms p50 / 828 ms p95 (88 / 102 ms for one organization): it reads every
+  organization's rollups, for a page few people open. A daily rollup per user is the first
+  step if it grows.

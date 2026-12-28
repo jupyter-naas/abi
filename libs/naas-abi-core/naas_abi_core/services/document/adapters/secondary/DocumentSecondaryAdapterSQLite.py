@@ -40,10 +40,15 @@ POOL_SIZE = 8
 #   statistics (new ones), and refreshes the two table-wide indexes.
 # - After ANALYZE_EVERY_WRITES committed writes, at most once per
 #   ANALYZE_MIN_SECONDS, every index is refreshed again.
+# - A store that grows fast does not wait for that: every index is refreshed
+#   after ANALYZE_GROWTH_ROWS changed rows, then each time their number is
+#   four times larger. Statistics of a near-empty table are worse than none:
+#   the planner reads the whole collection through the primary key.
 # The statistics are exact (no analysis_limit): sampled ones underestimate the
 # rows of one collection and make the planner prefer the primary key.
 ANALYZE_EVERY_WRITES = 1000
 ANALYZE_MIN_SECONDS = 600.0
+ANALYZE_GROWTH_ROWS = 1000
 ANALYZE_STEP_PAUSE = 0.05
 # The indexes over every document (the primary key and the partition index).
 TABLE_INDEXES = ("sqlite_autoindex_abi_documents_1", "abi_documents_partition")
@@ -84,6 +89,8 @@ class DocumentSecondaryAdapterSQLite(DocumentSQL):
         self._pool_size = pool_size
         self._idle: list[sqlite3.Connection] = []
         self._writes = 0
+        self._changed_rows = 0
+        self._growth_rows = ANALYZE_GROWTH_ROWS
         self._analyzed_at = float("-inf")
         # Index -> refresh even when it has statistics; drained by one thread.
         self._analyze_pending: dict[str, bool] = {}
@@ -217,6 +224,7 @@ class DocumentSecondaryAdapterSQLite(DocumentSQL):
     @contextmanager
     def transaction(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
         with self._translate_errors(), self._connection() as connection:
+            before = connection.total_changes
             connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             try:
                 yield connection
@@ -224,12 +232,17 @@ class DocumentSecondaryAdapterSQLite(DocumentSQL):
             except BaseException:
                 connection.rollback()
                 raise
-        if write and self._analyze_due():
+            changed = connection.total_changes - before
+        if write and self._analyze_due(changed):
             self.analyze()
 
-    def _analyze_due(self) -> bool:
+    def _analyze_due(self, changed: int) -> bool:
         with self._lock:
             self._writes += 1
+            self._changed_rows += changed
+            if self._changed_rows >= self._growth_rows:
+                self._growth_rows = 4 * self._changed_rows
+                return True
             if (
                 self._writes < ANALYZE_EVERY_WRITES
                 or time.monotonic() - self._analyzed_at < ANALYZE_MIN_SECONDS

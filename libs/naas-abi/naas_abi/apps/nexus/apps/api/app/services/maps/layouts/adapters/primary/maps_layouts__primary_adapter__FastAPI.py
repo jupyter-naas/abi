@@ -5,8 +5,8 @@ creating, editing, deleting, hiding, recoloring and previewing layouts is for
 its admins (the IAM actions of the ``layout`` type say so). Every SPARQL query
 runs through the workspace-scoped graph store, narrowed to the layout's graphs,
 so a layout only ever reads what the caller may read. Feed layers
-(``feed_type=geojson_url``) are fetched by the web proxy at
-``/api/maps/custom/{id}``, which reads the record from here. Stored feeds
+(``feed_type=geojson_url``) are read by the page at the record's ``feed_url``,
+a path of this API, with the member's session. Stored feeds
 (``object_storage``) are served by ``/api/maps/feed-layers/{id}/data``; their
 logo by ``/{id}/logo`` here.
 """
@@ -363,7 +363,7 @@ async def get_layout(
     current_user=Depends(get_current_user_required),
     service: MapsLayoutService = Depends(get_maps_layout_service),
 ) -> dict[str, Any]:
-    """One layer record (the web feed proxy reads ``feed_url`` from here)."""
+    """One layer record."""
     response.headers["Cache-Control"] = "no-store"
     try:
         return (await service.get(workspace_id, layout_id)).to_dict()

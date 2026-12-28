@@ -6,6 +6,7 @@
  * iOS and iPadOS offer push only to a site added to the Home Screen and opened from
  * there; Safari outside it has no PushManager at all.
  */
+import { msg, translate, UserError, type Message } from '@/i18n/message';
 import { authFetch } from '@/stores/auth';
 import {
   fetchDevices,
@@ -46,15 +47,15 @@ export function deviceState(inputs: DeviceInputs): DeviceState {
 export function deviceStateText(state: DeviceState, name: string): string {
   switch (state) {
     case 'ios-needs-home-screen':
-      return `Add ${name} to the Home Screen, then open it from there.`;
+      return translate(msg('account.notifications.devices.state.homeScreen', { name }));
     case 'unsupported':
-      return 'This browser cannot receive push notifications.';
+      return translate(msg('account.notifications.devices.state.unsupported'));
     case 'blocked':
-      return 'Notifications are blocked for this site. Allow them in the browser settings, then come back.';
+      return translate(msg('account.notifications.devices.state.blocked'));
     case 'on':
-      return 'Push notifications are on for this device.';
+      return translate(msg('account.notifications.devices.state.on'));
     case 'off':
-      return 'Push notifications are off for this device.';
+      return translate(msg('account.notifications.devices.state.off'));
   }
 }
 
@@ -89,8 +90,8 @@ function systemName(ua: string, maxTouchPoints: number): string | null {
 export function deviceLabel(userAgent: string, maxTouchPoints = 0): string {
   const browser = browserName(userAgent);
   const system = systemName(userAgent, maxTouchPoints);
-  if (browser && system) return `${browser} on ${system}`;
-  return browser ?? system ?? 'Browser';
+  if (browser && system) return translate(msg('account.notifications.devices.browserOnSystem', { browser, system }));
+  return browser ?? system ?? translate(msg('account.notifications.devices.browser'));
 }
 
 /** A base64url string (the server's key) as the bytes `pushManager.subscribe` takes. */
@@ -139,9 +140,9 @@ export async function currentSubscription(): Promise<PushSubscription | null> {
 }
 
 /** Push could not be turned on: why, in words for the user. */
-export class PushError extends Error {
-  constructor(message: string) {
-    super(message);
+export class PushError extends UserError {
+  constructor(text: Message) {
+    super(text);
     this.name = 'PushError';
   }
 }
@@ -152,14 +153,14 @@ export class PushError extends Error {
  */
 export async function turnOnPush(fetcher: Fetcher = authFetch): Promise<PushDevice> {
   const permission = await Notification.requestPermission();
-  if (permission === 'denied') throw new PushError('Notifications are blocked for this site in the browser settings.');
-  if (permission !== 'granted') throw new PushError('Allow notifications to turn on push.');
+  if (permission === 'denied') throw new PushError(msg('account.notifications.devices.errors.blocked'));
+  if (permission !== 'granted') throw new PushError(msg('account.notifications.devices.errors.allow'));
 
   await navigator.serviceWorker.register('/sw.js', { scope: '/' });
   const registration = await navigator.serviceWorker.ready;
 
   const key = await fetchVapidKey(fetcher);
-  if (!key) throw new PushError('Push is not set up on this server.');
+  if (!key) throw new PushError(msg('account.notifications.devices.errors.notSetUp'));
   const applicationServerKey = base64UrlToUint8Array(key);
 
   let subscription = await registration.pushManager.getSubscription();
@@ -173,7 +174,7 @@ export async function turnOnPush(fetcher: Fetcher = authFetch): Promise<PushDevi
 
   const json = subscription.toJSON();
   if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) {
-    throw new PushError('The browser gave an incomplete subscription.');
+    throw new PushError(msg('account.notifications.devices.errors.incomplete'));
   }
   const device = await registerDevice(
     {

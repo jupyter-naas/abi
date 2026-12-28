@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { toRecord, toTenantRecord, type AppInfo } from '../components/types';
 import {
   EXTERNAL_GROUP_KEY,
-  appsFacetLabel,
   appsFacetOptions,
   filterByFacets,
   groupAppsByModule,
@@ -14,6 +13,7 @@ import {
   withAppsFacet,
   withAppsFacets,
 } from './apps-facets';
+import { testTranslator } from '@/i18n/testing';
 
 const app = (overrides: Partial<AppInfo> & Pick<AppInfo, 'app_id' | 'name'>): AppInfo => ({
   module_path: 'naas_abi_marketplace.domains.intelligence',
@@ -41,6 +41,10 @@ const teamIa = toRecord(app({
 }));
 const external = toTenantRecord({ name: 'Wiki', url: 'https://wiki.example.com' } as never);
 const records = [finance, clients, teamIa, external];
+
+/** The picker's count as the shell words it in English. */
+const appCount = (count: number) => testTranslator('en')('apps.facets.appCount', { count });
+const noFacets = { category: [], module: [] };
 
 describe('parseAppsFacets', () => {
   it('reads repeated parameters, trimmed and without duplicates', () => {
@@ -72,7 +76,7 @@ describe('filterByFacets', () => {
 
 describe('appsFacetOptions', () => {
   it('lists categories and modules with their app counts, sorted by label', () => {
-    const options = appsFacetOptions(records);
+    const options = appsFacetOptions(records, noFacets, appCount);
     expect(options.category).toEqual([
       { value: 'external', label: 'external', detail: '1 app' },
       { value: 'finance', label: 'finance', detail: '2 apps' },
@@ -84,19 +88,9 @@ describe('appsFacetOptions', () => {
     ]);
   });
   it('keeps a selected value no app has, so it can be cleared', () => {
-    const options = appsFacetOptions([finance], { category: ['gone'], module: ['old.module'] });
+    const options = appsFacetOptions([finance], { category: ['gone'], module: ['old.module'] }, appCount);
     expect(options.category.map((o) => o.value)).toEqual(['finance', 'gone']);
     expect(options.module.find((o) => o.value === 'old.module')).toMatchObject({ label: 'module', detail: '0 apps' });
-  });
-});
-
-describe('appsFacetLabel', () => {
-  const options = appsFacetOptions(records).module;
-  it('says All, the one name, or a count', () => {
-    expect(appsFacetLabel('category', [], [])).toBe('All categories');
-    expect(appsFacetLabel('module', [], options)).toBe('All modules');
-    expect(appsFacetLabel('module', ['operations.team_ia'], options)).toBe('team_ia');
-    expect(appsFacetLabel('module', ['a', 'b'], options)).toBe('2 modules');
   });
 });
 
@@ -139,7 +133,7 @@ describe('sidebar layout', () => {
     const zeta = toRecord(app({
       app_id: 'zeta.module:z', name: 'Zed', category: 'ai', module_path: 'zeta.module', module_name: 'alpha_tools',
     }));
-    const groups = groupAppsByModule([external, teamIa, clients, zeta, finance]);
+    const groups = groupAppsByModule([external, teamIa, clients, zeta, finance], 'External');
     expect(groups.map((g) => [g.label, g.records.map((r) => r.name)])).toEqual([
       ['alpha_tools', ['Zed']],
       ['business_controlling', ['Clients', 'Finance']],
@@ -151,6 +145,6 @@ describe('sidebar layout', () => {
   });
 
   it('has no group without records', () => {
-    expect(groupAppsByModule([])).toEqual([]);
+    expect(groupAppsByModule([], 'External')).toEqual([]);
   });
 });

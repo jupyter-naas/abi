@@ -1,5 +1,7 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
+
 import { MAPS_PUBLIC_FEEDS } from '../lib/datasets';
 import { fetchMapsFeedPins } from '../lib/maps-feed';
 import { MapsFeedCanvas } from './maps-feed-canvas';
@@ -10,13 +12,14 @@ export async function fetchPins(signal: AbortSignal) {
 }
 
 export function MapsNwsAlerts() {
+  const t = useTranslations('maps.feeds.nwsAlerts');
   return (
     <MapsFeedCanvas
-      title="NWS Alerts"
-      loadingLabel="Loading NWS alerts…"
-      readyMeta={(n) => `${n} active alerts (centroids) · NWS`}
-      emptyTitle="No active NWS alerts"
-      emptyBody="api.weather.gov returned no active alerts with geometry."
+      title={t('title')}
+      loadingLabel={t('loading')}
+      readyMeta={(n) => t('ready', { count: n })}
+      emptyTitle={t('emptyTitle')}
+      emptyBody={t('emptyBody')}
       sourceHref="https://www.weather.gov/"
       sourceLabel="NWS"
       fetchPins={fetchPins}

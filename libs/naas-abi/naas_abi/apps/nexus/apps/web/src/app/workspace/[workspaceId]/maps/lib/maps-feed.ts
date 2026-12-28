@@ -1,3 +1,4 @@
+import { msg, UserError } from '@/i18n/message';
 import type { MapsPinMarker } from './leaflet-map';
 import { resolveMapsPinImageUrl } from './maps-pin-image-url';
 import { featureToPinPartial, isMapsFeatureCollection } from './maps-pin-geojson';
@@ -49,6 +50,8 @@ export interface MapsFeedPayload {
   reason?: string;
   message?: string;
   error?: string;
+  /** Why the API refused (FastAPI); shown when it is text. */
+  detail?: unknown;
   source?: string;
   attribution?: string;
   observedAt?: string;
@@ -97,7 +100,7 @@ export function normalizeFeedLoad(loaded: unknown): MapsFeedResult {
     return {pins, empty: pins.length === 0};
   }
   if (!loaded || typeof loaded !== 'object') {
-    throw new TypeError('Map feed did not return locations');
+    throw new UserError(msg('maps.errors.noLocations'));
   }
   const feed = loaded as MapsFeedPayload & {features?: unknown; type?: string; coveragePins?: unknown};
   const geoJson = isMapsFeatureCollection(loaded) ? (loaded as { features: unknown }) : null;
@@ -115,7 +118,7 @@ export function normalizeFeedLoad(loaded: unknown): MapsFeedResult {
   const looksLikeFeed = geoJson != null || 'pins' in feed || 'features' in feed || 'coverage' in feed
     || 'coveragePins' in feed || 'empty' in feed || 'needsKey' in feed;
   if (pinRecords === undefined && coverageRecords === undefined && !looksLikeFeed) {
-    throw new TypeError('Map feed did not return locations');
+    throw new UserError(msg('maps.errors.noLocations'));
   }
   const pins = parseFeedPins(pinRecords);
   const allowedIds = new Set(pins.map((pin) => pin.id));
@@ -157,16 +160,24 @@ export async function fetchMapsFeedPins(
     (Array.isArray(data.pins) && data.pins.length > 0)
     || (data.type === 'FeatureCollection' && Array.isArray(data.features) && data.features.length > 0);
   if (!res.ok && !hasLocations && !data.empty && !data.needsKey) {
-    throw new Error(data.error || data.message || `Feed ${res.status}`);
+    throw new Error(data.error || data.message || text(data.detail) || `Feed ${res.status}`);
   }
   return normalizeFeedLoad(data);
+}
+
+/** Under the canvas's own bound: a feed that hangs fails alone, not the whole map. */
+const API_FEED_TIMEOUT_MS = 15_000;
+
+/** An API feed (`layoutsApi.apiFeedUrl`): a module's route, given a bounded time to answer. */
+export function fetchApiFeedPins(url: string, signal: AbortSignal, headers?: HeadersInit): Promise<MapsFeedResult> {
+  return fetchMapsFeedPins(url, AbortSignal.any([signal, AbortSignal.timeout(API_FEED_TIMEOUT_MS)]), headers);
 }
 
 function hexColor(value: unknown): string | undefined {
   return typeof value === 'string' && /^#[0-9a-f]{3,8}$/i.test(value) ? value : undefined;
 }
 
-function parseFeedPins(input: Array<Partial<MapsPinMarker>> | undefined): MapsPinMarker[] {
+function parseFeedPins(input: Array<Partial<MapsPinMarker> & { name?: unknown }> | undefined): MapsPinMarker[] {
   const pins: MapsPinMarker[] = [];
   for (const p of Array.isArray(input) ? input : []) {
     if (!p || typeof p !== 'object') continue;
@@ -176,7 +187,7 @@ function parseFeedPins(input: Array<Partial<MapsPinMarker>> | undefined): MapsPi
       id: String(p.id ?? `${p.lat},${p.lng}`),
       lat: p.lat,
       lng: p.lng,
-      label: text(p.label) ?? 'Point',
+      label: text(p.label) ?? text(p.name) ?? 'Point',
       detail: text(p.detail),
       color: /^#[0-9a-f]{3,8}$/i.test(p.color ?? '') ? p.color : undefined,
       size: typeof p.size === 'number' ? Math.min(30, Math.max(4, p.size)) : undefined,

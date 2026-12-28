@@ -1,6 +1,7 @@
+// @vitest-environment jsdom
 import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import { renderWithIntl, testText } from '@/i18n/testing';
 import { type Login, ORGANISATION } from '@/lib/agent-logins';
 import {
   AddLoginForm,
@@ -40,7 +41,7 @@ const noop = vi.fn();
 /** The input tag named ``name``, whatever the order of its attributes. */
 const input = (html: string, name: string) => html.match(new RegExp(`<input[^>]*name="${name}"[^>]*>`))?.[0] ?? '';
 const table = (logins: Login[], over: Record<string, unknown> = {}) =>
-  renderToStaticMarkup(
+  renderWithIntl(
     createElement(LoginsTable, {
       logins,
       editing: null,
@@ -83,7 +84,7 @@ describe('LoginsTable', () => {
   });
 
   it('says when the token cannot read its usage', () => {
-    expect(table([login({ usage: null, usage_available: false })])).toContain(NO_USAGE);
+    expect(table([login({ usage: null, usage_available: false })])).toContain(testText()(NO_USAGE));
   });
 
   it('names each state in words', () => {
@@ -115,7 +116,7 @@ describe('LoginsTable', () => {
 });
 
 describe('AddLoginForm', () => {
-  const html = renderToStaticMarkup(
+  const html = renderWithIntl(
     createElement(AddLoginForm, {
       acknowledgement: { version: 1, text: 'The text to confirm.' },
       busy: false,
@@ -125,7 +126,7 @@ describe('AddLoginForm', () => {
   );
 
   it('gives the instruction, the text to confirm and its checkbox', () => {
-    expect(html).toContain(SETUP_INSTRUCTION);
+    expect(html).toContain(testText()(SETUP_INSTRUCTION));
     expect(html).toContain('The text to confirm.');
     const box = input(html, 'acknowledged');
     expect(box).toContain('type="checkbox"');
@@ -143,7 +144,7 @@ describe('AddLoginForm', () => {
 
 describe('OrderPanel', () => {
   const panel = (entries: string[]) =>
-    renderToStaticMarkup(
+    renderWithIntl(
       createElement(OrderPanel, {
         entries,
         logins: [login(), login({ id: 'l-2', name: 'Home' })],

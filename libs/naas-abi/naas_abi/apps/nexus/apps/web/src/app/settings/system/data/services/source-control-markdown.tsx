@@ -117,7 +117,7 @@ export function inline(text: string): ReactNode[] {
 
 export function MarkdownView({ text }: { text: string }) {
   return (
-    <article className="data-md">
+    <article className="data-md" dir="auto">
       {parseMarkdown(text).map((block, i) => {
         switch (block.kind) {
           case 'heading': {

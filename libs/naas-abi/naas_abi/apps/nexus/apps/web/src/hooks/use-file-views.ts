@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo } from 'react';
+import type { Message } from '@/i18n/message';
 import { create } from 'zustand';
 import { authFetch } from '@/stores/auth';
 import { useFilesStore } from '@/stores/files';
@@ -135,7 +136,7 @@ export function useFileViews(workspaceId: string | null | undefined): {
 export function useOfferedFileViews(workspaceId: string | null | undefined): {
   status: FileViewsStatus;
   views: FileView[];
-  folders: { source: FileViewSource; label: string }[];
+  folders: { source: FileViewSource; label: Message }[];
 } {
   const { status, views } = useFileViews(workspaceId);
   const activeDrive = useFilesStore((s) => s.activeDrive);

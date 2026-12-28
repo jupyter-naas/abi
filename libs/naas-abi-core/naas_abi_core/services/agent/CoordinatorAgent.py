@@ -12,6 +12,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command
 from naas_abi_core.models.Model import ChatModel
+from naas_abi_core.services.model_registry.model_errors import describe_model_error
 from naas_abi_core.utils.Logger import logger
 
 from .Agent import (
@@ -265,7 +266,9 @@ class CoordinatorAgent(IntentAgent):
         try:
             response = self._chat_model.bind_tools([select_best_agent]).invoke(messages)
         except Exception as e:  # noqa: BLE001
-            logger.warning(f"Agent recommender LLM call failed: {e}")
+            logger.warning(
+                f"Agent recommender LLM call failed: {describe_model_error(e)}"
+            )
             return Command(
                 goto="coordinator_refusal",
                 update={"intent_mapping": {"intents": raw_candidates}},
@@ -274,11 +277,9 @@ class CoordinatorAgent(IntentAgent):
         agent_name = ""
         confidence = 0.0
         try:
-            assert (
-                isinstance(response.additional_kwargs.get("tool_calls", []), list)
-                and len(response.additional_kwargs.get("tool_calls", [])) > 0
-            )
-            args = response.additional_kwargs.get("tool_calls", [])[0]["args"]
+            assert isinstance(response, AIMessage), response
+            assert len(response.tool_calls) > 0, "no tool call in the response"
+            args = response.tool_calls[0]["args"]
             agent_name = str(args.get("agent_name", "")).strip()
             confidence = float(args.get("confidence", 0.0))
         except Exception as e:  # noqa: BLE001

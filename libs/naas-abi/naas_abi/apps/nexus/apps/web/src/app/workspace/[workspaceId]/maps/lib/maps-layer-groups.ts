@@ -1,3 +1,5 @@
+import { msg, type Text } from '@/i18n/message';
+
 /**
  * Sidebar layer groups. A group is a label on a feed (`group` on the layer
  * record, built-in dataset or imported layer), not a record of its own: the
@@ -30,6 +32,26 @@ export function layoutGroup(record: { group?: string | null; category?: string |
 
 export function layerGroupKey(label: string): string {
   return label.trim().toLowerCase();
+}
+
+/** The groups Maps names itself (built-in layers, legacy slugs, Custom), by `layerGroupKey`. */
+const KNOWN_GROUPS = {
+  public: 'public',
+  environment: 'environment',
+  sigint: 'sigint',
+  situation: 'situation',
+  'organizations facilities': 'organizationsFacilities',
+  custom: 'custom',
+} as const;
+
+/**
+ * What to show for a group label: the catalog's name of a group Maps names itself
+ * (Environment, Custom…), else the label as an administrator typed it. The label
+ * itself stays the group's identity (records and built-ins group by it).
+ */
+export function layerGroupText(label: string): Text {
+  const known = KNOWN_GROUPS[layerGroupKey(label) as keyof typeof KNOWN_GROUPS];
+  return known ? msg(`shell.sidebar.maps.groups.${known}`) : label;
 }
 
 /** Distinct group labels (first spelling wins), sorted by label with Custom last. */

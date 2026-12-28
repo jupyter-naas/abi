@@ -1,5 +1,6 @@
 from typing import get_args
 
+import pytest
 from naas_abi.apps.nexus.apps.api.app.core.config import FeatureFlagsConfig
 from naas_abi.apps.nexus.apps.api.app.core.feature_flags import (
     KNOWN_FEATURE_KEYS,
@@ -9,6 +10,7 @@ from naas_abi.apps.nexus.apps.api.app.core.feature_flags import (
     offered_features,
     parse_feature_overrides,
 )
+from pydantic import ValidationError
 
 
 class TestEnabledFeatures:
@@ -94,3 +96,9 @@ class TestEngineConfiguration:
         # Workspace Tasks was removed: its key is gone.
         assert "tasks" not in KNOWN_FEATURE_KEYS
         assert "tasks" not in EngineFeatureFlags().enabled_features
+
+
+def test_an_unknown_feature_is_refused_when_the_configuration_loads() -> None:
+    for setting in ("enabled_features", "new_workspace_features"):
+        with pytest.raises(ValidationError):
+            FeatureFlagsConfig(**{setting: ["chat", "nope"]})

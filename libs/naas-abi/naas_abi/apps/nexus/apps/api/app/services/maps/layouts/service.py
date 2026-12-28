@@ -3,8 +3,8 @@
 A SPARQL layout's query runs through the workspace-scoped graph store, so it
 reads only what the workspace may read. Queries are validated on save: SELECT
 only, no SERVICE / FROM (the dataset is the workspace's), and ?label ?lat ?lng
-projected. A feed layout points at a path on the Nexus API; the web proxy
-calls it with the member's token, so only same-host paths are accepted.
+projected. A feed layout points at a path on the Nexus API; the page reads
+it with the member's session, so only same-host paths are accepted.
 
 Deployment seeds (``services/maps/seeds.py``) are copied into a workspace the
 first time its layers are listed, when the workspace may use them
@@ -80,7 +80,7 @@ def _projected(sparql: str) -> set[str]:
 
 
 def is_nexus_api_path(value: str) -> bool:
-    """Same-host API path: the web proxy forwards the member's Bearer token to it."""
+    """Same-host API path: the page sends the member's session to it."""
     return (
         value.startswith("/api/")
         and "//" not in value

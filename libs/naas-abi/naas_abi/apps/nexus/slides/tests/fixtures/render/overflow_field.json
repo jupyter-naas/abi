@@ -1,0 +1,49 @@
+{
+  "about": "A workflow step whose text runs past its box: the item is reported, with the field in the message.",
+  "deck": {
+    "version": 1,
+    "theme": "default",
+    "slides": [
+      {
+        "id": "s1",
+        "layout": "cover",
+        "slots": {
+          "title": "Quarterly review"
+        }
+      },
+      {
+        "id": "s2",
+        "layout": "workflow",
+        "slots": {
+          "title": "How a renewal goes",
+          "steps": [
+            {
+              "label": "Notice",
+              "text": "Ninety days before the end of the contract, the account manager sends the renewal notice with the usage of the year, the new prices and the options of the next term, and books a call with the customer to go through them together, then follows up in writing."
+            },
+            {
+              "label": "Call",
+              "text": "We go through the year."
+            },
+            {
+              "label": "Offer",
+              "text": "The new terms."
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "report": [
+    {
+      "level": "render",
+      "rule": "overflow",
+      "message": "slide s2, slot steps, item 1: field text: text overflows its box by 144.3 px; shorten it or pick a roomier layout",
+      "slide": "s2",
+      "slot": "steps",
+      "item": 1,
+      "limit": 0,
+      "actual": 144.3
+    }
+  ]
+}

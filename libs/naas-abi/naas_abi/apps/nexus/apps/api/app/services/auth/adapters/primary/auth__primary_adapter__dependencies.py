@@ -55,6 +55,7 @@ def to_user_schema(user: AuthUserRecord, *, is_superadmin: bool | None = None) -
         bio=user.bio,
         linkedin_url=user.linkedin_url,
         github_handle=user.github_handle,
+        language=user.language,
         is_superadmin=bool(is_superadmin),
         created_at=user.created_at,
     )

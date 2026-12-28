@@ -2,14 +2,13 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Search, Group, KeyRound } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import type { PrincipalKind } from '@/lib/iam-admin/types';
 
 /** Someone a policy may be attached to, as the dialog lists them. */
 export type AttachCandidate = { id: string; label: string; kind?: PrincipalKind; email?: string | null };
-
-const KIND_LABEL: Partial<Record<PrincipalKind, string>> = { group: 'Group', service_account: 'Service account' };
 
 /** Whether `candidate` answers `query`: every word in its name, email or id. */
 export function matchesCandidate(candidate: AttachCandidate, query: string): boolean {
@@ -46,6 +45,7 @@ export function AttachDialog({
   onClose: () => void;
   onAttach: (candidate: AttachCandidate) => Promise<void>;
 }) {
+  const t = useTranslations('access.policies.attachDialog');
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -70,7 +70,7 @@ export function AttachDialog({
     try {
       await onAttach(candidate);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not attach it');
+      setError(e instanceof Error ? e.message : t('failed'));
     } finally {
       setBusy(null);
     }
@@ -81,33 +81,33 @@ export function AttachDialog({
       open={open}
       size="lg"
       title={title}
-      description={description ?? <>Type a name, an email or an id. The policy is attached to whom you pick, at {where}.</>}
+      description={description ?? t('description', { where })}
       onClose={onClose}
       data-attach-dialog=""
     >
       <div className="relative">
-        <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+        <Search size={14} className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
         <Input
           autoFocus
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search a person, a group or a service account"
-          aria-label="Search whom to attach it to"
-          className="pl-9"
+          placeholder={t('searchPlaceholder')}
+          aria-label={t('searchLabel')}
+          className="ps-9"
           data-field="attach-search"
         />
       </div>
       <ul className="max-h-80 overflow-y-auto border border-border" data-attach-options="">
         {shown.length === 0 && (
           <li className="px-3 py-4 text-sm text-muted-foreground">
-            {candidates.length === 0 ? 'Nobody it may be attached to here.' : 'Nobody matches.'}
+            {candidates.length === 0 ? t('nobody') : t('noMatch')}
           </li>
         )}
         {shown.map((candidate) => (
           <li key={candidate.id} className="border-b border-border last:border-b-0" data-attach-option={candidate.id}>
             <button
               type="button"
-              className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-muted/50 disabled:opacity-50"
+              className="flex w-full items-center gap-3 px-3 py-2 text-start hover:bg-muted/50 disabled:opacity-50"
               disabled={busy !== null}
               onClick={() => void pick(candidate)}
             >
@@ -121,12 +121,12 @@ export function AttachDialog({
                 )}
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-medium text-foreground">{candidate.label}</span>
+                <span dir="auto" className="block truncate text-sm font-medium text-foreground own-direction">{candidate.label}</span>
                 <span className="block truncate text-xs text-muted-foreground">
-                  {candidate.email || (candidate.kind && KIND_LABEL[candidate.kind]) || candidate.id}
+                  {candidate.email || (candidate.kind && candidate.kind !== 'user' && t('kind', { kind: candidate.kind })) || candidate.id}
                 </span>
               </span>
-              {busy === candidate.id && <span className="text-xs text-muted-foreground">Attaching…</span>}
+              {busy === candidate.id && <span className="text-xs text-muted-foreground">{t('attaching')}</span>}
             </button>
           </li>
         ))}

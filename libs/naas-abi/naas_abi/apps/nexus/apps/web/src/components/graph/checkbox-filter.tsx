@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { AlertCircle, ChevronDown, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -46,6 +47,8 @@ export function CheckboxFilter({
   emptyMessage?: string;
   emptySummary?: string;
 }) {
+  const t = useTranslations('graph.checkboxFilter');
+  const tc = useTranslations('common');
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState('');
   const ref = useRef<HTMLDivElement>(null);
@@ -60,10 +63,10 @@ export function CheckboxFilter({
   }, []);
 
   const filtered = useMemo(() => {
-    const t = filter.trim().toLowerCase();
-    if (!t) return options;
+    const needle = filter.trim().toLowerCase();
+    if (!needle) return options;
     return options.filter(
-      (o) => o.label.toLowerCase().includes(t) || o.uri.toLowerCase().includes(t)
+      (o) => o.label.toLowerCase().includes(needle) || o.uri.toLowerCase().includes(needle)
     );
   }, [options, filter]);
 
@@ -97,19 +100,19 @@ export function CheckboxFilter({
 
   const summary =
     selected.length === 0
-      ? (emptySummary ?? 'None')
+      ? (emptySummary ?? tc('none'))
       : options.length > 0 && selected.length === options.length
-        ? 'All'
+        ? tc('all')
         : selected.length === 1
           ? options.find((o) => o.uri === selected[0])?.label ?? compactUri(selected[0])
-          : `${selected.length} selected`;
+          : t('selected', { count: selected.length });
 
   return (
     <div ref={ref} className="relative">
       <button
         type="button"
         onClick={() => setOpen((p) => !p)}
-        className="flex w-full items-center justify-between rounded-md border bg-background px-3 py-1.5 text-left text-sm text-muted-foreground hover:bg-muted/50"
+        className="flex w-full items-center justify-between rounded-md border bg-background px-3 py-1.5 text-start text-sm text-muted-foreground hover:bg-muted/50"
       >
         <span className="flex min-w-0 items-center gap-2 truncate">
           <span className="shrink-0">{label}</span>
@@ -126,12 +129,12 @@ export function CheckboxFilter({
         <ChevronDown size={14} className="shrink-0 text-muted-foreground" />
       </button>
       {open && (
-        <div className="absolute left-0 top-full z-20 mt-1 max-h-72 w-full overflow-hidden rounded-md border bg-background shadow-lg">
+        <div className="absolute start-0 top-full z-20 mt-1 max-h-72 w-full overflow-hidden rounded-md border bg-background shadow-lg">
           <div className="border-b p-2">
             <input
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
-              placeholder="Filter..."
+              placeholder={t('filterPlaceholder')}
               className="w-full rounded border bg-background px-2 py-1 text-xs outline-none focus:ring-1 focus:ring-primary"
             />
           </div>
@@ -144,9 +147,9 @@ export function CheckboxFilter({
                 onChange={handleSelectAllToggle}
                 className="h-3 w-3"
               />
-              <span className="flex-1">Select all</span>
+              <span className="flex-1">{tc('selectAll')}</span>
               <span className="text-[10px] text-muted-foreground">
-                {visibleSelectedCount} / {filtered.length}
+                {t('visibleSelected', { selected: visibleSelectedCount, total: filtered.length })}
               </span>
             </label>
           )}
@@ -160,11 +163,11 @@ export function CheckboxFilter({
             {loading && options.length === 0 ? (
               <div className="flex items-center justify-center gap-2 px-3 py-4 text-xs text-muted-foreground">
                 <Loader2 size={12} className="animate-spin" />
-                Loading…
+                {tc('loading')}
               </div>
             ) : filtered.length === 0 ? (
               <p className="px-3 py-4 text-center text-xs text-muted-foreground">
-                {emptyMessage ?? 'No options'}
+                {emptyMessage ?? t('noOptions')}
               </p>
             ) : (
               filtered.map((opt) => {
@@ -185,7 +188,7 @@ export function CheckboxFilter({
                       onChange={() => onToggle(opt.uri)}
                       className="h-3 w-3"
                     />
-                    <span className="flex-1 truncate" title={opt.uri}>
+                    <span dir="auto" className="flex-1 truncate own-direction" title={opt.uri}>
                       {opt.label}
                     </span>
                     {opt.hint && (

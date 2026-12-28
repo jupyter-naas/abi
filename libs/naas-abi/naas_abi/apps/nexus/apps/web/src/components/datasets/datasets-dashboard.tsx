@@ -10,18 +10,22 @@
  * With one: that namespace's KPIs (the search still applies), then a card per table.
  */
 import { useMemo, type ReactNode } from 'react';
-import { Database, SearchX } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { ArrowLeft, Database, SearchX } from 'lucide-react';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { PageHeader } from '@/components/ui/page-header';
-import { SettingsBackButton } from '@/components/settings/settings-ui';
 import { Loading } from '@/components/ui/spinner';
+import { useNavText } from '@/components/shell/nav-registry';
+import { useText, type Text } from '@/i18n/message';
 import { useNow } from '@/app/settings/system/data/data-ui';
 import { NamespaceCard, TableCard } from './dataset-cards';
 import { NamespacesDatabase } from './namespaces-database';
-import { datasetsTotals, filterDatasets, filterParts, groupByNamespace, namespaceAbout, plural } from './datasets-model';
+import { datasetsTotals, filterDatasets, groupByNamespace, namespaceAbout } from './datasets-model';
+import { filterParts, useDatasetsFormat } from './datasets-format';
 import type { DatasetInfo, DatasetsFilters, DatasetsScope } from './datasets-types';
+import '@/components/access/policies/policies.css';
 import './datasets.css';
 
 const NO_FILTERS: DatasetsFilters = { namespaces: [], query: '' };
@@ -31,7 +35,7 @@ export interface DatasetsDashboardProps {
   /** Every table of the scope, unfiltered. */
   tables: DatasetInfo[];
   loading?: boolean;
-  /** Inside a namespace: the arrow before the title, back to all the namespaces. */
+  /** Inside a namespace: Datasets above the title, back to all the namespaces. */
   onBack?: () => void;
   /** A workspace's: its namespaces then show as a database (views saved per workspace). */
   workspaceId?: string | null;
@@ -41,7 +45,8 @@ export interface DatasetsDashboardProps {
   freshnessOf?: (namespace: string, tables: DatasetInfo[]) => string | null;
   /** A namespace card's Freshness or Module badge in the database. */
   renderNamespaceBadge?: (key: 'freshness' | 'module', namespace: string, tables: DatasetInfo[]) => ReactNode;
-  error?: string | null;
+  /** The API's reason as it said it, or a message of the catalog. */
+  error?: Text | null;
   /** A namespace's gallery (its tables), or null for the namespaces. */
   namespace?: string | null;
   /** The sidebar's filters; Platform has none. */
@@ -59,11 +64,6 @@ export interface DatasetsDashboardProps {
   /** More badges on a table card (freshness). */
   tableBadges?: (table: DatasetInfo) => ReactNode;
 }
-
-const DESCRIPTION: Record<DatasetsScope, string> = {
-  workspace: 'SQL tables published by modules',
-  platform: 'Tables in the dataset warehouse, by namespace',
-};
 
 export function DatasetsDashboard({
   scope,
@@ -86,6 +86,11 @@ export function DatasetsDashboard({
   namespaceBadges,
   tableBadges,
 }: DatasetsDashboardProps) {
+  const t = useTranslations('datasets.dashboard');
+  const tc = useTranslations('common');
+  const nav = useNavText();
+  const text = useDatasetsFormat();
+  const show = useText();
   // The namespace picker narrows the namespaces; inside one, only the search applies.
   const shown = useMemo(
     () =>
@@ -98,25 +103,21 @@ export function DatasetsDashboard({
   // "updated … ago" on the table cards stays true while the page is open.
   const now = useNow(60_000);
   const groups = useMemo(() => groupByNamespace(shown), [shown]);
-  const parts = filterParts(namespace ? { namespaces: [], query: filters.query } : filters);
+  const parts = filterParts(text, namespace ? { namespaces: [], query: filters.query } : filters);
   const filtered = parts.length > 0;
   const inNamespace = namespace ? tables.filter((t) => t.namespace === namespace) : tables;
   // What the deployment says of the namespace opened: its label and description.
   const about = namespace ? namespaceAbout(inNamespace) : { label: null, description: null };
 
   let body: ReactNode;
-  if (loading && tables.length === 0) body = <Loading label="Loading tables…" />;
+  if (loading && tables.length === 0) body = <Loading label={t('loadingTables')} />;
   else if (inNamespace.length === 0)
     body = (
       <EmptyState
         framed
         icon={<Database size={20} />}
-        title={namespace ? `No tables in ${namespace}` : 'No datasets yet'}
-        description={
-          namespace
-            ? 'This namespace has no table you can read.'
-            : 'Modules such as Clockify, Gmail, Calendar and GitHub publish tables here after their ingest jobs run.'
-        }
+        title={namespace ? t('noTablesIn', { namespace }) : t('noDatasets')}
+        description={namespace ? t('noReadableTable') : t('emptyHint')}
       />
     );
   else if (shown.length === 0)
@@ -124,12 +125,12 @@ export function DatasetsDashboard({
       <EmptyState
         framed
         icon={<SearchX size={20} />}
-        title="No table matches"
-        description="Change the namespaces or the search in the sidebar."
+        title={t('noMatch')}
+        description={t('noMatchHint')}
         action={
           onClearFilters ? (
             <Button variant="secondary" size="sm" onClick={onClearFilters}>
-              Clear filters
+              {t('clearFilters')}
             </Button>
           ) : undefined
         }
@@ -137,7 +138,7 @@ export function DatasetsDashboard({
     );
   else if (namespace)
     body = (
-      <div className="datasets-grid" aria-label={`Tables of ${namespace}`}>
+      <div className="datasets-grid" aria-label={t('tablesOf', { namespace })}>
         {shown.map((table) => (
           <TableCard
             key={`${table.namespace}.${table.name}`}
@@ -169,7 +170,7 @@ export function DatasetsDashboard({
     );
   else
     body = (
-      <div className="datasets-grid" aria-label="Namespaces">
+      <div className="datasets-grid" aria-label={t('namespaces')}>
         {groups.map(([name, list]) => (
           <NamespaceCard
             key={name}
@@ -182,32 +183,57 @@ export function DatasetsDashboard({
       </div>
     );
 
+  const header = (
+    <PageHeader
+      title={title ?? (namespace ? (about.label ?? namespace) : nav.label('datasets'))}
+      description={
+        description ??
+        (namespace
+          ? (about.description ?? t('namespaceDescription', { namespace }))
+          : scope === 'workspace'
+            ? t('descriptionWorkspace')
+            : t('descriptionPlatform'))
+      }
+      // What the gallery below holds, after the sidebar's filters.
+      badge={
+        loading && tables.length === 0
+          ? undefined
+          : namespace
+            ? text.t('tables', { count: totals.tables })
+            : `${text.t('namespaces', { count: totals.namespaces })} · ${text.t('tables', { count: totals.tables })}`
+      }
+      actions={actions}
+    />
+  );
+
   return (
     <div className="datasets-dashboard" data-scope={scope}>
-      <PageHeader
-        leading={namespace && onBack ? <SettingsBackButton label="Datasets" onClick={onBack} /> : undefined}
-        title={title ?? (namespace ? (about.label ?? namespace) : 'Datasets')}
-        description={
-          description ?? (namespace ? (about.description ?? `The tables of ${namespace}`) : DESCRIPTION[scope])
-        }
-        // What the gallery below holds, after the sidebar's filters.
-        badge={
-          loading && tables.length === 0
-            ? undefined
-            : namespace
-              ? plural(totals.tables, 'table')
-              : `${plural(totals.namespaces, 'namespace')} · ${plural(totals.tables, 'table')}`
-        }
-        actions={actions}
-      />
-      {error ? <Notice tone="error">{error}</Notice> : null}
+      {namespace && onBack ? (
+        <div className="datasets-namespace-chrome">
+          <div className="datasets-namespace-toolbar">
+            <button
+              type="button"
+              className="access-policy-back shrink-0"
+              data-action="back"
+              aria-label={t('backTo', { label: nav.label('datasets') })}
+              onClick={onBack}
+            >
+              <ArrowLeft size={14} aria-hidden /> {nav.label('datasets')}
+            </button>
+          </div>
+          {header}
+        </div>
+      ) : (
+        header
+      )}
+      {error ? <Notice tone="error">{show(error)}</Notice> : null}
       {filtered && onClearFilters ? (
         <p className="datasets-filtered" role="status">
-          <span>Filtered:</span>
+          <span>{t('filtered')}</span>
           <strong>{parts.join(' · ')}</strong>
           <span aria-hidden="true">·</span>
           <button type="button" onClick={onClearFilters}>
-            Clear
+            {tc('clear')}
           </button>
         </p>
       ) : null}

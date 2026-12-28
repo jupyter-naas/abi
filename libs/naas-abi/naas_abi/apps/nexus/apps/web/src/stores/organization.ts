@@ -8,6 +8,7 @@ import { create } from 'zustand';
 import { getApiUrl } from '@/lib/config';
 import { invalidateOrgBranding } from '@/lib/org-branding';
 import { authFetch } from './auth';
+import { msg, UserError } from '@/i18n/message';
 import { classifyInviteAnswer, type InviteAnswer } from '@/lib/invitations';
 import {
   memberStatus,
@@ -78,10 +79,32 @@ export interface Organization {
   secondaryLogoUrl?: string;
   showLogoSeparator?: boolean;
   defaultTheme?: string;
+  /** The deck theme (Slides, #2203): unset is derived from the branding above. */
+  paletteInk?: string | null;
+  paletteBackground?: string | null;
+  /** Six entries, each a colour or null (derived); null for all derived. */
+  paletteAccents?: (string | null)[] | null;
+  headingFont?: string | null;
+  bodyFont?: string | null;
+  logoLightUrl?: string | null;
+  logoDarkUrl?: string | null;
   /** IANA name the organization's analytics periods follow (`UTC` by default). */
   timezone?: string;
   createdAt?: string;
   updatedAt?: string;
+}
+
+/** The deck theme fields of an organization as the API answers them. */
+function deckThemeFields(org: Record<string, any>): Partial<Organization> {
+  return {
+    paletteInk: org.palette_ink ?? null,
+    paletteBackground: org.palette_background ?? null,
+    paletteAccents: Array.isArray(org.palette_accents) ? org.palette_accents : null,
+    headingFont: org.heading_font ?? null,
+    bodyFont: org.body_font ?? null,
+    logoLightUrl: normalize(org.logo_light_url) || null,
+    logoDarkUrl: normalize(org.logo_dark_url) || null,
+  };
 }
 
 export interface OrganizationMember {
@@ -376,6 +399,7 @@ export const useOrganizationStore = create<OrganizationState>()((set, get) => ({
         secondaryLogoUrl: normalize(org.secondary_logo_url) || undefined,
         showLogoSeparator: org.show_logo_separator ?? false,
         defaultTheme: org.default_theme || undefined,
+        ...deckThemeFields(org),
         timezone: org.timezone || 'UTC',
         createdAt: org.created_at,
         updatedAt: org.updated_at,
@@ -403,6 +427,9 @@ export const useOrganizationStore = create<OrganizationState>()((set, get) => ({
         showPoweredBy: 'show_powered_by', loginFooterText: 'login_footer_text',
         secondaryLogoUrl: 'secondary_logo_url', showLogoSeparator: 'show_logo_separator',
         defaultTheme: 'default_theme', timezone: 'timezone',
+        paletteInk: 'palette_ink', paletteBackground: 'palette_background',
+        paletteAccents: 'palette_accents', headingFont: 'heading_font', bodyFont: 'body_font',
+        logoLightUrl: 'logo_light_url', logoDarkUrl: 'logo_dark_url',
       };
       for (const [key, value] of Object.entries(updates)) {
         const apiKey = keyMap[key];
@@ -435,6 +462,7 @@ export const useOrganizationStore = create<OrganizationState>()((set, get) => ({
         secondaryLogoUrl: normalize(org.secondary_logo_url) || undefined,
         showLogoSeparator: org.show_logo_separator ?? false,
         defaultTheme: org.default_theme || undefined,
+        ...deckThemeFields(org),
         timezone: org.timezone || 'UTC',
         createdAt: org.created_at, updatedAt: org.updated_at,
       };
@@ -519,13 +547,12 @@ export const useOrganizationStore = create<OrganizationState>()((set, get) => ({
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
         const detail = data?.detail;
-        const message =
-          typeof detail === 'string'
-            ? detail
-            : Array.isArray(detail)
-              ? detail.map((d: { msg?: string }) => d.msg || String(d)).join(', ')
-              : 'Failed to invite member';
-        throw new Error(message);
+        // What the API says is shown as received (D6); with nothing said, a message of the catalog.
+        if (typeof detail === 'string') throw new Error(detail);
+        if (Array.isArray(detail)) {
+          throw new Error(detail.map((d: { msg?: string }) => d.msg || String(d)).join(', '));
+        }
+        throw new UserError(msg('settings.organization.users.inviteFailed'));
       }
       const data = await response.json();
 

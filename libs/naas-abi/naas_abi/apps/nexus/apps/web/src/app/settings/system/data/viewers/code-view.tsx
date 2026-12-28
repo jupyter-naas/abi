@@ -65,7 +65,7 @@ export function CodeView({
 }) {
   const dark = useDarkTheme();
   return (
-    <div className="data-code" style={{ height }}>
+    <div className="data-code" dir="ltr" style={{ height }}>
       <MonacoEditor
         value={value}
         language={language}

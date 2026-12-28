@@ -18,7 +18,7 @@ The project runs on NATS (the `nats:` block in each `config*.yaml`). The engine 
 | **In-engine** | `abi new module <name> --in-engine` | inside the engine | in-process objects (`naas_abi_core`) | `modules:` in `config.yaml` |
 
 - **A remote module never imports `naas_abi_core`.** Its Dockerfile fails the build if core is installed, and its tests check the import. Use `naas_abi_sdk` (`BaseModule`, `AgentDescriptor`, `@job`, `naas_abi_sdk.agents.IntentAgent`) and reach services through `self.engine.services.<name>`, declared in `ModuleDependencies(services=(...))`.
-- Scheduled work is a `@job(..., triggers=(Every("1h"),))` on the module, not Dagster: the stack runs no Dagster.
+- Scheduled work is a `@job(..., triggers=(Every("1h"),))` on the module.
 - `src/{{project_name_snake}}/` is the in-engine module holding the default agent.
 - Checks: the broker's `/healthz` and `/connz` (with `abi dev up` the monitoring port is printed at start; in the Docker stack, `docker compose exec nats wget -qO- http://nats-monitor:8222/connz`), and a module logs `READY` once registered.
 - SDK reference: [`.abi/libs/naas-abi-sdk/README.md`](.abi/libs/naas-abi-sdk/README.md). Upgrade, NATS architecture and tuning: https://docs.naas.ai/ (`user-guide/upgrade/migrate-to-3`, `developer-guide/architecture/`, `user-guide/build/sdk/`).
@@ -66,7 +66,6 @@ git submodule update --init --recursive
         ├── integrations/
         ├── workflows/
         ├── pipelines/
-        ├── orchestrations/
         └── ontologies/
 ```
 
@@ -122,12 +121,11 @@ abi stack stop
 # Start only the infrastructure your modules need
 docker compose up -d postgres fuseki
 
-# Add a new agent / integration / workflow / pipeline / orchestration to a module
+# Add a new agent / integration / workflow / pipeline to a module
 abi new agent <name> src/{{project_name_snake}}/agents
 abi new integration <name> src/{{project_name_snake}}/integrations
 abi new workflow <name> src/{{project_name_snake}}/workflows
 abi new pipeline <name> src/{{project_name_snake}}/pipelines
-abi new orchestration <name> src/{{project_name_snake}}/orchestrations
 
 # Scaffold an additional module alongside the default
 {% if nats %}abi new module <name>                # remote (SDK, own process): src/<name>, dev.modules, compose override
@@ -162,7 +160,6 @@ abi new module <name> --in-engine    # classic, loaded by the engine: add it und
 | Add a third-party integration | `abi new integration <name> src/{{project_name_snake}}/integrations` |
 | Add a workflow | `abi new workflow <name> src/{{project_name_snake}}/workflows` |
 | Add a data pipeline | `abi new pipeline <name> src/{{project_name_snake}}/pipelines` |
-| Add an orchestration | `abi new orchestration <name> src/{{project_name_snake}}/orchestrations` |
 | Use a marketplace module (e.g. GitHub, Claude) | Add it to `config.yaml` under `modules:` |
 | Use a core service | Declare it in your module's `dependencies.services`, then access via `self.engine.services.<name>` |
 

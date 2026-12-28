@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import random
+
 import pytest
 
 from naas_abi_core.services.iam import grants
@@ -23,6 +25,7 @@ from naas_abi_core.services.iam.tests.iam_harness import (
     ACTIVITY_LOG,
     NEXUS,
     TRIPLE_STORE,
+    forget_proofs,
 )
 
 # The registered container types: an organisation and its workspaces.
@@ -288,14 +291,14 @@ def test_held_form_fills_the_scope_and_marks_the_variables():
 
 def test_an_undecidable_containment_with_nothing_held_is_refused():
     # Nothing prefix-compatible is held: the search still runs past its budget.
-    grants._covered.cache_clear()
+    forget_proofs()
     assert not covered(f"{W}/triple_store:graph/*a?????????????????????", [], GRAPHS)
 
 
 def test_an_undecidable_containment_is_refused(monkeypatch):
     # Covered by the union only: no one pattern shows it, so the search decides.
-    monkeypatch.setattr(grants, "STATE_BUDGET", 3)
-    grants._covered.cache_clear()
+    monkeypatch.setattr(grants, "STATE_BUDGET", 1)
+    forget_proofs()
     try:
         assert not covered(
             f"{W}/triple_store:graph/*",
@@ -303,14 +306,14 @@ def test_an_undecidable_containment_is_refused(monkeypatch):
             GRAPHS,
         )
     finally:
-        grants._covered.cache_clear()
+        forget_proofs()
 
 
 def test_a_grant_one_held_pattern_embeds_takes_no_search(monkeypatch):
     """An org-wide role covers a workspace's grant without a search: a ``*``
     under a ``*``, the rest character for character."""
     monkeypatch.setattr(grants, "CALL_BUDGET", 0)
-    grants._covered.cache_clear()
+    forget_proofs()
     try:
         with grants.budget():
             assert covered(
@@ -323,15 +326,21 @@ def test_a_grant_one_held_pattern_embeds_takes_no_search(monkeypatch):
                 [f"{O}/*/activity_log:note/{P}/*"],
                 NOTES,
             )
-            # A "?" never takes in a variable, nor a "*" of the grant.
+            # A "?" never takes in a variable: one name is decided without a search too.
+            assert not covered(
+                f"{W}/activity_log:note/{P}",
+                [f"{O}/*/activity_log:note/?"],
+                NOTES,
+            )
+            # Nor a "*" of the grant, which is searched.
             with pytest.raises(grants.Exhausted):
                 covered(
-                    f"{W}/activity_log:note/{P}",
+                    f"{W}/activity_log:note/*",
                     [f"{O}/*/activity_log:note/?"],
                     NOTES,
                 )
     finally:
-        grants._covered.cache_clear()
+        forget_proofs()
 
 
 # -- holdings ------------------------------------------------------------------
@@ -692,7 +701,7 @@ def test_the_searches_of_one_check_share_a_budget(monkeypatch):
     """Many costly statements do not each get a budget: past the check's, what
     is left is refused, and nothing is cached for it."""
     monkeypatch.setattr(grants, "CALL_BUDGET", 2_000)
-    grants._covered.cache_clear()
+    forget_proofs()
     # Covered within graphs only (an id is never empty): each needs a search.
     held = _side(_allow(["triple_store:Query"], [f"{W}/triple_store:graph/?*"]))
     holdings = Holdings([held], _registry())
@@ -711,7 +720,7 @@ def test_the_searches_of_one_check_share_a_budget(monkeypatch):
         monkeypatch.setattr(grants, "CALL_BUDGET", 20_000)
         assert holdings.first_uncovered(statements[found.statement :][:1], W) is None
     finally:
-        grants._covered.cache_clear()
+        forget_proofs()
 
 
 def test_grantable_gives_each_action_a_budget_of_its_own(monkeypatch):
@@ -723,11 +732,11 @@ def test_grantable_gives_each_action_a_budget_of_its_own(monkeypatch):
     costly = next(iter(listed["triple_store"]))
     held_at = Holdings._held_at
 
-    def spending(self, action, scope, parents=()):
+    def spending(self, action, *asked):
         # Each action costs more than half the budget; ``costly`` more than all of it.
         for _ in range(150 if action == costly else 60):
             grants._spend()
-        return held_at(self, action, scope, parents)
+        return held_at(self, action, *asked)
 
     monkeypatch.setattr(Holdings, "_held_at", spending)
     monkeypatch.setattr(grants, "CALL_BUDGET", 100)
@@ -746,11 +755,11 @@ def test_what_a_broader_held_pattern_embeds_costs_no_search(monkeypatch):
     ]
     holdings = Holdings([_side(_allow(["*"], ["*"]), *narrower)], _registry())
     monkeypatch.setattr(grants, "CALL_BUDGET", 50)
-    grants._covered.cache_clear()
+    forget_proofs()
     try:
         found = holdings.grantable("abi:")
     finally:
-        grants._covered.cache_clear()
+        forget_proofs()
     every = {c.service: len(c.actions) for c in _registry().all()}
     assert {c.service: len(c.actions) for c in found} == every
     assert {a.resources for c in found for a in c.actions} == {("${scope}/*",)}
@@ -778,6 +787,122 @@ def test_grantable_matches_actions_independently_of_workspace_count(monkeypatch)
     assert Holdings([_side(*statements)], registry).grantable("abi:") == expected
     # Two distinct Allow action tuples and one Deny tuple.
     assert count <= 3 * sum(len(c.actions) for c in registry.all())
+
+
+@pytest.mark.parametrize("scope", ["abi:", O])
+def test_grantable_compares_a_workspace_s_patterns_with_its_own_only(
+    monkeypatch, scope
+):
+    """Issue #2330: an admin of each workspace directly holds every workspace's patterns
+    at the platform and the organization. The comparisons grow with the patterns
+    answered, not with their square."""
+    statements = []
+    for n in range(40):
+        w = container_name("nexus", "workspace", f"w{n}", parent=O)
+        graphs = [f"{w}/triple_store:graph/g{g}" for g in range(20)]
+        statements.append(_allow(["triple_store:*"], [*graphs, f"{graphs[0]}/*"]))
+        statements.append(_deny(["triple_store:Query"], [graphs[1]]))
+    compared = 0
+
+    def counted(compare):
+        def counting(*asked):
+            nonlocal compared
+            compared += 1
+            return compare(*asked)
+
+        return counting
+
+    forget_proofs()
+    for compare in ("_embeds", "overlaps"):
+        monkeypatch.setattr(grants, compare, counted(getattr(grants, compare)))
+    found = Holdings([_side(*statements)], _registry()).grantable(scope)
+
+    answered = [len(a.resources) for c in found for a in c.actions]
+    assert answered and min(answered) >= 40 * 20
+    assert compared <= 2 * sum(answered)
+
+
+def _admin_of_each_workspace(count: int, *denies: HeldStatement) -> Holdings:
+    """Someone who holds, in each workspace, what its admin does: patterns of several
+    types, so most of them name nothing of the types of one action."""
+    statements = list(denies)
+    for n in range(count):
+        w = container_name("nexus", "workspace", f"w{n}", parent=O)
+        statements.append(
+            _allow(
+                ["*"],
+                [
+                    w,
+                    *(f"{w}/triple_store:graph/g{g}" for g in range(5)),
+                    f"{w}/triple_store:graph/g0/*",
+                    f"{w}/activity_log:note/*",
+                    f"{w}/nexus:feature/*",
+                    f"{w}/*/activity_log:note/*",
+                ],
+            )
+        )
+    return Holdings([_side(*statements)], _registry())
+
+
+def _level_caps(count: int) -> list[HeldStatement]:
+    """What a cap of access levels writes in each workspace: a Deny of some actions."""
+    return [
+        _deny(
+            ["triple_store:DropGraph", "activity_log:ReadNote"],
+            [f"{w}/triple_store:*", f"{w}/activity_log:note/*"],
+        )
+        for n in range(count)
+        for w in [container_name("nexus", "workspace", f"w{n}", parent=O)]
+    ]
+
+
+_BROAD_DENIES = {
+    "level caps": _level_caps,
+    "a feature everywhere": lambda _count: [_deny(["*"], ["abi:*/nexus:feature/x"])],
+    "a graph everywhere": lambda _count: [
+        _deny(["*"], ["abi:*/triple_store:graph/g1"])
+    ],
+    "a workspace": lambda _count: [
+        _deny(["*"], [container_name("nexus", "workspace", "w1", parent=O) + "/*"])
+    ],
+}
+
+
+@pytest.mark.parametrize("scope", ["abi:", O])
+@pytest.mark.parametrize("denies", _BROAD_DENIES.values(), ids=_BROAD_DENIES)
+def test_grantable_with_denies_stays_within_its_budget_for_many_workspaces(
+    monkeypatch, denies, scope
+):
+    """Issue #2335: once a Deny applies to an action, each pattern held is proven. What
+    one workspace's patterns name is searched once, not once per workspace, so no action
+    runs past its budget, and every action listed is held."""
+    spent: dict[str, int] = {}
+    held_at = Holdings._held_at
+
+    def counted(self, action, *asked):
+        left = grants._LEFT.get()
+        before = left[0]
+        try:
+            return held_at(self, action, *asked)
+        finally:
+            spent[action] = before - left[0]
+
+    monkeypatch.setattr(Holdings, "_held_at", counted)
+    holdings = _admin_of_each_workspace(40, *denies(40))
+    forget_proofs()
+    found = holdings.grantable(scope)
+    assert max(spent.values()) <= grants.CALL_BUDGET / 20, spent
+    monkeypatch.setattr(grants, "CALL_BUDGET", 10**9)
+    forget_proofs()
+    assert found == holdings.grantable(scope)
+    for catalog in found:
+        for action in catalog.actions:
+            for resource in action.resources:
+                refused = holdings.first_uncovered(
+                    [_grant([action.action], [resource])], scope
+                )
+                # A pattern a Deny takes a part of is listed with that part excluded.
+                assert refused is None or (action.excluded and "Deny" in refused.reason)
 
 
 def test_with_no_user_a_user_variable_is_held_by_no_one():
@@ -1123,3 +1248,177 @@ def test_a_universe_with_nesting_has_only_names_that_can_exist():
     assert not overlaps(
         f"{W}/nexus:organization/*/triple_store:graph/*", ("*",), graphs
     )
+
+
+def _embeds_by_search(grant: str, held: str) -> bool:
+    """``_embeds`` with no shortcut: the alignment of tokens alone."""
+    g, h = grants._glob(grant), grants._glob(held)
+    within = [all(kind == grants._RUN for kind, _ in h[j:]) for j in range(len(h) + 1)]
+    for i in range(len(g) - 1, -1, -1):
+        kind, char = g[i]
+        row = [False] * (len(h) + 1)
+        for j in range(len(h) - 1, -1, -1):
+            held_kind, held_char = h[j]
+            if held_kind == grants._RUN:
+                row[j] = row[j + 1] or within[j]
+            elif held_kind == grants._ONE:
+                row[j] = (
+                    kind == grants._ONE
+                    or (kind == grants._LIT and char not in grants._MARK_CHARS)
+                ) and within[j + 1]
+            else:
+                row[j] = kind == grants._LIT and char == held_char and within[j + 1]
+        within = row
+    return within[0]
+
+
+def _patterns(count: int, seed: int) -> list[str]:
+    rng = random.Random(seed)
+    steps = [
+        "abi:",
+        "module:agent/",
+        "bob/",
+        "hr/",
+        "Agent",
+        "*",
+        "?",
+        "x",
+        "/",
+        "\x01",
+    ]
+    found = {
+        "".join(rng.choice(steps) for _ in range(rng.randint(1, 6)))
+        for _ in range(count)
+    }
+    return sorted(found)
+
+
+def test_embeds_shortcuts_decide_as_the_alignment_does():
+    """Issue #2162: the literal prefix and suffix, and a pattern naming one name, decide
+    a pair without the alignment, never otherwise than it."""
+    patterns = _patterns(300, seed=7)
+    for grant in patterns:
+        for held in patterns:
+            assert grants._embeds(grant, held) == _embeds_by_search(grant, held), (
+                grant,
+                held,
+            )
+
+
+def _names_and_patterns(count: int, seed: int) -> list[str]:
+    """Patterns written of steps of the registered types, whole or cut."""
+    rng = random.Random(seed)
+    pieces = [
+        "nexus:organization/",
+        "nexus:workspace/",
+        "activity_log:note/",
+        "triple_store:graph/",
+        "o/",
+        "w/",
+        "x",
+        "*",
+        "*/",
+        "?",
+        ":",
+        P,
+    ]
+    opens = ["abi:", "abi:", f"{W}/", f"{O}/", f"{O}/*/", "abi:*/", "*", ""]
+    found = {
+        rng.choice(opens)
+        + "".join(rng.choice(pieces) for _ in range(rng.randint(0, 4)))
+        for _ in range(count)
+    }
+    return sorted(found - {""})
+
+
+@pytest.mark.parametrize(
+    "within",
+    [
+        NOTES,
+        GRAPHS,
+        universe("nexus", "workspace", CONTAINERS, ("nexus:organization",)),
+        universe("triple_store", "graph", CONTAINERS, flat=True),
+        grants.UNCATALOGUED["bus"][1],
+        EVERYTHING,
+    ],
+    ids=["notes", "graphs", "workspaces", "flat", "topics", "everything"],
+)
+def test_a_search_after_the_literal_prefix_decides_as_the_whole_one(within):
+    """Issue #2335: reading the literal prefix of a grant, and leaving out what writes out
+    a step the names do not have, never decides otherwise than searching it all."""
+    rng = random.Random(31)
+    patterns = _names_and_patterns(130, seed=31)
+    outcomes = set()
+    for grant in patterns:
+        if within.lacks(grant):
+            assert not grants._search(grant, (), within, "uncovered"), grant
+        for _ in range(3):
+            others = tuple(sorted(rng.sample(patterns, rng.randint(1, 4))))
+            uncovered = grants._search(grant, others, within, "uncovered")
+            overlap = grants._search(grant, others, within, "overlap")
+            assert covered(grant, others, within) != uncovered, (grant, others)
+            assert overlaps(grant, others, within) == overlap, (grant, others)
+            outcomes.add((uncovered, overlap))
+    assert len(outcomes) >= 3
+
+
+@pytest.mark.parametrize("who", [U, "bob"], ids=["variable", "id"])
+def test_a_wildcard_after_a_variable_is_held_as_after_an_id(who):
+    """A ``*`` of a grant names real ids, which a held ``?*`` matches, whether what comes
+    before it is a variable or an id. The variable itself is still never held by a ``?``."""
+    notes = f"abi:nexus:organization/{who}/activity_log:note"
+    assert covered(f"{notes}/*", [f"{notes}/?*"], NOTES)
+    anyone = "abi:nexus:organization/?/activity_log:note/*"
+    assert not covered(f"{notes}/*", [anyone], NOTES)
+
+
+def test_meet_compares_only_compatible_prefixes_with_the_same_result():
+    """Issue #2162: an organization's allow-list names hundreds of patterns; ``_meet``
+    compares a pattern with those whose literal prefix opens or extends its own only."""
+
+    def meet_by_pairs(ours: list[str], theirs: list[str]) -> tuple[str, ...]:
+        found = dict.fromkeys(
+            p for p in ours if any(_embeds_by_search(p, t) for t in theirs)
+        )
+        found.update(
+            dict.fromkeys(
+                t for t in theirs if any(_embeds_by_search(t, p) for p in ours)
+            )
+        )
+        return tuple(found)
+
+    patterns = _patterns(400, seed=11)
+    for start in range(0, 40, 4):
+        ours = patterns[start : start + 4]
+        theirs = patterns[start * 5 :]
+        assert grants._meet(ours, theirs) == meet_by_pairs(ours, theirs)
+
+
+def test_outermost_keeps_what_comparing_every_pair_keeps():
+    """Issue #2330: a candidate is compared with the kept patterns whose literal prefix
+    opens its own only, with the same result, and the same patterns proven in the same
+    order (a proof spends the budget of the action)."""
+
+    def by_pairs(candidates: list[str], keeps) -> list[str]:
+        proven: list[str] = []
+        for c in sorted(candidates, key=grants._breadth):
+            if not any(_embeds_by_search(c, k) for k in proven) and keeps(c):
+                proven.append(c)
+        return [c for c in candidates if c in proven]
+
+    def run(outermost, candidates: list[str], refused: int):
+        asked: list[str] = []
+
+        def keeps(pattern: str) -> bool:
+            asked.append(pattern)
+            return not refused or len(pattern) % refused != 0
+
+        return outermost(candidates, keeps), asked
+
+    patterns = _patterns(400, seed=23)
+    for start in range(10):
+        for refused in (0, 2, 3):
+            candidates = patterns[start::10]
+            assert run(grants._outermost, candidates, refused) == run(
+                by_pairs, candidates, refused
+            )

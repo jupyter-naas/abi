@@ -1,0 +1,39 @@
+/* The master chrome: the footer row and the logo. */
+.chrome-footer {
+  position: absolute; display: flex; align-items: center; gap: 24px;
+  font-size: var(--slide-size-footer); line-height: 1; color: var(--slide-ink-muted);
+}
+.chrome-footer__logo { display: block; height: 100%; }
+.chrome-footer__logo img { display: block; height: 100%; width: auto; }
+.chrome-footer__end { display: flex; gap: 16px; margin-left: auto; }
+.chrome-footer__number { min-width: 1.5em; text-align: right; font-variant-numeric: tabular-nums; }
+.chrome-logo { position: absolute; }
+.chrome-logo img { display: block; height: 100%; width: auto; max-width: 100%; object-fit: contain; object-position: left top; }
+/* The tab bar: the deck's sections, the current one an active tab joined to the slide. */
+.chrome-tabs { position: absolute; background: var(--slide-surface); }
+.slide .chrome-tabs ol { list-style: none; margin: 0; padding: 0; }
+.chrome-tab {
+  position: absolute; display: flex; align-items: center; overflow: hidden;
+  padding: 0 16px;
+  font-size: var(--slide-size-caption); line-height: var(--slide-line-body);
+  color: var(--slide-ink-muted); white-space: nowrap;
+}
+.chrome-tab__label { white-space: nowrap; }
+.chrome-tab--active {
+  background: var(--slide-background); color: var(--slide-ink);
+  box-shadow: inset 0 2px 0 var(--slide-accent-1);
+}
+.chrome-number { position: absolute; }
+.el-logo { width: 100%; height: 100%; }
+.el-logo img { display: block; height: 100%; width: auto; max-width: 100%; object-fit: contain; object-position: left center; }
+/* The dark scrim over a full-bleed picture: opaque from the text zone down, fading
+   toward the top. Its role (--el-scrim-tone: the darker of ink and background) and
+   its opacity (--el-scrim) come from the theme (chrome.py). */
+.chrome-scrim {
+  position: absolute; pointer-events: none;
+  background-image: linear-gradient(to bottom,
+    color-mix(in srgb, var(--el-scrim-tone) calc(var(--el-scrim) * var(--el-scrim-top) * 100%), transparent) 0%,
+    color-mix(in srgb, var(--el-scrim-tone) calc(var(--el-scrim) * 100%), transparent) var(--el-scrim-from),
+    color-mix(in srgb, var(--el-scrim-tone) calc(var(--el-scrim) * 100%), transparent) 100%);
+}
+.chrome-footer--inverse { color: var(--el-on-scrim); }

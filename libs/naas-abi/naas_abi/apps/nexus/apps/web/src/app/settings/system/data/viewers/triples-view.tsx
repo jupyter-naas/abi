@@ -1,9 +1,10 @@
 'use client';
 
 /** RDF triples as subject / predicate / object, IRIs compacted with prefixes. */
+import { useTranslations } from 'next-intl';
 import { useMemo, useState } from 'react';
 import { SearchBox } from '@/components/ui/search-box';
-import { compactIri, formatCount } from '../data-model';
+import { compactIri } from '../data-model';
 
 export type Term =
   | { kind: 'iri'; value: string }
@@ -52,6 +53,7 @@ export function TriplesView({
   prefixes?: Record<string, string>;
   total?: number | null;
 }) {
+  const t = useTranslations('settings.platform.system.data.viewers.triples');
   const [filter, setFilter] = useState('');
   const parsed = useMemo(() => triples.map((t) => t.map(parseTerm) as [Term, Term, Term]), [triples]);
   const shown = useMemo(() => {
@@ -62,20 +64,20 @@ export function TriplesView({
   return (
     <div className="rdf">
       <div className="rdf-toolbar">
-        <SearchBox size="sm" className="rdf-filter" placeholder="Filter triples" value={filter} onChange={setFilter} />
+        <SearchBox size="sm" className="rdf-filter" placeholder={t('filter')} value={filter} onChange={setFilter} />
         <span className="data-muted">
           {total !== null && total !== undefined && total > triples.length
-            ? `${formatCount(shown.length)} shown · first ${formatCount(triples.length)} of ${formatCount(total)}`
-            : `${formatCount(shown.length)} of ${formatCount(triples.length)}`}
+            ? t('shownOfTotal', { shown: shown.length, loaded: triples.length, total })
+            : t('shownOf', { shown: shown.length, loaded: triples.length })}
         </span>
       </div>
       <div className="grid-scroll">
         <table className="grid-table rdf-table">
           <thead>
             <tr>
-              <th>Subject</th>
-              <th>Predicate</th>
-              <th>Object</th>
+              <th>{t('subject')}</th>
+              <th>{t('predicate')}</th>
+              <th>{t('object')}</th>
             </tr>
           </thead>
           <tbody>

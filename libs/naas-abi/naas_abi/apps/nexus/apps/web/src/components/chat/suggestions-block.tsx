@@ -3,11 +3,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ChevronRight } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore, type SidebarSection } from '@/stores/workspace';
 import { activeSuggestions, suggestionHint, type ChatSuggestion } from '@/lib/suggestion-row';
 import { createPersistedOpenState } from '@/lib/persisted-open-state';
-import { useScrollEdges } from './use-scroll-edges';
+import { useScrollEdges } from '@/hooks/use-scroll-edges';
 
 // Maps CTA paths to their corresponding SidebarSection IDs.
 const CTA_SECTION_MAP: Record<string, SidebarSection> = {
@@ -46,6 +47,7 @@ export function SuggestionsBlock({
   onSuggestionHover?: (value: string) => void;
   onSuggestionLeave?: () => void;
 }) {
+  const t = useTranslations('chat.composerBlocks');
   const router = useRouter();
   const setActivePanelSection = useWorkspaceStore((s) => s.setActivePanelSection);
   const [open, setOpen] = useState(() => (agentId ? openState.load(agentId) : false));
@@ -88,7 +90,7 @@ export function SuggestionsBlock({
 
   if (compact) {
     return (
-      <div ref={chipRowRef} className="chat-suggestion-chips chat-scroll-fade scrollbar-none" aria-label="Suggested questions" {...fadeProps}>
+      <div ref={chipRowRef} className="chat-suggestion-chips scroll-fade scrollbar-none" aria-label={t('suggestedQuestions')} {...fadeProps}>
         {chips.map((suggestion) => (
           <button
             key={`${suggestion.label}:${suggestion.value}`}
@@ -96,7 +98,7 @@ export function SuggestionsBlock({
             className="chat-suggestion-chip"
             onClick={() => activate(suggestion)}
           >
-            {suggestion.label}
+            <bdi>{suggestion.label}</bdi>
           </button>
         ))}
       </div>
@@ -115,12 +117,12 @@ export function SuggestionsBlock({
           size={12}
           className={cn('chat-composer-header-toggle-chevron shrink-0', open && 'is-open')}
         />
-        <span className="chat-composer-header-toggle-label">{chips.length} Suggestions</span>
+        <span className="chat-composer-header-toggle-label">{t('suggestions', { count: chips.length })}</span>
       </button>
       {open && (
         <ul
           className="chat-slides-composer-list chat-composer-header-list"
-          aria-label="Suggested questions"
+          aria-label={t('suggestedQuestions')}
           onMouseLeave={() => onSuggestionLeave?.()}
         >
           {chips.map((suggestion) => {
@@ -136,8 +138,8 @@ export function SuggestionsBlock({
                   onClick={() => activate(suggestion)}
                 >
                   <span className="chat-slides-composer-row-text">
-                    <span className="chat-slides-composer-row-name chat-suggestion-row-name">{suggestion.label}</span>
-                    {hint ? <span className="chat-slides-composer-row-hint">{hint}</span> : null}
+                    <span dir="auto" className="chat-slides-composer-row-name chat-suggestion-row-name own-direction">{suggestion.label}</span>
+                    {hint ? <span dir="auto" className="chat-slides-composer-row-hint own-direction">{hint}</span> : null}
                   </span>
                 </button>
               </li>

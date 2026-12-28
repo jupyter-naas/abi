@@ -17,6 +17,7 @@
  * matches none (or several, equally) has no module: a normal outcome, shown as such.
  */
 import type { JobTrigger, JobView, RunSummary } from '@/app/settings/system/orchestrations/jobs-types';
+import { msg, type Text } from '@/i18n/message';
 import { systemViewPath } from '@/app/settings/system/system-tabs';
 import { scheduleIntervals, triggerIntervalMs } from './dataset-freshness';
 import type { DatasetsScope } from './datasets-types';
@@ -193,9 +194,9 @@ export function isScheduledJob(job: Pick<DatasetJob, 'triggers'>): boolean {
 }
 
 /** How a job starts, in one line: its triggers' summaries ("Every 1 hour · …"), "Manual" without one. */
-export function triggersSummary(job: Pick<DatasetJob, 'triggers'>): string {
+export function triggersSummary(job: Pick<DatasetJob, 'triggers'>): Text {
   const summaries = job.triggers.map((trigger) => trigger.summary || trigger.spec || trigger.kind).filter(Boolean);
-  return summaries.length > 0 ? summaries.join(' · ') : 'Manual';
+  return summaries.length > 0 ? summaries.join(' · ') : msg('datasets.lineage.manual');
 }
 
 /** When a job runs next (the soonest of its triggers), null when paused or unknown. */

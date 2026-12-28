@@ -1,0 +1,17 @@
+id: title-subtitle
+name: Title and subtitle
+description: 'One message, centred: a title and an optional subtitle.'
+role: content
+pptx_layout: Title and Subtitle
+slots:
+  title:
+    kind: title
+    required: true
+    capacity: 60
+    box: {x: 149, y: 216, w: 983, h: 136}
+    pptx: {type: title, idx: 0}
+  subtitle:
+    kind: subtitle
+    capacity: 253
+    box: {x: 149, y: 368, w: 983, h: 96}
+    pptx: {type: body, idx: 1}

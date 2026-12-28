@@ -2,9 +2,13 @@
 
 import { useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { Copy, GitBranch, GitCommit, Loader2 } from 'lucide-react';
 import { authFetch } from '@/stores/auth';
 import { readCodeRepos } from '@/lib/code-repos';
+import { ltrText } from '@/i18n/bidi';
+import { useText, type Text } from '@/i18n/message';
+import { failureText, useTimeAgo } from '../pulls/_components/prkit';
 
 interface Branch {
   name: string;
@@ -17,20 +21,11 @@ interface Commit {
   date: string | null;
 }
 
-function timeAgo(iso: string | null | undefined): string {
-  if (!iso) return '';
-  const then = new Date(iso).getTime();
-  if (Number.isNaN(then)) return '';
-  const s = Math.max(0, Math.floor((Date.now() - then) / 1000));
-  if (s < 60) return 'just now';
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ago`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ago`;
-  return `${Math.floor(h / 24)}d ago`;
-}
-
 export default function RepoCommitsPage() {
+  const t = useTranslations('code.commits');
+  const tc = useTranslations('common');
+  const text = useText();
+  const timeAgo = useTimeAgo();
   const params = useParams();
   const search = useSearchParams();
   const workspaceId = typeof params?.workspaceId === 'string' ? params.workspaceId : '';
@@ -44,7 +39,7 @@ export default function RepoCommitsPage() {
   const [commits, setCommits] = useState<Commit[]>([]);
   const [loading, setLoading] = useState(true);
   const [copied, setCopied] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Text | null>(null);
 
   // Branch list + default ref.
   useEffect(() => {
@@ -66,7 +61,7 @@ export default function RepoCommitsPage() {
           setRef(m?.default_branch || bs[0]?.name || 'main');
         }
       } catch (e) {
-        setError((e as Error).message);
+        setError(failureText(e));
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -82,7 +77,7 @@ export default function RepoCommitsPage() {
         );
         setCommits(res.ok ? ((await res.json()) as Commit[]) : []);
       } catch (e) {
-        setError((e as Error).message);
+        setError(failureText(e));
       } finally {
         setLoading(false);
       }
@@ -112,19 +107,19 @@ export default function RepoCommitsPage() {
           >
             {branches.map((b) => (
               <option key={b.name} value={b.name}>
-                {b.name}
+                {ltrText(b.name)}
               </option>
             ))}
           </select>
         </div>
         <span className="text-xs text-muted-foreground">
-          {commits.length} commit{commits.length === 1 ? '' : 's'}
+          {t('count', { count: commits.length })}
         </span>
       </div>
 
       {error && (
         <div className="border-b border-red-500/20 bg-red-500/10 px-4 py-2 text-xs text-red-600">
-          {error}
+          {text(error)}
         </div>
       )}
 
@@ -133,10 +128,10 @@ export default function RepoCommitsPage() {
           {loading ? (
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
               <Loader2 size={16} className="animate-spin" />
-              Loading…
+              {tc('loading')}
             </div>
           ) : commits.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No commits on this branch yet.</p>
+            <p className="text-sm text-muted-foreground">{t('empty')}</p>
           ) : (
             <ul className="overflow-hidden rounded-lg border border-border/60">
               {commits.map((c) => (
@@ -146,17 +141,17 @@ export default function RepoCommitsPage() {
                 >
                   <GitCommit size={15} className="flex-shrink-0 text-muted-foreground" />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">{c.message}</p>
+                    <p dir="auto" className="truncate text-sm font-medium own-direction">{c.message}</p>
                     <p className="text-xs text-muted-foreground">
                       {c.author} · {timeAgo(c.date)}
                     </p>
                   </div>
                   <button
                     onClick={() => copySha(c.sha)}
-                    title="Copy commit SHA"
+                    title={t('copySha')}
                     className="flex flex-shrink-0 items-center gap-1 rounded border border-border px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground hover:text-workspace-accent"
                   >
-                    {copied === c.sha ? 'Copied' : c.sha.slice(0, 7)}
+                    {copied === c.sha ? tc('copied') : c.sha.slice(0, 7)}
                     {copied !== c.sha && <Copy size={11} />}
                   </button>
                 </li>

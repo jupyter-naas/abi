@@ -76,7 +76,7 @@
 
 .work-workflows-menu {
   flex-shrink: 0;
-  margin-right: var(--space-2);
+  margin-inline-end: var(--space-2);
 }
 
 .work-workflows-uses {

@@ -53,6 +53,6 @@ describe('readAnalyticsJson', () => {
     expect(error.message).toBe('User not in scope (404)');
     const bare = await readAnalyticsJson(new Response('oops', { status: 403 })).catch((e) => e);
     expect(bare.status).toBe(403);
-    expect(bare.message).toBe('Request failed (403)');
+    expect(bare.text).toEqual({ key: 'analytics.requestFailed', values: { status: 403 } });
   });
 });

@@ -15,6 +15,7 @@
  */
 
 import { authFetch } from '@/stores/auth';
+import { msg, type Message, type Text } from '@/i18n/message';
 import { formatDownloadBytes } from './download-errors';
 
 export const STATS_API = '/api/files/stats';
@@ -40,7 +41,7 @@ export interface StatsContext {
 
 export type FolderStatsResult =
   | { ok: true; stats: FolderStats }
-  | { ok: false; status: number; message: string };
+  | { ok: false; status: number; message: Text };
 
 export type Fetcher = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -48,24 +49,20 @@ const defaultFetch: Fetcher = (url, init) => authFetch(url, init);
 
 // -- the sentences -----------------------------------------------------------------------
 
-function count(value: number): string {
-  return value.toLocaleString('en-US');
+// Messages of the catalog (`files.folderStats`), translated where they are shown.
+
+export function formatFileCount(stats: FolderStats): Message {
+  return msg('files.folderStats.files', { count: stats.file_count, more: stats.truncated ? 'yes' : 'no' });
 }
 
-export function formatFileCount(stats: FolderStats): string {
-  const files = `${count(stats.file_count)} ${stats.file_count === 1 ? 'file' : 'files'}`;
-  return stats.truncated ? `more than ${files}` : files;
-}
-
-export function formatFolderSize(stats: FolderStats): string {
-  const size = formatDownloadBytes(stats.total_bytes);
-  return stats.truncated ? `more than ${size}` : size;
+export function formatFolderSize(stats: FolderStats): Message {
+  return msg('files.folderStats.size', { size: formatDownloadBytes(stats.total_bytes), more: stats.truncated ? 'yes' : 'no' });
 }
 
 /** A row's label: "1.2 GB · 3,410 files", or "more than 10,000 files" when cut short. */
-export function formatFolderStats(stats: FolderStats): string {
+export function formatFolderStats(stats: FolderStats): Message {
   if (stats.truncated) return formatFileCount(stats);
-  return `${formatFolderSize(stats)} · ${formatFileCount(stats)}`;
+  return msg('files.folderStats.summary', { size: formatDownloadBytes(stats.total_bytes), count: stats.file_count });
 }
 
 // -- the API -----------------------------------------------------------------------------
@@ -84,8 +81,8 @@ export function statsUrl(path: string, context: StatsContext, refresh = false): 
   return `${STATS_API}/${encodeURIComponent(path)}?${params.toString()}`;
 }
 
-async function failureOf(response: Response): Promise<{ ok: false; status: number; message: string }> {
-  let message = `The size could not be computed (${response.status})`;
+async function failureOf(response: Response): Promise<{ ok: false; status: number; message: Text }> {
+  let message: Text = msg('files.folderStats.failed', { status: response.status });
   try {
     const body = (await response.json()) as { detail?: unknown };
     if (typeof body.detail === 'string' && body.detail) message = body.detail;
@@ -116,7 +113,7 @@ export async function fetchFolderStats(
       },
     };
   } catch {
-    return { ok: false, status: 0, message: 'The size could not be computed: the connection failed.' };
+    return { ok: false, status: 0, message: msg('files.folderStats.connectionFailed') };
   }
 }
 
@@ -147,7 +144,7 @@ export async function fetchFolderStatsBatch(
       item.path,
       item.stats
         ? { ok: true, stats: item.stats }
-        : { ok: false, status: item.error?.status ?? 500, message: item.error?.detail ?? 'Unavailable' },
+        : { ok: false, status: item.error?.status ?? 500, message: item.error?.detail ?? msg('files.folderStats.unavailable') },
     );
   }
   return found;
@@ -158,7 +155,7 @@ export async function fetchFolderStatsBatch(
 /** What is known of a folder: its size, or why it is not known (`stats` null). */
 export interface FolderStatsEntry {
   stats: FolderStats | null;
-  error: string | null;
+  error: Text | null;
   at: number;
 }
 
@@ -285,13 +282,13 @@ export function createFolderStatsBatcher(options: {
       const results = await fetchBatch(paths, context);
       if (!disposed) {
         for (const path of paths) {
-          cache.set(context, path, results.get(path) ?? { ok: false, status: 500, message: 'Unavailable' });
+          cache.set(context, path, results.get(path) ?? { ok: false, status: 500, message: msg('files.folderStats.unavailable') });
         }
       }
     } catch {
       if (!disposed) {
         for (const path of paths) {
-          cache.set(context, path, { ok: false, status: 0, message: 'The size could not be loaded.' });
+          cache.set(context, path, { ok: false, status: 0, message: msg('files.folderStats.loadFailed') });
         }
       }
     } finally {
@@ -324,24 +321,24 @@ export function createFolderStatsBatcher(options: {
 // -- the details of a folder ---------------------------------------------------------------
 
 export interface FolderDetailsView {
-  size: string;
-  files: string;
+  size: Text;
+  files: Text;
   /** "Calculate size" while the size is unknown, failed, or was cut short. */
-  action: 'Calculate size' | null;
+  action: 'calculate' | null;
   /** The action lists the folder again rather than read the API's cache. */
   refresh: boolean;
-  error?: string;
+  error?: Text;
 }
 
 export function folderDetailsView(entry: FolderStatsEntry | undefined): FolderDetailsView {
-  if (!entry) return { size: '—', files: '—', action: 'Calculate size', refresh: false };
+  if (!entry) return { size: '—', files: '—', action: 'calculate', refresh: false };
   if (!entry.stats) {
-    return { size: '—', files: '—', action: 'Calculate size', refresh: true, error: entry.error ?? undefined };
+    return { size: '—', files: '—', action: 'calculate', refresh: true, error: entry.error ?? undefined };
   }
   return {
     size: formatFolderSize(entry.stats),
     files: formatFileCount(entry.stats),
-    action: entry.stats.truncated ? 'Calculate size' : null,
+    action: entry.stats.truncated ? 'calculate' : null,
     refresh: entry.stats.truncated,
   };
 }

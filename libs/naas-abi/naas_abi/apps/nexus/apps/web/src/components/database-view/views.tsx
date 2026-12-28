@@ -1,9 +1,10 @@
 'use client';
 
 import { useCallback, useState, type ReactNode } from 'react';
+import { useTranslations } from 'next-intl';
 import { ChevronDown, ChevronRight, ChevronUp, Filter as FilterIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { ColumnFilterPopover } from '@/components/graph/explore/ColumnFilterPopover';
+import { ColumnFilterPopover, filterAnchor, type FilterAnchor } from '@/components/ui/column-filter-popover';
 import { countFacets } from '@/app/settings/lib/page-helpers';
 import { isBlank } from '@/lib/graph-query/filters';
 import type { FacetBucket } from '@/lib/graph-query/types';
@@ -13,6 +14,7 @@ import '@/app/organizations/[orgId]/settings/users/users.css';
 import './database-view.css';
 import { CalendarView } from './calendar';
 import { isRecordDrag, readDraggedRecordId, startRowDrag } from './drag';
+import { useScrollEdges } from '@/hooks/use-scroll-edges';
 
 export type ViewLayout = 'gallery' | 'table' | 'list' | 'board' | 'calendar';
 
@@ -21,7 +23,8 @@ export interface DatabaseBodyProps<R, K extends string, T extends ViewLayout> {
   view: ViewConfig<K, T>;
   groups: RecordGroup<R>[];
   getId: (record: R) => string;
-  onOpen: (record: R) => void;
+  /** Left out, the rows open nothing: a table's do not look as if they did. */
+  onOpen?: (record: R) => void;
   /** Card used by gallery and board layouts. */
   renderCard: (record: R, visible: K[]) => ReactNode;
   /** One property value of a row (list and table cells). */
@@ -55,6 +58,16 @@ export interface DatabaseBodyProps<R, K extends string, T extends ViewLayout> {
   renderColumnMarker?: (group: RecordGroup<R>) => ReactNode;
 }
 
+/** A group's name in the page's language: its value, or "No status" for the rows without one. */
+export function useGroupLabel(): <R>(group: RecordGroup<R>) => string {
+  const t = useTranslations('ui.databaseView');
+  return useCallback(
+    <R,>(group: RecordGroup<R>) =>
+      group.emptyOf !== undefined ? t('emptyGroup', { property: group.emptyOf.toLowerCase() }) : group.label,
+    [t],
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Group wrapper
 // ---------------------------------------------------------------------------
@@ -70,6 +83,7 @@ function GroupSection<R>({
   onToggle: () => void;
   children: ReactNode;
 }) {
+  const groupLabel = useGroupLabel();
   // Ungrouped views render their rows straight through, no header.
   if (group.key === '__all__') return <>{children}</>;
 
@@ -80,7 +94,7 @@ function GroupSection<R>({
         className="flex items-center gap-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
       >
         <ChevronRight size={12} className={cn('transition-transform', !collapsed && 'rotate-90')} />
-        <span>{group.label}</span>
+        <span>{groupLabel(group)}</span>
         <span className="text-xs text-muted-foreground/70">{group.records.length}</span>
       </button>
       {!collapsed && children}
@@ -126,8 +140,8 @@ function ListRows<R, K extends string, T extends ViewLayout>({
           tabIndex={0}
           draggable={draggableRows}
           onDragStart={draggableRows ? (e) => startRowDrag(e, getId(record)) : undefined}
-          onClick={() => onOpen(record)}
-          onKeyDown={(e) => e.key === 'Enter' && onOpen(record)}
+          onClick={() => onOpen?.(record)}
+          onKeyDown={(e) => e.key === 'Enter' && onOpen?.(record)}
           className="flex cursor-pointer items-center gap-3 px-3 py-2 transition-colors hover:bg-muted/40 focus:outline-none focus-visible:bg-muted/40"
         >
           {renderLeading?.(record)}
@@ -145,7 +159,7 @@ function ListRows<R, K extends string, T extends ViewLayout>({
   );
 }
 
-const HEADER_CLASS = 'px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground';
+const HEADER_CLASS = 'px-3 py-2 text-start text-xs font-semibold uppercase tracking-wide text-muted-foreground';
 
 /** A table's header cell: its label, or (with ``onViewChange``) a sort button and a filter
  *  funnel with the column's values, as in Settings' tables. */
@@ -164,7 +178,8 @@ function HeaderCell<R, K extends string, T extends ViewLayout>({
   records: R[];
   onViewChange?: (patch: Partial<Pick<ViewConfig<K, T>, 'sort' | 'columnFilters'>>) => void;
 }) {
-  const [open, setOpen] = useState<{ left: number; top: number } | null>(null);
+  const tc = useTranslations('common');
+  const [open, setOpen] = useState<FilterAnchor | null>(null);
   const loadFacets = useCallback(
     async (_column: string, query: string): Promise<FacetBucket[]> => {
       const needle = query.trim().toLowerCase();
@@ -191,7 +206,7 @@ function HeaderCell<R, K extends string, T extends ViewLayout>({
           type="button"
           className="org-settings-users-sort"
           data-sort={propertyKey}
-          title="Sort"
+          title={tc('sort')}
           onClick={() =>
             onViewChange({
               sort:
@@ -211,14 +226,13 @@ function HeaderCell<R, K extends string, T extends ViewLayout>({
           type="button"
           className={`org-settings-users-filter${isBlank(state) ? '' : ' is-active'}`}
           data-filter-trigger={propertyKey}
-          title="Filter"
+          title={tc('filter')}
           onClick={(event) => {
             if (open) {
               setOpen(null);
               return;
             }
-            const rect = event.currentTarget.getBoundingClientRect();
-            setOpen({ left: rect.left, top: rect.bottom + 4 });
+            setOpen(filterAnchor(event.currentTarget));
           }}
         >
           <FilterIcon size={11} />
@@ -246,8 +260,16 @@ function TableRows<R, K extends string, T extends ViewLayout>({
   records, view, schema, getId, onOpen, renderValue, renderLeading, renderTableTrailing, draggableRows,
   onViewChange, facetRecords, titleWidth,
 }: RowsProps<R, K, T>) {
+  const { ref, fadeProps } = useScrollEdges<HTMLDivElement>();
+  // A phone reads the rows as cards (database-view.css): the title on its line, the values
+  // under it. Wider, the table scrolls sideways when it does not fit, its hidden side faded.
   return (
-    <div className="database-view-table overflow-x-auto border border-border/50">
+    <div
+      ref={ref}
+      className="database-view-table scroll-fade overflow-x-auto border border-border/50"
+      data-empty={records.length ? undefined : ''}
+      {...fadeProps}
+    >
       <table className="w-full min-w-[640px] border-collapse text-sm">
         {titleWidth ? (
           <colgroup>
@@ -255,7 +277,7 @@ function TableRows<R, K extends string, T extends ViewLayout>({
           </colgroup>
         ) : null}
         <thead>
-          <tr className="border-b border-border/50 bg-muted/30 text-left">
+          <tr className="border-b border-border/50 bg-muted/30">
             {[schema.titleKey, ...view.visible].map((key) => (
               <HeaderCell
                 key={key}
@@ -274,28 +296,36 @@ function TableRows<R, K extends string, T extends ViewLayout>({
           {records.map((record) => (
             <tr
               key={getId(record)}
-              tabIndex={0}
+              tabIndex={onOpen ? 0 : undefined}
               draggable={draggableRows}
               onDragStart={draggableRows ? (e) => startRowDrag(e, getId(record)) : undefined}
-              onClick={() => onOpen(record)}
-              onKeyDown={(e) => e.key === 'Enter' && onOpen(record)}
-              className="cursor-pointer border-b border-border/30 transition-colors last:border-0 hover:bg-muted/40 focus:bg-muted/40 focus:outline-none"
+              onClick={() => onOpen?.(record)}
+              onKeyDown={(e) => e.key === 'Enter' && onOpen?.(record)}
+              className={cn(
+                'border-b border-border/30 last:border-0',
+                onOpen && 'cursor-pointer transition-colors hover:bg-muted/40 focus:bg-muted/40 focus:outline-none',
+              )}
             >
-              <td className="px-3 py-2" style={titleWidth ? { maxWidth: 0 } : undefined}>
+              <td className={cn('database-view-title px-3 py-2', titleWidth && 'max-w-0')}>
                 <div className="flex min-w-0 items-center gap-2" title={titleWidth ? schema.propertyText(record, schema.titleKey) : undefined}>
                   {renderLeading?.(record)}
-                  <span className="truncate font-medium">{schema.propertyText(record, schema.titleKey)}</span>
+                  <span dir="auto" className="truncate font-medium own-direction">{schema.propertyText(record, schema.titleKey)}</span>
                 </div>
               </td>
-              {view.visible.map((key) => (
-                <td key={key} className="max-w-[22rem] px-3 py-2">
-                  <div className="truncate" title={schema.propertyText(record, key)}>
-                    {renderValue(record, key)}
-                  </div>
-                </td>
-              ))}
+              {view.visible.map((key) => {
+                const text = schema.propertyText(record, key);
+                return (
+                  // `data-empty`: a card leaves out a value the row does not have.
+                  <td key={key} className="database-view-value max-w-[22rem] px-3 py-2" data-empty={text ? undefined : ''}>
+                    {/* An IRI or a URL is cut at its end, on a right-to-left page too. */}
+                    <div dir={/^\w+:\/\//.test(text) ? 'ltr' : undefined} className="truncate own-direction" title={text}>
+                      {renderValue(record, key)}
+                    </div>
+                  </td>
+                );
+              })}
               {renderTableTrailing && (
-                <td className="px-3 py-2 text-right">{renderTableTrailing(record)}</td>
+                <td className="database-view-trailing px-3 py-2 text-end">{renderTableTrailing(record)}</td>
               )}
             </tr>
           ))}
@@ -310,6 +340,8 @@ function BoardView<R, K extends string, T extends ViewLayout>({
   view, groups, getId, renderCard, onMoveToGroup, renderColumnFooter, renderColumnMarker,
   draggableRows, fitColumns,
 }: DatabaseBodyProps<R, K, T>) {
+  const tc = useTranslations('common');
+  const groupLabel = useGroupLabel();
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const byId = new Map(groups.flatMap((g) => g.records.map((r) => [getId(r), r] as const)));
@@ -354,7 +386,7 @@ function BoardView<R, K extends string, T extends ViewLayout>({
         >
           <div className="flex items-center gap-2 px-1">
             {renderColumnMarker?.(group)}
-            <span className="truncate text-sm font-medium">{group.label || 'All'}</span>
+            <span className="truncate text-sm font-medium">{groupLabel(group) || tc('all')}</span>
             <span className="text-xs text-muted-foreground">{group.records.length}</span>
           </div>
           {group.records.length > 0 && (
@@ -401,7 +433,7 @@ export function DatabaseBody<R, K extends string, T extends ViewLayout>(props: D
         getId={getId}
         getDate={calendar.getDate}
         dateLabel={calendar.dateLabel}
-        onOpen={onOpen}
+        onOpen={(record) => onOpen?.(record)}
         draggable={draggableRows || !!calendar.onMoveToDate}
         onMoveToDate={calendar.onMoveToDate}
         renderItem={(record) => (

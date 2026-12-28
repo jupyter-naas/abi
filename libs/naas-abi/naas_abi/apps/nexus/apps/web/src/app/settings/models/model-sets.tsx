@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import { createIamAdminApi, IamAdminError, type IamAdminApi } from '@/lib/iam-admin/api';
 import type { CapabilityView, PolicyView } from '@/lib/iam-admin/types';
 import { modelSets } from '@/lib/access-model/model-sets';
@@ -21,6 +22,8 @@ const message = (e: unknown) => (e instanceof IamAdminError || e instanceof Erro
  * where a set changes). "Models · all" is also a capability group, made on demand.
  */
 export function ModelSets({ api, nonce = 0 }: { api?: IamAdminApi; nonce?: number }) {
+  const t = useTranslations('settings.platform.models');
+  const tc = useTranslations('common');
   const client = useMemo(() => api ?? createIamAdminApi(), [api]);
   const [policies, setPolicies] = useState<PolicyView[] | null>(null);
   const [group, setGroup] = useState<CapabilityView | null>(null);
@@ -66,44 +69,43 @@ export function ModelSets({ api, nonce = 0 }: { api?: IamAdminApi; nonce?: numbe
   };
 
   if (error && !policies) return <p className="access-source-note" role="alert">{error}</p>;
-  if (!policies) return <p className="access-empty">Loading…</p>;
+  if (!policies) return <p className="access-empty">{tc('loading')}</p>;
 
   const sets = modelSets(policies);
   return (
-    <section className="model-sets" aria-label="Sets" data-model-sets="">
-      <h2 className="model-sets-title">Sets</h2>
-      <p className="access-group-hint">
-        A Viewer chats with no model, a Member with the members&apos; default set, an admin with every model; every
-        Member and Viewer embeds (search). Sets come from the configuration and are kept in step at each start:
-        read-only here.
-      </p>
+    <section className="model-sets" aria-label={t('sets')} data-model-sets="">
+      <h2 className="model-sets-title">{t('sets')}</h2>
+      <p className="access-group-hint">{t('setsHint')}</p>
       {error && <p className="access-policy-error" role="alert">{error}</p>}
       <div className="model-sets-grid">
         {sets.map((set) => (
           <article key={set.key} className="access-model-block" data-model-set={set.key}>
-            <h3 className="access-group-heading">{set.title}</h3>
+            <h3 className="access-group-heading">{t(`setNames.${set.key}`)}</h3>
             <p className="access-group-hint">
-              {set.policy ? (
-                <a className="access-holding-link" href={platformAccessPath('policies', set.policy.id)}>
-                  {set.name}
-                </a>
-              ) : (
-                <>{set.name} · not made yet (made at the next start)</>
-              )}{' '}
-              · held by {set.heldBy}
+              {t.rich('policyLine', {
+                made: set.policy ? 'yes' : 'no',
+                name: set.name,
+                heldBy: t(`heldBy.${set.key}`),
+                link: (chunks) =>
+                  set.policy ? (
+                    <a className="access-holding-link" href={platformAccessPath('policies', set.policy.id)}>
+                      {chunks}
+                    </a>
+                  ) : (
+                    chunks
+                  ),
+              })}
             </p>
             {set.key === 'member' && (
               <p className="access-group-hint">
-                From <code>nexus_config.models.member_set</code>.
+                {t.rich('memberSetFrom', { code: (chunks) => <code>{chunks}</code> })}
               </p>
             )}
             {set.models === 'all' ? (
-              <p className="model-sets-all">Every model</p>
+              <p className="model-sets-all">{t('everyModel')}</p>
             ) : set.models.length === 0 ? (
               <p className="access-group-hint" data-model-set-empty="">
-                {set.key === 'member'
-                  ? 'Empty: Members chat with no model directly (their agents still use their own).'
-                  : 'No model.'}
+                {set.key === 'member' ? t('memberEmpty') : t('noModel')}
               </p>
             ) : (
               <ul className="model-sets-models">
@@ -118,7 +120,7 @@ export function ModelSets({ api, nonce = 0 }: { api?: IamAdminApi; nonce?: numbe
               <div className="model-sets-group" data-capability="models_all">
                 {group.group_id ? (
                   <a className="access-holding-link" href={platformAccessPath('groups', group.group_id)}>
-                    Group {group.name}
+                    {t('group', { name: group.name })}
                   </a>
                 ) : group.can_create ? (
                   <button
@@ -128,10 +130,10 @@ export function ModelSets({ api, nonce = 0 }: { api?: IamAdminApi; nonce?: numbe
                     disabled={busy}
                     onClick={() => void make()}
                   >
-                    {busy ? 'Creating…' : `Create the group ${group.name}`}
+                    {busy ? tc('creating') : t('createGroup', { name: group.name })}
                   </button>
                 ) : (
-                  <span className="access-group-hint">The group {group.name} is not made yet.</span>
+                  <span className="access-group-hint">{t('groupNotMade', { name: group.name })}</span>
                 )}
               </div>
             )}

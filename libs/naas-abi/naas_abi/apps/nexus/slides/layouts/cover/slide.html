@@ -1,0 +1,6 @@
+{#- Cover: the title set large and anchored to the subtitle under it, the date at the
+    foot, a picture on the right; the logo is the master's. -#}
+{{ slot("title", "display", anchor="bottom", level=1) }}
+{{ slot("subtitle", "lead") }}
+{{ slot("date", "caption") }}
+{{ slot("picture", "picture") }}

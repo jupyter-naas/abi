@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
+import { renderWithIntl as renderToStaticMarkup } from '@/i18n/testing';
 import {
   buildSheetsEditMenu,
   buildSheetsInsertMenu,
@@ -8,9 +8,15 @@ import {
   SheetsMenuBar,
 } from './sheets-menu-bar';
 
+
+/** The words the menu bar hands its builders, in English. */
+const editLabels = { undo: 'Undo', redo: 'Redo', duplicate: 'Duplicate sheet tab', delete: 'Delete sheet tab', manualEdit: 'Manual edit' };
+const insertLabels = { newTab: 'New sheet tab', duplicate: 'Duplicate sheet tab' };
+
 describe('buildSheetsEditMenu', () => {
   it('keeps Undo/Redo disabled and groups Duplicate / Delete sheet tab', () => {
     const items = buildSheetsEditMenu({
+      labels: editLabels,
       canDuplicate: true,
       canDelete: true,
       mod: '⌘',
@@ -39,6 +45,7 @@ describe('buildSheetsEditMenu', () => {
   it('checks Manual edit when on and toggles on click', () => {
     const onManualEditChange = vi.fn();
     const on = buildSheetsEditMenu({
+      labels: editLabels,
       canDuplicate: true,
       canDelete: true,
       mod: '⌘',
@@ -55,6 +62,7 @@ describe('buildSheetsEditMenu', () => {
     expect(onManualEditChange).toHaveBeenCalledWith(false);
 
     const off = buildSheetsEditMenu({
+      labels: editLabels,
       canDuplicate: true,
       canDelete: true,
       mod: '⌘',
@@ -70,6 +78,7 @@ describe('buildSheetsEditMenu', () => {
 
   it('disables Delete sheet tab when only one tab remains', () => {
     const items = buildSheetsEditMenu({
+      labels: editLabels,
       canDuplicate: true,
       canDelete: false,
       mod: 'Ctrl+',
@@ -84,6 +93,7 @@ describe('buildSheetsInsertMenu', () => {
   it('offers New sheet tab then Duplicate sheet tab', () => {
     const onInsert = vi.fn();
     const items = buildSheetsInsertMenu({
+      labels: insertLabels,
       canInsert: true,
       canDuplicate: true,
       onInsertTab: onInsert,

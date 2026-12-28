@@ -1,5 +1,6 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
 import { useAuthStore } from '@/stores/auth';
 import './view-banner.css';
 
@@ -13,14 +14,13 @@ export function usePrivateTo(): string | null {
  * them, and the page asks the server for nothing (the server answers these empty in a view anyway).
  */
 export function PrivateToPerson({ what }: { what?: string }) {
+  const t = useTranslations('shell.viewAs');
   const name = usePrivateTo();
   if (!name) return null;
   return (
     <div className="view-private" role="status" data-private-to={name}>
-      <p className="view-private-title">Private to {name}</p>
-      <p className="view-private-note">
-        {what ? `${what}: ` : ''}nothing of it is shown in a view.
-      </p>
+      <p className="view-private-title">{t('privateTitle', { name })}</p>
+      <p className="view-private-note">{what ? t('privateNoteWhat', { what }) : t('privateNote')}</p>
     </div>
   );
 }

@@ -9,6 +9,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
+import { msg, useText } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
 import { Header } from '@/components/shell/header';
@@ -24,6 +26,8 @@ import { vectorsCollectionPath } from './lib/vectors-route';
 import './vectors.css';
 
 export default function VectorsCatalog() {
+  const t = useTranslations('vectors.page');
+  const text = useText();
   const router = useRouter();
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const collections = useVectorsStore((s) => s.collections);
@@ -40,7 +44,7 @@ export default function VectorsCatalog() {
   }, [workspaceId, fetchCollections]);
 
   const api = useMemo(() => (workspaceId ? vectorsApiFor(workspaceId) : null), [workspaceId]);
-  const placementOf = useMemo(() => workspacePlacement(workspaceId), [workspaceId]);
+  const placementOf = useMemo(() => workspacePlacement(workspaceId, text), [workspaceId, text]);
   const shown = listedFor === workspaceId ? collections : [];
   const include = useCallback(
     (collection: VectorCollection) => matchesModelDimension(collection, modelDimension),
@@ -53,7 +57,7 @@ export default function VectorsCatalog() {
 
   return (
     <div className="vectors-root">
-      <Header title="Vectors" />
+      <Header title={t('title')} />
       <div className="vectors-body">
         <VectorsDashboard
           scope="workspace"
@@ -68,7 +72,7 @@ export default function VectorsCatalog() {
             canWrite && api ? (
               <Button size="sm" onClick={() => setCreating(true)} data-action="new-collection">
                 <Plus size={14} aria-hidden="true" />
-                New collection
+                {t('newCollection')}
               </Button>
             ) : undefined
           }
@@ -81,7 +85,7 @@ export default function VectorsCatalog() {
           onClose={() => setCreating(false)}
           onCreated={(created) => {
             setCreating(false);
-            toast.success(`${created.name} created`);
+            toast.success(msg('vectors.page.created', { name: created.name }));
             void fetchCollections(workspaceId);
             open(created.name);
           }}

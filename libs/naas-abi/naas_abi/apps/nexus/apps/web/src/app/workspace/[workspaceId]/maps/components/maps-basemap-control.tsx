@@ -2,7 +2,9 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useTranslations } from 'next-intl';
 import { Layers } from 'lucide-react';
+import { pastInlineEnd } from '@/components/shell/beside';
 
 import { useAuthedImageUrl } from '@/hooks/use-authed-image-url';
 import { basemapsApi } from '../lib/basemaps-api';
@@ -80,12 +82,13 @@ export function MapsBasemapControl({
   workspaceId,
   onBasemapChange,
 }: MapsBasemapControlProps) {
+  const t = useTranslations('maps.basemapControl');
   const popoverId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const [anchor, setAnchor] = useState<{ left: number; bottom: number } | null>(null);
+  const [anchor, setAnchor] = useState<{ start: number; bottom: number } | null>(null);
   const active = normalizeBasemapId(basemapId, basemapDefs);
 
   useLayoutEffect(() => {
@@ -96,10 +99,11 @@ export function MapsBasemapControl({
     const toggle = toggleRef.current;
     if (!toggle) return;
 
+    // Beside the button, towards the end of the line: its right left to right, its left right to left.
     const syncAnchor = () => {
       const rect = toggle.getBoundingClientRect();
       setAnchor({
-        left: Math.round(rect.right + 6),
+        start: Math.round(pastInlineEnd(toggle, 6, rect)),
         bottom: Math.round(window.innerHeight - rect.bottom),
       });
     };
@@ -169,10 +173,10 @@ export function MapsBasemapControl({
         id={popoverId}
         className="maps-basemap-popover maps-basemap-popover--portal"
         role="dialog"
-        aria-label="Map type"
-        style={{ left: anchor.left, bottom: anchor.bottom }}
+        aria-label={t('mapType')}
+        style={{ insetInlineStart: anchor.start, bottom: anchor.bottom }}
       >
-        <div className="maps-basemap-popover__options" role="listbox" aria-label="Basemap">
+        <div className="maps-basemap-popover__options" role="listbox" aria-label={t('basemap')}>
           {renderColumn(standard, 'maps-basemap-popover__column--standard')}
           {renderColumn(organization, 'maps-basemap-popover__column--group')}
           {renderColumn(custom, 'maps-basemap-popover__column--imported')}
@@ -190,9 +194,9 @@ export function MapsBasemapControl({
           aria-expanded={open}
           aria-controls={open ? popoverId : undefined}
           aria-label={
-            open ? 'Close basemap types' : `Basemap: ${basemapLabel(active, basemapDefs)}. Change map type`
+            open ? t('close') : t('change', { name: basemapLabel(active, basemapDefs) })
           }
-          title="Map type"
+          title={t('mapType')}
           onClick={() => setOpen((value) => !value)}
         >
           <Layers size={18} strokeWidth={2} aria-hidden />

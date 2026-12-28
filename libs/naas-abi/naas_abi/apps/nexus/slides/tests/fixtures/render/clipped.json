@@ -1,0 +1,43 @@
+{
+  "about": "A section title of one long word, with no tab label: it does not fit its tab, and the tab cuts it at its side.",
+  "deck": {
+    "version": 1,
+    "theme": "default",
+    "slides": [
+      {
+        "id": "s1",
+        "layout": "cover",
+        "slots": {
+          "title": "Quarterly review"
+        }
+      },
+      {
+        "id": "s2",
+        "layout": "section",
+        "slots": {
+          "title": "Internationalisierungsstrategie"
+        }
+      },
+      {
+        "id": "s3",
+        "layout": "one-column",
+        "slots": {
+          "title": "Revenue grew in every region",
+          "body": "Nine customers in ten renewed."
+        }
+      }
+    ]
+  },
+  "report": [
+    {
+      "level": "render",
+      "rule": "clipped",
+      "message": "slide s2, slot title: its tab label is cut off by 68 px; give it a shorter tab label",
+      "slide": "s2",
+      "slot": "title",
+      "item": null,
+      "limit": 0,
+      "actual": 68
+    }
+  ]
+}

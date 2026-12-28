@@ -38,7 +38,7 @@
 .data-codenv-owner .data-avatar {
   width: 22px;
   height: 22px;
-  font-size: 10px;
+  font-size: var(--font-size-micro);
 }
 
 .data-codenv-owner-name {

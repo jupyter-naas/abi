@@ -60,6 +60,7 @@ const LEVEL: SettingsLevel = {
     { label: null, links: [{ ...link('users', 'Users', Users), description: 'The members of this workspace and their role' }] },
     { label: 'Access', links: [link('features', 'Features', SlidersHorizontal), link('modules', 'Modules', Package)] },
     {
+      id: 'features',
       label: 'Features',
       links: [
         link('agents', 'Agents'),
@@ -232,7 +233,7 @@ describe('the Features pages of an organization and of the platform', () => {
     groups: [
       { label: null, links: [orgLink('general', 'General', Users)] },
       { label: 'Access', links: [orgLink('features', 'Features', SlidersHorizontal), orgLink('modules', 'Modules', Package)] },
-      { label: 'Features', links: [orgLink('datasets', 'Datasets', Database), orgLink('files', 'Files', Files)] },
+      { id: 'features', label: 'Features', links: [orgLink('datasets', 'Datasets', Database), orgLink('files', 'Files', Files)] },
     ],
   };
   const PLATFORM: SettingsLevel = {
@@ -249,6 +250,7 @@ describe('the Features pages of an organization and of the platform', () => {
         ],
       },
       {
+        id: 'features',
         label: 'Features',
         links: [
           { href: '/settings/features/datasets', label: 'Datasets', icon: Database },

@@ -111,7 +111,7 @@ describe('normalizeFeedLoad', () => {
   });
 
   it('throws a clear error for a non-feed object instead of loaded is not iterable', () => {
-    expect(() => normalizeFeedLoad({detail: 'Internal Server Error'})).toThrow('Map feed did not return locations');
+    expect(() => normalizeFeedLoad({detail: 'Internal Server Error'})).toThrow('maps.errors.noLocations');
   });
 });
 

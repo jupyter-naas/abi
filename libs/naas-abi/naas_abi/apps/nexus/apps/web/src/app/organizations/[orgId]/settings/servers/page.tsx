@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { ServersPanel } from '@/components/settings/servers-panel';
 import { SettingsFilterSelect } from '@/components/settings/settings-ui';
 import { authFetch } from '@/stores/auth';
@@ -21,12 +22,14 @@ interface OrgWorkspace {
  */
 export default function OrgServersPage() {
   const orgId = useParams()?.orgId as string;
+  const t = useTranslations('settings.organization.servers');
+  const tc = useTranslations('common');
   const router = useRouter();
   const searchParams = useSearchParams();
   const requested = searchParams?.get('workspace') ?? null;
   const currentWorkspaceId = useWorkspaceStore((state) => state.currentWorkspaceId);
   const [workspaces, setWorkspaces] = useState<OrgWorkspace[] | null>(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<{ status?: number } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -35,7 +38,7 @@ export default function OrgServersPage() {
         const res = await authFetch(`/api/organizations/${orgId}/workspaces`);
         if (cancelled) return;
         if (!res.ok) {
-          setError(`Failed to load the workspaces (HTTP ${res.status}).`);
+          setError({ status: res.status });
           setWorkspaces([]);
           return;
         }
@@ -43,7 +46,7 @@ export default function OrgServersPage() {
         setWorkspaces([...data].sort((a, b) => a.name.localeCompare(b.name)));
       } catch {
         if (!cancelled) {
-          setError('Failed to load the workspaces.');
+          setError({});
           setWorkspaces([]);
         }
       }
@@ -63,7 +66,11 @@ export default function OrgServersPage() {
 
   if (workspaces === null) return <Loading />;
   if (!selectedId) {
-    return <Notice tone="error">{error || 'No workspace in this organization.'}</Notice>;
+    return <Notice tone="error">{error
+          ? error.status !== undefined
+            ? t('loadFailedStatus', { status: error.status })
+            : t('loadFailed')
+          : t('empty')}</Notice>;
   }
 
   return (
@@ -71,7 +78,7 @@ export default function OrgServersPage() {
       workspaceId={selectedId}
       workspacePicker={
         <SettingsFilterSelect
-          label="Workspace"
+          label={tc('workspace')}
           value={selectedId}
           onChange={(id) =>
             router.replace(`${orgSettingsSectionPath(orgId, 'servers')}?workspace=${encodeURIComponent(id)}`)

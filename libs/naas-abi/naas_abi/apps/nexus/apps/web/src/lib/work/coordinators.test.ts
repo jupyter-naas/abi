@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 
 import type { WorkClient } from './api';
@@ -31,6 +32,9 @@ import {
   type MasterState,
 } from './coordinators';
 import type { BoardChange } from './types';
+import { registerTestCatalog, testText } from '@/i18n/testing';
+
+registerTestCatalog();
 
 function fakeClient() {
   const calls: { method: string; path: string; body?: unknown }[] = [];
@@ -192,7 +196,7 @@ describe('coordinators and their states', () => {
     expect(coordinatorState(coordinator({ enabled: false, resumes: true }))).toEqual({
       state: 'off',
       label: 'Off',
-      reason: OFF_IDLE,
+      reason: testText()(OFF_IDLE),
     });
     expect(coordinatorState(coordinator({ enabled: false, resumes: false })).reason).toBeNull();
     expect(coordinatorState(coordinator({ enabled: true, live: true })).state).toBe('live');

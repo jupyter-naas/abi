@@ -16,6 +16,8 @@
  */
 import { useEffect, useId, useMemo, useState } from 'react';
 import { CalendarClock } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, translate } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog } from '@/components/ui/dialog';
@@ -51,11 +53,11 @@ export function scheduleWriteError(error: unknown): Problem {
   if (isWorkError(error, 'conflict')) {
     return {
       field: null,
-      text: 'Someone changed this schedule since you opened it. It is read again: save again to keep your values.',
+      text: translate(msg('work.schedules.form.changed')),
     };
   }
-  if (isWorkError(error, 'forbidden')) return { field: null, text: 'You may not change schedules in this project.' };
-  if (isWorkError(error, 'not_found')) return { field: null, text: 'This schedule, or its project, is gone.' };
+  if (isWorkError(error, 'forbidden')) return { field: null, text: translate(msg('work.schedules.form.forbidden')) };
+  if (isWorkError(error, 'not_found')) return { field: null, text: translate(msg('work.schedules.form.gone')) };
   return { field: null, text: errorMessage(error) };
 }
 
@@ -133,6 +135,8 @@ export interface ScheduleFormProps {
 }
 
 export function ScheduleForm({ shared, schedule = null, projects, projectId = null, onSaved, onClose }: ScheduleFormProps) {
+  const t = useTranslations('work.schedules.form');
+  const tCommon = useTranslations('common');
   const ids = {
     project: useId(),
     title: useId(),
@@ -235,7 +239,7 @@ export function ScheduleForm({ shared, schedule = null, projects, projectId = nu
 
   return (
     <Dialog
-      title={creating ? 'New schedule' : 'Change the schedule'}
+      title={creating ? t('new') : t('change')}
       icon={<CalendarClock size={18} aria-hidden="true" />}
       onClose={onClose}
       onSubmit={() => void submit()}
@@ -245,10 +249,10 @@ export function ScheduleForm({ shared, schedule = null, projects, projectId = nu
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={saving}>
-            Cancel
+            {tCommon('cancel')}
           </Button>
           <Button onClick={() => void submit()} disabled={saving || (!creating && changes === null)} data-testid="work-schedule-save">
-            {creating ? 'Make the schedule' : 'Save'}
+            {creating ? t('make') : tCommon('save')}
           </Button>
         </>
       }
@@ -261,13 +265,13 @@ export function ScheduleForm({ shared, schedule = null, projects, projectId = nu
         }}
       >
         <fieldset className="work-schedule-fieldset">
-          <legend className="work-schedule-legend">Times</legend>
+          <legend className="work-schedule-legend">{t('times')}</legend>
           <div className="work-schedule-pair">
             <Field
-              label="Cron expression"
+              label={t('cron')}
               htmlFor={ids.cron}
               error={errorOf('cron')}
-              hint="Minute, hour, day of the month, month, day of the week. 0 9 * * 1-5: each weekday at 09:00."
+              hint={t('cronHint')}
             >
               <Input
                 id={ids.cron}
@@ -279,7 +283,7 @@ export function ScheduleForm({ shared, schedule = null, projects, projectId = nu
                 data-testid="work-schedule-cron"
               />
             </Field>
-            <Field label="Time zone" htmlFor={ids.timezone} error={errorOf('timezone')}>
+            <Field label={t('timezone')} htmlFor={ids.timezone} error={errorOf('timezone')}>
               <Input
                 id={ids.timezone}
                 value={draft.timezone}
@@ -302,8 +306,8 @@ export function ScheduleForm({ shared, schedule = null, projects, projectId = nu
         </fieldset>
 
         <fieldset className="work-schedule-fieldset">
-          <legend className="work-schedule-legend">Each run makes this task</legend>
-          <Field label="Project" htmlFor={ids.project} error={errorOf('project')}>
+          <legend className="work-schedule-legend">{t('makes')}</legend>
+          <Field label={t('project')} htmlFor={ids.project} error={errorOf('project')}>
             <Select
               id={ids.project}
               value={draft.projectId === null ? '' : String(draft.projectId)}
@@ -325,7 +329,7 @@ export function ScheduleForm({ shared, schedule = null, projects, projectId = nu
               }}
               data-testid="work-schedule-project"
             >
-              {draft.projectId === null && <option value="">Choose a project</option>}
+              {draft.projectId === null && <option value="">{t('chooseProject')}</option>}
               {projectChoices.map((project) => (
                 <option key={project.id} value={String(project.id)}>
                   {project.name}
@@ -333,7 +337,7 @@ export function ScheduleForm({ shared, schedule = null, projects, projectId = nu
               ))}
             </Select>
           </Field>
-          <Field label="Title" htmlFor={ids.title} error={errorOf('title')}>
+          <Field label={tCommon('title')} htmlFor={ids.title} error={errorOf('title')}>
             <Input
               id={ids.title}
               value={draft.title}
@@ -344,7 +348,7 @@ export function ScheduleForm({ shared, schedule = null, projects, projectId = nu
               data-testid="work-schedule-title"
             />
           </Field>
-          <Field label="Description" htmlFor={ids.description} error={errorOf('description')}>
+          <Field label={tCommon('description')} htmlFor={ids.description} error={errorOf('description')}>
             <Textarea
               id={ids.description}
               value={draft.description}
@@ -354,7 +358,7 @@ export function ScheduleForm({ shared, schedule = null, projects, projectId = nu
             />
           </Field>
           <div className="work-schedule-pair">
-            <Field label="Workflow" htmlFor={ids.workflow} error={errorOf('workflow')}>
+            <Field label={t('workflow')} htmlFor={ids.workflow} error={errorOf('workflow')}>
               <Select
                 id={ids.workflow}
                 value={draft.workflowId}
@@ -364,7 +368,7 @@ export function ScheduleForm({ shared, schedule = null, projects, projectId = nu
                 }}
                 data-testid="work-schedule-workflow"
               >
-                <option value="">The project's workflow</option>
+                <option value="">{t('projectWorkflow')}</option>
                 {workflows.map((w) => (
                   <option key={w.id} value={String(w.id)}>
                     {w.name}
@@ -372,7 +376,7 @@ export function ScheduleForm({ shared, schedule = null, projects, projectId = nu
                 ))}
               </Select>
             </Field>
-            <Field label="Start column" htmlFor={ids.stage} error={errorOf('stage')}>
+            <Field label={t('startColumn')} htmlFor={ids.stage} error={errorOf('stage')}>
               <Select
                 id={ids.stage}
                 value={draft.stage}
@@ -391,7 +395,7 @@ export function ScheduleForm({ shared, schedule = null, projects, projectId = nu
               </Select>
             </Field>
           </div>
-          <Field label="Links" htmlFor={ids.links} error={errorOf('links')} hint="One a line.">
+          <Field label={t('links')} htmlFor={ids.links} error={errorOf('links')} hint={t('linksHint')}>
             <Textarea
               id={ids.links}
               value={draft.links}
@@ -403,12 +407,12 @@ export function ScheduleForm({ shared, schedule = null, projects, projectId = nu
         </fieldset>
 
         <fieldset className="work-schedule-fieldset">
-          <legend className="work-schedule-legend">Branches</legend>
+          <legend className="work-schedule-legend">{t('branches')}</legend>
           <Field
-            label="Target branch"
+            label={t('target')}
             htmlFor={ids.target}
             error={errorOf('target')}
-            hint="Empty: the project's default branch."
+            hint={t('defaultBranch')}
           >
             <Input
               id={ids.target}
@@ -422,22 +426,22 @@ export function ScheduleForm({ shared, schedule = null, projects, projectId = nu
             <Checkbox
               checked={draft.lands}
               onCheckedChange={(checked) => set('lands', checked)}
-              label="The work lands on the target branch"
+              label={t('lands')}
               data-testid="work-schedule-lands"
             />
             <Checkbox
               checked={draft.newBranch}
               onCheckedChange={(checked) => set('newBranch', checked)}
-              label="Make a new branch for each task"
+              label={t('newBranch')}
               data-testid="work-schedule-new-branch"
             />
           </div>
           {draft.newBranch && (
             <Field
-              label="New branch from"
+              label={t('newBranchFrom')}
               htmlFor={ids.newFrom}
               error={errorOf('newFrom')}
-              hint="Empty: the project's default branch."
+              hint={t('defaultBranch')}
             >
               <Input
                 id={ids.newFrom}
@@ -451,9 +455,9 @@ export function ScheduleForm({ shared, schedule = null, projects, projectId = nu
         </fieldset>
 
         <fieldset className="work-schedule-fieldset">
-          <legend className="work-schedule-legend">Start agent</legend>
+          <legend className="work-schedule-legend">{t('startAgent')}</legend>
           <div className="work-schedule-triple">
-            <Field label="Agent profile" htmlFor={ids.provider} error={errorOf('choice')}>
+            <Field label={t('profile')} htmlFor={ids.provider} error={errorOf('choice')}>
               <Select
                 id={ids.provider}
                 value={draft.provider}
@@ -464,7 +468,7 @@ export function ScheduleForm({ shared, schedule = null, projects, projectId = nu
                 }}
                 data-testid="work-schedule-provider"
               >
-                <option value="">The workflow's agent</option>
+                <option value="">{t('workflowAgent')}</option>
                 {draft.provider && !profiles?.some((p) => p.id === draft.provider) && (
                   <option value={draft.provider}>{draft.provider}</option>
                 )}
@@ -475,7 +479,7 @@ export function ScheduleForm({ shared, schedule = null, projects, projectId = nu
                 ))}
               </Select>
             </Field>
-            <Field label="Model" htmlFor={ids.model}>
+            <Field label={t('model')} htmlFor={ids.model}>
               <Select
                 id={ids.model}
                 value={draft.model}
@@ -483,7 +487,7 @@ export function ScheduleForm({ shared, schedule = null, projects, projectId = nu
                 onChange={(event) => set('model', event.target.value)}
                 data-testid="work-schedule-model"
               >
-                <option value="">The profile's model</option>
+                <option value="">{t('profileModel')}</option>
                 {draft.model && !profile?.models.includes(draft.model) && <option value={draft.model}>{draft.model}</option>}
                 {(profile?.models ?? []).map((model) => (
                   <option key={model} value={model}>
@@ -492,7 +496,7 @@ export function ScheduleForm({ shared, schedule = null, projects, projectId = nu
                 ))}
               </Select>
             </Field>
-            <Field label="Effort" htmlFor={ids.effort}>
+            <Field label={t('effort')} htmlFor={ids.effort}>
               <Select
                 id={ids.effort}
                 value={draft.effort}
@@ -500,7 +504,7 @@ export function ScheduleForm({ shared, schedule = null, projects, projectId = nu
                 onChange={(event) => set('effort', event.target.value)}
                 data-testid="work-schedule-effort"
               >
-                <option value="">The profile's effort</option>
+                <option value="">{t('profileEffort')}</option>
                 {draft.effort && !profile?.efforts.includes(draft.effort) && (
                   <option value={draft.effort}>{draft.effort}</option>
                 )}
@@ -525,14 +529,15 @@ export function ScheduleForm({ shared, schedule = null, projects, projectId = nu
 }
 
 function SchedulePreview({ preview, timezone }: { preview: Preview; timezone: string }) {
+  const t = useTranslations('work.schedules.form');
   if (preview.state === 'idle' || preview.state === 'hidden' || preview.state === 'refused') return null;
   return (
     <div className="work-schedule-preview" aria-live="polite" data-testid="work-schedule-preview">
-      <p className="work-schedule-preview-title">Next runs</p>
+      <p className="work-schedule-preview-title">{t('nextRuns')}</p>
       {preview.state === 'reading' ? (
-        <p className="work-schedule-preview-none">Reading…</p>
+        <p className="work-schedule-preview-none">{t('reading')}</p>
       ) : preview.due.length === 0 ? (
-        <p className="work-schedule-preview-none">These times never come.</p>
+        <p className="work-schedule-preview-none">{t('never')}</p>
       ) : (
         <ol className="work-schedule-preview-list">
           {preview.due.map((due) => (

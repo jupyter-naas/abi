@@ -12,6 +12,10 @@ from functools import partial
 import nats.micro
 from google.protobuf.message import DecodeError
 from naas_abi_core import logger
+from naas_abi_core.engine.nats_aggregation import (
+    decode_groupings,
+    encode_aggregation,
+)
 from naas_abi_core.engine.nats_auth import TokenVerifier
 from naas_abi_core.engine.nats_dispatch import DomainRPCDispatcher
 from naas_abi_core.engine.nats_rpc import (
@@ -52,6 +56,7 @@ OPERATIONS = {
     "delete": "Delete",
     "find": "Find",
     "count": "Count",
+    "aggregate": "Aggregate",
     "namespaces": "Namespaces",
     "batch": "Batch",
 }
@@ -116,7 +121,12 @@ class DocumentPrimaryAdapterNATS(ServicePrimary):
             if authorization is not None:
                 code = authorization
             # Backend details may contain connection credentials or document contents.
-            if code in ("INTERNAL", "STORAGE_ERROR", "ADAPTER_ERROR"):
+            if code in (
+                "INTERNAL",
+                "STORAGE_ERROR",
+                "ADAPTER_ERROR",
+                "DEADLINE_EXCEEDED",
+            ):
                 logger.warning(
                     f"document NATS {operation} failed: {type(exc).__name__}"
                 )
@@ -217,6 +227,18 @@ class DocumentPrimaryAdapterNATS(ServicePrimary):
         elif operation == "count":
             return response(
                 count=service.count(request.collection, decode_where(request.where))
+            )
+        elif operation == "aggregate":
+            return response(
+                aggregation=encode_aggregation(
+                    service.aggregate(
+                        request.collection,
+                        decode_groupings(request.groupings),
+                        where=decode_where(request.where),
+                        order_by=decode_order(request),
+                        limit=request.limit if request.HasField("limit") else None,
+                    )
+                )
             )
         return response()
 

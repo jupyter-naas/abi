@@ -1,6 +1,8 @@
 'use client';
 
 import { useId, useState } from 'react';
+import { Ltr } from '@/components/ui/ltr';
+import { useText } from '@/i18n/message';
 import type { Suggestion } from './policy-editor-model';
 
 /**
@@ -26,6 +28,7 @@ export function SuggestInput({
   placeholder?: string;
   disabled?: boolean;
 }) {
+  const text = useText();
   const [open, setOpen] = useState(false);
   const listId = useId();
   const shown = open && suggestions.length > 0;
@@ -33,6 +36,7 @@ export function SuggestInput({
     <div className="access-policy-suggest">
       <input
         type="text"
+        dir="ltr"
         className="access-policy-input"
         role="combobox"
         aria-label={label}
@@ -62,7 +66,7 @@ export function SuggestInput({
       {shown && (
         <ul id={listId} className="access-policy-suggestions" role="listbox" aria-label={`${label} suggestions`}>
           {suggestions.map((suggestion) => (
-            <li key={suggestion.value} role="option" aria-selected={false}>
+            <li key={suggestion.id ?? suggestion.value} role="option" aria-selected={false}>
               <button
                 type="button"
                 className="access-policy-suggestion"
@@ -73,10 +77,10 @@ export function SuggestInput({
                   setOpen(false);
                 }}
               >
-                <span className="access-policy-suggestion-value">{suggestion.value}</span>
-                {suggestion.badge && <span className="access-policy-badge">{suggestion.badge}</span>}
+                <Ltr className="access-policy-suggestion-value">{suggestion.value}</Ltr>
+                {suggestion.badge && <span className="access-policy-badge">{text(suggestion.badge)}</span>}
                 {suggestion.detail && (
-                  <span className="access-policy-suggestion-detail">{suggestion.detail}</span>
+                  <span className="access-policy-suggestion-detail">{text(suggestion.detail)}</span>
                 )}
               </button>
             </li>

@@ -50,6 +50,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     FileContent,
     FileWrite,
     GitToken,
+    HeadMovedError,
     ISourceControlAdapter,
     MergeBlockedError,
     MergeConflictError,
@@ -967,6 +968,7 @@ class GitHubAdapter(ISourceControlAdapter):
         branch: str,
         author_name: str | None = None,
         author_email: str | None = None,
+        expected_head: str | None = None,
     ) -> Commit:
         writes = [item for item in files if item.path.strip("/")]
         if not writes:
@@ -974,16 +976,37 @@ class GitHubAdapter(ISourceControlAdapter):
         for attempt in range(TREE_WRITE_ATTEMPTS):
             try:
                 return self._upsert_files_once(
-                    repo_id, writes, message, branch, author_name, author_email
+                    repo_id,
+                    writes,
+                    message,
+                    branch,
+                    author_name,
+                    author_email,
+                    expected_head,
                 )
             except ValidationError as exc:
-                if (
-                    attempt + 1 < TREE_WRITE_ATTEMPTS
-                    and "fast forward" in str(exc).lower()
-                ):
-                    continue
-                raise
+                if "fast forward" not in str(exc).lower():
+                    raise
+                if expected_head is not None:
+                    # The commit's parent is ``expected_head``: the branch moved
+                    # after it was read. A conditional write is never tried again.
+                    head = self._head(repo_id, branch)
+                    raise HeadMovedError(
+                        f"{repo_id}@{branch} moved on from {expected_head} (now {head})",
+                        head=head,
+                    ) from None
+                if attempt + 1 >= TREE_WRITE_ATTEMPTS:
+                    raise
         raise SourceControlError("upsert_files: unreachable")  # pragma: no cover
+
+    def _head(self, repo_id: str, branch: str) -> str:
+        """The commit ``branch`` is at now."""
+        ref_path = f"/git/ref/heads/{_segs(branch)}"
+        ref = self._on("GET", repo_id, ref_path, not_found=BranchNotFoundError)
+        head = str(((ref or {}).get("object") or {}).get("sha") or "")
+        if not head:
+            raise BranchNotFoundError(f"{repo_id}@{branch}")
+        return head
 
     def _upsert_files_once(
         self,
@@ -993,12 +1016,13 @@ class GitHubAdapter(ISourceControlAdapter):
         branch: str,
         author_name: str | None,
         author_email: str | None,
+        expected_head: str | None = None,
     ) -> Commit:
-        ref_path = f"/git/ref/heads/{_segs(branch)}"
-        ref = self._on("GET", repo_id, ref_path, not_found=BranchNotFoundError)
-        head = str(((ref or {}).get("object") or {}).get("sha") or "")
-        if not head:
-            raise BranchNotFoundError(f"{repo_id}@{branch}")
+        head = self._head(repo_id, branch)
+        if expected_head is not None and head != expected_head:
+            raise HeadMovedError(
+                f"{repo_id}@{branch} is at {head}, not {expected_head}", head=head
+            )
         parent = self._on("GET", repo_id, f"/git/commits/{_seg(head)}")
         base_tree = str(((parent or {}).get("tree") or {}).get("sha") or "")
         modes = self._blob_modes(

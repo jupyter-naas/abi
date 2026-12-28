@@ -221,8 +221,7 @@ def test_leave_yaml_comments_unrendered_preserves_comment_text():
 # =============================================================================
 # ABI_SKIP_ONTOLOGY_LOADING
 #
-# Processes sharing one triple store (`abi dev up` runs the api and dagster
-# against the same oxigraph) must not each replay the ontology bootstrap.
+# Processes sharing one triple store must not each replay the ontology bootstrap.
 # `config.yaml` is per-project and cannot express a per-process decision, so
 # the launcher nominates an owner via the environment.
 # =============================================================================

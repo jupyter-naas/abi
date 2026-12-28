@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
@@ -9,9 +10,10 @@ import { Input, Select } from '@/components/ui/input';
 import { Notice } from '@/components/ui/notice';
 import { OTHERS_GROUP } from '@/lib/workspace-picker';
 
-/** Properties a bulk edit can set. Only the group for now. */
-const BULK_PROPERTIES = [{ id: 'workspace_group', label: 'Group' }] as const;
-type BulkProperty = (typeof BULK_PROPERTIES)[number]['id'];
+/** Properties a bulk edit can set. Only the group for now; each is named by
+ *  `settings.organization.workspaces.bulk.property.<id>` (and `propertyLower`). */
+const BULK_PROPERTIES = ['workspace_group'] as const;
+type BulkProperty = (typeof BULK_PROPERTIES)[number];
 
 const GROUP_MAX_LENGTH = 100;
 
@@ -36,6 +38,8 @@ export function BulkEditModal({
   /** Resolves when saved; rejects with the message to show. */
   onApply: (property: BulkProperty, value: string) => Promise<void>;
 }) {
+  const t = useTranslations('settings.organization.workspaces.bulk');
+  const tc = useTranslations('common');
   const [property, setProperty] = useState<BulkProperty>('workspace_group');
   const [value, setValue] = useState('');
   const [confirming, setConfirming] = useState(false);
@@ -52,8 +56,7 @@ export function BulkEditModal({
   }, [open]);
 
   const trimmed = value.trim();
-  const label = BULK_PROPERTIES.find((p) => p.id === property)?.label ?? property;
-  const plural = count === 1 ? 'workspace' : 'workspaces';
+  const label = t(`propertyLower.${property}`);
 
   const apply = async () => {
     setSaving(true);
@@ -61,7 +64,7 @@ export function BulkEditModal({
     try {
       await onApply(property, trimmed);
     } catch (err) {
-      setError(err instanceof Error && err.message ? err.message : 'Failed to update workspaces');
+      setError(err instanceof Error && err.message ? err.message : t('failed'));
       setConfirming(false);
       setSaving(false);
     }
@@ -70,27 +73,27 @@ export function BulkEditModal({
   return (
     <Dialog
       open={open}
-      title={`Edit ${count} ${plural}`}
-      description="The value replaces the current one on every selected workspace."
+      title={t('title', { count })}
+      description={t('description')}
       dismissible={!saving}
       onClose={onClose}
       footer={
         confirming ? (
           <>
             <Button variant="ghost" onClick={() => setConfirming(false)} disabled={saving}>
-              Back
+              {tc('back')}
             </Button>
             <Button onClick={() => void apply()} disabled={saving}>
-              {saving ? 'Applying...' : `Confirm on ${count} ${plural}`}
+              {saving ? t('applying') : t('confirm', { count })}
             </Button>
           </>
         ) : (
           <>
             <Button variant="ghost" onClick={onClose}>
-              Cancel
+              {tc('cancel')}
             </Button>
             <Button onClick={() => setConfirming(true)} disabled={count === 0}>
-              Validate
+              {t('validate')}
             </Button>
           </>
         )
@@ -98,33 +101,27 @@ export function BulkEditModal({
     >
       {confirming ? (
         <Notice tone="warning" icon={<AlertTriangle size={16} />}>
-          {trimmed ? (
-            <>
-              Set {label.toLowerCase()} to <strong>{trimmed}</strong> on {count} {plural}?
-            </>
-          ) : (
-            <>
-              Clear the {label.toLowerCase()} of {count} {plural}? They will list under <strong>{OTHERS_GROUP}</strong>.
-            </>
-          )}{' '}
-          This cannot be undone in one step.
+          {trimmed
+            ? t.rich('set', { property: label, value: trimmed, count, strong: (chunks) => <strong>{chunks}</strong> })
+            : t.rich('clear', { property: label, group: OTHERS_GROUP, count, strong: (chunks) => <strong>{chunks}</strong> })}{' '}
+          {t('irreversible')}
         </Notice>
       ) : (
         <>
-          <Field label="Property" htmlFor="bulk-edit-property">
+          <Field label={tc('property')} htmlFor="bulk-edit-property">
             <Select
               id="bulk-edit-property"
               value={property}
               onChange={(event) => setProperty(event.target.value as BulkProperty)}
             >
-              {BULK_PROPERTIES.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label}
+              {BULK_PROPERTIES.map((id) => (
+                <option key={id} value={id}>
+                  {t(`property.${id}`)}
                 </option>
               ))}
             </Select>
           </Field>
-          <Field label={`New ${label.toLowerCase()}`} htmlFor="bulk-edit-value">
+          <Field label={t('newValue', { property: label })} htmlFor="bulk-edit-value">
             <Input
               id="bulk-edit-value"
               value={value}
@@ -134,7 +131,7 @@ export function BulkEditModal({
               }}
               list="bulk-edit-groups"
               maxLength={GROUP_MAX_LENGTH}
-              placeholder={`${OTHERS_GROUP} when empty`}
+              placeholder={t('emptyPlaceholder', { group: OTHERS_GROUP })}
               data-autofocus
             />
             <datalist id="bulk-edit-groups">

@@ -1,5 +1,6 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
 import { Dialog } from '@/components/ui/dialog';
 import { AddPeople } from './add-people';
 
@@ -18,17 +19,13 @@ export function AddPeopleDialog({
   onAdded,
   ...props
 }: AddPeopleProps & { open: boolean; onClose: () => void }) {
+  const t = useTranslations('people.addPeople');
   return (
     <Dialog
       open={open}
       size="lg"
-      title="Invite user"
-      description={
-        <>
-          Type their name or email. Someone of this workspace&apos;s organization is added to it, with or without
-          an invitation; anyone else can be created.
-        </>
-      }
+      title={t('dialogTitle')}
+      description={<>{t('dialogDescription')}</>}
       onClose={onClose}
     >
       <AddPeople

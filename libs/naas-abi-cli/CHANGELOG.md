@@ -2,6 +2,158 @@
 
 <!-- version list -->
 
+## v7.0.1 (2026-12-27)
+
+### Bug Fixes
+
+- **cli**: Keep the config overlay when r restarts abi dev up
+  ([`12cd724`](https://github.com/jupyter-naas/abi/commit/12cd724a6a0f618c23d618b47f2d417b4401608e))
+
+- **cli**: Leave nothing running when abi dev up quits during a restart
+  ([`4121ba9`](https://github.com/jupyter-naas/abi/commit/4121ba9ad275d64180214b2385dce4006fbd7eb2))
+
+- **cli**: Restart abi dev up the way it started
+  ([`b86f96b`](https://github.com/jupyter-naas/abi/commit/b86f96b8101c0883ce74f596e6a3099f21aa4e42))
+
+
+## v7.0.0 (2026-12-27)
+
+### Bug Fixes
+
+- **cli**: Say on a Dokploy deploy without NATS that nothing schedules work
+  ([#1335](https://github.com/jupyter-naas/abi/pull/1335),
+  [`08774ff`](https://github.com/jupyter-naas/abi/commit/08774ffdd754ccbfb9d85fd192c504f2164fef6e))
+
+### Documentation
+
+- **core**: The CLI and its stacks no longer start the Dagster app
+  ([#1335](https://github.com/jupyter-naas/abi/pull/1335),
+  [`6006b77`](https://github.com/jupyter-naas/abi/commit/6006b770400e90ff65d307e65efdf4794a27e141))
+
+### Features
+
+- **cli**: Remove Dagster from the dev CLI, the deploy stacks and the scaffolds
+  ([`0e41f60`](https://github.com/jupyter-naas/abi/commit/0e41f60f54b13ded7c44d40cb076d96f37ec89b8))
+
+### Refactoring
+
+- **cli**: Drop the leftovers of the Dagster service
+  ([#1335](https://github.com/jupyter-naas/abi/pull/1335),
+  [`f58c02a`](https://github.com/jupyter-naas/abi/commit/f58c02ae89a1d27a58833eac9ce0d90f7f1bff16))
+
+### Breaking Changes
+
+- **cli**: A project without a `nats:` block no longer has anything that runs its Dagster
+  orchestrations or dataset maintenance. Move it to NATS, or run `dagster dev -m
+  naas_abi_core.apps.dagster.dagster` yourself.
+
+
+## v6.6.1 (2026-12-26)
+
+### Bug Fixes
+
+- **chatgpt**: Add the GPT-6 replacements of the retired GPT-5 models
+  ([`688d02d`](https://github.com/jupyter-naas/abi/commit/688d02d14faf780c4ba016888d5f522bc4a1230c))
+
+
+## v6.6.0 (2026-12-26)
+
+### Features
+
+- **nexus**: A deployment chooses the features a new workspace starts with
+  ([#1936](https://github.com/jupyter-naas/abi/pull/1936),
+  [`8e04e80`](https://github.com/jupyter-naas/abi/commit/8e04e8095362c975de4864c28028a53e11ed8711))
+
+- **nexus**: An organization chooses the features its new workspaces start with
+  ([#1936](https://github.com/jupyter-naas/abi/pull/1936),
+  [`12a37ff`](https://github.com/jupyter-naas/abi/commit/12a37ffe60b5c3ba0e792f0bfda0d738d8163721))
+
+
+## v6.5.0 (2026-12-25)
+
+### Features
+
+- **nexus**: A manifest says how its app opens, and /login.html is for portals alone
+  ([#2297](https://github.com/jupyter-naas/abi/pull/2297),
+  [`493ab49`](https://github.com/jupyter-naas/abi/commit/493ab49b333559232fa84eb593d295bbabbb86fb))
+
+
+## v6.4.0 (2026-12-25)
+
+### Bug Fixes
+
+- **nexus**: Allow chroot in the seccomp profile when the container drops CAP_SYS_CHROOT
+  ([#2281](https://github.com/jupyter-naas/abi/pull/2281),
+  [`b1585b2`](https://github.com/jupyter-naas/abi/commit/b1585b2ef8f26eeedcbb7a0505703fecfb7ca249))
+
+### Refactoring
+
+- **nexus**: Ship the seccomp profile with the CLI's deploy templates
+  ([#2281](https://github.com/jupyter-naas/abi/pull/2281),
+  [`0a123d9`](https://github.com/jupyter-naas/abi/commit/0a123d9cc321e86206d6189d0c957bd4f663025f))
+
+
+## v6.3.0 (2026-12-23)
+
+### Bug Fixes
+
+- **cli**: Find Playwright's headless shell under either of its names
+  ([#2201](https://github.com/jupyter-naas/abi/pull/2201),
+  [`1cdd637`](https://github.com/jupyter-naas/abi/commit/1cdd63775080c8353d289beb7eda10093fca4a39))
+
+- **cli**: Import the Chromium helpers by name, so mypy keeps the cli package's commands
+  ([`25ead52`](https://github.com/jupyter-naas/abi/commit/25ead5231e9e5b54a2332eabba6088b49c254492))
+
+- **core**: The moved head travels in error_detail; SDK conditional writes
+  ([#2201](https://github.com/jupyter-naas/abi/pull/2201),
+  [`fd22a52`](https://github.com/jupyter-naas/abi/commit/fd22a5201a2442e39a0b679e098698a226acef97))
+
+- **nexus**: A non-root API without user namespaces renders without the sandbox, logged
+  ([`b390475`](https://github.com/jupyter-naas/abi/commit/b390475d5391b5d27de0065c5db2fa7e76578f45))
+
+- **nexus**: Chromium in the repository's two API images
+  ([#2201](https://github.com/jupyter-naas/abi/pull/2201),
+  [`e9fc6f1`](https://github.com/jupyter-naas/abi/commit/e9fc6f14f5cdfcfa5131ba64fe52607c55848e6f))
+
+### Build System
+
+- Lock pyshacl, the new dependency of naas-abi, in its own and the CLI's locks
+  ([#2202](https://github.com/jupyter-naas/abi/pull/2202),
+  [`93d9f62`](https://github.com/jupyter-naas/abi/commit/93d9f6214240d223f0a15c9c7325e7bce9d100f9))
+
+### Chores
+
+- Keep the lock files as they were ([#2201](https://github.com/jupyter-naas/abi/pull/2201),
+  [`93ae3d1`](https://github.com/jupyter-naas/abi/commit/93ae3d1ea8bbebbdd22bc6a077209a0ea0b0f397))
+
+- **deps**: Lock playwright for naas-abi-cli, which installs naas-abi
+  ([#2205](https://github.com/jupyter-naas/abi/pull/2205),
+  [`1e908b4`](https://github.com/jupyter-naas/abi/commit/1e908b40de16da070daa04241f5f1c9f3567613b))
+
+### Features
+
+- **cli**: Chromium for the Slides render check in the project and deploy templates
+  ([`2d2d764`](https://github.com/jupyter-naas/abi/commit/2d2d7646e8d193ed310c2b0bb9de36f46f740c02))
+
+- **nexus**: Native PPTX of a slides deck on a themed master, its PDF and the parity gate
+  ([#2208](https://github.com/jupyter-naas/abi/pull/2208),
+  [`54385b4`](https://github.com/jupyter-naas/abi/commit/54385b42fcf143c2bf650c3db2613bc75a34520d))
+
+### Refactoring
+
+- **nexus**: Retire the Coder sidecar from Slides
+  ([`3f9164a`](https://github.com/jupyter-naas/abi/commit/3f9164a97c9981deaf5dc462f90c2a63127f87d2))
+
+
+## v6.2.1 (2026-12-21)
+
+### Bug Fixes
+
+- **nexus**: Convert an organization's older access into an allow-list at start
+  ([#2141](https://github.com/jupyter-naas/abi/pull/2141),
+  [`b35ad15`](https://github.com/jupyter-naas/abi/commit/b35ad15e06db526b884ba9ea4bf39bffddaf4b84))
+
+
 ## v6.2.0 (2026-12-17)
 
 ### Features

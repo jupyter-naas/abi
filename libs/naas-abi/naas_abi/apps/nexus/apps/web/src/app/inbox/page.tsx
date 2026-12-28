@@ -2,6 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { AlertCircle, ArrowLeft, BellOff } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Inbox } from '@/components/notifications/inbox';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -10,6 +11,8 @@ import { useNotificationsStore } from '@/stores/notifications';
 
 /** The inbox on a phone (the bell of the mobile top bar opens it); a push with no link lands here. */
 export default function InboxPage() {
+  const tCommon = useTranslations('common');
+  const t = useTranslations('shell.notifications');
   const router = useRouter();
   const status = useNotificationsStore((state) => state.status);
   const refresh = useNotificationsStore((state) => state.refresh);
@@ -29,11 +32,11 @@ export default function InboxPage() {
           type="button"
           onClick={back}
           className="flex h-9 w-9 flex-shrink-0 items-center justify-center text-foreground hover:bg-muted"
-          aria-label="Back"
+          aria-label={tCommon('back')}
         >
           <ArrowLeft size={20} />
         </button>
-        <h1 className="min-w-0 flex-1 truncate text-base font-semibold">Notifications</h1>
+        <h1 className="min-w-0 flex-1 truncate text-base font-semibold">{t('title')}</h1>
       </header>
       <main
         className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col px-3 pt-2"
@@ -44,17 +47,17 @@ export default function InboxPage() {
         ) : status === 'off' ? (
           <EmptyState
             icon={<BellOff size={20} />}
-            title="Notifications are not offered here"
-            description="This platform does not send notifications."
+            title={t('notOffered')}
+            description={t('notOfferedHint')}
           />
         ) : status === 'error' ? (
           <EmptyState
             icon={<AlertCircle size={20} />}
-            title="Could not load your notifications"
-            description="The server did not answer. Check the connection, then try again."
+            title={t('loadFailed')}
+            description={t('noAnswer')}
             action={
               <Button size="sm" variant="secondary" onClick={() => void refresh()}>
-                Try again
+                {tCommon('tryAgain')}
               </Button>
             }
           />

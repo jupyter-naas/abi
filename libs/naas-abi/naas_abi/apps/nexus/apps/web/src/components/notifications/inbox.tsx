@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { AtSign, Bell, Bot, CheckCheck, Hand, Settings, ShieldAlert, type LucideIcon } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { msg, translate, type Message, useText } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Loading, Spinner } from '@/components/ui/spinner';
@@ -36,12 +38,12 @@ const CATEGORY_ICONS: Record<NotificationCategory, LucideIcon> = {
   security: ShieldAlert,
 };
 
-const SECTIONS: { list: InboxList; title: string; empty: string }[] = [
-  { list: 'needs_you', title: 'Needs you', empty: 'Nothing is waiting for you.' },
-  { list: 'recent', title: 'Recent', empty: 'No notifications yet.' },
+const SECTIONS: { list: InboxList; title: Message; empty: Message }[] = [
+  { list: 'needs_you', title: msg('shell.notifications.needsYou'), empty: msg('shell.notifications.needsYouEmpty') },
+  { list: 'recent', title: msg('shell.notifications.recent'), empty: msg('shell.notifications.recentEmpty') },
 ];
 
-const messageOf = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
+const messageOf = (error: unknown, fallback: Message) => (error instanceof Error ? error.message : translate(fallback));
 
 /** Ages ("5 min ago") move on while the inbox is open. */
 function useNow(intervalMs = 60_000): number {
@@ -60,6 +62,9 @@ function useNow(intervalMs = 60_000): number {
  * opened (the drawer closes).
  */
 export function Inbox({ onOpen, className }: { onOpen?: () => void; className?: string }) {
+  const t = useTranslations('shell.notifications');
+  const tCommon = useTranslations('common');
+  const text = useText();
   const router = useRouter();
   const revision = useNotificationsStore((state) => state.revision);
   const unreadCount = useNotificationsStore((state) => state.counts?.unread ?? 0);
@@ -83,7 +88,7 @@ export function Inbox({ onOpen, className }: { onOpen?: () => void; className?: 
       );
       setLoadError(null);
     } catch (error) {
-      if (mine === readId.current) setLoadError(messageOf(error, 'Could not load your notifications.'));
+      if (mine === readId.current) setLoadError(messageOf(error, msg('shell.notifications.errors.load')));
     }
   }, []);
 
@@ -100,7 +105,7 @@ export function Inbox({ onOpen, className }: { onOpen?: () => void; className?: 
       const closedIds = useNotificationsStore.getState().closedIds;
       setInbox((state) => applyClosedIds(applyPage(state, list, page, { more: true }), closedIds));
     } catch (error) {
-      toast.error(messageOf(error, 'Could not load more notifications.'));
+      toast.error(messageOf(error, msg('shell.notifications.errors.loadMore')));
     } finally {
       setLoadingMore(null);
     }
@@ -129,7 +134,7 @@ export function Inbox({ onOpen, className }: { onOpen?: () => void; className?: 
       setInbox((state) => applyClosed(state, closed));
       void useNotificationsStore.getState().refresh();
     } catch (error) {
-      toast.error(messageOf(error, 'Could not close this item.'));
+      toast.error(messageOf(error, msg('shell.notifications.errors.close')));
     } finally {
       setClosing(null);
     }
@@ -142,7 +147,7 @@ export function Inbox({ onOpen, className }: { onOpen?: () => void; className?: 
       setInbox((state) => applyRead(state, { all: true }));
       useNotificationsStore.getState().setCounts(answer.counts);
     } catch (error) {
-      toast.error(messageOf(error, 'Could not mark the notifications read.'));
+      toast.error(messageOf(error, msg('shell.notifications.errors.markRead')));
     } finally {
       setMarkingAll(false);
     }
@@ -161,7 +166,7 @@ export function Inbox({ onOpen, className }: { onOpen?: () => void; className?: 
           disabled={markingAll || (unreadCount === 0 && !hasUnread(inbox))}
         >
           {markingAll ? <Spinner size={14} /> : <CheckCheck size={14} />}
-          Mark all read
+          {t('markAllRead')}
         </Button>
         <Button
           size="sm"
@@ -172,33 +177,33 @@ export function Inbox({ onOpen, className }: { onOpen?: () => void; className?: 
           }}
         >
           <Settings size={14} />
-          Settings
+          {tCommon('settings')}
         </Button>
       </div>
 
       {!loaded && !loadError ? (
-        <Loading label="Loading notifications…" />
+        <Loading label={t('loading')} />
       ) : !loaded && loadError ? (
         <EmptyState
           icon={<Bell size={20} />}
-          title="Could not load your notifications"
+          title={t('loadFailed')}
           description={loadError}
           action={
             <Button size="sm" variant="secondary" onClick={() => void reload()}>
-              Try again
+              {tCommon('tryAgain')}
             </Button>
           }
         />
       ) : nothing ? (
-        <EmptyState icon={<Bell size={20} />} title="You are all caught up" description="New notifications show up here." />
+        <EmptyState icon={<Bell size={20} />} title={t('caughtUp')} description={t('caughtUpHint')} />
       ) : (
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto">
           {SECTIONS.map(({ list, title, empty }) => {
             const section = inbox[list];
             return (
-              <section key={list} aria-label={title} data-inbox-section={list}>
+              <section key={list} aria-label={text(title)} data-inbox-section={list}>
                 <h3 className="px-1 pb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  {title}
+                  {text(title)}
                   {section.items.length ? ` · ${section.items.length}${section.cursor ? '+' : ''}` : ''}
                 </h3>
                 {section.items.length ? (
@@ -215,7 +220,7 @@ export function Inbox({ onOpen, className }: { onOpen?: () => void; className?: 
                     ))}
                   </ul>
                 ) : (
-                  <EmptyState title={empty} className="py-6" />
+                  <EmptyState title={text(empty)} className="py-6" />
                 )}
                 {section.cursor ? (
                   <div className="flex justify-center pt-2">
@@ -226,7 +231,7 @@ export function Inbox({ onOpen, className }: { onOpen?: () => void; className?: 
                       disabled={loadingMore === list}
                     >
                       {loadingMore === list ? <Spinner size={14} /> : null}
-                      Load more
+                      {tCommon('loadMore')}
                     </Button>
                   </div>
                 ) : null}
@@ -252,6 +257,8 @@ function InboxRow({
   onOpen: () => void;
   onClose: () => void;
 }) {
+  const t = useTranslations('shell.notifications');
+  const tCommon = useTranslations('common');
   const Icon = CATEGORY_ICONS[item.category] ?? Bell;
   const age = timeAgo(item.created_at, now);
   return (
@@ -259,7 +266,7 @@ function InboxRow({
       <button
         type="button"
         onClick={onOpen}
-        className="flex min-w-0 flex-1 items-start gap-3 px-1 py-2 text-left hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+        className="flex min-w-0 flex-1 items-start gap-3 px-1 py-2 text-start hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
       >
         <Icon size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1">
@@ -269,7 +276,7 @@ function InboxRow({
             </span>
             {item.unread ? (
               <span className="h-2 w-2 shrink-0 rounded-full bg-primary" data-unread="">
-                <span className="sr-only">Unread</span>
+                <span className="sr-only">{t('unread')}</span>
               </span>
             ) : null}
           </span>
@@ -283,7 +290,7 @@ function InboxRow({
       {item.closable && item.open ? (
         <Button size="sm" variant="secondary" className="mt-1.5" onClick={onClose} disabled={closing}>
           {closing ? <Spinner size={14} /> : null}
-          Close
+          {tCommon('close')}
         </Button>
       ) : null}
     </li>

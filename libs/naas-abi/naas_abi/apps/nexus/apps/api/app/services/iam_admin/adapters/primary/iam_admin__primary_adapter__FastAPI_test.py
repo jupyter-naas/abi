@@ -243,6 +243,14 @@ def test_access_says_who_changes_the_platforms_colors(world):
     assert scoped["nexus:UpdatePlatformColors"] is False
 
 
+def test_access_says_who_changes_the_languages(world):
+    """Platform Settings > Language shows for ``nexus:UpdatePlatformLanguages``, as Colors."""
+    assert get(world, "/access").json()["actions"]["nexus:UpdatePlatformLanguages"] is True
+    for user in ("admin", "owner", "lister", "stranger"):
+        actions = get(world, "/access", user).json()["actions"]
+        assert actions["nexus:UpdatePlatformLanguages"] is False, user
+
+
 PLATFORM_ONLY = (
     "iam:ListPrincipals",
     "iam:CreateServiceAccount",
@@ -741,7 +749,8 @@ def test_a_service_accounts_keys_are_shown_once(world):
 
     listed = get(world, f"/service-accounts/{account['id']}/keys")
     assert value not in listed.text and "value" not in listed.json()["items"][0]
-    assert get(world, "/service-accounts").json()["items"][-1]["active_keys"] == 1
+    accounts = {a["id"]: a for a in get(world, "/service-accounts").json()["items"]}
+    assert accounts[account["id"]]["active_keys"] == 1
 
     rotated = post(world, f"/service-accounts/{account['id']}/keys/{key['id']}/rotate")
     assert rotated.status_code == 200

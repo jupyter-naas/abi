@@ -2,6 +2,40 @@
 
 <!-- version list -->
 
+## v0.3.5 (2026-12-22)
+
+### Bug Fixes
+
+- **idp**: Keep authlib below 1.10
+  ([`2347168`](https://github.com/jupyter-naas/abi/commit/23471689692e2760c2d8b7a3eb9d1f6cdfb053c6))
+
+### Chores
+
+- **deps**: Bump @types/node and the npm minor and patch group in Nexus
+  ([#2045](https://github.com/jupyter-naas/abi/pull/2045),
+  [`7b7219d`](https://github.com/jupyter-naas/abi/commit/7b7219dca5b7df1152c2978f21723e32ac32907c))
+
+- **deps**: Bump five GitHub Actions, pinned by commit
+  ([#2045](https://github.com/jupyter-naas/abi/pull/2045),
+  [`7b7219d`](https://github.com/jupyter-naas/abi/commit/7b7219dca5b7df1152c2978f21723e32ac32907c))
+
+- **deps**: Bump structlog to 26.1.0 and redis to 8.1.0 in the Nexus API
+  ([#2045](https://github.com/jupyter-naas/abi/pull/2045),
+  [`7b7219d`](https://github.com/jupyter-naas/abi/commit/7b7219dca5b7df1152c2978f21723e32ac32907c))
+
+- **deps**: Bump the ABI, IdP and Nexus base images
+  ([#2045](https://github.com/jupyter-naas/abi/pull/2045),
+  [`7b7219d`](https://github.com/jupyter-naas/abi/commit/7b7219dca5b7df1152c2978f21723e32ac32907c))
+
+- **deps**: Lock the workspace packages at their released versions
+  ([#2045](https://github.com/jupyter-naas/abi/pull/2045),
+  [`7b7219d`](https://github.com/jupyter-naas/abi/commit/7b7219dca5b7df1152c2978f21723e32ac32907c))
+
+- **deps-dev**: Bump mypy to 2.4.1 and pyrefly to 1.5.3
+  ([#2045](https://github.com/jupyter-naas/abi/pull/2045),
+  [`7b7219d`](https://github.com/jupyter-naas/abi/commit/7b7219dca5b7df1152c2978f21723e32ac32907c))
+
+
 ## v0.3.4 (2026-12-04)
 
 ### Bug Fixes

@@ -4,6 +4,7 @@ import { bfoBucketResolver, classHierarchyIndex } from './detail-network';
 import { termKey } from './ontology-context';
 import type { DashboardRestriction } from './ontology-dashboard';
 import { dictionaryKindLabel, type DictionaryTerm } from './ontology-dictionary-tree';
+import { msg, translate, type Text } from '@/i18n/message';
 
 /** One process slice consolidated into a module ontology, as the API reports it. */
 export type ProcessSlice = {
@@ -20,12 +21,14 @@ const sliceKey = (subject: string, property: string, target: string) => JSON.str
  * The classes of one ontology file and the restrictions it states, for the BFO
  * 7 buckets layout. With processes selected, only what those slices state is
  * kept: their classes and their restrictions. Without, every class the file
- * declares is a card, restricted or not.
+ * declares is a card, restricted or not. `text` writes the cards' kinds in the page's language (the
+ * component's `useText()`).
  */
 export function buildFileNetwork(
   fileTerms: DictionaryTerm[], restrictions: DashboardRestriction[], allTerms: DictionaryTerm[],
   slices: ProcessSlice[] = [], selected: ReadonlySet<string> = new Set(),
   relations: FileNetworkRelations = {},
+  text: (value: Text) => string = translate,
 ): FileNetwork {
   const chosen = slices.filter(slice => selected.has(slice.id));
   const allowed = chosen.length ? new Set(chosen.flatMap(slice => slice.restrictions.map(item => sliceKey(item.subject, item.property, item.target)))) : null;
@@ -43,7 +46,7 @@ export function buildFileNetwork(
         id: key, label: term?.name || name,
         type: BFO_BUCKET_DEFS.find(def => def.uri === bucket)?.type || 'Unknown',
         properties: {
-          iri: id, term_type: 'entity', kind: term ? dictionaryKindLabel('entity') : 'Referenced term',
+          iri: id, term_type: 'entity', kind: text(term ? dictionaryKindLabel('entity') : msg('ontology.fileNetwork.referencedTerm')),
           definition: term?.description || '', bfo_parent_iri: bucket, source_files: term?.sources || [], is_primary: false,
           ...hierarchyOf(id, link),
         },
@@ -84,13 +87,13 @@ export function buildFileNetwork(
   return { nodes: [...nodes.values()], edges };
 }
 
-/** Extra lines the Properties menu asks the 7 buckets view to draw. */
-export function presentFileNetwork(network: FileNetwork, fields: readonly string[]): FileNetwork {
+/** Extra lines the Properties menu asks the 7 buckets view to draw, in the page's language (`text`). */
+export function presentFileNetwork(network: FileNetwork, fields: readonly string[], text: (value: Text) => string = translate): FileNetwork {
   if (!fields.length) return network;
   const show = new Set(fields);
   return {
     nodes: network.nodes.map((node) => {
-      const detail = nodeDetail(node, show);
+      const detail = nodeDetail(node, show, text);
       return detail ? { ...node, properties: { ...node.properties, detail } } : node;
     }),
     edges: network.edges.map((edge) => {
@@ -102,7 +105,7 @@ export function presentFileNetwork(network: FileNetwork, fields: readonly string
   };
 }
 
-function nodeDetail(node: GraphNode, show: Set<string>): string {
+function nodeDetail(node: GraphNode, show: Set<string>, text: (value: Text) => string): string {
   const props = node.properties ?? {};
   const parts: string[] = [];
   if (show.has('type') && typeof props.kind === 'string' && props.kind) parts.push(props.kind);
@@ -110,8 +113,7 @@ function nodeDetail(node: GraphNode, show: Set<string>): string {
   if (show.has('definition') && typeof props.definition === 'string' && props.definition) parts.push(props.definition);
   if (show.has('iri') && typeof props.iri === 'string' && props.iri) parts.push(props.iri);
   if (show.has('subClassOf') && Array.isArray(props.ancestor_iris) && props.ancestor_iris.length) {
-    const count = props.ancestor_iris.length;
-    parts.push(count === 1 ? '1 superclass' : `${count} superclasses`);
+    parts.push(text(msg('ontology.fileNetwork.superclasses', { count: props.ancestor_iris.length })));
   }
   return parts.join(' · ');
 }

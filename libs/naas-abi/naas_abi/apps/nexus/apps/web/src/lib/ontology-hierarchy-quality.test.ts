@@ -51,11 +51,11 @@ describe('ontology hierarchy quality', () => {
     expect(result.unknown.count).toBe(0);
     expect(result.buckets).toHaveLength(7);
     expect(result.buckets.slice(0, 2).map((bar) => bar.count)).toEqual([1, 1]);
-    expect(result.buckets.slice(0, 2).map((bar) => bar.label).sort()).toEqual(['What', 'Who']);
+    expect(result.buckets.slice(0, 2).map((bar) => bar.key).sort()).toEqual(['Material Entity', 'Process']);
     expect(result.buckets.filter((bar) => bar.count === 0)).toHaveLength(5);
     expect(result.buckets.slice(-5).every((bar) => bar.count === 0)).toBe(true);
-    expect(result.buckets.find((bar) => bar.label === 'Who')?.pctOfTotal).toBe(0.5);
-    const whoKey = result.buckets.find((bar) => bar.label === 'Who')!.key;
+    expect(result.buckets.find((bar) => bar.key === 'Material Entity')?.pctOfTotal).toBe(0.5);
+    const whoKey = result.buckets.find((bar) => bar.key === 'Material Entity')!.key;
     expect(classesInBfoBucket(terms, whoKey).map((term) => term.id)).toEqual(['a']);
   });
 

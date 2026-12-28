@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "id": "default",
+  "name": "Default",
+  "palette": {
+    "ink": "#1d1d1f",
+    "background": "#ffffff",
+    "accents": ["#0071e3", "#5e5ce6", "#30b0c7", "#34c759", "#ff9f0a", "#ff375f"],
+    "hyperlink": "#0066cc",
+    "followed_hyperlink": "#5e5ce6"
+  },
+  "fonts": {"heading": "Arial", "body": "Arial"},
+  "logos": {"light": null, "dark": null},
+  "type_scale": {
+    "title_pt": 28,
+    "title_max_lines": 2,
+    "lead_pt": 18,
+    "body_pt": 16,
+    "body_min_pt": 14,
+    "caption_pt": 11,
+    "footer_pt": 9,
+    "floor_pt": 10,
+    "line_height_pct": {"title": 110, "body": 130}
+  }
+}

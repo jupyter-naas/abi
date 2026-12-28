@@ -18,6 +18,7 @@ import {
   readList,
 } from '@/lib/feature-list-cache';
 import { onResourceSessionChange, pathUnder } from '@/lib/resource-cache';
+import { msg, type Text } from '@/i18n/message';
 import { authFetch } from './auth';
 
 export type { VectorCollection } from '@/components/vectors/vectors-types';
@@ -54,7 +55,8 @@ interface VectorsState {
   loading: boolean;
   /** A list of the workspace is shown (empty or not). */
   loaded: boolean;
-  error: string | null;
+  /** The API's reason as received, else a message (the sidebar's words: the shell shows it everywhere). */
+  error: Text | null;
   /** The workspace the collections (and the search) belong to. */
   workspaceId: string | null;
   /** The sidebar's search (a collection's name or distance). */
@@ -107,7 +109,10 @@ export const useVectorsStore = create<VectorsState>()((set, get) => ({
       if (get().workspaceId === workspaceId) set({ collections, loaded: true, loading: false });
     } catch (error) {
       if (get().workspaceId === workspaceId)
-        set({ loading: false, error: error instanceof Error ? error.message : 'Could not load the collections' });
+        set({
+          loading: false,
+          error: error instanceof Error && error.message ? error.message : msg('shell.sidebar.vectors.loadFailed'),
+        });
     }
   },
 

@@ -141,6 +141,7 @@ class ForgeDouble(InMemoryAdapter):
         branch: str,
         author_name: str | None = None,
         author_email: str | None = None,
+        expected_head: str | None = None,
     ) -> Commit:
         tree = self._tree(repo_id, branch)
         commit = super().upsert_files(
@@ -150,6 +151,7 @@ class ForgeDouble(InMemoryAdapter):
             branch=branch,
             author_name=author_name,
             author_email=author_email,
+            expected_head=expected_head,
         )
         for item in files:
             if item.delete:

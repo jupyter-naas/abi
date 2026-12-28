@@ -3,6 +3,7 @@
 /** A file change as a header (path, `+N −M`) and, on a click, its unified hunks. */
 import { useMemo, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { diffCounts, fileDiff } from '@/lib/agent-sessions/diff';
 import type { DiffChange } from '@/lib/agent-sessions/reducer';
@@ -12,6 +13,7 @@ import { CutNote } from './cut-note';
 export const DIFF_COLLAPSED_LINES = 200;
 
 export function DiffView({ change }: { change: DiffChange }) {
+  const t = useTranslations('agentSessions.diff');
   const [open, setOpen] = useState(false);
   const [all, setAll] = useState(false);
   const diff = useMemo(() => fileDiff(change.path, change.oldText, change.newText), [change]);
@@ -27,7 +29,7 @@ export function DiffView({ change }: { change: DiffChange }) {
       >
         <ChevronRight size={12} aria-hidden="true" className={open ? 'is-open' : undefined} />
         <span className="agent-session-diff-path">{change.path}</span>
-        {diff.isNew && <span className="agent-session-diff-new">new</span>}
+        {diff.isNew && <span className="agent-session-diff-new">{t('new')}</span>}
         <span className="agent-session-diff-counts">
           <span className="is-add">+{diff.added}</span> <span className="is-del">−{diff.removed}</span>
           <span className="sr-only">{diffCounts(diff)}</span>
@@ -36,7 +38,7 @@ export function DiffView({ change }: { change: DiffChange }) {
       {change.truncated && <CutNote />}
       {open && (
         <div className="agent-session-diff-body">
-          {diff.unchanged && <p className="agent-session-diff-empty">No change</p>}
+          {diff.unchanged && <p className="agent-session-diff-empty">{t('noChange')}</p>}
           {diff.hunks.map((hunk, h) => {
             if (budget <= 0) return null;
             const lines = hunk.lines.slice(0, budget);
@@ -59,7 +61,7 @@ export function DiffView({ change }: { change: DiffChange }) {
           })}
           {!all && hidden > 0 && (
             <Button variant="link" size="sm" onClick={() => setAll(true)} className="agent-session-diff-more">
-              Show all ({hidden} more {hidden === 1 ? 'line' : 'lines'})
+              {t('showAll', { count: hidden })}
             </Button>
           )}
         </div>

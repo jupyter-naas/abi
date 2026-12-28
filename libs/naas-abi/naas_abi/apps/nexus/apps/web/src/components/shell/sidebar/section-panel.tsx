@@ -2,15 +2,21 @@
 
 import dynamic from 'next/dynamic';
 import { usePathname } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { useWorkspaceStore, type SidebarSection } from '@/stores/workspace';
 import { useFeature } from '@/hooks/use-feature';
 import { ColumnResizeHandle, useColumnResize } from '@/components/ui/split-pane';
 import { panelSectionOnPage } from '../home-route';
+import { useInShellDrawer } from '../shell-panes';
 
-const sectionLoading = () => (
-  <div className="px-2 py-3 text-xs text-muted-foreground">Loading…</div>
-);
+// Rendered by next/dynamic as a component while a section's code loads.
+function SectionLoading() {
+  const t = useTranslations('shell.sidebar.panel');
+  const tc = useTranslations('common');
+  return <div className="px-2 py-3 text-xs text-muted-foreground">{tc('loading')}</div>;
+}
+const sectionLoading = () => <SectionLoading />;
 
 const ChatSection = dynamic(
   () => import('@/app/workspace/[workspaceId]/chat/components/chat-section').then((m) => m.ChatSection),
@@ -156,6 +162,8 @@ function SectionContent({ section }: { section: SidebarSection }) {
  * workspace mark instead of duplicating a header per column. See topnav.tsx.
  */
 export function SectionPanel() {
+  // In a tablet drawer (#2101): capped by the drawer, opaque, no resize handle.
+  const drawer = useInShellDrawer();
   const storedPanelSection = useWorkspaceStore((s) => s.activePanelSection);
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const pathname = usePathname();
@@ -165,15 +173,17 @@ export function SectionPanel() {
   const setSectionPanelWidth = useWorkspaceStore((s) => s.setSectionPanelWidth);
   const isOpen = activePanelSection !== null;
   const { isDragging, handleDragStart } = useColumnResize(sectionPanelWidth, setSectionPanelWidth);
+  const t = useTranslations('shell.sidebar.panel');
 
   return (
     <>
       {isDragging && <div className="fixed inset-0 z-50 cursor-col-resize" />}
       <div
         className={cn(
-          'glass flex flex-col border-r border-border/50 overflow-hidden flex-shrink-0',
-          !isDragging && 'transition-[width] duration-300',
-          !isOpen && 'w-0 border-r-0'
+          'flex flex-col border-e border-border/50 overflow-hidden flex-shrink-0',
+          drawer ? 'max-w-full bg-background' : 'glass',
+          !isDragging && !drawer && 'transition-[width] duration-300',
+          !isOpen && 'w-0 border-e-0'
         )}
         style={isOpen ? { width: sectionPanelWidth } : undefined}
       >
@@ -190,8 +200,8 @@ export function SectionPanel() {
           </nav>
         )}
       </div>
-      {isOpen && (
-        <ColumnResizeHandle onMouseDown={handleDragStart} label="Drag to resize column" isActive={isDragging} />
+      {isOpen && !drawer && (
+        <ColumnResizeHandle onMouseDown={handleDragStart} label={t('resizeColumn')} isActive={isDragging} />
       )}
     </>
   );

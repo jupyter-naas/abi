@@ -1,6 +1,8 @@
 'use client';
 
-import { FileCode, FolderPlus, Upload, X } from 'lucide-react';
+import { FileCode, FolderPlus, Upload } from 'lucide-react';
+import { useTranslations } from 'next-intl';
+import { Dialog } from '@/components/ui/dialog';
 import './files-components.css';
 
 type FilesAddSheetProps = {
@@ -11,6 +13,7 @@ type FilesAddSheetProps = {
   onUpload: () => void;
 };
 
+/** Files' "+" on a phone: the kit's Dialog (a bottom sheet there) with the three ways to add. */
 export function FilesAddSheet({
   open,
   onClose,
@@ -18,56 +21,29 @@ export function FilesAddSheet({
   onNewFolder,
   onUpload,
 }: FilesAddSheetProps) {
-  if (!open) return null;
+  const t = useTranslations('files.addSheet');
+  const tc = useTranslations('common');
+  const choose = (action: () => void) => () => {
+    onClose();
+    action();
+  };
 
   return (
-    <>
-      <button
-        type="button"
-        className="files-add-sheet-backdrop"
-        aria-label="Close add menu"
-        onClick={onClose}
-      />
-      <div className="files-add-sheet-panel" role="dialog" aria-modal="true" aria-label="Add">
-        <div className="files-add-sheet-header">
-          <h2>Add</h2>
-          <button type="button" onClick={onClose} className="files-add-sheet-close" aria-label="Close">
-            <X size={18} />
-          </button>
-        </div>
-        <div className="files-add-sheet-actions">
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onNewFile();
-            }}
-          >
-            <FileCode size={20} />
-            New file
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onNewFolder();
-            }}
-          >
-            <FolderPlus size={20} />
-            New folder
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onUpload();
-            }}
-          >
-            <Upload size={20} />
-            Upload files
-          </button>
-        </div>
+    <Dialog open={open} size="sm" title={tc('add')} onClose={onClose}>
+      <div className="files-add-sheet-actions">
+        <button type="button" onClick={choose(onNewFile)}>
+          <FileCode size={20} />
+          {t('newFile')}
+        </button>
+        <button type="button" onClick={choose(onNewFolder)}>
+          <FolderPlus size={20} />
+          {t('newFolder')}
+        </button>
+        <button type="button" onClick={choose(onUpload)}>
+          <Upload size={20} />
+          {t('uploadFiles')}
+        </button>
       </div>
-    </>
+    </Dialog>
   );
 }

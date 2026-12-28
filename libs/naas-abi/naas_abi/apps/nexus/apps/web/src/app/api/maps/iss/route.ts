@@ -1,4 +1,4 @@
-import { mapsPinResponse, mapsUpstreamGet } from '../_lib';
+import { mapsPinResponse, mapsUpstreamGet, mapsText } from '../_lib';
 import { mapsRoute } from '../_guard';
 
 export const runtime = 'nodejs';
@@ -41,9 +41,10 @@ async function handle() {
       { cacheSeconds: 10 },
     );
   } catch (err) {
+    const t = await mapsText();
     return mapsPinResponse(
       [],
-      { error: err instanceof Error ? err.message : 'ISS fetch failed' },
+      { error: err instanceof Error ? err.message : t('api.errors.issFailed') },
       { status: 502 },
     );
   }

@@ -76,7 +76,7 @@ def maps_tools() -> list[BaseTool]:
             "open_layer": active_feature_resource_id(MAP_DATASET_RESOURCE_KIND),
             "layers": layers,
             "feed_routes": feeds,
-            "custom_layers": "Registered per deployment via NEXT_PUBLIC_MAPS_CUSTOM_DATASETS.",
+            "custom_layers": "Workspace feeds (Settings > Maps) or module manifests.",
         }
 
     return [list_map_layers]

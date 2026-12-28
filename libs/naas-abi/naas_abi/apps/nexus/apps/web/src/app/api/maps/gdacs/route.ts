@@ -1,4 +1,4 @@
-import { mapsPinResponse, mapsUpstreamGet } from '../_lib';
+import { mapsPinResponse, mapsUpstreamGet, mapsText } from '../_lib';
 import {
   collectGdacsPins,
   GDACS_EVENT_TYPES,
@@ -27,11 +27,12 @@ async function handle() {
     else failed.push(GDACS_EVENT_TYPES[index]);
   });
   if (!collections.length) {
+    const t = await mapsText();
     const first = results.find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined;
     const reason = first?.reason;
     return mapsPinResponse(
       [],
-      { error: reason instanceof Error ? reason.message : 'GDACS fetch failed' },
+      { error: reason instanceof Error ? reason.message : t('api.errors.gdacsFailed') },
       { status: 502 },
     );
   }

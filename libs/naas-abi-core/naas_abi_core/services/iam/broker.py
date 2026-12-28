@@ -267,6 +267,9 @@ KERNEL_SERVICES = (
 # ``agent_session:ReadEvents``, never by naming the topic. ``notification``
 # carries each person's inbox changes (the notification service's live
 # messages, relayed by Nexus to that person alone): no module reads or writes it.
+# ``nexus`` is the Nexus API's: its processes tell one another to drop caches and
+# relay Socket.IO frames on ``nexus.coordination`` (#1843), which only the
+# engine's connection reaches.
 RESERVED_TOPIC_ROOTS = (
     "abi",
     "evt",
@@ -274,6 +277,7 @@ RESERVED_TOPIC_ROOTS = (
     "triple_store",
     "agent_session",
     "notification",
+    "nexus",
 )
 TOPIC_PREFIX = "abi:bus:topic/"
 

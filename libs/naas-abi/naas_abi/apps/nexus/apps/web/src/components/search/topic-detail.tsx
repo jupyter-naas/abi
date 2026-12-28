@@ -2,7 +2,9 @@
 
 import Link from 'next/link';
 import { ArrowLeft, ExternalLink, Loader2 } from 'lucide-react';
-import { displayUrl, formatPeriod, isWebUrl, type TopicDetail, type TopicSectionItem, type TopicSectionResult } from '@/lib/search-topics';
+import { useFormatter, useTranslations } from 'next-intl';
+import type { Formatter } from '@/i18n/format';
+import { displayUrl, formatPeriod, isWebUrl, type PeriodText, type TopicDetail, type TopicSectionItem, type TopicSectionResult } from '@/lib/search-topics';
 import { SparqlDisclosure } from './sparql-disclosure';
 import { TopicAvatar } from './topic-avatar';
 
@@ -18,8 +20,10 @@ export function TopicDetailView({ detail, loading, error, backHref, linkFor }: {
   backHref: string;
   linkFor: (topicId: string, uri: string) => string;
 }) {
+  const t = useTranslations('search.topic');
+  const tc = useTranslations('common');
   if (loading && !detail) {
-    return <div className="flex items-center gap-2 p-6 text-sm text-muted-foreground" role="status"><Loader2 size={14} className="animate-spin" /> Loading…</div>;
+    return <div className="flex items-center gap-2 p-6 text-sm text-muted-foreground" role="status"><Loader2 size={14} className="animate-spin" /> {tc('loading')}</div>;
   }
   if (error) {
     return (
@@ -37,13 +41,13 @@ export function TopicDetailView({ detail, loading, error, backHref, linkFor }: {
       <header className="flex gap-4">
         <TopicAvatar label={detail.title} image={detail.image} size={72} className="rounded-xl" />
         <div className="min-w-0 flex-1 space-y-1">
-          <h2 className="text-xl font-semibold leading-tight">{detail.title}</h2>
-          {detail.subtitle && <p className="text-sm text-muted-foreground">{detail.subtitle}</p>}
+          <h2 dir="auto" className="text-xl font-semibold leading-tight own-direction">{detail.title}</h2>
+          {detail.subtitle && <p dir="auto" className="text-sm text-muted-foreground own-direction">{detail.subtitle}</p>}
           <div className="flex flex-wrap items-center gap-3 pt-1 text-xs text-muted-foreground">
             <span className="truncate font-mono" title={detail.uri}>{detail.uri}</span>
             {detail.url && /^https?:\/\//i.test(detail.url) && (
               <a href={detail.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-workspace-accent hover:underline">
-                Source <ExternalLink size={11} />
+                {tc('source')} <ExternalLink size={11} />
               </a>
             )}
           </div>
@@ -74,25 +78,27 @@ export function TopicDetailView({ detail, loading, error, backHref, linkFor }: {
 }
 
 function BackLink({ href, className }: { href: string; className?: string }) {
+  const t = useTranslations('search.topic');
   return (
     <Link href={href} scroll={false} className={`inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground ${className || ''}`}>
-      <ArrowLeft size={12} /> Back to results
+      <ArrowLeft size={12} /> {t('back')}
     </Link>
   );
 }
 
 function Section({ section, linkFor }: { section: TopicSectionResult; linkFor: (topicId: string, uri: string) => string }) {
+  const t = useTranslations('search.topic');
   // Rows with only a title (skills, tags…) read better as chips than as a list.
   const compact = section.items.length > 0 && section.items.every(i => !i.subtitle && !i.snippet && !i.start && !i.end && !i.tags?.length);
   return (
     <section className="space-y-2 border-t pt-4">
       <h3 className="text-sm font-semibold">
         {section.label}
-        {section.items.length > 0 && <span className="ml-2 text-xs font-normal text-muted-foreground">{section.items.length}</span>}
+        {section.items.length > 0 && <span className="ms-2 text-xs font-normal text-muted-foreground">{section.items.length}</span>}
       </h3>
 
       {section.error ? (
-        <p role="alert" className="text-sm text-red-500">This section could not be loaded: {section.error}</p>
+        <p role="alert" className="text-sm text-red-500">{t('sectionFailed', { error: section.error })}</p>
       ) : section.items.length === 0 ? (
         <p className="text-sm text-muted-foreground">{section.empty_text}</p>
       ) : compact ? (
@@ -155,15 +161,17 @@ function groupItems(items: TopicSectionItem[]): ItemGroup[] {
 }
 
 /** A group's span: its earliest start, and its latest end unless one row is still open. */
-function groupPeriod(items: TopicSectionItem[]): string | null {
+function groupPeriod(items: TopicSectionItem[], format: Formatter, tp: PeriodText): string | null {
   const starts = items.map(i => i.start).filter((v): v is string => Boolean(v)).sort();
   const ends = items.map(i => i.end).filter((v): v is string => Boolean(v)).sort();
   const end = ends.length === items.length ? ends[ends.length - 1] : null;
-  return formatPeriod(starts[0] ?? null, end ?? null);
+  return formatPeriod(starts[0] ?? null, end ?? null, format, tp);
 }
 
 /** Roles under their employer, each with the client it was performed for: a CV's layout. */
 function GroupedItems({ section, linkFor }: { section: TopicSectionResult; linkFor: LinkFor }) {
+  const format = useFormatter();
+  const tp = useTranslations('search.period');
   return (
     <ol className="space-y-4">
       {groupItems(section.items).map((group, i) => {
@@ -176,7 +184,7 @@ function GroupedItems({ section, linkFor }: { section: TopicSectionResult; linkF
             </li>
           );
         }
-        const period = group.items.length > 1 ? groupPeriod(group.items) : null;
+        const period = group.items.length > 1 ? groupPeriod(group.items, format, tp) : null;
         return (
           <li key={i} className="flex gap-3">
             <TopicAvatar label={group.label} image={group.image} size={32} contain />
@@ -187,7 +195,7 @@ function GroupedItems({ section, linkFor }: { section: TopicSectionResult; linkF
                   : group.label}
               </div>
               {period && <div className="text-xs text-muted-foreground">{period}</div>}
-              <ol className="mt-2 space-y-3 border-l pl-3">
+              <ol className="mt-2 space-y-3 border-s ps-3">
                 {group.items.map((item, j) => (
                   <li key={j}><ItemBody item={item} linkTopic={section.link_topic} linkFor={linkFor} /></li>
                 ))}
@@ -208,7 +216,11 @@ function ItemBody({ item, linkTopic, linkFor, linkTitle = false }: {
   /** Ungrouped rows link through their title or subtitle; grouped rows link through the group. */
   linkTitle?: boolean;
 }) {
-  const period = formatPeriod(item.start, item.end);
+  const t = useTranslations('search.topic');
+  const tCommon = useTranslations('common');
+  const tp = useTranslations('search.period');
+  const format = useFormatter();
+  const period = formatPeriod(item.start, item.end, format, tp);
   const linked = linkTitle && linkTopic && item.item;
   const subtitle = item.subtitle && linked
     ? <Link href={linkFor(linkTopic, item.item!)} className="text-workspace-accent hover:underline">{item.subtitle}</Link>
@@ -223,7 +235,7 @@ function ItemBody({ item, linkTopic, linkFor, linkTitle = false }: {
       {item.client && (
         <div className="mt-0.5 flex items-center gap-1.5 text-xs">
           <TopicAvatar label={item.client} image={item.client_image} size={16} contain />
-          <span className="text-muted-foreground">Client:</span>
+          <span className="text-muted-foreground">{t('client')}</span>
           {linkTopic && item.client_item
             ? <Link href={linkFor(linkTopic, item.client_item)} className="text-workspace-accent hover:underline">{item.client}</Link>
             : item.client}
@@ -233,19 +245,19 @@ function ItemBody({ item, linkTopic, linkFor, linkTitle = false }: {
       {period && <div className="text-xs text-muted-foreground">{period}</div>}
       {item.snippet && (
         item.snippet.includes('\n')
-          ? <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs text-muted-foreground">
+          ? <ul className="mt-1 list-disc space-y-0.5 ps-4 text-xs text-muted-foreground">
               {item.snippet.split('\n').filter(Boolean).map((line, j) => <li key={j}>{line}</li>)}
             </ul>
           : <p className="mt-1 text-xs text-muted-foreground">{item.snippet}</p>
       )}
       {item.tags && item.tags.length > 0 && (
-        <ul className="mt-1.5 flex flex-wrap gap-1" aria-label="Skills and languages">
+        <ul className="mt-1.5 flex flex-wrap gap-1" aria-label={t('skills')}>
           {item.tags.map(tag => <li key={tag} className="bg-secondary px-1.5 py-0.5 text-[11px]">{tag}</li>)}
         </ul>
       )}
       {item.url && /^https?:\/\//i.test(item.url) && (
         <a href={item.url} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex items-center gap-1 text-xs text-workspace-accent hover:underline">
-          Source <ExternalLink size={10} />
+          {tCommon('source')} <ExternalLink size={10} />
         </a>
       )}
     </div>

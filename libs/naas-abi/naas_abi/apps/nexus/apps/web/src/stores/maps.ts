@@ -1,5 +1,6 @@
 'use client';
 
+import { msg, translate } from '@/i18n/message';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { FALLBACK_BASEMAP_ID } from '@/app/workspace/[workspaceId]/maps/lib/maps-basemaps';
@@ -99,7 +100,11 @@ export const useMapsStore = create<MapsState>()(
             loading: false,
           }));
         } catch (error) {
-          set({ loading: false, error: error instanceof Error ? error.message : 'Could not load map layers' });
+          // A string (the sidebar and Settings › Maps show it): the API's detail, else ours.
+          set({
+            loading: false,
+            error: error instanceof Error ? error.message : translate(msg('shell.sidebar.maps.errors.loadLayers')),
+          });
         }
       };
       return {

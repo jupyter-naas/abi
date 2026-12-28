@@ -2,6 +2,7 @@
 // offers for a text, and which option the keyboard moves to. A pick adds the person to the
 // workspace at once (their level kept); their roles are changed on their page.
 
+import { msg, type Text } from '@/i18n/message';
 import { candidateLabel, candidateQuery, looksLikeEmail, type MemberCandidate } from '@/lib/people';
 
 export type AddPeopleOption =
@@ -45,9 +46,11 @@ export function addPeopleListing(
   return { ready: true, options, excluded: found.items.length - kept.length };
 }
 
-/** The text of an option, as the listbox shows it. */
-export function optionText(option: AddPeopleOption): string {
-  return option.kind === 'create' ? `Create user '${option.text}'` : candidateLabel(option.candidate);
+/** The text of an option, as the listbox shows it (`useText`): a person's name, or "Create user '<text>'". */
+export function optionText(option: AddPeopleOption): Text {
+  return option.kind === 'create'
+    ? msg('people.addPeople.createOption', { text: option.text })
+    : candidateLabel(option.candidate);
 }
 
 /**

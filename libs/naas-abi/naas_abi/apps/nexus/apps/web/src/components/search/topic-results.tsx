@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { Loader2 } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { displayUrl, isWebUrl, type SearchTopic, type TopicResultItem } from '@/lib/search-topics';
 import { SparqlDisclosure } from './sparql-disclosure';
@@ -31,21 +32,31 @@ export function TopicResults({
   hrefFor: (uri: string) => string;
   onMore: () => void;
 }) {
+  const t = useTranslations('search.topic');
+  const tc = useTranslations('common');
+  const shownCount = total ?? items.length;
+  const noun = (shownCount === 1 ? topic.label : topic.plural_label).toLowerCase();
+  const countLabel = `${total ?? `${items.length}${hasMore ? '+' : ''}`}`;
   return (
     <div className="flex min-h-0 flex-col gap-2">
       <div className="flex items-center justify-between gap-2 px-1 text-xs text-muted-foreground">
         <span aria-live="polite">
-          {loading && !items.length ? 'Searching…'
-            : `${total ?? `${items.length}${hasMore ? '+' : ''}`} ${((total ?? items.length) === 1 ? topic.label : topic.plural_label).toLowerCase()}${query ? ` matching “${query}”` : ''}`}
+          {loading && !items.length
+            ? tc('searching')
+            : query
+              ? t('countMatching', { count: countLabel, noun, query })
+              : t('count', { count: countLabel, noun })}
         </span>
-        <SparqlDisclosure sparql={sparql} className="text-right" />
+        <SparqlDisclosure sparql={sparql} className="text-end" />
       </div>
 
       {error && <div role="alert" className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-500">{error}</div>}
 
       {!loading && !error && items.length === 0 && (
         <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-          No {topic.plural_label.toLowerCase()} {query ? <>match &ldquo;{query}&rdquo;</> : 'in the graphs this workspace can read'}.
+          {query
+            ? t('noneMatching', { noun: topic.plural_label.toLowerCase(), query })
+            : t('none', { noun: topic.plural_label.toLowerCase() })}
         </div>
       )}
 
@@ -57,7 +68,7 @@ export function TopicResults({
               scroll={false}
               aria-current={selected === item.uri ? 'true' : undefined}
               className={cn(
-                'flex w-full gap-3 rounded-lg border bg-card p-3 text-left transition-colors hover:border-workspace-accent',
+                'flex w-full gap-3 rounded-lg border bg-card p-3 text-start transition-colors hover:border-workspace-accent',
                 selected === item.uri && 'border-workspace-accent',
               )}
             >
@@ -80,7 +91,7 @@ export function TopicResults({
           disabled={loading}
           className="mx-auto flex items-center gap-2 rounded-lg bg-secondary px-3 py-1.5 text-xs font-medium hover:bg-secondary/80 disabled:opacity-60"
         >
-          {loading && <Loader2 size={12} className="animate-spin" />} Show more
+          {loading && <Loader2 size={12} className="animate-spin" />} {tc('showMore')}
         </button>
       )}
     </div>

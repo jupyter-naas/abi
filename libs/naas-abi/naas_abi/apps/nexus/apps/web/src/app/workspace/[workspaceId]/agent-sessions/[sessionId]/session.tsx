@@ -6,6 +6,7 @@
  */
 import { useCallback, useMemo } from 'react';
 import { useParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { useRegisterShellTitle } from '@/components/shell/shell-title';
 import { AgentSessionView } from '@/components/agent-session/agent-session-view';
 import { useWorkspaceAgentSessions } from '@/components/agent-session/workspace-agent-sessions';
@@ -15,6 +16,7 @@ import { agentSessionsPath, decodeSegment } from '../lib/agent-sessions-route';
 import '../agent-sessions.css';
 
 export default function AgentSessionRoute() {
+  const t = useTranslations('agentSessions.pages');
   const { workspaceId, sessionId } = useParams<{ workspaceId: string; sessionId: string }>();
   const shared = useWorkspaceAgentSessions();
   const fallbackApi = useMemo(() => createAgentSessionsApi(authFetch), []);
@@ -22,7 +24,7 @@ export default function AgentSessionRoute() {
   const noteSession = shared?.noteSession;
   const profileName = useCallback((id: string) => profiles?.[id]?.name, [profiles]);
   const hasTerminal = useCallback((id: string) => profiles?.[id]?.terminal, [profiles]);
-  useRegisterShellTitle('Agent session');
+  useRegisterShellTitle(t('session'));
   // The param can still hold an escape (`%2F`); a malformed one stays as it is.
   const id = decodeSegment(sessionId);
   return (

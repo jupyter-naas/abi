@@ -1,8 +1,9 @@
 """The created ontologies' registry in the Nexus graph of the triple store (#1718).
 
-One ``nexus:Ontology`` per created ontology, subject its IRI: ``rdfs:label``,
-``dcterms:description``, ``nexus:workspace_id`` (the workspace that made it),
-``dcterms:creator``, ``dcterms:created``, ``dcterms:modified``. Read and written by
+One ``nexus:Ontology`` per ontology of a workspace, subject its IRI: ``rdfs:label``,
+``dcterms:description``, ``nexus:workspace_id`` (the workspace that made or imported
+it), ``dcterms:creator``, ``dcterms:created``, ``dcterms:modified``, and for an imported
+one ``dcterms:source`` (the file's name). Read and written by
 Nexus (``api``). One adapter of ``OntologyRegistry``: the routes and the service never
 depend on where the registry is kept.
 """
@@ -14,12 +15,11 @@ from datetime import datetime
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.services.graph.query.sparql_safe import sparql_iri
-from naas_abi.apps.nexus.apps.api.app.services.ontology.adapters.secondary.ontology_graphs_triple_store import (  # noqa: E501
-    date_literal,
-)
 from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology__schema import (
     CreatedOntologyData,
+    ontology_entry_name,
 )
+from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_edit import date_literal
 from naas_abi.apps.nexus.apps.api.app.services.ontology.port import OntologyRegistry
 from naas_abi.apps.nexus.graph_policy_config import NEXUS_GRAPH
 from naas_abi_core.engine.call_context import as_service_account
@@ -44,10 +44,6 @@ def _date(value: Any) -> datetime | None:
         return None
 
 
-def _name(iri: str) -> str:
-    return iri.rstrip("/").rsplit("/", 1)[-1]
-
-
 class TripleStoreOntologyRegistry(OntologyRegistry):
     """The registry as entries of the Nexus graph of the store ``getter`` gives."""
 
@@ -61,7 +57,8 @@ class TripleStoreOntologyRegistry(OntologyRegistry):
     def _entries(self, subject: str | None = None) -> list[CreatedOntologyData]:
         values = f"VALUES ?o {{ {sparql_iri(subject)} }}" if subject else ""
         rows = self._query(f"""
-            SELECT ?o ?label ?description ?workspace ?creator ?created ?modified WHERE {{
+            SELECT ?o ?label ?description ?workspace ?creator ?created ?modified ?source
+            WHERE {{
                 {values}
                 GRAPH {sparql_iri(NEXUS_GRAPH)} {{
                     ?o a {sparql_iri(str(ONTOLOGY_ENTRY))} ;
@@ -71,6 +68,7 @@ class TripleStoreOntologyRegistry(OntologyRegistry):
                     OPTIONAL {{ ?o {sparql_iri(str(DCTERMS.creator))} ?creator }}
                     OPTIONAL {{ ?o {sparql_iri(str(DCTERMS.created))} ?created }}
                     OPTIONAL {{ ?o {sparql_iri(str(DCTERMS.modified))} ?modified }}
+                    OPTIONAL {{ ?o {sparql_iri(str(DCTERMS.source))} ?source }}
                 }}
             }}
         """)
@@ -81,13 +79,14 @@ class TripleStoreOntologyRegistry(OntologyRegistry):
                 continue
             found[iri] = CreatedOntologyData(
                 iri=iri,
-                name=_name(iri),
-                label=str(row[1]) if row[1] is not None else _name(iri),
+                name=ontology_entry_name(iri),
+                label=str(row[1]) if row[1] is not None else ontology_entry_name(iri),
                 description=str(row[2]) if row[2] is not None else None,
                 workspace_id=str(row[3]),
                 creator=str(row[4]) if row[4] is not None else "",
                 created=_date(row[5]) or _EPOCH,
                 updated=_date(row[6]),
+                source_file=str(row[7]) if row[7] is not None else None,
             )
         return [found[iri] for iri in sorted(found)]
 
@@ -117,6 +116,8 @@ class TripleStoreOntologyRegistry(OntologyRegistry):
         triples.add((subject, WORKSPACE_ID, Literal(entry.workspace_id)))
         triples.add((subject, DCTERMS.creator, Literal(entry.creator)))
         triples.add((subject, DCTERMS.created, date_literal(entry.created)))
+        if entry.source_file:
+            triples.add((subject, DCTERMS.source, Literal(entry.source_file)))
         with as_service_account("api"):
             self._getter().insert(triples, graph_name=_GRAPH)
 
@@ -139,6 +140,17 @@ class TripleStoreOntologyRegistry(OntologyRegistry):
         modified.add((URIRef(iri), DCTERMS.modified, date_literal(when)))
         with as_service_account("api"):
             self._getter().insert(modified, graph_name=_GRAPH)
+
+    def update(self, entry: CreatedOntologyData) -> None:
+        self._remove(entry.iri, RDFS.label)
+        self._remove(entry.iri, DCTERMS.description)
+        subject = URIRef(entry.iri)
+        triples = Graph()
+        triples.add((subject, RDFS.label, Literal(entry.label)))
+        if entry.description:
+            triples.add((subject, DCTERMS.description, Literal(entry.description)))
+        with as_service_account("api"):
+            self._getter().insert(triples, graph_name=_GRAPH)
 
     def remove(self, iri: str) -> None:
         self._remove(iri)

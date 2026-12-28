@@ -6,6 +6,8 @@
  * catalog of every namespace, gets its children as they are.
  */
 import { useState, type DragEvent, type ReactNode } from 'react';
+import { useTranslations } from 'next-intl';
+import { msg } from '@/i18n/message';
 import { toast } from '@/components/ui/toast';
 import { cn } from '@/lib/utils';
 import { useDatasetsStore } from '@/stores/datasets';
@@ -16,6 +18,7 @@ function carriesFiles(event: DragEvent): boolean {
 }
 
 export function DatasetsDropZone({ namespace, children }: { namespace: string | null; children: ReactNode }) {
+  const t = useTranslations('datasets.drop');
   const canWrite = useCanWriteDatasets();
   const tables = useDatasetsStore((s) => s.datasets);
   const open = useDatasetWrites((s) => s.open);
@@ -31,7 +34,7 @@ export function DatasetsDropZone({ namespace, children }: { namespace: string | 
     if (!file) return;
     const dialog = dropDialog(file.name, await file.text(), namespace, tables);
     if (dialog) open(dialog);
-    else toast.error('Not a table CSV', 'Drop a CSV named after a table, e.g. orders.csv.');
+    else toast.error(msg('datasets.drop.notATable'), msg('datasets.drop.notATableHint'));
   };
 
   return (
@@ -47,7 +50,7 @@ export function DatasetsDropZone({ namespace, children }: { namespace: string | 
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false);
       }}
       onDrop={(event) => void onDrop(event)}
-      title="Drop a CSV named after a table to create it or add rows"
+      title={t('hint')}
     >
       {children}
     </div>

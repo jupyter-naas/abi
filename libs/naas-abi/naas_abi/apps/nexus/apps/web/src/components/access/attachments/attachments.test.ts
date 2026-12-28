@@ -3,7 +3,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import { attachment, fakeApi } from '../access-fixtures';
 import { AttachForm } from './attach-form';
-import { scopeLabel } from './attachments-model';
+import { scopeLabel as scopeText } from './attachments-model';
+import { say } from '../text.testkit';
+
+const scopeLabel = (scope: string | null) => say(scopeText(scope));
 
 let mounted: Mounted | null = null;
 afterEach(async () => {

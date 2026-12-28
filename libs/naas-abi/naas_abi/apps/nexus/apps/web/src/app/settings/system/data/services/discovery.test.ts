@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mount, type Mounted } from '../../system-render';
 import type { ResourceDetail, ResourceEntry } from '../data-types';
 import { discoveryView, leaseLabel, leaseTone, statusMix } from './discovery';
+import { en } from '../data-text.testkit';
 
 let mounted: Mounted | null = null;
 afterEach(async () => {
@@ -66,8 +67,8 @@ describe('discovery view', () => {
     expect(leaseTone(600)).toBe('success');
     expect(leaseTone(30)).toBe('warning');
     expect(leaseTone(-5)).toBe('destructive');
-    expect(leaseLabel(-90)).toBe('expired 2 min ago');
-    expect(leaseLabel(null)).toBe('—');
+    expect(en(leaseLabel(-90))).toBe('expired 2 min ago');
+    expect(en(leaseLabel(null))).toBe('—');
   });
 
   it('shows modules as cards with status pills, agents and jobs', async () => {
@@ -99,8 +100,8 @@ describe('discovery view', () => {
   });
 
   it('names modules and instances, and explains eviction', () => {
-    expect(discoveryView.nounFor!(moduleEntry, 0).one).toBe('module');
-    expect(discoveryView.nounFor!(detail.entry, 1).one).toBe('instance');
-    expect(discoveryView.deleteWarning!(detail.entry)).toContain('registers again under the same instance id');
+    expect(en(discoveryView.nounFor!(moduleEntry, 0).one)).toBe('module');
+    expect(en(discoveryView.nounFor!(detail.entry, 1).one)).toBe('instance');
+    expect(en(discoveryView.deleteWarning!(detail.entry))).toContain('registers again under the same instance id');
   });
 });

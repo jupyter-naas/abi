@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import type { ViewConfig } from './model';
 
 /**
@@ -128,6 +129,7 @@ export function useDatabaseViews<K extends string, T extends string>(
   workspaceId: string | null,
   opts: DatabaseViewsOptions<K, T>,
 ): DatabaseViewsApi<K, T> {
+  const t = useTranslations('ui.databaseView');
 
   const [views, setViews] = useState<ViewConfig<K, T>[]>(() => withIds(opts.defaultViews()));
   const [activeViewId, setActiveViewId] = useState<string>('');
@@ -198,14 +200,14 @@ export function useDatabaseViews<K extends string, T extends string>(
       const copy: ViewConfig<K, T> = {
         ...source,
         id: newId(),
-        name: `${source.name} copy`,
+        name: t('copyName', { name: source.name }),
         visible: [...source.visible],
         filters: source.filters.map((f) => ({ ...f })),
       };
       setViews([...views.slice(0, index + 1), copy, ...views.slice(index + 1)]);
       setActiveViewId(copy.id);
     },
-    [views],
+    [views, t],
   );
 
   const deleteView = useCallback(

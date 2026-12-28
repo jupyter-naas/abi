@@ -40,7 +40,7 @@
   width: min(520px, 45%);
   min-width: 360px;
   min-height: 0;
-  border-left: 1px solid var(--border-hex);
+  border-inline-start: 1px solid var(--border-hex);
   background: var(--background-hex, #ffffff);
 }
 
@@ -52,6 +52,6 @@
     z-index: 40;
     width: auto;
     min-width: 0;
-    border-left: 0;
+    border-inline-start: 0;
   }
 }

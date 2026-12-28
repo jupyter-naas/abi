@@ -178,6 +178,13 @@ describe('permission request boundaries', () => {
     }
     expect(permissionReadKey(`${base}/api/organizations`, base, { cache: 'force-cache' })).not.toBeNull();
   });
+  it('keeps what the caller may read of the analytics at every level, the figures live (#2192)', () => {
+    for (const base of ['/api/admin', '/api/organizations/org-1', '/api/workspaces/ws-1']) {
+      expect(permissionReadKey(`${base}/analytics/access`, '')).toBe(`http:${base}/analytics/access`);
+      expect(permissionReadKey(`${base}/analytics/users`, '')).toBeNull();
+    }
+  });
+
   it('bypasses credential overrides, abort signals, foreign APIs and ambiguous scopes', () => {
     const url = `${base}/api/iam/admin/access`;
     expect(permissionReadKey(url, base, { headers: { Authorization: 'Bearer restricted' } })).toBeNull();

@@ -1,0 +1,31 @@
+id: cover-image
+name: Cover on a picture
+description: 'Opens the deck on a picture covering the slide: the title, a subtitle and a date or recipient
+  set on it.'
+role: cover
+pptx_layout: Title Slide Picture
+slots:
+  picture:
+    kind: image
+    description: The picture, covering the slide
+    required: true
+    box: {x: 0, y: 0, w: 1280, h: 720}
+    pptx: {type: pic, idx: 14}
+  title:
+    kind: title
+    required: true
+    capacity: 47
+    box: {x: 48, y: 384, w: 781, h: 136}
+    pptx: {type: ctrTitle, idx: 0}
+  subtitle:
+    kind: subtitle
+    capacity: 133
+    box: {x: 48, y: 536, w: 781, h: 64}
+    pptx: {type: subTitle, idx: 1}
+  date:
+    kind: caption
+    description: Date or recipient
+    capacity: 108
+    box: {x: 48, y: 616, w: 781, h: 24}
+    pptx: {type: body, idx: 13}
+backdrop: true

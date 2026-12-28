@@ -9,7 +9,6 @@ from naas_abi.apps.nexus.apps.api.app.services.activity_log.requests import (
     InvalidCursorError,
     cursor_of,
     parse_cursor,
-    read_requests,
     recent_requests,
     request_view,
     requests_since,
@@ -20,6 +19,7 @@ from naas_abi_core.services.activity_log.ActivityLogPort import (
     ActivityEvent,
     ActivityLogQuery,
     across_filters,
+    aggregated_events,
     paged_events,
     timeline_key,
 )
@@ -44,13 +44,16 @@ def request(actor: str, minutes: float, seq: int, **attributes) -> ActivityEvent
 
 class FakeLog:
     """The activity log's read surface (``list_actors``, ``query``, ``query_stream``,
-    ``query_across``) over a list; ``query_across`` reads every actor at once, by time, as the
+    ``query_across``, ``aggregate``) over a list; ``query_across`` reads every actor at once, by time, as the
     document store does."""
 
     def __init__(self, events: list[ActivityEvent]) -> None:
         self.events = events
         self.queries: list[tuple[str, ActivityLogQuery | None]] = []
         self.across: list[tuple[ActivityLogQuery, list[str] | None]] = []
+
+    def aggregate(self, groupings, query: ActivityLogQuery | None = None, actors=None):
+        return aggregated_events(self.query_across, groupings, query, actors)
 
     @contextmanager
     def query_across(self, query: ActivityLogQuery | None = None, actors=None):
@@ -128,7 +131,7 @@ def test_the_frame_sums_requests_errors_p95_and_actors_with_a_timeline_by_status
     events += [request("bob", 5, 1, status_code=503, duration_ms=900)]
     events += [request("bob", 6, 2, status_code=404, duration_ms=5)]
     events += [request("bob", 200, 3)]  # outside the frame
-    summary = summarize_requests(events, FRAME)
+    summary = summarize_requests(FakeLog(events), FRAME)
     assert summary["total"] == 20
     assert summary["errors"] == 1
     assert summary["client_errors"] == 1
@@ -148,28 +151,49 @@ def test_the_frame_sums_requests_errors_p95_and_actors_with_a_timeline_by_status
 
 def test_a_frame_past_the_limit_says_its_figures_are_partial():
     events = [request("alice", 1, i) for i in range(5)]
-    summary = summarize_requests(events, FRAME, limit=3)
+    summary = summarize_requests(FakeLog(events), FRAME, limit=3)
     assert summary["truncated"] is True
     assert summary["total"] == 3
 
 
 def test_an_empty_frame_has_no_error_rate_and_no_p95():
-    summary = summarize_requests([], FRAME)
+    summary = summarize_requests(None, FRAME)
     assert (summary["total"], summary["error_rate"], summary["p95_ms"]) == (0, 0.0, None)
 
 
-def test_the_frame_is_read_from_every_actor_or_one():
+def test_the_figures_are_asked_of_the_log_over_every_actor_or_one():
     log = FakeLog([request("alice", 1, 1), request("bob", 2, 1), request("bob", 300, 2)])
-    assert [e.actor_id for e in read_requests(log, FRAME)] == ["alice", "bob"]
-    assert [e.actor_id for e in read_requests(log, FRAME, actor="bob")] == ["bob"]
-    assert [e.actor_id for e in read_requests(log, FRAME, limit=1)] == ["alice"]
-    # One read of the frame's requests across actors each time, never one per actor (#1916).
+    assert summarize_requests(log, FRAME)["total"] == 2
+    assert summarize_requests(log, FRAME, actor="bob")["total"] == 1
+    assert summarize_requests(log, FRAME, actor="carol")["total"] == 0
+    # One question over the frame's requests each time, never one per actor (#1916).
     assert log.queries == []
-    assert [actors for _, actors in log.across] == [None, ["bob"], None]
+    assert [actors for _, actors in log.across] == [None, ["bob"], ["carol"]]
     assert all(
         (q.event_type, q.since, q.until) == ("http.request", FRAME.since, FRAME.until)
         for q, _ in log.across
     )
+
+
+def test_a_status_or_a_duration_that_is_not_a_number_is_counted_apart():
+    log = FakeLog(
+        [
+            request("alice", 1, 1, status_code="503", duration_ms=None),
+            request("alice", 2, 2, status_code=None, duration_ms="12"),
+            request("alice", 3, 3, status_code="broken", duration_ms=True),
+            request("alice", 4, 4, status_code=204.0, duration_ms=7.5),
+            request("alice", 4, 5, status_code=101),
+        ]
+    )
+    summary = summarize_requests(log, FRAME)
+    assert {c["status_class"]: c["count"] for c in summary["classes"]} == {
+        "2xx": 1,
+        "5xx": 1,
+        "other": 3,
+    }
+    (alice,) = summary["top_actors"]
+    assert (alice["errors"], alice["p95_ms"]) == (1, 10)
+    assert alice["last_at"] == (T0 + timedelta(minutes=4)).isoformat()
 
 
 def test_recent_requests_merge_every_actor_newest_first_and_page_on():
@@ -262,3 +286,13 @@ def test_the_requests_since_a_time_are_read_oldest_first_as_the_page_shows_them(
     rows = requests_since(log, T0 + timedelta(minutes=2), 10)
     assert [r["id"] for r in rows] == ["bob/1", "alice/2"]
     assert requests_since(log, T0, 1)[0]["id"] == "alice/1"
+
+
+def test_a_read_gives_up_once_its_time_has_passed(monkeypatch) -> None:
+    log = FakeLog([request("usr_a", m, m) for m in range(1, 4)])
+    frame = frame_of("2026-12-08T09:00:00Z", "2026-12-08T11:00:00Z")
+    assert len(recent_requests(log, frame=frame, limit=5)[0]) == 3
+
+    monkeypatch.setattr(requests_module, "READ_SECONDS", -1.0)
+    with pytest.raises(TimeoutError):
+        recent_requests(log, frame=frame, limit=2)

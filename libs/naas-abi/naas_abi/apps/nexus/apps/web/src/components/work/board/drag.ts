@@ -26,6 +26,7 @@ import {
   type UniqueIdentifier,
 } from '@dnd-kit/core';
 import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
+import { msg, translate } from '@/i18n/message';
 
 export const taskKey = (id: number) => `task:${id}`;
 export const columnDropKey = (key: string) => `column:${key}`;
@@ -105,12 +106,20 @@ export function useCardSensors() {
 /** A dropped card settles into place. */
 export const DROP_ANIMATION = { duration: 160, easing: 'cubic-bezier(0.2, 0.9, 0.3, 1)' };
 
+/** A card's or a column's key, for a screen reader: "task #12", "column scoping". */
+function dropWords(id: UniqueIdentifier): string {
+  const [kind, name] = String(id).split(/:(.*)/s);
+  if (kind === 'task') return translate(msg('work.drag.task', { id: name }));
+  if (kind === 'column') return translate(msg('work.drag.column', { id: name }));
+  return String(id);
+}
+
 /** Screen reader words for a drag (dnd-kit's live region). */
 export const DRAG_ANNOUNCEMENTS = {
-  onDragStart: ({ active }: { active: { id: UniqueIdentifier } }) => `Picked up ${String(active.id).replace('task:', 'task #')}.`,
+  onDragStart: ({ active }: { active: { id: UniqueIdentifier } }) => translate(msg('work.drag.pickedUp', { what: dropWords(active.id) })),
   onDragOver: ({ over }: { over: { id: UniqueIdentifier } | null }) =>
-    over ? `Over ${String(over.id).replace('task:', 'task #').replace('column:', 'column ')}.` : 'Over no column.',
+    translate(over ? msg('work.drag.over', { what: dropWords(over.id) }) : msg('work.drag.overNothing')),
   onDragEnd: ({ over }: { over: { id: UniqueIdentifier } | null }) =>
-    over ? `Dropped over ${String(over.id).replace('task:', 'task #').replace('column:', 'column ')}.` : 'Dropped. Nothing moved.',
-  onDragCancel: () => 'Put back. Nothing moved.',
+    translate(over ? msg('work.drag.dropped', { what: dropWords(over.id) }) : msg('work.drag.droppedNothing')),
+  onDragCancel: () => translate(msg('work.drag.cancelled')),
 };

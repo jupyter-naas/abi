@@ -1,0 +1,108 @@
+{
+  "description": "An agenda lists more entries than its layout's maximum.",
+  "deck": {
+    "version": 1,
+    "theme": "default",
+    "slides": [
+      {
+        "id": "s1",
+        "layout": "cover",
+        "slots": {
+          "title": "Quarterly review",
+          "subtitle": "Where we stand and what comes next",
+          "date": "October 2026",
+          "picture": {
+            "src": "operations/slides/quarterly-review/assets/team.jpg",
+            "alt": "The team at the offsite"
+          }
+        },
+        "notes": "Welcome everyone."
+      },
+      {
+        "id": "s2",
+        "layout": "agenda",
+        "slots": {
+          "title": "Agenda",
+          "items": [
+            "Part 1",
+            "Part 2",
+            "Part 3",
+            "Part 4",
+            "Part 5",
+            "Part 6",
+            "Part 7",
+            "Part 8"
+          ]
+        }
+      },
+      {
+        "id": "p1",
+        "layout": "section",
+        "slots": {
+          "title": "Part 1"
+        }
+      },
+      {
+        "id": "p2",
+        "layout": "section",
+        "slots": {
+          "title": "Part 2"
+        }
+      },
+      {
+        "id": "p3",
+        "layout": "section",
+        "slots": {
+          "title": "Part 3"
+        }
+      },
+      {
+        "id": "p4",
+        "layout": "section",
+        "slots": {
+          "title": "Part 4"
+        }
+      },
+      {
+        "id": "p5",
+        "layout": "section",
+        "slots": {
+          "title": "Part 5"
+        }
+      },
+      {
+        "id": "p6",
+        "layout": "section",
+        "slots": {
+          "title": "Part 6"
+        }
+      },
+      {
+        "id": "p7",
+        "layout": "section",
+        "slots": {
+          "title": "Part 7"
+        }
+      },
+      {
+        "id": "p8",
+        "layout": "section",
+        "slots": {
+          "title": "Part 8"
+        }
+      }
+    ]
+  },
+  "report": [
+    {
+      "level": "structure",
+      "rule": "max-items",
+      "message": "slide s2, slot items: 8 items, at most 7",
+      "slide": "s2",
+      "slot": "items",
+      "item": null,
+      "limit": 7,
+      "actual": 8
+    }
+  ]
+}

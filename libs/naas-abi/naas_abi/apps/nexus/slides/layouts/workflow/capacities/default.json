@@ -1,0 +1,27 @@
+{
+  "theme": "default",
+  "fingerprint": "d0241c3124f3547c",
+  "slots": {
+    "title": 95,
+    "lead": 133,
+    "steps": {
+      "row-3": {
+        "label": 26,
+        "text": 87
+      },
+      "row-4": {
+        "label": 18,
+        "text": 63
+      },
+      "snake-5": {
+        "label": 26,
+        "text": 56
+      },
+      "snake-6": {
+        "label": 26,
+        "text": 56
+      }
+    },
+    "source": 137
+  }
+}

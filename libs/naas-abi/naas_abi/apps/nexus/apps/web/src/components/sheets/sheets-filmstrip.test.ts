@@ -11,7 +11,7 @@ const src = readFileSync(
 describe('SheetsTabStrip', () => {
   it('is a vertical tab strip without command chrome', () => {
     expect(src).toContain('data-testid="sheets-tab-strip"');
-    expect(src).toContain('aria-label="Sheet tabs"');
+    expect(src).toContain("aria-label={t('label')}");
     expect(src).toContain('flex-col');
     expect(src).toContain('overflow-y-auto');
     expect(src).toContain('OfficePartThumb');

@@ -1,0 +1,31 @@
+{
+  "theme": "default",
+  "fingerprint": "d0241c3124f3547c",
+  "slots": {
+    "title": 95,
+    "lead": 133,
+    "people": {
+      "levels-2-2": {
+        "name": 18,
+        "role": 26
+      },
+      "levels-2-3": {
+        "name": 18,
+        "role": 26
+      },
+      "levels-2-4": {
+        "name": 18,
+        "role": 26
+      },
+      "levels-3-2": {
+        "name": 14,
+        "role": 18
+      },
+      "levels-3-3": {
+        "name": 14,
+        "role": 18
+      }
+    },
+    "source": 137
+  }
+}

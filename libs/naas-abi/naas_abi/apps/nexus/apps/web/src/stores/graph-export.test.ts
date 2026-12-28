@@ -68,7 +68,10 @@ describe('graph export jobs', () => {
 
     await vi.waitFor(() => {
       const record = useGraphExportStore.getState().recordsByWorkspace['ws-1'][0];
-      expect(record).toMatchObject({ status: 'error', error: 'Export failed (403)' });
+      expect(record).toMatchObject({
+        status: 'error',
+        error: { key: 'shell.graphExport.failedStatus', values: { status: 403 } },
+      });
     });
   });
 });

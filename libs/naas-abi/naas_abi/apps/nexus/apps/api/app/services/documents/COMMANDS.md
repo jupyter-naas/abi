@@ -21,8 +21,11 @@ What actually runs:
 1. Verb functions live in `documents_commands.py` and
    `documents_slots.py` (HTML). `rename_document` also writes
    `project.json` `title` on the HTTP/agent path.
-2. FastAPI `POST /commands` calls those verbs and writes the
-   git-backed store (sidecar plus Forgejo).
+2. FastAPI `POST /commands` calls those verbs and commits to git,
+   which is authoritative; the sidecar's copy follows. A write names
+   the revision it was read at (`base`); a document that changed since
+   answers 409 and is left as it is
+   (`docs/adr/20261227_nexus_office_save_conflicts.md`).
 3. Agent tools use the same names and the same Python mutators.
 4. The web UI calls the HTTP API (PATCH for a sidebar-typed rename,
    `POST /commands` for outline edits).
@@ -136,7 +139,7 @@ Read and project verbs already exist:
 | `GET /projects`, `list_documents_projects` | List documents | Docs `documents.list` analog |
 | `POST /projects`, `create_documents_project` | Create from a seed | Docs `documents.create` |
 | `GET /projects/{slug}/document`, `read_document` | Read stored HTML (tools return an outline by default) | Docs `documents.get` |
-| `PUT /projects/{slug}/document`, `write_document` | Replace the whole document | full-document write |
+| `PUT /projects/{slug}/document`, `write_document` | Replace the whole document, on the revision read (`base`, `revision`) | full-document write |
 | `GET /projects/{slug}/outline` | Heading outline | Pandoc `Header` walk |
 | `GET /projects/{slug}/history` | Git history | undo/redo is this version strip, not an in-memory stack |
 | File print / HTML export | Print and download | Docs export / Pandoc convert |

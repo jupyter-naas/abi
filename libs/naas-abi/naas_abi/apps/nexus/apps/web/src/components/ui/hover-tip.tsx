@@ -11,12 +11,13 @@ import {
   type RefCallback,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { isRtlElement } from '@/i18n/bidi';
 import { MEDIA } from '@/lib/breakpoints';
 
 /**
  * A hover tip with a title and a description, the dock's (`sidebar/index.tsx`): a square box
- * beside its anchor, to the right, else to the left, else under it, always inside the
- * screen. Inside a column marked `data-hover-tip-edge` (the Settings column), it starts at the
+ * beside its anchor, after it on the line (to the right, to the left in a right-to-left page), else
+ * before it, else under it, always inside the screen. Inside a column marked `data-hover-tip-edge` (the Settings column), it starts at the
  * column's edge, touching it, not at the anchor's. No entrance effect: it shows where it stays. It shows after `delay` (a pickers' tip after a pause), on hover or keyboard focus,
  * and goes on leave, blur, a press, a key, a scroll or a resize; a press keeps it away until
  * the pointer leaves (the picker it explains is open). No tip on a touch screen.
@@ -33,26 +34,30 @@ export const LINK_TIP_DELAY_MS = 1000;
 
 export type HoverTipPlacement = { top: number; left: number; side: 'right' | 'left' | 'below' };
 
-/** Where a tip of `size` goes beside `anchor`, inside a `viewport`. */
+/**
+ * Where a tip of `size` goes beside `anchor`, inside a `viewport`, in screen coordinates: after the
+ * anchor on the line (its right, its left when `rtl`), else before it, else under it.
+ */
 export function placeHoverTip(
   anchor: { top: number; left: number; right: number; bottom: number; height: number },
   size: { width: number; height: number },
   viewport: { width: number; height: number },
   /** Space between the anchor and the tip: none against a column's edge. */
-  gap = GAP
+  gap = GAP,
+  rtl = false
 ): HoverTipPlacement {
   const clampTop = (top: number) => Math.max(MARGIN, Math.min(top, viewport.height - size.height - MARGIN));
   const middle = anchor.top + anchor.height / 2 - size.height / 2;
-  if (anchor.right + gap + size.width <= viewport.width - MARGIN) {
-    return { top: clampTop(middle), left: anchor.right + gap, side: 'right' };
-  }
-  if (anchor.left - gap - size.width >= MARGIN) {
-    return { top: clampTop(middle), left: anchor.left - gap - size.width, side: 'left' };
-  }
-  const left = Math.max(MARGIN, Math.min(anchor.left, viewport.width - size.width - MARGIN));
+  const right = { left: anchor.right + gap, side: 'right' as const, fits: anchor.right + gap + size.width <= viewport.width - MARGIN };
+  const left = { left: anchor.left - gap - size.width, side: 'left' as const, fits: anchor.left - gap - size.width >= MARGIN };
+  const beside = (rtl ? [left, right] : [right, left]).find((candidate) => candidate.fits);
+  if (beside) return { top: clampTop(middle), left: beside.left, side: beside.side };
+  // Under the anchor, from its start.
+  const start = rtl ? anchor.right - size.width : anchor.left;
   const below = anchor.bottom + GAP / 2;
   const top = below + size.height <= viewport.height - MARGIN ? below : anchor.top - GAP / 2 - size.height;
-  return { top: Math.max(MARGIN, top), left, side: 'below' };
+  const clampedLeft = Math.max(MARGIN, Math.min(start, viewport.width - size.width - MARGIN));
+  return { top: Math.max(MARGIN, top), left: clampedLeft, side: 'below' };
 }
 
 function hoverless(): boolean {
@@ -130,7 +135,8 @@ export function useHoverTip({
         { width: size.width, height: size.height },
         { width: window.innerWidth, height: window.innerHeight },
         // Against the column's edge: touching it.
-        edge ? 0 : GAP
+        edge ? 0 : GAP,
+        isRtlElement(anchor.current)
       )
     );
   }, [open]);

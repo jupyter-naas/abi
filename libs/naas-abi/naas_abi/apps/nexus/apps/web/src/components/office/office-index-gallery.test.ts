@@ -1,14 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
+import { renderWithIntl as renderToStaticMarkup } from '@/i18n/testing';
 import type { OfficeCoverFit } from './office-cover-thumb';
 import { DOCUMENTS_KIND, OFFICE_KINDS, SHEETS_KIND, SLIDES_KIND, type OfficeKind } from './office-kinds';
 import { OfficeIndexCard, OfficeIndexGallery, OfficeTemplateCards, OfficeTemplateStrip } from './office-index-gallery';
 
-vi.mock('next/link', () => ({
-  default: ({ children, ...props }: Record<string, unknown> & { children?: unknown }) =>
-    createElement('a', props, children as never),
-}));
+vi.mock('next/link', async () => (await import('@/lib/testing/next-link-mock')).nextLinkMock());
 
 vi.mock('./office-cover-thumb', () => ({
   OfficeCoverThumb: ({ kind, title }: { kind: OfficeKind; title: string }) =>
@@ -201,6 +198,18 @@ describe('OfficeTemplateStrip (slides)', () => {
         kind: SLIDES_KIND,
         templates: [
           {
+            id: 'abi/default',
+            name: 'Default',
+            description: '',
+            preview_bg: '#ffffff',
+            preview_panel: '#f4f4f4',
+            preview_accent: '#1f5fbf',
+            preview_ink: '#1d1d1f',
+            slides: [],
+            assets: [],
+            is_default: true,
+          },
+          {
             id: 'acme/house-style-v1',
             name: 'House style',
             description: '',
@@ -231,7 +240,7 @@ describe('OfficeTemplateStrip (slides)', () => {
     expect(html).toContain('Blank');
     expect(html).toContain('House style');
     expect(html).toContain('Industry');
-    expect(html).toContain('data-template-id="abi/minimal-light-v1"');
+    expect(html).toContain('data-template-id="abi/default"');
     expect(html).toContain('data-testid="slides-template-blank-thumb"');
     expect(html).not.toContain('>abi/');
     expect(html).not.toContain('/api/slides/projects');

@@ -8,6 +8,7 @@
  */
 import { useId, useState, type FormEvent } from 'react';
 import { Plus, X } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/field';
@@ -52,6 +53,8 @@ export function PatternListEditor({
   addLabel: string;
   testId?: string;
 }) {
+  const t = useTranslations('settings.sandboxPolicy.lists');
+  const tCommon = useTranslations('common');
   const inputId = useId();
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -64,7 +67,7 @@ export function PatternListEditor({
       return;
     }
     if (entries.some((entry) => sameHostPort(entry, parsed))) {
-      setError('This entry is in the list already.');
+      setError(t('duplicate'));
       return;
     }
     onChange([...entries, parsed]);
@@ -83,7 +86,7 @@ export function PatternListEditor({
               <span className="sandbox-policy-list-host">{patternLabel(entry)}</span>
               {!readOnly && (
                 <RemoveButton
-                  label={`Remove ${patternLabel(entry)}`}
+                  label={t('remove', { label: patternLabel(entry) })}
                   onClick={() => onChange(entries.filter((_, i) => i !== index))}
                 />
               )}
@@ -96,7 +99,7 @@ export function PatternListEditor({
           <Field
             label={addLabel}
             htmlFor={inputId}
-            hint="A host name, or *. and a domain. Add :port for one port only."
+            hint={t('patternHint')}
             error={error}
             className="sandbox-policy-add-host"
           >
@@ -109,7 +112,7 @@ export function PatternListEditor({
           </Field>
           <Button type="submit" size="sm" variant="secondary" className="sandbox-policy-add-button">
             <Plus size={14} aria-hidden="true" />
-            Add
+            {tCommon('add')}
           </Button>
         </form>
       )}
@@ -122,12 +125,13 @@ function allowedLabel(entry: AllowedEntry): string {
 }
 
 export function AllowedEntryLine({ entry }: { entry: AllowedEntry }) {
+  const t = useTranslations('settings.sandboxPolicy.lists');
   return (
     <span className="sandbox-policy-allowed">
       <span className="sandbox-policy-list-host">{allowedLabel(entry)}</span>
-      <Badge variant="outline">{entry.protocol === 'tcp' ? 'TCP' : `HTTP, ${entry.access}`}</Badge>
+      <Badge variant="outline">{entry.protocol === 'tcp' ? 'TCP' : t('http', { access: entry.access })}</Badge>
       <span className="sandbox-policy-allowed-binaries">
-        {entry.binaries.length ? entry.binaries.join(', ') : 'Default processes'}
+        {entry.binaries.length ? entry.binaries.join(', ') : t('defaultProcesses')}
       </span>
       {entry.note && <span className="sandbox-policy-allowed-note">{entry.note}</span>}
     </span>
@@ -147,6 +151,8 @@ export function AllowedListEditor({
   emptyText: string;
   testId?: string;
 }) {
+  const t = useTranslations('settings.sandboxPolicy.lists');
+  const tCommon = useTranslations('common');
   const ids = { host: useId(), protocol: useId(), access: useId(), binaries: useId(), note: useId() };
   const [host, setHost] = useState('');
   const [protocol, setProtocol] = useState<Protocol>('rest');
@@ -176,7 +182,7 @@ export function AllowedListEditor({
       note: note.trim(),
     };
     if (entries.some((e) => e.host === entry.host && e.port === entry.port)) {
-      setError({ field: 'host', message: 'This host and port are in the list already.' });
+      setError({ field: 'host', message: t('duplicateHostPort') });
       return;
     }
     onChange([...entries, entry]);
@@ -198,7 +204,7 @@ export function AllowedListEditor({
               <AllowedEntryLine entry={entry} />
               {!readOnly && (
                 <RemoveButton
-                  label={`Remove ${allowedLabel(entry)}`}
+                  label={t('remove', { label: allowedLabel(entry) })}
                   onClick={() => onChange(entries.filter((_, i) => i !== index))}
                 />
               )}
@@ -209,36 +215,36 @@ export function AllowedListEditor({
       {!readOnly && (
         <form className="sandbox-policy-add sandbox-policy-add-allowed" onSubmit={add}>
           <Field
-            label="Host"
+            label={t('host')}
             htmlFor={ids.host}
-            hint="A host name, or *. and a domain (one label under it). Port 443 unless you add :port."
+            hint={t('hostHint')}
             error={error?.field === 'host' ? error.message : null}
             className="sandbox-policy-add-host"
           >
             <Input id={ids.host} value={host} placeholder="api.example.com" onChange={(e) => setHost(e.target.value)} />
           </Field>
-          <Field label="Protocol" htmlFor={ids.protocol}>
+          <Field label={t('protocol')} htmlFor={ids.protocol}>
             <Select id={ids.protocol} value={protocol} onChange={(e) => setProtocol(e.target.value as Protocol)}>
               <option value="rest">HTTP</option>
               <option value="tcp">TCP</option>
             </Select>
           </Field>
-          <Field label="Access" htmlFor={ids.access}>
+          <Field label={tCommon('access')} htmlFor={ids.access}>
             <Select
               id={ids.access}
               value={protocol === 'tcp' ? 'full' : access}
               disabled={protocol === 'tcp'}
               onChange={(e) => setAccess(e.target.value as Access)}
             >
-              <option value="read-only">Read only</option>
-              <option value="read-write">Read and write</option>
-              <option value="full">Full</option>
+              <option value="read-only">{tCommon('readOnly')}</option>
+              <option value="read-write">{tCommon('readAndWrite')}</option>
+              <option value="full">{t('full')}</option>
             </Select>
           </Field>
           <Field
-            label="Processes"
+            label={tCommon('processes')}
             htmlFor={ids.binaries}
-            hint="Optional. Absolute paths, separated by commas. Empty: the platform's default processes."
+            hint={t('processesHint')}
             error={error?.field === 'binaries' ? error.message : null}
             className="sandbox-policy-add-wide"
           >
@@ -249,12 +255,12 @@ export function AllowedListEditor({
               onChange={(e) => setBinaries(e.target.value)}
             />
           </Field>
-          <Field label="Note" htmlFor={ids.note} className="sandbox-policy-add-wide">
+          <Field label={t('note')} htmlFor={ids.note} className="sandbox-policy-add-wide">
             <Input id={ids.note} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
           </Field>
           <Button type="submit" size="sm" variant="secondary" className="sandbox-policy-add-button">
             <Plus size={14} aria-hidden="true" />
-            Add
+            {tCommon('add')}
           </Button>
         </form>
       )}

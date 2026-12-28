@@ -5,6 +5,7 @@ import { BREAKPOINTS, mobileMediaQuery } from '@/lib/breakpoints';
 
 /** The viewport, read now (client only): for an effect that must not act on useIsMobile's first `false`. */
 export function isMobileViewport(breakpointPx: number = BREAKPOINTS.tablet): boolean {
+  if (typeof window.matchMedia !== 'function') return false;
   return window.matchMedia(mobileMediaQuery(breakpointPx)).matches;
 }
 
@@ -19,6 +20,8 @@ const SERVER_STORE: ViewportStore = { subscribe: () => () => undefined, snapshot
 
 function viewportStore(query: string): ViewportStore {
   if (typeof window === 'undefined') return SERVER_STORE;
+  // jsdom has no matchMedia: treat that as the desktop, like the server snapshot.
+  if (typeof window.matchMedia !== 'function') return SERVER_STORE;
   let store = stores.get(query);
   if (!store) {
     const list = window.matchMedia(query);

@@ -33,7 +33,7 @@ function Page() {
 
 export default function OrgModulesPage() {
   return (
-    <Suspense fallback={<Loading label="Loading…" />}>
+    <Suspense fallback={<Loading />}>
       <Page />
     </Suspense>
   );

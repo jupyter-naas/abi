@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useParams, usePathname, useRouter } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { ChevronRight, FolderTree, Search } from 'lucide-react';
+import { useText, type Message } from '@/i18n/message';
 import type { OfficeKind } from '@/components/office/office-kinds';
 import { withOfficeListRetry } from '@/lib/office-list-retry';
 import { peekOfficeProjects, readOfficeProjects } from '@/lib/office-lists';
@@ -37,14 +39,16 @@ export type OfficeSectionConfig<V extends string> = {
   useStore: <U>(selector: (state: OfficeSidebarState<V>) => U) => U;
   /** Window event the kind dispatches when Abi or another client writes an item. */
   updatedEvent: string;
-  /** The sidebar's two views: the file tree, and the open item's parts. */
+  /** The sidebar's two views: the file tree, and the open item's parts (catalog messages). */
   views: {
-    tree: { id: V; label: string };
-    detail: { id: V; label: string; icon: ReactNode; loading: string; empty: string };
+    tree: { id: V; label: Message };
+    detail: { id: V; label: Message; icon: ReactNode; loading: Message; empty: Message };
   };
   /** Section title and its hover description. */
-  label: string;
-  description: string;
+  label: Message;
+  description: Message;
+  /** The search field's accessible name and placeholder. */
+  search: { label: Message; placeholder: Message };
   patch: (workspaceId: string, slug: string, patch: { title?: string; archived?: boolean }) => Promise<unknown>;
   openAgentPane: (opts: { slug: string; title: string }) => void;
   /**
@@ -56,9 +60,9 @@ export type OfficeSectionConfig<V extends string> = {
 
 /** Empty-line copy of the detail view: never claims to load when nothing is open. */
 export function officeDetailEmptyCopy(
-  detail: { loading: string; empty: string },
+  detail: { loading: Message; empty: Message },
   hasOpenSession: boolean,
-): string {
+): Message {
   return hasOpenSession ? detail.loading : detail.empty;
 }
 
@@ -66,12 +70,15 @@ function toggle(list: string[], value: string): string[] {
   return list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
 }
 
+/** The error `withOfficeListRetry` retries on ("failed (5…", 429): read by code, never shown. */
+const retryMarker = (status: number) => `Failed (${status})`;
+
 /** Read JSON for a sidebar list; with recovery, 5xx/429 throw so the retry runs. */
 async function fetchList<T>(read: () => Promise<Response>, recover: boolean): Promise<T | null> {
   const run = async () => {
     const res = await read();
     if (!res.ok) {
-      if (recover && (res.status >= 500 || res.status === 429)) throw new Error(`Failed (${res.status})`);
+      if (recover && (res.status >= 500 || res.status === 429)) throw new Error(retryMarker(res.status));
       return null;
     }
     return (await res.json()) as T;
@@ -88,18 +95,25 @@ export function OfficeSection<V extends string>({
   config,
   collapsed,
   detailOnly,
+  phoneList = false,
   hasOpenSession,
   renderDetail,
 }: {
   config: OfficeSectionConfig<V>;
   collapsed: boolean;
   detailOnly?: boolean;
+  /** A phone's list screen: the search and the items, each opening its page (no gallery row,
+   *  no views, no files to unfold). */
+  phoneList?: boolean;
   /** An item is open in the pane (its outline or filmstrip may still be loading). */
   hasOpenSession: boolean;
   /** The detail view's content, or null while there is nothing to show. */
   renderDetail: () => ReactNode;
 }) {
   const { kind, useStore, views, recoverList = false } = config;
+  const t = useTranslations('shell.sidebar.office');
+  const tKinds = useTranslations('documents.office.kinds');
+  const text = useText();
   const router = useRouter();
   const pathname = usePathname();
   const params = useParams();
@@ -198,11 +212,12 @@ export function OfficeSection<V extends string>({
         if (selectedSlug === slug || openSlug === slug) setSelectedTitle(title);
       }
       void fetchProjects();
-      if (slug) void fetchTree(slug);
+      // A phone's list shows no files.
+      if (slug && !phoneList) void fetchTree(slug);
     };
     window.addEventListener(config.updatedEvent, onUpdated);
     return () => window.removeEventListener(config.updatedEvent, onUpdated);
-  }, [config.updatedEvent, fetchProjects, fetchTree, openSlug, selectedSlug, setSelectedTitle, recoverList]);
+  }, [config.updatedEvent, fetchProjects, fetchTree, openSlug, selectedSlug, setSelectedTitle, recoverList, phoneList]);
 
   useEffect(() => {
     if (routeSlug) setSelectedSlug(routeSlug);
@@ -210,11 +225,11 @@ export function OfficeSection<V extends string>({
 
   // The item being edited starts open, the way an editor reveals the file it has loaded.
   useEffect(() => {
-    if (!openSlug) return;
+    if (!openSlug || phoneList) return;
     setExpandedItems((current) =>
       current.includes(openSlug) ? current : [...current, ...initialExpandedItems(openSlug)],
     );
-  }, [openSlug]);
+  }, [openSlug, phoneList]);
 
   useEffect(() => {
     for (const slug of expandedItems) {
@@ -297,35 +312,38 @@ export function OfficeSection<V extends string>({
 
   const SectionIcon = kind.icon;
   const prefix = kind.testIdPrefix;
-  const detail = sidebarView === views.detail.id ? renderDetail() : null;
+  // A phone lists the items: an item's parts are its page's.
+  const showsDetail = !phoneList && sidebarView === views.detail.id;
+  const detail = showsDetail ? renderDetail() : null;
 
   return (
     <CollapsibleSection
       id={kind.id}
       icon={<SectionIcon size={18} />}
-      label={config.label}
-      description={config.description}
+      label={text(config.label)}
+      description={text(config.description)}
       href={base}
       collapsed={collapsed}
       detailOnly={detailOnly}
     >
       {/* "All slides" first, in either view (New is the page's: it opens the template chooser). */}
       {actionError ? <p className="px-2 pb-1 text-xs text-red-600">{actionError}</p> : null}
-      <OfficeAllRow kind={kind} rootHref={base} currentPath={pathname} />
+      {phoneList ? null : <OfficeAllRow kind={kind} rootHref={base} currentPath={pathname} />}
       {/* Under "All slides", as under the other panels' Dashboard: the search and the view
           buttons 8px apart, 4px above, 8px below. */}
       <div className="shell-sidebar-home-gutter space-y-2 pb-2 pt-1">
       <label className="relative block">
-        <Search size={13} className="absolute left-2 top-2.5 text-muted-foreground" aria-hidden="true" />
+        <Search size={13} className="absolute start-2 top-2.5 text-muted-foreground" aria-hidden="true" />
         <input
-          aria-label={`Search ${config.label.toLowerCase()}`}
-          placeholder={`Search ${config.label.toLowerCase()}…`}
+          aria-label={text(config.search.label)}
+          placeholder={text(config.search.placeholder)}
           value={search}
           onChange={(event) => setSearch(event.target.value)}
           data-testid={`${prefix}-sidebar-search`}
-          className="w-full rounded-md border bg-background py-2 pl-7 pr-2 text-xs"
+          className="w-full rounded-md border bg-background py-2 ps-7 pe-2 text-xs"
         />
       </label>
+      {phoneList ? null : (
       <div data-testid={`${prefix}-sidebar-views`}>
         <SidebarToolbar className="px-0 pb-0">
           {[
@@ -335,7 +353,7 @@ export function OfficeSection<V extends string>({
             <SidebarToolbarButton
               key={view.id}
               icon={view.icon}
-              label={view.label}
+              label={text(view.label)}
               active={sidebarView === view.id}
               pressed={sidebarView === view.id}
               testId={`${prefix}-sidebar-view-${view.id}`}
@@ -344,12 +362,13 @@ export function OfficeSection<V extends string>({
           ))}
         </SidebarToolbar>
       </div>
+      )}
       </div>
 
-      {sidebarView === views.detail.id ? (
+      {showsDetail ? (
         detail ?? (
           <p className="px-3 py-4 text-xs text-muted-foreground" data-testid={`${kind.id}-${views.detail.id}-empty`}>
-            {officeDetailEmptyCopy(views.detail, hasOpenSession)}
+            {text(officeDetailEmptyCopy(views.detail, hasOpenSession))}
           </p>
         )
       ) : (
@@ -360,6 +379,7 @@ export function OfficeSection<V extends string>({
             rootExpanded={rootExpanded || search.trim() !== ''}
             onToggleRoot={() => setRootExpanded((open) => !open)}
             hideAllRow
+            flat={phoneList}
             onArchive={(slug) => void patchProject(slug, { archived: true })}
           />
 
@@ -375,7 +395,7 @@ export function OfficeSection<V extends string>({
                   size={12}
                   className={`chat-section-show-more-chevron${showArchived ? ' is-expanded' : ''}`}
                 />
-                <span>Archived</span>
+                <span>{t('archived')}</span>
               </button>
               {showArchived ? (
                 <OfficeTreeView
@@ -384,7 +404,8 @@ export function OfficeSection<V extends string>({
                   rootExpanded
                   onToggleRoot={() => {}}
                   hideRoot
-                  emptyLabel={kind.archivedEmptyLabel}
+                  flat={phoneList}
+                  emptyLabel={tKinds(`${kind.id}.archivedEmpty`)}
                   onArchive={(slug) => void patchProject(slug, { archived: false })}
                 />
               ) : null}

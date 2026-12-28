@@ -1,5 +1,7 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
+
 import { MAPS_PUBLIC_FEEDS } from '../lib/datasets';
 import { fetchMapsFeedPins, withMapsView } from '../lib/maps-feed';
 import type { MapsFeedView } from '../lib/maps-view';
@@ -10,13 +12,14 @@ export async function fetchFeed(signal: AbortSignal, view?: MapsFeedView) {
 }
 
 export function MapsAis() {
+  const t = useTranslations('maps.feeds.ais');
   return (
     <MapsFeedCanvas
-      title="AIS Vessels"
-      loadingLabel="Checking AIS source…"
-      readyMeta={(n) => `${n} vessels`}
-      emptyTitle="AIS not configured"
-      emptyBody="No free keyless AIS feed is configured. This layer is reserved for a licensed source."
+      title={t('title')}
+      loadingLabel={t('loading')}
+      readyMeta={(n) => t('ready', { count: n })}
+      emptyTitle={t('emptyTitle')}
+      emptyBody={t('emptyBody')}
       sourceHref="https://aisstream.io/"
       sourceLabel="AISStream"
       fetchPins={fetchFeed}

@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Archive, Columns3, Kanban, List, Plus } from 'lucide-react';
+import { useTranslations } from 'next-intl';
 import { Header } from '@/components/shell/header';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/dialogs';
@@ -88,6 +89,8 @@ function store(key: string, value: string): void {
 }
 
 export default function WorkBoardRoute() {
+  const t = useTranslations('work.board');
+  const tCommon = useTranslations('common');
   const router = useRouter();
   const params = useSearchParams();
   const search = params?.toString() ?? '';
@@ -190,7 +193,7 @@ export default function WorkBoardRoute() {
       const workflow = workflowOf(task);
       const state = board.states.get(task.id) ?? null;
       const needs = needsYou(task, workflow?.definition, factsOf(task));
-      const project = multiProject ? (projectById.get(task.project_id)?.name ?? `Project ${task.project_id}`) : null;
+      const project = multiProject ? (projectById.get(task.project_id)?.name ?? t('projectNumber', { id: task.project_id })) : null;
       const stage = columnLabel.get(columnKeyOf(task, workflow)) ?? task.stage;
       const kept = infoCache.current.get(task.id);
       const same =
@@ -249,12 +252,12 @@ export default function WorkBoardRoute() {
       const actions = actionsOf(task);
       const definition = workflowOf(task)?.definition ?? null;
       if (!may(actions, 'MoveTask')) {
-        toast.error(`You may not move #${task.id}`);
+        toast.error(t('mayNotMove', { id: task.id }));
         return;
       }
       if (crossesGate(definition, task.stage, stage) && !may(actions, 'ApproveStage')) {
         const label = columnOf(definition, stage)?.label ?? stage;
-        toast.error(`#${task.id} did not move`, `A move to ${label} approves a stage: you may not approve it.`);
+        toast.error(t('notMoved', { id: task.id }), t('approvesStage', { label }));
         return;
       }
       const plan = planMove(tasksNow.current, task.id, stage, before, ++seq.current);
@@ -274,7 +277,7 @@ export default function WorkBoardRoute() {
     },
     [api, actionsOf, workflowOf, board.apply],
   );
-  const refuseDrop = useCallback((reason: string) => toast.error('This column does not take it', reason), []);
+  const refuseDrop = useCallback((reason: string) => toast.error(t('notTaken'), reason), []);
   const canMove = useCallback((task: Task) => may(actionsOf(task), 'MoveTask'), [actionsOf]);
 
   // -- dialogs ----------------------------------------------------------------------------
@@ -310,7 +313,7 @@ export default function WorkBoardRoute() {
       setArchiveFor(null);
       if (selected === task.id) setSelected(null);
     } catch (err) {
-      toast.error(`#${task.id} was not archived`, errorMessage(err));
+      toast.error(t('notArchived', { id: task.id }), errorMessage(err));
     } finally {
       setArchiving(false);
     }
@@ -338,7 +341,7 @@ export default function WorkBoardRoute() {
       newTask: creatable.length > 0 ? () => setNewTask(true) : null,
       move: () => {
         if (!selectedTask) return;
-        if (!may(actionsOf(selectedTask), 'MoveTask')) return void toast.error(`You may not move #${selectedTask.id}`);
+        if (!may(actionsOf(selectedTask), 'MoveTask')) return void toast.error(t('mayNotMove', { id: selectedTask.id }));
         setMoveFor(selectedTask.id);
       },
       rank: (delta) => {
@@ -355,9 +358,9 @@ export default function WorkBoardRoute() {
       archive: () => {
         if (!selectedTask || selectedTask.archived_at !== null) return;
         if (!isFinalStage(workflowOf(selectedTask)?.definition, selectedTask.stage)) {
-          return void toast.error(`#${selectedTask.id} is not in a final column`, 'Only a task in a final column (Done) is archived.');
+          return void toast.error(t('notFinal', { id: selectedTask.id }), t('notFinalDetail'));
         }
-        if (!may(actionsOf(selectedTask), 'ArchiveTask')) return void toast.error(`You may not archive #${selectedTask.id}`);
+        if (!may(actionsOf(selectedTask), 'ArchiveTask')) return void toast.error(t('mayNotArchive', { id: selectedTask.id }));
         setArchiveFor(selectedTask.id);
       },
       fold: () => {
@@ -390,7 +393,7 @@ export default function WorkBoardRoute() {
   // -- the page ---------------------------------------------------------------------------
 
   const project = query.project !== null ? (projectById.get(query.project) ?? null) : null;
-  const title = project?.name ?? 'All projects';
+  const title = project?.name ?? t('allProjects');
   if (!shared || !workspaceId) return null;
 
   const moveTask = moveFor !== null ? (tasks.get(moveFor) ?? null) : null;
@@ -409,26 +412,26 @@ export default function WorkBoardRoute() {
 
   return (
     <div className="work-page" data-testid="work-board">
-      <Header title="Work" subtitle={title} />
-      <div className="work-board-bar" role="toolbar" aria-label="Board filters">
+      <Header title={t('title')} subtitle={title} />
+      <div className="work-board-bar" role="toolbar" aria-label={t('filters')}>
         <SearchBox
           ref={searchBox}
           size="sm"
           className="work-board-search"
           value={searchText}
           onChange={setSearchText}
-          placeholder="Search tasks (/)"
+          placeholder={t('search')}
           onKeyDown={(event) => {
             if (event.key === 'Escape' && !searchText) searchBox.current?.blur();
           }}
         />
         <Select
           className="work-board-project"
-          aria-label="Project"
+          aria-label={t('project')}
           value={query.project ?? ''}
           onChange={(event) => navigate({ project: Number(event.target.value) || null })}
         >
-          <option value="">All projects</option>
+          <option value="">{t('allProjects')}</option>
           {projects.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
@@ -436,35 +439,35 @@ export default function WorkBoardRoute() {
           ))}
         </Select>
         <Button variant="secondary" size="sm" aria-pressed={query.mine} data-on={query.mine || undefined} onClick={() => navigate({ mine: !query.mine })}>
-          Mine
+          {t('mine')}
         </Button>
-        <Button variant="secondary" size="sm" aria-pressed={query.needs} data-on={query.needs || undefined} title="Needs you (f)" onClick={() => navigate({ needs: !query.needs })}>
-          Needs you
+        <Button variant="secondary" size="sm" aria-pressed={query.needs} data-on={query.needs || undefined} title={t('needsYouKey')} onClick={() => navigate({ needs: !query.needs })}>
+          {t('needsYou')}
         </Button>
-        <Button variant="secondary" size="sm" aria-pressed={query.hideDone} data-on={query.hideDone || undefined} title="Hide Done (d)" onClick={() => navigate({ hideDone: !query.hideDone })}>
-          Hide Done
+        <Button variant="secondary" size="sm" aria-pressed={query.hideDone} data-on={query.hideDone || undefined} title={t('hideDoneKey')} onClick={() => navigate({ hideDone: !query.hideDone })}>
+          {t('hideDone')}
         </Button>
         {query.view === 'list' && (
           <Button variant="secondary" size="sm" aria-pressed={query.archived} data-on={query.archived || undefined} onClick={() => navigate({ archived: !query.archived, task: null })}>
             <Archive size={14} aria-hidden="true" />
-            Archived
+            {t('archived')}
           </Button>
         )}
         <div className="work-board-bar-end">
-          <div className="work-board-views" role="group" aria-label="View (v)">
+          <div className="work-board-views" role="group" aria-label={t('viewKey')}>
             <Button variant="ghost" size="sm" aria-pressed={query.view === 'columns'} data-on={query.view === 'columns' || undefined} onClick={() => navigate({ view: 'columns', archived: false })}>
               <Columns3 size={14} aria-hidden="true" />
-              Columns
+              {tCommon('columns')}
             </Button>
             <Button variant="ghost" size="sm" aria-pressed={query.view === 'list'} data-on={query.view === 'list' || undefined} onClick={() => navigate({ view: 'list' })}>
               <List size={14} aria-hidden="true" />
-              List
+              {tCommon('list')}
             </Button>
           </div>
           {creatable.length > 0 && (
-            <Button size="sm" onClick={() => setNewTask(true)} title="New task (n)" data-testid="work-new-task">
+            <Button size="sm" onClick={() => setNewTask(true)} title={t('newTaskKey')} data-testid="work-new-task">
               <Plus size={14} aria-hidden="true" />
-              New task
+              {t('newTask')}
             </Button>
           )}
         </div>
@@ -473,19 +476,19 @@ export default function WorkBoardRoute() {
       <div className="work-board-main">
         <div className="work-board-view">
           {board.error && <Notice tone="error" className="work-board-notice">{board.error}</Notice>}
-          {board.loading && !board.error && <Loading label="Loading the board…" />}
+          {board.loading && !board.error && <Loading label={t('loading')} />}
           {!board.loading && !board.error && shown.length === 0 && (
             <EmptyState
               framed
               className="work-board-empty"
               icon={<Kanban size={28} aria-hidden="true" />}
-              title={query.archived ? 'No archived task' : board.tasks.size === 0 ? 'No task yet' : 'No task matches the filters'}
-              description={!query.archived && board.tasks.size === 0 ? 'A new task starts in the column that its workflow gives it.' : undefined}
+              title={query.archived ? t('noArchived') : board.tasks.size === 0 ? t('empty') : t('noMatch')}
+              description={!query.archived && board.tasks.size === 0 ? t('emptyHint') : undefined}
               action={
                 !query.archived && board.tasks.size === 0 && creatable.length > 0 ? (
                   <Button size="sm" onClick={() => setNewTask(true)}>
                     <Plus size={14} aria-hidden="true" />
-                    New task
+                    {t('newTask')}
                   </Button>
                 ) : undefined
               }
@@ -525,7 +528,7 @@ export default function WorkBoardRoute() {
             board.apply([task]);
             pick(task.id);
             const where = columnOf(workflowOf(task)?.definition, task.stage)?.label ?? task.stage;
-            toast.success(`#${task.id} created`, `It is in ${where}.`);
+            toast.success(t('created', { id: task.id }), t('itIsIn', { where }));
           }}
         />
       )}
@@ -543,9 +546,9 @@ export default function WorkBoardRoute() {
       )}
       <ConfirmDialog
         open={archiveTask !== null}
-        title={archiveTask ? `Archive #${archiveTask.id}?` : 'Archive'}
-        description={archiveTask ? `${archiveTask.title}\nIt leaves the board. The List view shows it with Archived.` : undefined}
-        confirmLabel="Archive"
+        title={archiveTask ? t('archiveTitle', { id: archiveTask.id }) : tCommon('archive')}
+        description={archiveTask ? t('archiveDetail', { title: archiveTask.title }) : undefined}
+        confirmLabel={tCommon('archive')}
         destructive={false}
         busy={archiving}
         onConfirm={() => void archive()}

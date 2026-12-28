@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 from datetime import datetime
@@ -15,7 +16,16 @@ from naas_abi.apps.nexus.apps.api.app.core.accent_contrast import (
 from naas_abi.apps.nexus.apps.api.app.core.config import settings
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
 from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
-from naas_abi.apps.nexus.apps.api.app.core.feature_flags import offered_features
+from naas_abi.apps.nexus.apps.api.app.core.feature_flags import (
+    PINNED_FEATURES,
+    offer_choices,
+    offered_features,
+)
+from naas_abi.apps.nexus.apps.api.app.core.languages import (
+    DEFAULT_LANGUAGE,
+    LanguageResponse,
+    OrganizationLanguage,
+)
 from naas_abi.apps.nexus.apps.api.app.core.timezones import valid_timezone
 from naas_abi.apps.nexus.apps.api.app.services.audit import audited_change
 from naas_abi.apps.nexus.apps.api.app.services.auth import avatar_store, user_drive_profile
@@ -31,7 +41,7 @@ from naas_abi.apps.nexus.apps.api.app.services.auth.adapters.primary.auth__prima
 from naas_abi.apps.nexus.apps.api.app.services.files.drives.utils.drive_roots import (
     is_safe_drive_id,
 )
-from naas_abi.apps.nexus.apps.api.app.services.iam import authz
+from naas_abi.apps.nexus.apps.api.app.services.iam import authz, new_workspace_features
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares, guard
 from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import (
     MEMBERSHIPS,
@@ -42,6 +52,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import (
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
     PLATFORM,
     org_container,
+    workspace_container,
     workspace_of,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam_admin.roles import (
@@ -60,6 +71,11 @@ from naas_abi.apps.nexus.apps.api.app.services.iam_admin.roles import (
     roles_of_batch,
     roles_of_people,
 )
+from naas_abi.apps.nexus.apps.api.app.services.languages.adapters.primary.languages__primary_adapter__dependencies import (  # noqa: E501
+    get_languages_service,
+    require_language,
+)
+from naas_abi.apps.nexus.apps.api.app.services.languages.service import LanguagesService
 from naas_abi.apps.nexus.apps.api.app.services.organizations import domain_proof, logo_store
 from naas_abi.apps.nexus.apps.api.app.services.organizations.adapters.secondary.postgres import (
     OrganizationSecondaryAdapterPostgres,
@@ -87,6 +103,7 @@ from naas_abi.apps.nexus.apps.api.app.services.rate_limit import (
     check_rate_limit,
     get_rate_limit_identifier,
 )
+from naas_abi.apps.nexus.apps.api.app.services.slides.theme import organization_theme
 from naas_abi.apps.nexus.apps.api.app.services.view_as.confinement import (
     outside_this_organization,
 )
@@ -111,6 +128,9 @@ from naas_abi.apps.nexus.apps.api.app.services.workspaces.service import (
     WorkspaceService,
 )
 from naas_abi.apps.nexus.apps.api.app.utils.public_urls import resolve_stored_asset_url
+from naas_abi.apps.nexus.slides.theme import OFFICE_FONTS, theme_fingerprint
+from naas_abi.apps.nexus.slides.theme.color import normalize_hex
+from naas_abi.apps.nexus.slides.theme.fonts import office_font
 from naas_abi_core.services.object_storage.ObjectStorageService import ObjectStorageService
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -147,6 +167,16 @@ ORGANIZATION_IDENTITY_FIELDS = (
     "country",
 )
 _EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+
+
+def _deck_color(value: str | None) -> str | None:
+    """A deck palette colour: #rrggbb, None for null or blank."""
+    if value is None or not value.strip():
+        return None
+    color = normalize_hex(value)
+    if color is None:
+        raise ValueError("a colour is #rgb or #rrggbb")
+    return color
 
 
 class OrganizationBranding(BaseModel):
@@ -202,6 +232,14 @@ class Organization(BaseModel):
     secondary_logo_url: str | None = None
     show_logo_separator: bool = False
     default_theme: str | None = None
+    # The deck theme (Slides, #2203): null is derived (GET /{org_id}/slides-theme).
+    palette_ink: str | None = None
+    palette_background: str | None = None
+    palette_accents: list[str | None] | None = None
+    heading_font: str | None = None
+    body_font: str | None = None
+    logo_light_url: str | None = None
+    logo_dark_url: str | None = None
     legal_name: str | None = None
     registration_number: str | None = None
     vat_number: str | None = None
@@ -214,6 +252,9 @@ class Organization(BaseModel):
     country: str | None = None
     # IANA time zone the analytics periods follow (Organization Settings > General).
     timezone: str = "UTC"
+    # The web app's language for the people of its workspaces who chose none and whose
+    # workspace sets none (Organization Settings > General): always one, ``en`` by default.
+    default_language: str = DEFAULT_LANGUAGE
     created_at: datetime | None = None
     updated_at: datetime | None = None
     current_user_role: str | None = None
@@ -316,9 +357,52 @@ class OrganizationUpdate(OrganizationIdentityFields):
     secondary_logo_url: str | None = None
     show_logo_separator: bool | None = None
     default_theme: str | None = None
+    # The deck theme (Slides, #2203). Null or blank clears a field: it is derived again.
+    palette_ink: str | None = Field(default=None, max_length=16)
+    palette_background: str | None = Field(default=None, max_length=16)
+    # Six entries, each a colour or null (derived); all null clears the list.
+    palette_accents: list[str | None] | None = Field(default=None, max_length=6)
+    heading_font: str | None = Field(default=None, max_length=64)
+    body_font: str | None = Field(default=None, max_length=64)
+    logo_light_url: str | None = Field(default=None, max_length=2000)
+    logo_dark_url: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("palette_ink", "palette_background")
+    @classmethod
+    def _palette_color(cls, value: str | None) -> str | None:
+        return _deck_color(value)
+
+    @field_validator("palette_accents")
+    @classmethod
+    def _palette_accents(cls, value: list[str | None] | None) -> list[str | None] | None:
+        if value is None:
+            return None
+        accents = [_deck_color(v) for v in value]
+        accents += [None] * (6 - len(accents))
+        return accents if any(accents) else None
+
+    @field_validator("heading_font", "body_font")
+    @classmethod
+    def _office_font(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        font = office_font(value)
+        if font is None:
+            raise ValueError(f"an office font, one of: {', '.join(OFFICE_FONTS)}")
+        return font
+
+    @field_validator("logo_light_url", "logo_dark_url")
+    @classmethod
+    def _logo_blank_is_none(cls, value: str | None) -> str | None:
+        return (value or "").strip() or None
+
     # An IANA time zone (``Europe/Paris``): the organization's analytics periods
     # (and its workspaces') start at midnight there.
     timezone: str | None = Field(default=None, max_length=64)
+
+    # The web app's language for the people of its workspaces who chose none and whose
+    # workspace sets none (``core/languages.py``). Never empty: null and "" are refused.
+    default_language: OrganizationLanguage = Field(default=DEFAULT_LANGUAGE, max_length=16)
 
     @field_validator("timezone")
     @classmethod
@@ -326,6 +410,26 @@ class OrganizationUpdate(OrganizationIdentityFields):
         if value is None or not valid_timezone(value):
             raise ValueError("timezone is an IANA time zone, such as Europe/Paris or UTC")
         return value
+
+
+class NewWorkspaceFeature(BaseModel):
+    key: str
+    selected: bool
+
+
+class NewWorkspaceFeatures(BaseModel):
+    """The features the organization's new workspaces start with: each one the organization
+    may offer, and whether it is among them."""
+
+    features: list[NewWorkspaceFeature]
+    # The organization chose them; false: the configuration's, or every one.
+    custom: bool
+
+
+class NewWorkspaceFeaturesUpdate(BaseModel):
+    """``features``: the ones to start with; null goes back to the configuration's."""
+
+    features: list[str] | None
 
 
 class OrganizationMember(BaseModel):
@@ -582,6 +686,8 @@ def _to_schema(row: OrganizationRecord, current_user_role: str | None = None) ->
             **row.__dict__,
             "logo_url": logo_store.public_logo_url(row.logo_url),
             "logo_rectangle_url": logo_store.public_logo_url(row.logo_rectangle_url),
+            "logo_light_url": logo_store.public_logo_url(row.logo_light_url),
+            "logo_dark_url": logo_store.public_logo_url(row.logo_dark_url),
         },
         current_user_role=current_user_role,
     )
@@ -649,6 +755,18 @@ async def get_organization_branding(
     if row is None:
         raise HTTPException(status_code=404, detail="Organization not found")
     return _to_branding(row)
+
+
+@public_router.get("/{org}/language")
+async def get_organization_language(
+    org: str,
+    service: OrganizationService = Depends(get_organization_service),
+    languages: LanguagesService = Depends(get_languages_service),
+) -> LanguageResponse:
+    """The organization's language and nothing else, by id or by slug: the web server renders the
+    organization's pages, and its sign-in page before anyone signs in, in it (#2186). An unknown
+    organization reads as English."""
+    return LanguageResponse(language=await service.language_of(org, await languages.codes()))
 
 
 @router.get("", dependencies=[declares("ListOrganizations")])
@@ -756,7 +874,9 @@ async def update_organization(
     updates: OrganizationUpdate,
     current_user: User = Depends(get_current_user_required),
     service: OrganizationService = Depends(get_organization_service),
+    languages: LanguagesService = Depends(get_languages_service),
 ) -> Organization:
+    await require_language(languages, updates.default_language)
     if updates.accent_color is not None:
         # A new accent must read on white; the stored one passes unchanged.
         stored = await service.get_organization(org_id)
@@ -819,7 +939,13 @@ LOGO_MIME_TYPES = {
 
 
 # The organization field each logo kind is stored in.
-LOGO_FIELDS = {"square": "logo_url", "rectangle": "logo_rectangle_url"}
+LOGO_FIELDS = {
+    "square": "logo_url",
+    "rectangle": "logo_rectangle_url",
+    # The deck theme's (#2203): on light and on dark backgrounds.
+    "light": "logo_light_url",
+    "dark": "logo_dark_url",
+}
 
 
 async def _upload_org_logo(
@@ -851,8 +977,7 @@ async def _upload_org_logo(
         updated = await service.update_organization(
             org_id=org_id,
             updates=OrganizationUpdateInput(
-                logo_url=url if kind == "square" else None,
-                logo_rectangle_url=url if kind == "rectangle" else None,
+                **{field: url},
                 updated_at=now.replace(tzinfo=None),
                 set_fields={field, "updated_at"},
             ),
@@ -892,7 +1017,7 @@ def _logo_response(content: bytes, extension: str) -> Response:
 
 
 @router.post(
-    "/{org_id}/upload-logo-square",
+    "/{org_id}/upload-logo-{kind}",
     dependencies=[
         guard(
             "UpdateOrganization",
@@ -902,35 +1027,40 @@ def _logo_response(content: bytes, extension: str) -> Response:
         )
     ],
 )
-async def upload_org_logo_square(
+async def upload_org_logo(
     org_id: str,
+    kind: str,
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_user_required),
     service: OrganizationService = Depends(get_organization_service),
     object_storage: ObjectStorageService = Depends(_get_object_storage),
 ) -> dict:
-    return await _upload_org_logo(org_id, "square", file, service, object_storage)
+    """Upload one of the organization's logos: ``square``, ``rectangle`` (wide),
+    ``light`` or ``dark`` (decks, on light and on dark backgrounds)."""
+    if kind not in LOGO_FIELDS:
+        raise HTTPException(status_code=404, detail="Unknown logo kind")
+    return await _upload_org_logo(org_id, kind, file, service, object_storage)
 
 
-@router.post(
-    "/{org_id}/upload-logo-rectangle",
-    dependencies=[
-        guard(
-            "UpdateOrganization",
-            workspace=None,
-            org="org_id",
-            denied="Only admins can update organization branding",
-        )
-    ],
+@router.get(
+    "/{org_id}/slides-theme",
+    dependencies=[guard("GetOrganization", workspace=None, org="org_id")],
 )
-async def upload_org_logo_rectangle(
+async def get_organization_slides_theme(
     org_id: str,
-    file: UploadFile = File(...),
+    response: Response,
     current_user: User = Depends(get_current_user_required),
     service: OrganizationService = Depends(get_organization_service),
-    object_storage: ObjectStorageService = Depends(_get_object_storage),
 ) -> dict:
-    return await _upload_org_logo(org_id, "rectangle", file, service, object_storage)
+    """The organization's deck theme (``theme.json``), derived from its branding: what
+    Branding settings show as the defaults of the fields left unset. A workspace's
+    theme, with its overrides, is ``GET /api/slides/theme``."""
+    row = await service.get_organization(org_id=org_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Organization not found")
+    theme = organization_theme(row)
+    response.headers["ETag"] = f'"{theme_fingerprint(theme)}"'
+    return theme.to_json()
 
 
 @public_router.get("/{org_id}/logo/{kind}")
@@ -960,6 +1090,7 @@ def _workspace_payload(
     *,
     org_logo_url: str | None,
     org_logo_rect_url: str | None,
+    features: list[str],
 ) -> dict:
     return {
         "id": ws.id,
@@ -974,8 +1105,8 @@ def _workspace_payload(
         "workspace_group": ws.workspace_group,
         "organization_logo_url": logo_store.public_logo_url(org_logo_url),
         "organization_logo_rectangle_url": logo_store.public_logo_url(org_logo_rect_url),
-        # The deployment's enabled features: a policy gives each.
-        "features": offered_features(settings.feature_flags),
+        # What it offers its people: a policy gives each.
+        "features": features,
     }
 
 
@@ -985,13 +1116,25 @@ async def _org_workspace_payloads(
     workspaces: list[OrganizationWorkspaceRecord],
 ) -> list[dict]:
     org = await service.get_organization(org_id=org_id)
+    # Within what the organization allows now. The pinned ones are in no offer: always on.
+    allowed = {*await _offerable_features(org_id), *PINNED_FEATURES}
+    enabled = [key for key in offered_features(settings.feature_flags) if key in allowed]
+    offers = await asyncio.gather(
+        *(authz.AUTHZ.offer_of(workspace_container(org_id, ws.id)) for ws in workspaces)
+    )
     return [
         _workspace_payload(
             ws,
             org_logo_url=org.logo_url if org else None,
             org_logo_rect_url=org.logo_rectangle_url if org else None,
+            # No offer to read yet: nothing narrows the deployment's.
+            features=[
+                key
+                for key in enabled
+                if offer is None or key in offer.features or key in PINNED_FEATURES
+            ],
         )
-        for ws in workspaces
+        for ws, offer in zip(workspaces, offers, strict=True)
     ]
 
 
@@ -1052,6 +1195,87 @@ async def bulk_update_org_workspaces(
         "updated": len(requested),
         "workspaces": await _org_workspace_payloads(org_id, service, refreshed),
     }
+
+
+async def _offerable_features(org_id: str) -> list[str]:
+    """The features the organization may offer its workspaces, Settings aside (always on)."""
+    choices = offer_choices(settings.feature_flags)
+    offer = await authz.AUTHZ.offer_of(org_container(org_id))
+    return choices if offer is None else [key for key in choices if key in offer.features]
+
+
+def _new_workspace_features_view(
+    row: OrganizationRecord, choices: list[str]
+) -> NewWorkspaceFeatures:
+    starting = new_workspace_features.starting_features(row.slug, row.new_workspace_features)
+    return NewWorkspaceFeatures(
+        features=[
+            NewWorkspaceFeature(key=key, selected=starting is None or key in starting)
+            for key in choices
+        ],
+        custom=row.new_workspace_features is not None,
+    )
+
+
+@router.get(
+    "/{org_id}/new-workspace-features",
+    dependencies=[
+        guard(
+            "ListOrganizationCatalog",
+            workspace=None,
+            org="org_id",
+            denied="Only admins can view the features of new workspaces",
+        )
+    ],
+)
+async def get_new_workspace_features(
+    org_id: str,
+    service: OrganizationService = Depends(get_organization_service),
+) -> NewWorkspaceFeatures:
+    """The features a new workspace of the organization starts with (#1936)."""
+    row = await service.get_organization(org_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Organization not found")
+    return _new_workspace_features_view(row, await _offerable_features(org_id))
+
+
+@router.put(
+    "/{org_id}/new-workspace-features",
+    dependencies=[
+        guard(
+            "UpdateOrganization",
+            workspace=None,
+            org="org_id",
+            denied="Only admins can choose the features of new workspaces",
+        )
+    ],
+)
+async def set_new_workspace_features(
+    org_id: str,
+    body: NewWorkspaceFeaturesUpdate,
+    service: OrganizationService = Depends(get_organization_service),
+) -> NewWorkspaceFeatures:
+    """Choose them. The workspaces already made do not change."""
+    choices = await _offerable_features(org_id)
+    unknown = sorted(set(body.features or ()) - set(choices))
+    if unknown:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Features this organization does not offer: {', '.join(unknown)}",
+        )
+    row = await service.update_organization(
+        org_id=org_id,
+        updates=OrganizationUpdateInput(
+            new_workspace_features=(
+                None if body.features is None else [k for k in choices if k in body.features]
+            ),
+            updated_at=datetime.now(UTC).replace(tzinfo=None),
+            set_fields={"new_workspace_features", "updated_at"},
+        ),
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Organization not found")
+    return _new_workspace_features_view(row, choices)
 
 
 @router.get(

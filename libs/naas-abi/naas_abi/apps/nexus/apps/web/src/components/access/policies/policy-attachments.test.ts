@@ -2,6 +2,7 @@
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { withIntl } from '@/i18n/testing';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import { ORG, WS, attachment, fakeApi, fakeDirectory, member, readerPolicy, wsScope } from '../access-fixtures';
 import { principal } from '../service-fixtures';
@@ -192,11 +193,11 @@ describe('Where a policy is attached', () => {
     const access = vi.fn().mockRejectedValueOnce(new Error('network')).mockResolvedValue({ actions: { 'iam:DetachPolicy': true } });
     const props = { api: api({ listAttachments: vi.fn().mockResolvedValue({ items: [toGroup] }), access }), policyId: 'pol_w', here: 'abi:', can: () => false };
     try {
-      await act(async () => root.render(createElement(PolicyAttachments, { ...props, nonce: 0 })));
+      await act(async () => root.render(withIntl(createElement(PolicyAttachments, { ...props, nonce: 0 }))));
       await flush();
       await flush();
       expect(host.querySelector('[aria-label^="Detach from G"]')).toBeNull();
-      await act(async () => root.render(createElement(PolicyAttachments, { ...props, nonce: 1 })));
+      await act(async () => root.render(withIntl(createElement(PolicyAttachments, { ...props, nonce: 1 }))));
       await flush();
       await flush();
       expect(host.querySelector('[aria-label^="Detach from G"]')).not.toBeNull();

@@ -20,6 +20,7 @@ document that says what a workspace shares.
 | `adapters/secondary/graph_iam.py` | What Nexus asks IAM beyond the kernel's own checks: `allowed` (filter graphs by an action, as the user), `may_create`, `owned_by`, `owners`, `within` (the graphs a `read_all` may reach) |
 | `adapters/secondary/graph_placements.py` | `placement_source`: graphs that still carry a `graphWorkspaceId` triple in Nexus's application graph are placed in that workspace at startup |
 | `adapters/secondary/scoped_store.py` | Narrows every graph data query to the workspace's SPARQL dataset (its view), on top of the kernel's own checks |
+| `paths.py` | `find_paths`: the paths between two individuals, by a bounded search (#2027, below) |
 | `service.py`, `explorer.py`, `query/` | The use cases; routes in `adapters/primary/` declare the kernel action they perform (`declares("triple_store:...")`) |
 
 ## Decision: a workspace's graphs are IAM placements, and what it shares is an Allow statement
@@ -70,6 +71,15 @@ rule of its own.
 - Nexus's own graphs (`graph/nexus`, `graph/nexus-identity`, any `graph/nexus-<name>`:
   `graph_policy_config.is_nexus_system_graph`) are in no workspace's catalog, view or
   assignment, even named.
+- The platform's graphs (`graph/platform`, `graph/platform/organization/<id>` and
+  `graph/platform/workspace/<id>`:
+  `graph_policy_config.is_platform_graph`, #2235, ADR `20261223_platform_graphs`) are
+  rebuilt by the identity graph sync and read only: IAM seals their writes, for the platform
+  admin too. They are in no workspace's catalog or offer. A workspace's view adds the one about it
+  for who may `UpdateWorkspace` there and whom IAM lets read it (`build_scope`,
+  `administers`): its admins and its organization's, never its members. They define the terms they use, so the
+  Explorer reads those definitions beside the schema graph's (`explorer._defining_graphs`):
+  an organization's admin does not read the schema graph.
 - Dropping or clearing a graph shared for writing is the owning workspace's alone.
 - Strings that reach SPARQL are escaped (`query/sparql_safe.py`): Nexus reads every
   graph as itself when it consults its application graph.
@@ -88,6 +98,11 @@ rule of its own.
   routes keep their own scope. Both overviews name each graph's owner workspace (its IAM
   placement) and carry `can_write` and the catalog's `updated_at` (`dcterms:modified`,
   else `created`), the properties of the web's graphs database.
+- **Organization settings reads the Explorer over its own graph** (#2235).
+  `/organizations/{id}/explorer/...` are the same routes (`_explorer_routes`), guarded by
+  `ListOrganizationCatalog` on the organization; the scope is `organization_scope`, its one
+  graph read only, empty while IAM does not give it to the caller. `platform_scope` lists
+  `graph/platform` and not the graphs below it, which it contains.
 - **Snapshots of the triple store** (#1738, ADR `20261202_triple_store_snapshots`).
   `/admin/snapshots` (`graph__primary_adapter__snapshots.py`, mounted on this router,
   `require_superadmin`): `GET` lists them with the latest runs, `POST` starts the
@@ -122,6 +137,16 @@ rule of its own.
   engine's `NexusPlatformPipeline` writing `graph/nexus`, a broadcast lost while the
   bus restarts) after at most `CATALOG_TTL_SECONDS` (30 s). Who may see a graph is
   never cached here: the view comes from IAM per request.
+- **Paths are a bounded search** (#2027, ADR `20261216_graph_exploration_workspace`, decision 7).
+  `POST /explorer/paths`, and the same under `/admin` and `/organizations/{id}`, run
+  `paths.find_paths` over the scope's graphs: a breadth-first search from both ends, whose every query carries a `LIMIT` and whose
+  whole is bounded by a time and a link budget. An end is always read, even when it is a hub; no path goes through a class, as `network`
+  draws none.
+  The answer names what cut it (`limits`: `paths`, `neighbors`, `links`, `timeout`; `hubs`);
+  a store that hangs past the time given answers 503. Keep its `VALUES (?g ?node)` pairs: with
+  graphs and individuals in two `VALUES`, Oxigraph scans the whole graph. Tests:
+  `paths_test.py`, and `graph_authorization_test.py` (no path through a graph the workspace
+  does not read).
 
 ## Tests
 

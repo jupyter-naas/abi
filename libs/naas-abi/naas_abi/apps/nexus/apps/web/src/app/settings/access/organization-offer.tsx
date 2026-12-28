@@ -10,6 +10,7 @@
  */
 import { Suspense, type ReactNode } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { useTranslations } from 'next-intl';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Loading } from '@/components/ui/spinner';
 import { useOpenableOrganizations } from '@/hooks/use-openable-organizations';
@@ -37,13 +38,15 @@ function Picked({
   platform: boolean;
   newOrganizations: boolean;
 }) {
+  const t = useTranslations('settings.platform.access.offer');
+  const tc = useTranslations('common');
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
   const { status, orgs } = useOpenableOrganizations();
-  if (status !== 'ready') return <Loading label="Loading organizations…" />;
+  if (status !== 'ready') return <Loading label={t('loading')} />;
   if (orgs.length === 0 && !platform && !newOrganizations) {
-    return <EmptyState framed title="No organization to open." />;
+    return <EmptyState framed title={t('empty')} />;
   }
   const asked = params.get('org');
   // With the platform listed (Features): it comes first, and opens by default; New organizations
@@ -64,15 +67,15 @@ function Picked({
   };
   const picker = (
     <label className={PICKER_LABEL_CLASS} data-organization-picker="">
-      <span className="text-muted-foreground">Organization</span>
+      <span className="text-muted-foreground">{tc('organization')}</span>
       <select
         className={PICKER_SELECT_CLASS}
         value={orgId}
         onChange={(event) => go(event.target.value, null)}
-        aria-label="Organization"
+        aria-label={tc('organization')}
       >
-        {platform && <option value={PLATFORM_TARGET}>Platform · every organization</option>}
-        {newOrganizations && <option value={NEW_ORGANIZATIONS_TARGET}>New organizations · their first offer</option>}
+        {platform && <option value={PLATFORM_TARGET}>{t('platform')}</option>}
+        {newOrganizations && <option value={NEW_ORGANIZATIONS_TARGET}>{t('newOrganizations')}</option>}
         {orgs.map((o) => (
           <option key={o.id} value={o.id}>
             {o.name}
@@ -107,7 +110,7 @@ export function OrganizationOffer({
   newOrganizations?: boolean;
 }) {
   return (
-    <Suspense fallback={<Loading label="Loading…" />}>
+    <Suspense fallback={<Loading />}>
       <Picked render={render} platform={platform} newOrganizations={newOrganizations} />
     </Suspense>
   );

@@ -106,7 +106,7 @@ describe('SessionTimeline: terminal takeover', () => {
     const rows = Array.from(host.querySelectorAll('[data-kind="give_back"]')).map((row) => row.textContent);
     expect(rows).toEqual([
       'Given back to the agent: the terminal program exited (2 events from the terminal)',
-      "Given back to the agent (the terminal's turns could not be added here)",
+      "Given back to the agent (the terminal’s turns could not be added here)",
     ]);
     const marked = Array.from(host.querySelectorAll('[data-source="terminal"]'));
     expect(marked.map((node) => node.className)).toEqual(['agent-session-user', '', 'agent-session-agent']);

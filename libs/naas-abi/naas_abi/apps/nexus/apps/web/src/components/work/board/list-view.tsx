@@ -8,6 +8,7 @@
  */
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { DndContext, DragOverlay, useDraggable, useDroppable, type DragEndEvent, type DragStartEvent } from '@dnd-kit/core';
+import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { dropMove, listWindow, type BoardColumn, type ListRow } from '@/lib/work/board-model';
 import type { Task } from '@/lib/work/types';
@@ -33,6 +34,7 @@ export function ListView({
   focusSeq: number;
   onFold: (taskId: number) => void;
 }) {
+  const t = useTranslations('work.card');
   const { onMove, onRefuse, onLift, workflowOf, selected } = props;
   const sensors = useCardSensors();
   const scroller = useRef<HTMLDivElement>(null);
@@ -116,7 +118,7 @@ export function ListView({
         onScroll={(event) => setView({ top: event.currentTarget.scrollTop, height: event.currentTarget.clientHeight || 800 })}
       >
         <div className="work-list-space" style={{ height: rows.length * LIST_ROW_PX }}>
-          <ul className="work-list-rows" style={{ transform: `translateY(${start * LIST_ROW_PX}px)` }} aria-label="Tasks">
+          <ul className="work-list-rows" style={{ transform: `translateY(${start * LIST_ROW_PX}px)` }} aria-label={t('tasks')}>
             {rows.slice(start, end).map((row) =>
               row.kind === 'group' ? (
                 <GroupRow key={`group:${row.key}`} row={row} />
@@ -174,6 +176,7 @@ const TaskRow = memo(function TaskRow({
   onOpen: (taskId: number) => void;
   onFold: (taskId: number) => void;
 }) {
+  const t = useTranslations('work.card');
   const id = taskKey(row.task.id);
   const drag = useDraggable({ id, disabled: !movable });
   const drop = useDroppable({ id });
@@ -196,7 +199,7 @@ const TaskRow = memo(function TaskRow({
         role="button"
         tabIndex={selected ? 0 : -1}
         aria-pressed={selected}
-        aria-roledescription={movable ? 'draggable task' : 'task'}
+        aria-roledescription={movable ? t('draggable') : t('task')}
         aria-label={`#${row.task.id} ${row.task.title}, ${info.stage}${info.needs ? `. ${info.needs.text}` : ''}`}
         aria-expanded={row.children > 0 ? !row.folded : undefined}
         className={cn(

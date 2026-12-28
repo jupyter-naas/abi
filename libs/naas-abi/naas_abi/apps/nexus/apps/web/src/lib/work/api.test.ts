@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -10,6 +11,9 @@ import {
   query,
   type FetchFn,
 } from './api';
+import { registerTestCatalog } from '@/i18n/testing';
+
+registerTestCatalog();
 
 function respond(status: number, body: unknown, headers: Record<string, string> = {}): Response {
   return new Response(body === undefined ? null : JSON.stringify(body), {

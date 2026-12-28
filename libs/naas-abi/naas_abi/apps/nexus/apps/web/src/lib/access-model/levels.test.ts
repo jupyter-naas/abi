@@ -1,3 +1,4 @@
+import { msg } from '@/i18n/message';
 import { describe, expect, it } from 'vitest';
 import {
   CAPABILITY_GROUPS,
@@ -36,12 +37,9 @@ describe('the names of the access model (S2, #1585)', () => {
   });
 
   it('says in plain words what each level policy grants', () => {
-    expect(levelSummary('viewer')).toMatch(/read/i);
-    expect(levelSummary('viewer')).toMatch(/no model/i);
-    expect(levelSummary('member')).toMatch(/chat/);
-    expect(levelSummary('member')).toMatch(/member model set/);
-    expect(levelSummary('admin')).toMatch(/every model/i);
-    expect(levelSummary('external_viewer')).toMatch(/portal/);
+    for (const level of ['viewer', 'member', 'admin', 'external_viewer'] as const) {
+      expect(levelSummary(level)).toEqual(msg(`access.levelPolicies.${level}`));
+    }
   });
 
   it('lists the two capability groups', () => {

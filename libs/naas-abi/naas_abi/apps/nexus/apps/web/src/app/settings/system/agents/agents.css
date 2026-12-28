@@ -44,7 +44,9 @@
   margin-bottom: 4px;
 }
 
+/* The event's own direction, line by line (#2241, D5). */
 .agents-event-text {
+  unicode-bidi: plaintext;
   margin: 0;
   max-height: 160px;
   overflow: auto;

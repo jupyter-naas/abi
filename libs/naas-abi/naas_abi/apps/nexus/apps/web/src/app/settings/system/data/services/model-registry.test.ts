@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mount, type Mounted } from '../../system-render';
 import type { ResourceDetail, ResourceEntry } from '../data-types';
 import { formatPrice, formatTokens, modelRegistryView, perMillion } from './model-registry';
+import { en } from '../data-text.testkit';
 
 let mounted: Mounted | null = null;
 afterEach(async () => {
@@ -42,9 +43,9 @@ describe('model registry view', () => {
     expect(formatTokens(1_048_576)).toBe('1M');
     expect(formatTokens(2_000_000)).toBe('2M');
     expect(formatTokens(undefined)).toBe('—');
-    expect(formatPrice('15')).toBe('$15');
-    expect(formatPrice(0.075)).toBe('$0.075');
-    expect(formatPrice(0)).toBe('free');
+    expect(en(formatPrice('15'))).toBe('$15');
+    expect(en(formatPrice(0.075))).toBe('$0.075');
+    expect(en(formatPrice(0))).toBe('free');
     expect(perMillion('0.000015')).toBeCloseTo(15);
   });
 
