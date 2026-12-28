@@ -4243,15 +4243,20 @@ class IAMService(IIAMService, PolicySource):
         return holdings.grantable(scope, parents=chain)
 
     def _held_there(
-        self, holdings: grants.Holdings, scope: str
+        self, holdings: grants.Holdings, scope: str, *, origins: bool = False
     ) -> list[GrantableCatalog]:
         """``holdings.grantable(scope)``, kept for whoever holds the same at such a
         container: the graphs of what each person may do (#2236) ask it of every
-        membership of the platform."""
+        membership of the platform. With ``origins``, for whoever holds it through the
+        same policies and groups."""
         catalogs = tuple(self._registry.all())
-        key = holdings.seen_from(scope)
+        key = (origins, holdings.seen_from(scope, origins=origins))
 
         def read() -> tuple[tuple[ActionCatalog, ...], list[GrantableCatalog]]:
+            if origins:
+                return catalogs, holdings.with_origins(
+                    scope, self._held_there(holdings, scope)
+                )
             return catalogs, holdings.grantable(scope)
 
         of, found = self._held.get(key, read)
@@ -4261,7 +4266,7 @@ class IAMService(IIAMService, PolicySource):
         return list(found)
 
     def effective_actions(
-        self, scope: str, *, principal_id: str | None = None
+        self, scope: str, *, principal_id: str | None = None, origins: bool = False
     ) -> list[GrantableCatalog]:
         """What the caller, or ``principal_id``, may do at ``scope``
         (``IIAMService.effective_actions``): ``grantable``'s reading of a
@@ -4289,7 +4294,9 @@ class IAMService(IIAMService, PolicySource):
                     "What a user or a service account may do is read, not a group"
                 )
             ctx = CallContext(principal=_call_principal(record))
-        return self._held_there(self._holdings(ctx, scope, given=True), scope)
+        return self._held_there(
+            self._holdings(ctx, scope, given=True), scope, origins=origins
+        )
 
     def _grantable_anywhere(self) -> list[GrantableCatalog]:
         """What the caller may grant at ``${my workspaces}``, which may reach any
@@ -4700,6 +4707,7 @@ class IAMService(IIAMService, PolicySource):
                 principal_id=subject.principal_id,
                 user_id=user_id,
                 policy_id=effective.policy_id,
+                group_id=effective.via_group,
             )
             for effective in subject.statements
             # What was given to a container's members is not theirs to give.

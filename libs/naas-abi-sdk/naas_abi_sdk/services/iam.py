@@ -146,14 +146,20 @@ class IAMService(ServiceProxy):
         return await self._request("grantable", scope=scope)
 
     async def effective_actions(
-        self, scope: str, *, principal_id: str | None = None
+        self, scope: str, *, principal_id: str | None = None, origins: bool = False
     ) -> list[dict[str, Any]]:
         """What the caller, or ``principal_id``, may do at ``scope``, after groups,
         roles, the scope's bounds and the Denies: as ``grantable`` lists it, with
         what was only given to them too. About oneself no permission is needed;
-        about another, ``iam:ListAttachments`` on them at ``scope``."""
+        about another, ``iam:ListAttachments`` on them at ``scope``. With
+        ``origins``, each action also says ``origins``, the policies it comes from and
+        the group each is reached through (``[{"policy_id", "group_id"}]``), and
+        ``everywhere``, whether it is held on everything there."""
         return await self._request(
-            "effective_actions", scope=scope, principal_id=principal_id or ""
+            "effective_actions",
+            scope=scope,
+            principal_id=principal_id or "",
+            origins=origins,
         )
 
     async def list_resources(

@@ -24,6 +24,8 @@ from naas_abi_core.engine.call_context import (
 from naas_abi_core.services.iam import roles
 from naas_abi_core.services.iam.catalog import ActionCatalog, ActionSpec, ResourceType
 from naas_abi_core.services.iam.IAMPorts import (
+    ActionOrigin,
+    GrantableAction,
     GrantNotHeldError,
     IAMNotFoundError,
     IIAMService,
@@ -669,6 +671,89 @@ def run_effective_actions(iam: IAMService, as_user: AsUser) -> None:
         session.effective_actions(WS1, principal_id=t.admin.id)
 
 
+def run_effective_actions_say_where_they_come_from(
+    iam: IAMService, as_user: AsUser
+) -> None:
+    """With ``origins``: the policies that each allow an action there by themselves, and
+    the group each was reached through, as ``explain`` names them; and whether the action
+    is allowed on everything there or on some things only."""
+    t = team(iam)
+    with as_service_account("engine"):
+        readers = iam.create_group("readers")
+        reads = iam.create_policy("reads", reader())
+        iam.attach_policy(reads.id, readers.id, WS1)
+        iam.add_group_member(readers.id, t.member.id)
+        # Elsewhere: it gives nothing at ws-1.
+        elsewhere = iam.create_policy("elsewhere", reader())
+        iam.attach_policy(elsewhere.id, t.member.id, WS2)
+    one_graph = custom(
+        iam,
+        "one-graph",
+        statement("Allow", [INSERT], ["${scope}/triple_store:graph/open"]),
+    )
+    barred = custom(
+        iam,
+        "barred",
+        statement("Allow", [INSERT], [GRAPHS]),
+        statement("Deny", [INSERT], ["${scope}/triple_store:graph/closed"]),
+    )
+    # No container sits in a workspace, and what sits at the platform alone does not.
+    resources = [
+        (action, resource)
+        for action, resource in _samples(iam, WS1)
+        if "/nexus:workspace/open" not in resource.removeprefix(WS1)
+        and "/nexus:workspace/closed" not in resource.removeprefix(WS1)
+        and "/nexus:organization/" not in resource.removeprefix(WS1)
+        and "/email:sender/" not in resource
+    ]
+    for person in (*vars(t).values(), one_graph, barred):
+        with as_service_account("engine"):
+            plain = iam.effective_actions(WS1, principal_id=person.id)
+            found = iam.effective_actions(WS1, principal_id=person.id, origins=True)
+            told = {a.action: a for c in found for a in c.actions}
+            assert _actions(found) == _actions(plain)
+            for action, resource in resources:
+                explained = iam.explain(action, resource, principal_id=person.id)
+                if explained.allowed:
+                    by = explained.statement
+                    assert (by.policy_id, by.via_group) in {
+                        (o.policy_id, o.group_id) for o in told[action].origins
+                    }, (person.subject, action)
+                elif action in told and not _sealed(iam, action, resource):
+                    assert told[action].everywhere is False, (person.subject, action)
+        assert all(
+            a.everywhere is None and a.origins == () for c in plain for a in c.actions
+        )
+        with as_user(person) as session:
+            assert session.effective_actions(WS1, origins=True) == found
+
+    def of(person: PrincipalRecord) -> dict[str, GrantableAction]:
+        with as_user(person) as session:
+            catalogs = session.effective_actions(WS1, origins=True)
+        return {a.action: a for c in catalogs for a in c.actions}
+
+    member = of(t.member)
+    assert set(member[QUERY].origins) == {
+        ActionOrigin(roles.MEMBER),
+        ActionOrigin(reads.id, readers.id),
+    }
+    assert member[INSERT].origins == (ActionOrigin(roles.MEMBER),)
+    assert member[QUERY].everywhere and member[INSERT].everywhere
+    # The container itself is all there is of it.
+    assert member["nexus:GetWorkspace"].everywhere
+    assert of(one_graph)[INSERT].everywhere is False
+    assert of(barred)[INSERT].everywhere is False
+    assert of(barred)[QUERY].everywhere
+    assert of(t.root)[QUERY].everywhere
+
+
+def _sealed(iam: IAMService, action: str, resource: str) -> bool:
+    return any(
+        matches(seal.pattern, resource) and (not seal.actions or action in seal.actions)
+        for seal in iam.seals()
+    )
+
+
 def _samples(iam: IAMService, scope: str) -> list[tuple[str, str]]:
     """Every action of the catalogs, on a resource of each of its types in ``scope``."""
     return [
@@ -714,4 +799,5 @@ SCENARIOS = (
     run_built_in_roles_keep_working,
     run_grantable,
     run_effective_actions,
+    run_effective_actions_say_where_they_come_from,
 )

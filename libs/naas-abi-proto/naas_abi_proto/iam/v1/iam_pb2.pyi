@@ -439,14 +439,26 @@ class ExplainResponse(_message.Message):
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., explanation: _Optional[_Union[Explanation, _Mapping]] = ...) -> None: ...
 
 class GrantableAction(_message.Message):
-    __slots__ = ("action", "resources", "excluded")
+    __slots__ = ("action", "resources", "excluded", "everywhere", "origins")
     ACTION_FIELD_NUMBER: _ClassVar[int]
     RESOURCES_FIELD_NUMBER: _ClassVar[int]
     EXCLUDED_FIELD_NUMBER: _ClassVar[int]
+    EVERYWHERE_FIELD_NUMBER: _ClassVar[int]
+    ORIGINS_FIELD_NUMBER: _ClassVar[int]
     action: str
     resources: _containers.RepeatedScalarFieldContainer[str]
     excluded: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, action: _Optional[str] = ..., resources: _Optional[_Iterable[str]] = ..., excluded: _Optional[_Iterable[str]] = ...) -> None: ...
+    everywhere: bool
+    origins: _containers.RepeatedCompositeFieldContainer[ActionOrigin]
+    def __init__(self, action: _Optional[str] = ..., resources: _Optional[_Iterable[str]] = ..., excluded: _Optional[_Iterable[str]] = ..., everywhere: bool = ..., origins: _Optional[_Iterable[_Union[ActionOrigin, _Mapping]]] = ...) -> None: ...
+
+class ActionOrigin(_message.Message):
+    __slots__ = ("policy_id", "group_id")
+    POLICY_ID_FIELD_NUMBER: _ClassVar[int]
+    GROUP_ID_FIELD_NUMBER: _ClassVar[int]
+    policy_id: str
+    group_id: str
+    def __init__(self, policy_id: _Optional[str] = ..., group_id: _Optional[str] = ...) -> None: ...
 
 class GrantableCatalog(_message.Message):
     __slots__ = ("service", "actions")
@@ -477,14 +489,16 @@ class GrantableResponse(_message.Message):
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., catalogs: _Optional[_Iterable[_Union[GrantableCatalog, _Mapping]]] = ...) -> None: ...
 
 class EffectiveActionsRequest(_message.Message):
-    __slots__ = ("context", "scope", "principal_id")
+    __slots__ = ("context", "scope", "principal_id", "origins")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]
     SCOPE_FIELD_NUMBER: _ClassVar[int]
     PRINCIPAL_ID_FIELD_NUMBER: _ClassVar[int]
+    ORIGINS_FIELD_NUMBER: _ClassVar[int]
     context: _common_pb2.CallContext
     scope: str
     principal_id: str
-    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., scope: _Optional[str] = ..., principal_id: _Optional[str] = ...) -> None: ...
+    origins: bool
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., scope: _Optional[str] = ..., principal_id: _Optional[str] = ..., origins: bool = ...) -> None: ...
 
 class EffectiveActionsResponse(_message.Message):
     __slots__ = ("error", "catalogs")
