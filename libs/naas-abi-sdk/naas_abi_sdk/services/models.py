@@ -951,6 +951,8 @@ class MasterState:
     effort: str | None = None
     resumes: bool = False
     error: str | None = None
+    notice: str | None = None
+    kept_session_id: str | None = None
 
 
 @dataclass

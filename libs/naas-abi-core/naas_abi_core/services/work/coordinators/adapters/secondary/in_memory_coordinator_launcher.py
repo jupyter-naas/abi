@@ -8,7 +8,10 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     SeenAgent,
     StartRefused,
 )
-from naas_abi_core.services.work.runs.domain.models import SessionState
+from naas_abi_core.services.work.runs.domain.models import (
+    SessionState,
+    SessionUnavailable,
+)
 
 
 class InMemoryCoordinatorLauncher:
@@ -20,6 +23,9 @@ class InMemoryCoordinatorLauncher:
     def __init__(self, first: int = 5, waiting: bool = False, clock=None) -> None:
         self.waiting = waiting  # a start stops at a request before it takes its brief
         self.answers = True  # False: the service doesn't answer
+        self.unreadable = False  # True: a read of a session (`seen`) fails
+        # What a resumed session reports first: STARTING, as the service does, for a resume that fails later.
+        self.resumes_to = SessionState.IDLE
         self.failure: str | None = None  # what the service answers to the next start
         self.refusing: str | None = None  # why each new session fails at once
         self.sends = True  # False: prompts wait at a request and take nothing
@@ -42,11 +48,18 @@ class InMemoryCoordinatorLauncher:
         since: float | None = None,
         error: str | None = None,
         lasting: bool = False,
+        lost: bool = False,
+        replaced: bool = False,
     ) -> None:
         """What the agent session service reports next: a turn ended (`IDLE`), a request opened (`WAITING`), a failure
-        and why (`FAILED`, `error`)..."""
+        and why (`FAILED`, `error`), a stop on an error (`CLOSED`, `error`), its conversation `lost` or not..."""
         self.states[session_id] = SeenAgent(
-            state, self._clock() if since is None else since, error, lasting
+            state,
+            self._clock() if since is None else since,
+            error,
+            lasting,
+            lost,
+            replaced,
         )
 
     async def launch(self, launch: CoordinatorLaunch) -> Launched:
@@ -63,7 +76,7 @@ class InMemoryCoordinatorLauncher:
                 raise ResumeRefused(f"Session {launch.resume} is closed or failed.")
             self.report(
                 launch.resume,
-                SessionState.WAITING if self.waiting else SessionState.IDLE,
+                SessionState.WAITING if self.waiting else self.resumes_to,
             )
             return Launched(launch.resume, self.waiting)
         if (known := self._by_run.get(launch.run_id)) is not None:
@@ -124,6 +137,8 @@ class InMemoryCoordinatorLauncher:
         return True
 
     async def seen(self, session_id: str) -> SeenAgent | None:
+        if self.unreadable:
+            raise SessionUnavailable("The agent session service did not answer.")
         return self.states.get(session_id)
 
     def _answer(self, error: type[Exception]) -> None:

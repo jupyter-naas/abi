@@ -816,6 +816,22 @@ def test_a_start_gives_the_full_id_its_branch_and_where_it_is_cut_from(
         running.service.close(session.id)
 
 
+def test_a_session_keeps_the_creation_time_of_its_sandbox(world, running):
+    """What tells later whether a sandbox is still the one of the session or another one, made after it was lost."""
+    alice = _owner(world)
+    session = _start(world, running, alice)
+    store = running.service.store
+    assert _until(lambda: store.get_session(session.id).state is SessionState.IDLE)
+
+    name = running.sandboxes.name_of(session.id)
+    with world.h.as_(actor="api", on_behalf_of=alice):
+        [sandbox] = [w for w in world.ce.list_environments() if w.name == name]
+    assert sandbox.created_at is not None
+    assert store.get_session(session.id).sandbox_created_at == sandbox.created_at
+    with world.h.as_(actor="api", on_behalf_of=alice):
+        running.service.close(session.id)
+
+
 def test_the_runner_s_checks_renew_the_sandboxes_git_credentials(
     world, running, monkeypatch
 ):

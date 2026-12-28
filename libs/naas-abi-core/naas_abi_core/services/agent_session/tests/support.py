@@ -23,7 +23,10 @@ from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters impo
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     EventKind,
     Profile,
+    Session,
     SessionEvent,
+    SessionSandbox,
+    SessionSandboxes,
 )
 from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
 from naas_abi_core.services.agent_session.AgentSessionService import (
@@ -237,3 +240,35 @@ def assert_numbered(service: AgentSessionService, session_id: str) -> None:
         return service.store.get_session(session_id).last_seq == len(seqs)
 
     wait_for(settled, what="the session's last_seq")
+
+
+class Sandboxes(SessionSandboxes):
+    """One sandbox a session, made at ``now``. ``lose``: it is removed behind
+    the service, and the next ``ensure`` makes another, at the time given."""
+
+    FIRST = "2026-12-28T10:00:00+00:00"
+
+    def __init__(self) -> None:
+        self.now: str | None = self.FIRST
+        self.made: dict[str, SessionSandbox] = {}
+        self.deleted: list[str] = []
+        self.fail: Exception | None = None
+
+    def ensure(self, session: Session) -> SessionSandbox:
+        if self.fail is not None:
+            raise self.fail
+        if session.id not in self.made:
+            self.made[session.id] = SessionSandbox(
+                f"env-{session.id}-{self.now}", "/sandbox", self.now
+            )
+        return self.made[session.id]
+
+    def lose(self, session: Session, now: str | None) -> None:
+        del self.made[session.id]
+        self.now = now
+
+    def delete(self, session: Session) -> None:
+        self.deleted.append(session.id)
+
+    def sweep(self, keep: Any) -> list[str]:
+        return []

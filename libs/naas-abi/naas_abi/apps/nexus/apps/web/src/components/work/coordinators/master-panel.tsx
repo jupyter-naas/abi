@@ -128,6 +128,19 @@ export function MasterPanel({
           </div>
           <StateBadge view={view} />
         </div>
+        {master.notice && (
+          <Notice>
+            <span data-testid="master-notice">{master.notice}</span>{' '}
+            {master.kept_session_id && (
+              <Link
+                className="work-coordinators-link"
+                href={`/workspace/${encodeURIComponent(workspaceId)}/agent-sessions/${encodeURIComponent(master.kept_session_id)}`}
+              >
+                {t('oldSession')}
+              </Link>
+            )}
+          </Notice>
+        )}
         <div className="work-coordinators-row-actions">
           {!master.live && !master.starting && (
             <Button size="sm" onClick={() => void life('start')} disabled={busy !== null} data-testid="master-start">

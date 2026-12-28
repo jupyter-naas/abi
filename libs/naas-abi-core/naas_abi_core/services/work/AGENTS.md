@@ -1344,6 +1344,34 @@ and each document id that holds its key, holds the person: a principal id as `ca
   (`check_rights`). Otherwise the start fails with
   the reason and the conversation is kept. A switch-off and on never brings back
   a session that is closed or failed.
+- **A session that stopped, and why.** For a stopped session, `SessionFailures.failure` gives the last `error` event
+  that came after its agent was last up (`AgentSessionAgents.failure`): an older one, or an error in a turn that did not
+  end the agent, says nothing of the stop. The service answers a resume before it writes that the agent starts, so for
+  that time (`RESUME_GRACE`) the session counts as starting, and the earlier error does not count twice. Then, for a
+  coordinator, a thread's agent and a person's own Master alike (`_reconcile`):
+  - *No error* (an idle stop, a restart): as before, the next start resumes it.
+  - *An error that is no loss* (the sandbox gateway down, the agent's exit, a usage limit, a login gone): its
+    conversation is kept, never forgotten nor closed. A coordinator's and a thread's next start resumes it, after the
+    waits of a start that fails (below); its state shows the reason. A Master waits for its person's Start. A session
+    that the service continues by itself (a usage limit that ends) is taken back live (`_back`), with no reason left.
+  - *A lost conversation* (`conversation_lost`: `SeenAgent.lost`): no resume can bring it back. The session is
+    forgotten, and one fresh session starts by itself, with its brief, its tools and the reasons that wait, after the
+    same waits: 30 s first, longer each time that fresh start fails. A person's own Master does so too, for the person
+    it runs for (`MasterSession.by`, `_start_owed`), until the wait is at its limit: then only its person's Start starts
+    it. A loss is no refusal: the waits of a coordinator's tasks stay with it, and do not go to its person.
+  - *The lost session is closed* only when the event says that its sandbox is `replaced`: nothing is left in it. When it
+    says `kept`, or nothing, the session stays stopped with its sandbox, and its person closes it: its files that were
+    not pushed may still be there. A close that fails is logged, and the fresh start goes on.
+  - *Its person is told, once.* A `lost` entry in the coordinator's chat or in the thread (`Conversations.lost`, with
+    the session and whether its sandbox was replaced; it counts as unread, and is nothing the agent has to answer), and
+    the Master's `notice` in its panel (`MasterState.notice`, `kept_session_id`), which stays while the fresh one runs
+    and goes at the next Start or New after that. A Master's also asks for the last message again, which it does not
+    keep.
+  - *A read that fails decides nothing*: no fresh start, no close, no counted failure. The next look (`tick`) reads
+    again.
+
+  A coordinator's Master never resumes: any stop ends it (`MasterEnd.GONE`), and its coordinator's next request starts a
+  fresh one.
 - **A start that fails.** A session whose agent never started (`FAILED`) is seen with why (`SessionFailures`: its
   last `error` event, read as the caller; `SeenAgent.error`, `lasting`), and the coordinator, a thread's agent or a
   coordinator's Master forgets it (its next start is fresh) and shows that reason. A refusal that a retry cannot clear

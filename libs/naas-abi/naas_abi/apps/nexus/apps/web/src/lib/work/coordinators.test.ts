@@ -10,6 +10,7 @@ import {
   createCoordinatorsApi,
   entryAuthor,
   firstUnread,
+  keptSession,
   kindLabel,
   masterAction,
   masterState,
@@ -245,6 +246,16 @@ describe('the chat', () => {
     expect(entryAuthor(entry(1, 'you'))).toBe('You');
     expect(entryAuthor(entry(1, 'coordinator'))).toBe('Coordinator');
     expect(entryAuthor(entry(1, 'agent_wait'))).toBe('Agent wait');
+    expect(entryAuthor(entry(1, 'lost'))).toBe('Conversation lost');
+  });
+
+  it('names the lost session its person can still close, and no other', () => {
+    const lost = (details: object, kind = 'lost') => ({ ...entry(1, kind), details: details as LogEntry['details'] });
+    expect(keptSession(lost({ lost: { session_id: 's-1', replaced: false } }))).toBe('s-1');
+    expect(keptSession(lost({ lost: { session_id: 's-1', replaced: true } }))).toBeNull();
+    expect(keptSession(lost({ lost: null }))).toBeNull();
+    expect(keptSession(lost({}))).toBeNull();
+    expect(keptSession(lost({ lost: { session_id: 's-1', replaced: false } }, 'coordinator'))).toBeNull();
   });
 });
 

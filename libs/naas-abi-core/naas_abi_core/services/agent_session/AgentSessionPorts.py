@@ -314,6 +314,13 @@ class Session:
     # earlier launch may have got any of them; or launched on an enrolled
     # machine, which gets its node's). A new session starts with ().
     keys_given: tuple[str, ...] | None = None
+    # When its sandbox was made, as its backend says it (``SessionSandbox.
+    # created_at``), each time its agent or its terminal is up; a bring-up that
+    # fails does not change it. A conversation that is lost compares it with
+    # the sandbox of that bring-up: another time says that the sandbox was
+    # replaced, and its files with it. None: not recorded (a session stored
+    # before, one on an enrolled machine, a backend that gives no time).
+    sandbox_created_at: str | None = None
 
     def but(self, **changes: Any) -> Session:
         return replace(self, **changes)
@@ -1280,10 +1287,12 @@ PLACEMENT_WORKDIR = "workdir"
 @dataclass(frozen=True)
 class SessionSandbox:
     """The sandbox of one session: its environment id and the working folder
-    of its agent (the clone of the repository, else the sandbox's home)."""
+    of its agent (the clone of the repository, else the sandbox's home).
+    ``created_at``: when its backend made it (ISO 8601; None: not known)."""
 
     environment_id: str
     workdir: str
+    created_at: str | None = None
 
 
 class SessionSandboxes(ABC):

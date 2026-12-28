@@ -1,0 +1,212 @@
+"""A lost sandbox or a lost conversation on real services (the world of `work_coordinators_test.py`: the work service
+with a real IAM, the `agent_session` service with the fake ACP agent), for each work agent that resumes: a project
+coordinator, a thread's agent and a person's own Master.
+
+Its idle agent is stopped by the service. Then its sandbox is removed behind the service, or only its conversation is
+gone from the sandbox. Mia writes to it (or presses Start): the resume says that the conversation is lost, one fresh
+session starts by itself, and she is told what was lost. A session whose sandbox may still hold files is not closed."""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+import pytest
+
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    EventKind,
+    SessionState,
+)
+from naas_abi_core.services.agent_session.tests.support import Sandboxes
+from naas_abi_core.services.work.coordinators.domain import coordinators as domain
+from naas_abi_core.services.work.coordinators.domain.models import (
+    Opener,
+    project_key,
+)
+from naas_abi_core.services.work.master.domain import agent as master_domain
+from naas_abi_core.services.work.master.domain.models import MasterSettings
+from naas_abi_core.services.work.tests import work_coordinators_test as coordinators
+from naas_abi_core.services.work.tests.work_coordinators_test import (
+    ORG,
+    WS,
+    World,
+    wait_for,
+)
+from naas_abi_core.services.work.tests.work_needs_you_test import _project, _switch
+
+QUIET_WORK_AGENTS = True
+world = coordinators.world  # the fixture
+LATER = "2026-12-28T11:00:00+00:00"
+
+
+class Agent:
+    """Mia's work agent of one kind, with what she does to start it and what she then reads."""
+
+    def __init__(self, world: World, kind: str) -> None:
+        self.world, self.kind = world, kind
+        project = _project(world)
+        self.mia = world.people["mia"].id
+        self.key = project_key(project.id, self.mia)
+        self.name = f"project:{project.id}"
+        self.org = world.on_loop(lambda: world.host.organisation(ORG))
+        self.thread: int | None = None
+        if kind == "master":
+
+            async def home() -> Any:
+                return await self.org.master_agent.configure(MasterSettings(project.id))
+
+            world.on_loop(home)
+            return
+        _switch(world, "mia", self.name)
+        if kind == "thread":
+
+            async def opened() -> Any:
+                return await self.org.threads.open(
+                    self.key, "The login", "Fix it.", Opener("Mia", self.mia)
+                )
+
+            opened_thread = world.on_loop(opened)
+            self.thread = getattr(opened_thread, "thread", opened_thread).id
+
+    def acts(self, text: str) -> None:
+        """Mia's own act: her message, or Start in her Master's panel."""
+        with self.world.as_("mia"):
+            if self.kind == "master":
+                self.world.work.start_master(WS)
+            else:
+                self.world.work.talk_to_coordinator(
+                    self.name, text, thread_id=self.thread
+                )
+
+    def session(self) -> str | None:
+        """Its live agent session."""
+        if self.kind == "master":
+            with self.world.as_("mia"):
+                state = self.world.work.get_master(WS)
+            return state.session_id if state.live else None
+        return next(
+            (
+                sid
+                for sid, s in self.org.coordinators.live_sessions().items()
+                if s.key == self.key and s.thread_id == self.thread
+            ),
+            None,
+        )
+
+    def idle(self, session_id: str) -> None:
+        wait_for(
+            lambda: (
+                self.world.agent.store.get_session(session_id).state
+                is SessionState.IDLE
+            ),
+            what=f"{session_id} idle",
+        )
+
+    def told(self) -> list[tuple[str, dict[str, Any]]]:
+        """What it was told of a loss: each line, with the session kept, if any."""
+        with self.world.as_("mia"):
+            if self.kind == "master":
+                state = self.world.work.get_master(WS)
+                if state.notice is None:
+                    return []
+                return [(state.notice, {"kept": state.kept_session_id})]
+            log = self.world.work.read_coordinator_log(self.name, thread_id=self.thread)
+        return [
+            (
+                e.text,
+                {
+                    "kept": None
+                    if e.details["lost"]["replaced"]
+                    else e.details["lost"]["session_id"]
+                },
+            )
+            for e in log.entries
+            if e.kind == "lost"
+        ]
+
+    def look(self) -> None:
+        """The looks of the host's loops, now."""
+        self.world.on_loop(self.org.coordinators.tick)
+        self.world.on_loop(self.org.master_agent.tick)
+
+
+@pytest.mark.parametrize("lost", ["replaced", "kept"])
+@pytest.mark.parametrize("kind", ["coordinator", "thread", "master"])
+def test_a_lost_session_gives_one_fresh_session_and_says_what_was_lost(
+    world, tmp_path, monkeypatch, kind, lost
+):
+    for module in (domain, master_domain):
+        monkeypatch.setattr(module, "RETRY_FIRST", 0.5)
+    sandboxes = Sandboxes()
+    world.agent.sandboxes = world.agent.runner.sandboxes = sandboxes
+    agent = Agent(world, kind)
+    agent.acts("Look at the board")
+    old = wait_for(agent.session, what="its first session")
+    agent.idle(old)
+    wait_for(lambda: agent.told() == [])
+
+    # The service stops the idle agent.
+    world.agent.runner.clock.advance(601)
+    wait_for(
+        lambda: (
+            world.agent.runner.check_idle() is not None
+            and world.agent.store.get_session(old).state is SessionState.STOPPED
+        ),
+        what="the idle stop",
+    )
+    wait_for(lambda: agent.session() is None, what="its session ended")
+    record = world.agent.store.get_session(old)
+    if lost == "replaced":
+        sandboxes.lose(record, LATER)
+    (
+        tmp_path
+        / "agents"
+        / record.owner
+        / old
+        / "sessions"
+        / f"{record.acp_session_id}.jsonl"
+    ).unlink()
+
+    agent.acts("Are you there?")
+
+    def fresh() -> str | None:
+        agent.look()
+        return None if (sid := agent.session()) == old else sid
+
+    new = wait_for(fresh, what="a fresh session")
+    agent.idle(new)
+    errors = [
+        e.data
+        for e in world.agent.store.read_events(old, limit=1000)
+        if e.kind is EventKind.ERROR
+    ]
+    assert [(e["code"], e["sandbox"]) for e in errors] == [("conversation_lost", lost)]
+    # Only a sandbox known to be another one goes: the other stays, with its files, for its person to close.
+    after = world.agent.store.get_session(old)
+    assert after.state is (
+        SessionState.CLOSED if lost == "replaced" else SessionState.STOPPED
+    )
+    assert sandboxes.deleted == ([old] if lost == "replaced" else [])
+    [(line, detail)] = wait_for(agent.told, what="the line that says it")
+    assert detail == {"kept": None if lost == "replaced" else old}
+    assert "lost its conversation" in line
+
+    # One fresh session, and what Mia wrote goes in to it.
+    time.sleep(1.0)
+    agent.look()
+    assert agent.session() == new and len(agent.told()) == 1
+    others = [
+        s.id
+        for s in world.agent.store.list_sessions(limit=200).items
+        if s.id not in (old, new) and s.started_by == record.started_by
+    ]
+    assert others == []
+    if kind != "master":
+        wait_for(
+            lambda: any(
+                "Are you there?" in str(e.data)
+                for e in world.agent.store.read_events(new, limit=1000)
+                if e.kind is EventKind.USER_MESSAGE
+            ),
+            what="her message in the fresh session",
+        )

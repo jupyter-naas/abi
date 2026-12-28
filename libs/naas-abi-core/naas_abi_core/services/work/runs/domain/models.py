@@ -1364,14 +1364,36 @@ class SessionGone(SessionFailed):
 # `login_not_in_person`: it says who made the call (a recovery not made in person), not what the person has, and the
 # next start may be made for them: it waits as any other failure, longer each time.
 LASTING_FAILURES = frozenset({"no_credential", "login_not_offered", "login_not_usable"})
+# The code of a resume whose agent no longer has the conversation: no later resume can bring it back.
+CONVERSATION_LOST = "conversation_lost"
+# What its `error` event says of the sandbox: only this value says that the sandbox which held the conversation is gone.
+SANDBOX_REPLACED = "replaced"
 
 
 @dataclass(frozen=True)
 class SessionFailure:
-    """Why an agent session failed, as the agent session service said it: its text and its code."""
+    """Why an agent session failed or stopped, as the agent session service said it: its text, its code and, for a lost
+    conversation, what it says of its sandbox (`replaced`, `kept`)."""
 
     reason: str | None = None
     code: str | None = None
+    sandbox: str | None = None
+
+    @property
+    def lost(self) -> bool:
+        """Its conversation is gone: only a fresh session goes on."""
+        return self.code == CONVERSATION_LOST
+
+    @property
+    def replaced(self) -> bool:
+        """The sandbox that held the lost conversation is gone, and an empty one took its place. False in doubt: files
+        that were not pushed may still be in it."""
+        return self.lost and self.sandbox == SANDBOX_REPLACED
+
+    @property
+    def said(self) -> str:
+        """Why, in the service's words, never empty."""
+        return self.reason or self.code or "its agent session stopped on an error."
 
     @property
     def lasting(self) -> bool:

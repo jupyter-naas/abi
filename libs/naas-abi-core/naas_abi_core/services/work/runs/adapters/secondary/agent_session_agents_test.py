@@ -9,6 +9,12 @@ from typing import Any
 
 import pytest
 
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    EventKind,
+)
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    SessionState as AgentState,
+)
 from naas_abi_core.services.work.runs.adapters.secondary.agent_session_agents import (
     AgentSessionAgents,
 )
@@ -16,6 +22,8 @@ from naas_abi_core.services.work.runs.domain.models import (
     Phase,
     SessionFailure,
     SessionStart,
+    SessionState,
+    SessionUnavailable,
 )
 from naas_abi_core.services.work.runs.domain.providers import AgentPreset
 
@@ -158,7 +166,7 @@ class Placed:
         self.readers.append(reader)
         if self.gone or reader == WORK_ACCOUNT:
             raise SessionNotFoundError(session_id)
-        return SimpleNamespace(id=session_id)
+        return SimpleNamespace(id=session_id, state=AgentState.STOPPED, last_seq=1)
 
 
 @pytest.mark.parametrize("gone", [False, True])
@@ -191,11 +199,20 @@ def test_a_workspace_coordinator_s_session_not_found_is_gone_only_when_its_accou
 
 class FailedSessions:
     """A session whose agent never started: its last `error` event says why, as the agent session service writes it.
-    `readable` False: the caller may not read it."""
+    `readable` False: the caller may not read it. Its state is the one of its last `status` event."""
 
     def __init__(self, events: list[Any], readable: bool = True) -> None:
         self._events = events
         self._readable = readable
+        self.resumes = 0
+
+    def resume(self, session_id: str) -> AgentState:
+        """As the service: it answers before it writes that the agent starts."""
+        self.resumes += 1
+        return AgentState.STARTING
+
+    def add(self, kind: Any, **data: Any) -> None:
+        self._events.append(_event(len(self._events) + 1, kind, **data))
 
     def get(self, session_id: str) -> Any:
         if not self._readable:
@@ -204,7 +221,10 @@ class FailedSessions:
             )
 
             raise SessionNotFoundError(session_id)
-        return SimpleNamespace(id=session_id, last_seq=len(self._events))
+        states = [e.data["state"] for e in self._events if e.kind == "status"]
+        return SimpleNamespace(
+            id=session_id, last_seq=len(self._events), state=AgentState(states[-1])
+        )
 
     def events(self, session_id: str, after_seq: int = 0, limit: int = 0) -> Any:
         return [e for e in self._events if e.seq > after_seq][:limit]
@@ -236,9 +256,7 @@ def test_only_a_refusal_no_retry_clears_is_lasting(code, lasting):
 
 def test_why_a_work_agent_s_session_failed_is_its_last_error():
     """A coordinator or a Master that cannot start shows why: the message of its session's last `error` event (a
-    start refused for want of a login names it). None with no error, or for a session the caller can't read."""
-    from naas_abi_core.services.agent_session.AgentSessionPorts import EventKind
-
+    start refused for want of a login names it). None with no error. A read that fails decides nothing: it raises."""
     why = "No login of yours can run this profile."
     events = [
         _event(1, EventKind.STATUS, state="starting"),
@@ -255,12 +273,100 @@ def test_why_a_work_agent_s_session_failed_is_its_last_error():
     assert (
         asyncio.run(_agents(FailedSessions(events[:1])).failure("s1")) is None  # type: ignore[arg-type]
     )
-    assert (
+    with pytest.raises(SessionUnavailable):
         asyncio.run(
             _agents(FailedSessions(events, readable=False)).failure("s1")  # type: ignore[arg-type]
         )
-        is None
+
+
+def _session(*events: tuple[Any, dict[str, Any]]) -> FailedSessions:
+    session = FailedSessions([])
+    for kind, data in events:
+        session.add(kind, **data)
+    return session
+
+
+def _failure(session: FailedSessions) -> SessionFailure | None:
+    return asyncio.run(_agents(session).failure("s1"))  # type: ignore[arg-type]
+
+
+STARTING = (EventKind.STATUS, {"state": "starting"})
+IDLE = (EventKind.STATUS, {"state": "idle"})
+STOPPED = (EventKind.STATUS, {"state": "stopped"})
+TEXT = (EventKind.TEXT, {"text": "…"})
+
+
+def _error(code: str, **data: Any) -> tuple[Any, dict[str, Any]]:
+    return EventKind.ERROR, {"code": code, "message": f"It says {code}", **data}
+
+
+@pytest.mark.parametrize("sandbox", ["replaced", "kept", None])
+def test_a_stopped_session_says_that_its_conversation_is_lost(sandbox):
+    """Only `replaced` says that the sandbox is gone: `kept`, and an event that says nothing, keep the session."""
+    lost = _error("conversation_lost", **({"sandbox": sandbox} if sandbox else {}))
+    failure = _failure(_session(IDLE, STOPPED, STARTING, lost, STOPPED))
+
+    assert failure is not None
+    assert (failure.lost, failure.replaced, failure.lasting) == (
+        True,
+        sandbox == "replaced",
+        False,
     )
+
+
+@pytest.mark.parametrize(
+    "events",
+    [
+        # An old error, then a normal idle stop.
+        (STARTING, _error("resume_failed"), STOPPED, STARTING, IDLE, STOPPED),
+        # An error in a turn that did not end the agent.
+        (IDLE, _error("acp_error"), IDLE, STOPPED),
+        # A session with no error.
+        (STARTING, IDLE, STOPPED),
+        # It runs again: its last error is over, or not decided yet.
+        (_error("resume_failed"), STOPPED, STARTING),
+        # Closed: its last error does not matter.
+        (_error("resume_failed"), STOPPED, (EventKind.STATUS, {"state": "closed"})),
+    ],
+    ids=["idle stop", "turn error", "no error", "starting", "closed"],
+)
+def test_an_error_before_the_agent_was_last_up_is_not_why_it_stopped(events):
+    assert _failure(_session(*events)) is None
+
+
+def test_the_error_that_ended_an_agent_after_a_long_turn_is_found():
+    running = (EventKind.STATUS, {"state": "running"})
+    events = (IDLE, running, *[TEXT] * 300, _error("agent_exit"), STOPPED)
+
+    failure = _failure(_session(*events))
+
+    assert failure is not None
+    assert (failure.code, failure.lost) == ("agent_exit", False)
+
+
+def test_a_resume_not_written_yet_is_a_start_and_not_the_error_before_it():
+    """The service answers a resume before it writes that the agent starts: until then, the session still shows its
+    last stop and the error of it, which must not count a second time."""
+    session = _session(IDLE, STOPPED, STARTING, _error("resume_failed"), STOPPED)
+    agents = _agents(session)  # type: ignore[arg-type]
+
+    async def look() -> list[SessionState | None]:
+        states = [await agents.state("s1")]
+        await agents.resume("s1", "")
+        states.append(await agents.state("s1"))
+        session.add(EventKind.STATUS, state="starting")
+        states.append(await agents.state("s1"))
+        session.add(EventKind.ERROR, code="resume_failed")
+        session.add(EventKind.STATUS, state="stopped")
+        states.append(await agents.state("s1"))
+        return states
+
+    assert asyncio.run(look()) == [
+        SessionState.CLOSED,
+        SessionState.STARTING,
+        SessionState.STARTING,
+        SessionState.CLOSED,
+    ]
 
 
 def test_a_session_that_clones_a_repository_makes_its_person_s_forge_user_first():

@@ -1137,7 +1137,7 @@ message Coordinator {
 }
 
 // One entry of a chat. details: one JSON object, the fields of a proposal,
-// request, master or thread entry.
+// request, master, thread or lost entry.
 message CoordinatorLogEntry {
   int64 id = 1;
   string kind = 2;
@@ -1225,6 +1225,12 @@ message MasterState {
   optional string effort = 7;
   bool resumes = 8;
   optional string error = 9;
+  // Its last conversation was lost: what was lost and what to do. It stays
+  // while the fresh one runs.
+  optional string notice = 10;
+  // The lost agent session, when it was kept with its sandbox: its person
+  // closes it once they no longer need its files.
+  optional string kept_session_id = 11;
 }
 
 // A Master's write request (WorkPorts.MasterRequest). action: one JSON object.

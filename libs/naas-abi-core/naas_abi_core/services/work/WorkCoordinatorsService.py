@@ -1217,7 +1217,7 @@ def _coordinator(state: Any, counts: LogCounts, workspace: str | None) -> Coordi
 def _entry(entry: LogEntry) -> CoordinatorLogEntry:
     details = {
         name: _plain(value)
-        for name in ("settled", "request", "master", "thread")
+        for name in ("settled", "request", "master", "thread", "lost")
         if (value := getattr(entry, name)) is not None
     }
     return CoordinatorLogEntry(
@@ -1359,6 +1359,8 @@ def _master(state: Any) -> MasterState:
         effort=state.effort,
         resumes=state.resumes,
         error=state.error,
+        notice=state.notice,
+        kept_session_id=state.kept_session_id,
     )
 
 

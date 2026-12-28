@@ -135,6 +135,10 @@ export interface MasterState {
   /** A Start picks its last conversation up again. */
   resumes: boolean;
   error: string | null;
+  /** Its last conversation was lost: what was lost and what to do. It stays while the fresh one runs. */
+  notice?: string | null;
+  /** That lost agent session, when it was kept with its sandbox: its person closes it. */
+  kept_session_id?: string | null;
 }
 
 export interface MasterRequest {
@@ -386,10 +390,17 @@ export function newestEntry(entries: readonly LogEntry[]): number {
   return entries.reduce((max, entry) => Math.max(max, entry.id), 0);
 }
 
+/** The agent session that a `lost` entry says was kept with its sandbox, for its person to close; else null. */
+export function keptSession(entry: LogEntry): string | null {
+  const lost = entry.kind === 'lost' ? (entry.details.lost as { session_id?: string; replaced?: boolean } | undefined) : undefined;
+  return lost && lost.replaced === false && lost.session_id ? lost.session_id : null;
+}
+
 /** Who wrote an entry, as the chat shows it. */
 export function entryAuthor(entry: LogEntry): string {
   if (entry.kind === 'you') return translate(msg('work.author.you'));
   if (entry.kind === 'coordinator') return translate(msg('work.coordinators.author.coordinator'));
+  if (entry.kind === 'lost') return translate(msg('work.coordinators.author.lost'));
   return entry.kind.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
 }
 

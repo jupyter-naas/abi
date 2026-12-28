@@ -265,9 +265,8 @@ class FakeAcpAgent:
     ) -> LoadSessionResponse:
         history = self._history(session_id)
         if not history.exists():
-            raise RequestError.invalid_params(
-                {"sessionId": session_id, "reason": "unknown"}
-            )
+            # As the real agents answer for a conversation they do not have.
+            raise RequestError.resource_not_found(session_id)
         self._system[session_id] = kwargs.get("systemPrompt")
         self._meta[session_id] = _meta_of(kwargs)
         self._mcp[session_id] = _servers(kwargs.get("mcp_servers"))

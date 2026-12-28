@@ -75,6 +75,14 @@ def entry_json(entry: LogEntry) -> dict[str, Any]:
             "summary": entry.thread.summary,
             "by_you": entry.thread.by_you,
         },
+        # A `lost` entry's agent session, whose conversation was lost: its sandbox is `replaced` (it is gone, and the
+        # session is closed) or `kept` (the session is stopped, for its person to close). Null for every other entry.
+        "lost": None
+        if entry.lost is None
+        else {
+            "session_id": entry.lost.session_id,
+            "replaced": entry.lost.replaced,
+        },
     }
 
 

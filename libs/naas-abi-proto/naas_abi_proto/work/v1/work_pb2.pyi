@@ -1855,7 +1855,7 @@ class CoordinatorRequestEntry(_message.Message):
     def __init__(self, id: _Optional[int] = ..., person: _Optional[str] = ..., kind: _Optional[str] = ..., reason: _Optional[str] = ..., state: _Optional[str] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., task_id: _Optional[int] = ..., steps: _Optional[_Iterable[str]] = ..., needs: _Optional[_Iterable[str]] = ..., coordinator: _Optional[str] = ..., settled_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., outcome: _Optional[str] = ..., ran: _Optional[int] = ..., settled_by: _Optional[str] = ..., yours: bool = ..., may_approve: bool = ..., may_decline: bool = ..., says: _Optional[str] = ..., workspace_id: _Optional[str] = ...) -> None: ...
 
 class MasterState(_message.Message):
-    __slots__ = ("live", "starting", "session_id", "project_id", "provider", "model", "effort", "resumes", "error")
+    __slots__ = ("live", "starting", "session_id", "project_id", "provider", "model", "effort", "resumes", "error", "notice", "kept_session_id")
     LIVE_FIELD_NUMBER: _ClassVar[int]
     STARTING_FIELD_NUMBER: _ClassVar[int]
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
@@ -1865,6 +1865,8 @@ class MasterState(_message.Message):
     EFFORT_FIELD_NUMBER: _ClassVar[int]
     RESUMES_FIELD_NUMBER: _ClassVar[int]
     ERROR_FIELD_NUMBER: _ClassVar[int]
+    NOTICE_FIELD_NUMBER: _ClassVar[int]
+    KEPT_SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     live: bool
     starting: bool
     session_id: str
@@ -1874,7 +1876,9 @@ class MasterState(_message.Message):
     effort: str
     resumes: bool
     error: str
-    def __init__(self, live: bool = ..., starting: bool = ..., session_id: _Optional[str] = ..., project_id: _Optional[int] = ..., provider: _Optional[str] = ..., model: _Optional[str] = ..., effort: _Optional[str] = ..., resumes: bool = ..., error: _Optional[str] = ...) -> None: ...
+    notice: str
+    kept_session_id: str
+    def __init__(self, live: bool = ..., starting: bool = ..., session_id: _Optional[str] = ..., project_id: _Optional[int] = ..., provider: _Optional[str] = ..., model: _Optional[str] = ..., effort: _Optional[str] = ..., resumes: bool = ..., error: _Optional[str] = ..., notice: _Optional[str] = ..., kept_session_id: _Optional[str] = ...) -> None: ...
 
 class MasterRequestEntry(_message.Message):
     __slots__ = ("id", "person", "master", "action", "why", "created_at", "expires_at", "state", "comment", "decided_at", "decided_by", "finished_at", "status", "code", "error", "has_output", "needs", "yours", "may_approve", "may_decline")

@@ -81,6 +81,8 @@ def _data(organisation_id: str, session: MasterSession) -> dict[str, Value]:
         "outcome": session.outcome,
         "resume": session.resume,
         "by": actor_json(session.by),
+        "notice": session.notice,
+        "kept_session": session.kept_session,
     }
 
 
@@ -105,6 +107,8 @@ def _session(stored: Stored) -> MasterSession:
         outcome=data.get("outcome"),
         resume=bool(data.get("resume")),
         by=Actor(data["by"]["id"], data["by"]["name"]) if data.get("by") else None,
+        notice=data.get("notice"),
+        kept_session=data.get("kept_session"),
     )
 
 

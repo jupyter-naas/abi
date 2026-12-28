@@ -232,6 +232,11 @@ class MasterSession:
     # The admin it runs for, as its start named them: a start that a restart cut is asked again for them, and only
     # they pick its conversation up again.
     by: Actor | None = None
+    # A person's own Master that lost its conversation: what its panel says of it, kept with the fresh conversation that
+    # took its place, until New or the next Start after that one ran. `kept_session`: the lost session when its sandbox
+    # may still hold files, for its person to close.
+    notice: str | None = None
+    kept_session: str | None = None
 
 
 class StartRefused(MasterError):
@@ -277,10 +282,16 @@ class SeenAgent:
 
     state: AgentState = AgentState.STARTING
     since: float = 0.0
-    # A failed session (its agent never started): why, as the service said it; None when it said nothing.
+    # A failed session (its agent never started), or one that stopped on an error: why, as the service said it. None
+    # when a failed one said nothing, and for one that stopped with no error (an idle stop).
     error: str | None = None
     # That failure is one a retry cannot clear (no login of its person can run it, …): only a change does.
     lasting: bool = False
+    # A stopped session whose agent no longer has its conversation: only a fresh session goes on.
+    lost: bool = False
+    # Its sandbox is known to be another one than the one that held that conversation. False in doubt: files that were
+    # not pushed may still be in it, so nothing closes the session.
+    replaced: bool = False
 
     @property
     def ready(self) -> bool:
@@ -337,7 +348,9 @@ class Launched:
 @dataclass(frozen=True)
 class MasterState:
     """What the web app shows of a person's Master: whether it runs (or is starting), its agent session, and what runs
-    it. `error` is why the last start failed; `resumes`, whether Start picks its last conversation up again."""
+    it. `error` is why the last start failed, or why it stopped; `resumes`, whether Start picks its last conversation up
+    again. `notice`: its last conversation was lost, what was lost and what to do; it stays while the fresh one runs.
+    `kept_session_id`: that lost session, when it was kept with its sandbox, for its person to close."""
 
     live: bool
     starting: bool
@@ -348,6 +361,8 @@ class MasterState:
     effort: str | None
     resumes: bool
     error: str | None = None
+    notice: str | None = None
+    kept_session_id: str | None = None
 
 
 @dataclass(frozen=True)

@@ -242,6 +242,22 @@ class RunnerSettings:
     max_prompt_files: int = DEFAULT_MAX_PROMPT_FILES
 
 
+# The code of ACP's "Resource not found": an agent's answer to a
+# ``session/load`` of a conversation that it does not have.
+CONVERSATION_NOT_FOUND = RequestError.resource_not_found().code
+
+
+class _ConversationLost(Exception):
+    """``session/load`` itself said that the agent does not have the
+    conversation. ``sandbox``: ``replaced`` when the sandbox is not the one
+    that held it (both creation times known, and they differ), else ``kept``
+    (its files may still be there, so nothing may delete it)."""
+
+    def __init__(self, message: str, sandbox: str) -> None:
+        super().__init__(message)
+        self.sandbox = sandbox
+
+
 class _Fenced(Exception):
     """Another engine runs this session now: write nothing more."""
 
@@ -328,6 +344,9 @@ class _Live:
     # The launch placement of this agent (its sandbox), once known: a file
     # goes there with no other ``ensure``.
     launch_placement: dict[str, str] | None = None
+    # When that sandbox was made (None: no sandbox, or not known): recorded on
+    # the session once its agent or its terminal is up.
+    sandbox_created_at: str | None = None
     # The credential a start or a resume named (``organisation`` or a login
     # id; None: the session's own, else the owner's order), and the one this
     # agent runs on, once chosen (``SessionCredentials``).
@@ -1901,12 +1920,19 @@ class AcpRunner:
                 mark = live.session.import_mark
                 live.capture = [] if mark is not None else None
                 live.replaying = True
-                loaded = await client.load_session(
-                    cwd=connection.cwd,
-                    session_id=session.acp_session_id,
-                    mcp_servers=mcp_servers,
-                    **_prompt_meta(profile),
-                )
+                try:
+                    loaded = await client.load_session(
+                        cwd=connection.cwd,
+                        session_id=session.acp_session_id,
+                        mcp_servers=mcp_servers,
+                        **_prompt_meta(profile),
+                    )
+                except RequestError as exc:
+                    if exc.code != CONVERSATION_NOT_FOUND:
+                        raise
+                    raise _ConversationLost(
+                        _message(exc), _sandbox_after_loss(live)
+                    ) from exc
                 await _updates_handled(client, session.acp_session_id)
                 live.replaying = False  # what comes now is new
                 captured, live.capture = live.capture, None
@@ -1947,6 +1973,7 @@ class AcpRunner:
                 acp_session_id=acp_session_id,
                 agent=agent,
                 mode=mode,
+                sandbox_created_at=live.sandbox_created_at,
             )
             return True
         except asyncio.CancelledError:
@@ -2116,6 +2143,7 @@ class AcpRunner:
         sandbox = await self._ensure_sandbox(session)
         if live.session.environment_id != sandbox.environment_id:
             self._save(live, environment_id=sandbox.environment_id)
+        live.sandbox_created_at = sandbox.created_at
         return {
             PLACEMENT_ENVIRONMENT: sandbox.environment_id,
             PLACEMENT_WORKDIR: sandbox.workdir,
@@ -2692,6 +2720,16 @@ class AcpRunner:
                 if exc.event_code == "usage_limit":
                     wait = self._usage_wait(live, exc.resets_at)
                     data["continues_at"] = wait.until.isoformat()
+            elif isinstance(exc, _ConversationLost):
+                # The one failure that no later resume can clear. The session
+                # stays ``stopped`` and its sandbox stays: who closes it reads
+                # ``sandbox`` first.
+                data = {
+                    "code": "conversation_lost",
+                    "message": _message(exc),
+                    "sandbox": exc.sandbox,
+                    "stderr": stderr[-STDERR_IN_ERRORS:],
+                }
             else:
                 data = {
                     "code": "resume_failed" if load else "start_failed",
@@ -4157,6 +4195,7 @@ class AcpRunner:
                 taken_requests=(),
                 mcp_key=None,
                 lease=TerminalLease(holder=by, since=now, browser_at=now),
+                sandbox_created_at=live.sandbox_created_at,
             )
             self._emit(
                 live, EventKind.TAKEOVER, {"by": by, "turn_cancelled": turn_cancelled}
@@ -4658,6 +4697,13 @@ def _message(exc: BaseException) -> str:
     if isinstance(data, dict) and data.get("details"):
         text = f"{text}: {data['details']}"
     return text[:2000]
+
+
+def _sandbox_after_loss(live: _Live) -> str:
+    """What became of the sandbox of a lost conversation: see
+    ``_ConversationLost``."""
+    before, now = live.session.sandbox_created_at, live.sandbox_created_at
+    return "replaced" if before and now and before != now else "kept"
 
 
 def _loads(session: Session) -> bool:

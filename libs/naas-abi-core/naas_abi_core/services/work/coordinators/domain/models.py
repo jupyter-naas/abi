@@ -396,10 +396,16 @@ class SeenAgent:
 
     state: SessionState = SessionState.STARTING
     since: float = 0.0
-    # A failed session (its agent never started): why, as the service said it; None when it said nothing.
+    # A failed session (its agent never started), or one that stopped on an error: why, as the service said it. None
+    # when a failed one said nothing, and for one that stopped with no error (an idle stop).
     error: str | None = None
     # That failure is one a retry cannot clear (no login of its person can run it, …): only a change does.
     lasting: bool = False
+    # A stopped session whose agent no longer has its conversation: only a fresh session goes on.
+    lost: bool = False
+    # Its sandbox is known to be another one than the one that held that conversation. False in doubt: files that were
+    # not pushed may still be in it, so nothing closes the session.
+    replaced: bool = False
 
     @property
     def ready(self) -> bool:
@@ -513,7 +519,8 @@ class EntryKind(StrEnum):
     - `request`: steps it asked its person to approve on a task, or a Master of its own, and how the request ended;
     - `master`: its Master's life: started, didn't start, finished with its outcome, stopped idle or by its person, or
       gone;
-    - `thread`: in the main chat, one of its threads opened, wrapped up or closed, as fields (`ThreadEvent`).
+    - `thread`: in the main chat, one of its threads opened, wrapped up or closed, as fields (`ThreadEvent`);
+    - `lost`: its agent session lost its conversation, so its next session starts fresh, as fields (`LostSession`).
 
     A thread's own log holds the same kinds, but `thread` and `master`: `you` for my messages there, its agent's
     `reply` and `action` entries."""
@@ -528,6 +535,7 @@ class EntryKind(StrEnum):
     REQUEST = "request"
     MASTER = "master"
     THREAD = "thread"
+    LOST = "lost"
 
 
 # What its person hasn't read until they open the chat: what the coordinator says, hands up, proposes or asks for, and
@@ -543,6 +551,7 @@ UNREAD_KINDS = frozenset(
         EntryKind.REQUEST,
         EntryKind.MASTER,
         EntryKind.THREAD,
+        EntryKind.LOST,
     }
 )
 
@@ -626,6 +635,16 @@ class ThreadEvent:
 
 
 @dataclass(frozen=True)
+class LostSession:
+    """What a `lost` entry says of the agent session whose conversation was lost: its id, and whether its sandbox is
+    known to be gone (`replaced`: the session was closed). Else the session stays stopped with its sandbox (`kept`), and
+    its person closes it once they no longer need its files."""
+
+    session_id: str
+    replaced: bool = False
+
+
+@dataclass(frozen=True)
 class NewEntry:
     """An entry to add to a coordinator's log. `author`: who wrote it, for `you` and a message received; `recipient`: whom
     a message it sent went to; `task_id`: the task it is about, if any; `settled`: how a proposal was settled.
@@ -643,6 +662,7 @@ class NewEntry:
     master: MasterNews | None = None  # a `master` entry: its Master's life
     thread_id: int | None = None
     thread: ThreadEvent | None = None  # a `thread` entry of the main chat
+    lost: LostSession | None = None  # a `lost` entry: the session it lost
 
     @property
     def addressed(self) -> bool:
@@ -677,6 +697,7 @@ class LogEntry:
         None  # the thread whose log it belongs to, None for the main chat
     )
     thread: ThreadEvent | None = None  # a `thread` entry of the main chat
+    lost: LostSession | None = None  # a `lost` entry: the session it lost
 
     @property
     def addressed(self) -> bool:

@@ -13,8 +13,17 @@ service, a sweep), or it would fail again at once, over and over: a change start
 in this process: `logins_changed`; the settings change; a switch), or its person's own act (a message, a thread's
 message, their Wake). A change this process is not told of (logins offered in the workspace, its profile, logins in
 another process) is checked every `LASTING_RECHECK` seconds: the sweep starts it once, with reasons waiting. Any other failure, in the service or of its session, waits longer before each start by
-itself (`RETRY_FIRST` seconds, doubled each time up to `RETRY_LIMIT`). The reason (what woke it) waits in its
-queue and goes in as a prompt once its agent's turn ended, one at a time: a coordinator starting, or working on its
+itself (`RETRY_FIRST` seconds, doubled each time up to `RETRY_LIMIT`).
+
+A session that stopped is read with why (`SeenAgent`). With no error (an idle stop, a restart), it resumes at its next
+start. On an error, its conversation is kept and resumed later, after the same waits: a service or a gateway that is
+down for some minutes loses no conversation. Only when the service says that the conversation itself is lost
+(`SeenAgent.lost`: its agent no longer finds it) is the session forgotten: the next start is a fresh one, after the same
+wait, with its brief and the reasons that wait, and `on_lost` tells its person. The lost session is closed only when its
+sandbox is known to be gone (`replaced`); else it stays as it is, since files that were not pushed may still be in it.
+A read that fails decides nothing: the next look reads again.
+
+The reason (what woke it) waits in its queue and goes in as a prompt once its agent's turn ended, one at a time: a coordinator starting, or working on its
 brief or on the last reason, gets the next once its turn ended again. The next is a message first, then the reason about
 the task closest to Done, then the rest. It stops once it has had no open item, no reason waiting, and its agent has
 been idle for the idle stop (15 minutes). Switching it off stops it.
@@ -35,7 +44,7 @@ import asyncio
 import logging
 import time
 import uuid
-from collections.abc import Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
@@ -99,6 +108,11 @@ LASTING = (
     "wake it, and it checks again by itself every 30 minutes."
 )
 RETRY = "It couldn't start: {why} It tries again in {wait}, or when you write to it or wake it."
+# Its session stopped on an error that is no loss: the next start picks the same conversation up again.
+STOPPED = (
+    "It stopped: {why} Its conversation is kept. It picks it up again in {wait} if something waits for it, or when you "
+    "write to it or wake it."
+)
 # A lasting refusal is checked again this often, by one start by itself: a change this process is not told of.
 LASTING_RECHECK = 30 * 60.0
 RETRY_FIRST = 30.0  # seconds before the first start by itself after a failed one
@@ -189,6 +203,9 @@ class Coordinators:
         self._listeners: list[Callable[[], None]] = []
         self._session_listeners: list[Callable[[], None]] = []
         self._switch_listeners: list[Callable[[CoordinatorKey, bool], None]] = []
+        self._lost_listeners: list[
+            Callable[[CoordinatorSession, bool], Awaitable[object]]
+        ] = []
         # Coordinators halted (`halt`), with why: no wake starts them until their person switches them again.
         self._halted: dict[CoordinatorKey, str] = {}
 
@@ -217,6 +234,13 @@ class Coordinators:
     def on_change(self, listener: Callable[[], None]) -> None:
         """Hears a coordinator start, stop, fail to start, take a reason, or its settings change."""
         self._listeners.append(listener)
+
+    def on_lost(
+        self, listener: Callable[[CoordinatorSession, bool], Awaitable[object]]
+    ) -> None:
+        """Hears a coordinator's (or a thread's) agent session whose conversation was lost, as it was saved before it is
+        forgotten, and whether its sandbox is known to be gone: its chat says so to its person."""
+        self._lost_listeners.append(listener)
 
     def on_session(self, listener: Callable[[], None]) -> None:
         """Hears the live coordinators' agent sessions change (`live_sessions()`)."""
@@ -1065,6 +1089,10 @@ class Coordinators:
                 chat.coordinator, chat.thread
             ):
                 runtime.ended = False  # the next wake starts it
+                if session.session_id and not runtime.lasting and runtime.error:
+                    # It stopped on an error, its wait is over and nothing waits for it: it sleeps, as after any stop.
+                    runtime.error = None
+                    self._changed()
                 return
             log.info("%s ended with reasons waiting: starting it again", session.label)
             try:
@@ -1174,6 +1202,10 @@ class Coordinators:
             elif session.launching:
                 runtime.starting = True
                 self._spawn(self._relaunch(session.chat))
+            elif not session.live and session.session_id is None:
+                # Its last session was lost or failed, and the restart cut the wait before its fresh start: with
+                # reasons waiting, the next look starts it. (A stopped one keeps its session, and sleeps on.)
+                runtime.ended = True
         if self.live_sessions():
             self._tell(self._session_listeners)
 
@@ -1217,6 +1249,7 @@ class Coordinators:
                 return
             runtime.service_stopped, runtime.ended = False, False
             runtime.sent_at, runtime.brief_pending = None, False
+            runtime.error = None  # why it stopped: it runs again
             await self._save(replace(current, live=True))
             log.info("%s runs again: its session was resumed", current.label)
         self._changed()
@@ -1291,7 +1324,8 @@ class Coordinators:
 
     async def _reconcile(self, chat: ChatKey) -> None:
         """What the service says of its session now: ended (closed, failed or unknown), it is no longer live, and with
-        reasons waiting it starts again."""
+        reasons waiting it starts again: at once after a stop with no error, and after a wait after an error, on the
+        same conversation unless that one is lost."""
         runtime = self._runtime(chat)
         async with runtime.lock:
             current = await self._sessions.get(chat.coordinator, chat.thread)
@@ -1319,12 +1353,38 @@ class Coordinators:
                 log.info("%s couldn't start: %s", current.label, runtime.error)
                 self._changed()
                 return
+            if seen is not None and seen.lost:
+                await self._lost(current, runtime, seen)
+                self._changed()
+                return
+            if seen is not None and seen.ended and seen.error is not None:
+                # It stopped on an error that is no loss (the sandbox gateway is down, a login is gone, its agent
+                # exited): its conversation is kept, and resumed after the same waits as a failed start.
+                runtime.sent_at, runtime.brief_pending, runtime.ended = (
+                    None,
+                    False,
+                    True,
+                )
+                runtime.service_stopped = True
+                why = _sentence(seen.error)
+                if seen.lasting:
+                    runtime.lasting = True
+                    runtime.retry_at = self._clock() + LASTING_RECHECK
+                    runtime.error = LASTING.format(why=why)
+                else:
+                    runtime.error = STOPPED.format(
+                        why=why, wait=_duration(self._failed_once(runtime))
+                    )
+                await self._save(replace(current, live=False))
+                log.info("%s stopped: %s", current.label, runtime.error)
+                self._changed()
+                return
             if seen is not None:
                 self._observe(runtime, seen)
                 if seen.up:
                     # Its agent really started: the next failure waits the least again. Not one still starting,
                     # which may fail yet: the wait after each failure grows.
-                    runtime.failures = 0
+                    _clear_failures(runtime)
                 if not seen.ended:
                     return
             runtime.sent_at, runtime.brief_pending, runtime.ended = None, False, True
@@ -1332,6 +1392,48 @@ class Coordinators:
             await self._save(replace(current, live=False))
             self._spawn(self._revive(chat))  # with reasons waiting, it starts again
         self._changed()
+
+    async def _lost(
+        self, current: CoordinatorSession, runtime: _Runtime, seen: SeenAgent
+    ) -> None:
+        """Under its lock: its agent no longer has its conversation, which no resume brings back. The session is
+        forgotten, so the next start is a fresh one, and its person is told. That start waits as after any failure, so
+        a loss that repeats never makes a fast loop. Its state shows no refusal: what it holds stays with it."""
+        if seen.replaced and current.session_id:
+            # Its sandbox is gone with its files: nothing is lost with the empty one. Closed before it is forgotten,
+            # as `end` does: its launcher reads whose session it is.
+            try:
+                await self._launcher.close_session(current.session_id)
+            except Exception:
+                log.warning(
+                    "the lost session of %s was not closed",
+                    current.label,
+                    exc_info=True,
+                )
+        runtime.sent_at, runtime.brief_pending, runtime.ended = None, False, True
+        runtime.error = None
+        wait = self._failed_once(runtime)
+        await self._save(replace(current, live=False, session_id=None, resume=False))
+        log.warning(
+            "%s lost its conversation (session %s, its sandbox %s): its next start is a fresh one, in %s",
+            current.label,
+            current.session_id,
+            "replaced" if seen.replaced else "kept",
+            _duration(wait),
+        )
+        for listener in self._lost_listeners:
+            self._spawn(self._tell_lost(listener, current, seen.replaced))
+
+    @staticmethod
+    async def _tell_lost(
+        listener: Callable[[CoordinatorSession, bool], Awaitable[object]],
+        session: CoordinatorSession,
+        replaced: bool,
+    ) -> None:
+        try:
+            await listener(session, replaced)
+        except Exception:
+            log.exception("telling that %s lost its conversation failed", session.label)
 
     # The loop
 
@@ -1402,8 +1504,14 @@ class Coordinators:
     def _spawn(self, work: Coroutine[Any, Any, Any]) -> asyncio.Task:
         task = asyncio.create_task(work)
         self._pending.add(task)
-        task.add_done_callback(self._pending.discard)
+        task.add_done_callback(self._ended)
         return task
+
+    def _ended(self, task: asyncio.Task) -> None:
+        self._pending.discard(task)
+        if not task.cancelled() and (error := task.exception()) is not None:
+            # A read of the service that failed decides nothing: the next look (`tick`) reads again.
+            log.warning("a look at a coordinator failed: %r", error)
 
     async def _save(self, session: CoordinatorSession) -> None:
         before = self.live_sessions()

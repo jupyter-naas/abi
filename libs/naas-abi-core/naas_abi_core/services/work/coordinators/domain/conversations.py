@@ -28,12 +28,14 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     MAX_MESSAGE,
     CoordinatorKey,
     CoordinatorNotFound,
+    CoordinatorSession,
     CoordinatorState,
     EntryKind,
     InvalidRequest,
     Kind,
     LogCounts,
     LogEntry,
+    LostSession,
     MasterSender,
     NewEntry,
     OutOfScope,
@@ -69,6 +71,18 @@ NOT_TO_ORGANISATION = (
 NOT_YOUR_COORDINATOR = "A person writes to their own coordinators alone."
 # How a message from the organisation coordinator is marked: "From the organisation coordinator:".
 ORGANISATION_SENDER = "the organisation coordinator"
+# The chat's line for a lost conversation. Only a sandbox known to be another one is said to be gone.
+LOST_REPLACED = (
+    "{who} lost its conversation: the sandbox of its agent session is gone, and a new, empty one took its place. Its "
+    "agent no longer remembers what was said before (this chat keeps it), and files that were not pushed went with the "
+    "old sandbox. A fresh session goes on, with its brief and what waits for it."
+)
+LOST_KEPT = (
+    "{who} lost its conversation: its agent no longer finds it in the sandbox of its agent session. It no longer "
+    "remembers what was said before (this chat keeps it). A fresh session goes on, with its brief and what waits for "
+    "it. The old sandbox was not deleted, and files that were not pushed may still be in it: close the old session "
+    "once you no longer need them."
+)
 
 
 async def unanswered(
@@ -500,6 +514,21 @@ class Conversations:
                 self._clock(),
                 task_id=task_id,
                 thread_id=thread,
+            )
+        )
+
+    async def lost(self, session: CoordinatorSession, replaced: bool) -> LogEntry:
+        """Its agent session lost its conversation (`Coordinators.on_lost`): one line in that chat, which stays once the
+        fresh session runs. It says what was lost, and never more than is known of the sandbox."""
+        who = "This thread's agent" if session.thread_id else "This coordinator"
+        return await self.add(
+            NewEntry(
+                session.key,
+                EntryKind.LOST,
+                (LOST_REPLACED if replaced else LOST_KEPT).format(who=who),
+                self._clock(),
+                thread_id=session.thread_id,
+                lost=LostSession(session.session_id or "", replaced),
             )
         )
 

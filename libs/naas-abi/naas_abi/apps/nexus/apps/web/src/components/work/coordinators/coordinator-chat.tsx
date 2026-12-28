@@ -9,6 +9,7 @@
  * A coordinator is personal: only its person reads it and writes to it.
  */
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { AlarmClock, ArrowLeft, MessagesSquare, Plus, Send, X } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { dateTime, formatter } from '@/i18n/format';
@@ -28,6 +29,7 @@ import {
   coordinatorState,
   entryAuthor,
   firstUnread,
+  keptSession,
   threadEnded,
   type Coordinator,
   type CoordinatorsApi,
@@ -296,6 +298,14 @@ function ChatLog({
                 {entry.task_id !== null && <span className="work-coordinators-meta">{tr('task', { id: entry.task_id })}</span>}
               </header>
               <p>{entry.text}</p>
+              {keptSession(entry) && (
+                <Link
+                  className="work-coordinators-link"
+                  href={`/workspace/${encodeURIComponent(workspaceId)}/agent-sessions/${encodeURIComponent(keptSession(entry) ?? '')}`}
+                >
+                  {tr('oldSession')}
+                </Link>
+              )}
             </article>
           </Fragment>
         ))}
