@@ -2451,18 +2451,11 @@
         "failedWithDetail": "L’export {format} a échoué : {detail}"
       },
       "page": {
-        "reconnecting": "Reconnexion à l’environnement d’exécution existant…",
-        "branchRaced": "{noun, select, document {Conflit de synchronisation de la branche du document ; rouvrez-le ou enregistrez à nouveau. Abi peut toujours le modifier via Forgejo.} workbook {Conflit de synchronisation de la branche du classeur ; rouvrez-le ou enregistrez à nouveau. Abi peut toujours le modifier via Forgejo.} other {Conflit de synchronisation de la branche de la présentation ; rouvrez-la ou enregistrez à nouveau. Abi peut toujours la modifier via Forgejo.}}",
-        "ensureFailed": "Le démarrage de l’environnement d’exécution a échoué ({status})",
-        "ensureUnavailable": "Démarrage de l’environnement d’exécution indisponible",
-        "runtimePhase": "Environnement d’exécution : {phase}",
-        "sidecarNotReady": "Environnement d’exécution démarré mais sidecar pas prêt ; Abi passe par Forgejo",
-        "coderFallback": "Environnement Coder indisponible ; Abi peut toujours modifier via Forgejo",
         "loadFailed": "{noun, select, document {Le document n’a pas pu être chargé} workbook {Le classeur n’a pas pu être chargé} other {La présentation n’a pas pu être chargée}}",
-        "refreshed": "{noun, select, workbook {{source, select, workspace {Classeur actualisé (espace de travail)} forgejo {Classeur actualisé (instantané Forgejo)} other {Classeur actualisé}}} other {{source, select, workspace {Aperçu actualisé (espace de travail)} forgejo {Aperçu actualisé (instantané Forgejo)} other {Aperçu actualisé}}}}",
+        "refreshed": "{noun, select, workbook {Classeur actualisé} other {Aperçu actualisé}}",
         "syncRaced": "{noun, select, document {Conflit de synchronisation du document sur Forgejo ; actualisez pour réessayer.} workbook {Conflit de synchronisation du classeur sur Forgejo ; actualisez pour réessayer.} other {Conflit de synchronisation de la présentation sur Forgejo ; actualisez pour réessayer.}}",
         "discardTitle": "Abandonner vos modifications non enregistrées ?",
-        "discardDescription": "Actualiser charge l’espace de travail en direct (Coder s’il est prêt, sinon l’instantané Forgejo) à la place de vos modifications locales non enregistrées.",
+        "discardDescription": "Actualiser charge la version enregistrée à la place de vos modifications locales non enregistrées.",
         "updatedOnServer": "{noun, select, document {Document mis à jour sur le serveur (modifications locales non enregistrées conservées ; utilisez Affichage → Actualiser)} workbook {Classeur mis à jour sur le serveur (modifications locales non enregistrées conservées ; utilisez Affichage → Actualiser)} other {Présentation mise à jour sur le serveur (modifications locales non enregistrées conservées ; utilisez Affichage → Actualiser)}}",
         "saveFailed": "L’enregistrement a échoué ({status})",
         "saved": "{sha, select, none {Enregistré} other {Enregistré {sha}}}{newer, select, yes { ; les modifications plus récentes ne sont pas encore enregistrées} other {}}",
@@ -2473,10 +2466,6 @@
         "replaceCodeTitle": "Remplacer vos modifications de code non enregistrées ?",
         "replaceCodeDescription": "{noun, select, document {Les modifications de code non enregistrées seront remplacées par ce changement de page.} other {Les modifications de code non enregistrées seront remplacées par ce changement de diapositive.}}",
         "unsaved": "Non enregistré",
-        "coderUnavailable": "Environnement Coder indisponible : {detail}",
-        "coderUnavailableDefault": "Abi modifiera via Forgejo jusqu’au retour de Coder.",
-        "degraded": "{noun, select, document {Environnement de Documents dégradé : {detail}} other {Environnement de Feuilles de calcul dégradé : {detail}}}",
-        "sidecarNotReadyDefault": "Sidecar pas prêt ; Abi passe par Forgejo.",
         "changeFailed": "La modification n’a pas pu être appliquée ({status})"
       },
       "myFiles": {

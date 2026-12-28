@@ -123,8 +123,8 @@ def tool_scope_refused(tool: object) -> tuple[str, str, str] | None:
 # filesystem/terminal tools so a server-side agent acts on the right user's
 # workspace. NOTE: distinct from ``agent_container`` (the container of the
 # call, e.g. a Nexus workspace) — this targets the Coder container
-# ``coder-<user>-<ws>``. Code, Documents and Sheets bind it; a Slides deck has
-# no Coder runtime (#2209).
+# ``coder-<user>-<ws>``. Code alone binds it: decks, documents and workbooks have
+# no Coder runtime (#2209, #2351).
 coder_workspace_base: ContextVar[str | None] = ContextVar(
     "coder_workspace_base", default=None
 )

@@ -12,7 +12,6 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
     User,
     get_current_user_required,
 )
-from naas_abi.apps.nexus.apps.api.app.core.database import get_db
 from naas_abi.apps.nexus.apps.api.app.services.documents.adapters.primary import (
     documents__primary_adapter__FastAPI as api,
 )
@@ -47,23 +46,6 @@ def source_control(request, tmp_path) -> SourceControlService:
     return SourceControlService(LocalGitAdapter(repos_root=str(tmp_path / "git")))
 
 
-@pytest.fixture
-def mirrored(monkeypatch) -> list[str]:
-    """What reached the sidecar copy."""
-    written: list[str] = []
-
-    async def bound(*_args, **_kwargs):
-        return "http://sidecar", "secret"
-
-    def write(_base, _secret, *, document_path: str, html: str) -> bool:
-        written.append(html)
-        return True
-
-    monkeypatch.setattr(api, "lookup_documents_sidecar", bound)
-    monkeypatch.setattr(api, "_write_document_via_sidecar", write)
-    return written
-
-
 def _client(monkeypatch, source_control, user_id: str = "user-1") -> TestClient:
     app = FastAPI()
     app.state.source_control = source_control
@@ -72,16 +54,11 @@ def _client(monkeypatch, source_control, user_id: str = "user-1") -> TestClient:
         id=user_id, email=f"{user_id}@example.com", name=user_id
     )
 
-    async def _no_db():
-        yield None
-
-    app.dependency_overrides[get_db] = _no_db
-    monkeypatch.setattr(api, "_get_coding_environment", lambda _request: None)
     return TestClient(app)
 
 
 @pytest.fixture
-def client(monkeypatch, source_control, mirrored) -> TestClient:
+def client(monkeypatch, source_control) -> TestClient:
     client = _client(monkeypatch, source_control)
     created = client.post("/documents/projects", json={**WS, "title": "Shared", "slug": "shared"})
     assert created.status_code == 200, created.text
@@ -102,7 +79,7 @@ def _edited(html: str, mark: str) -> str:
     return html.replace("</body>", f"<!-- {mark} --></body>")
 
 
-def test_the_second_save_from_the_same_revision_is_refused(client, mirrored) -> None:
+def test_the_second_save_from_the_same_revision_is_refused(client) -> None:
     opened = _read(client)
     first = _save(client, _edited(opened["html"], "alice"), opened["commit_sha"])
     assert first.status_code == 200, first.text
@@ -115,7 +92,6 @@ def test_the_second_save_from_the_same_revision_is_refused(client, mirrored) -> 
     assert detail["conflict"] is True
     assert detail["base"] == first.json()["commit_sha"]
     assert "alice" in _read(client)["html"]
-    assert len(mirrored) == 1 and "alice" in mirrored[0]
 
 
 def test_a_refused_save_lands_on_the_revision_the_conflict_names(client) -> None:
@@ -188,7 +164,7 @@ def test_a_rename_keeps_the_content_saved_while_it_ran(client, source_control, m
     assert client.get(ITEM, params=WS).json()["title"] == "Renamed"
 
 
-def test_an_action_on_an_older_revision_is_refused(client, mirrored) -> None:
+def test_an_action_on_an_older_revision_is_refused(client) -> None:
     opened = _read(client)
     _save(client, _edited(opened["html"], "alice"), opened["commit_sha"])
     template = client.get(ITEM, params=WS).json()["template_id"]
@@ -200,7 +176,6 @@ def test_an_action_on_an_older_revision_is_refused(client, mirrored) -> None:
         assert stale.status_code == 409, stale.text
         assert stale.json()["detail"]["conflict"] is True
     assert "alice" in _read(client)["html"]
-    assert len(mirrored) == 1
 
     now = client.post(f"{ITEM}/sections/duplicate", json={**WS, "index": 0})
     assert now.status_code == 200, now.text

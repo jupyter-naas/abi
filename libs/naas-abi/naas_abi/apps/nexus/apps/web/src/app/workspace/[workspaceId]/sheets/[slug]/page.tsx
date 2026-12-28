@@ -32,7 +32,7 @@ import { downloadSheetsWorkbookXlsx } from '@/lib/export-sheets-workbook-xlsx';
 import { SheetsStatusBar } from '@/components/office/office-status-bar';
 import { OfficeReadPage } from '@/components/office/office-read';
 import { Loading } from '@/components/ui/spinner';
-import { isMobileViewport, useIsMobile } from '@/hooks/use-is-mobile';
+import { useIsMobile } from '@/hooks/use-is-mobile';
 import {
   openSheetsAgentPane,
   sheetsApiErrorMessage,
@@ -57,120 +57,8 @@ function isGitWriteRaceDetail(detail: string): boolean {
     lowered.includes('pushrejected') ||
     lowered.includes('cannot lock ref') ||
     lowered.includes('but expected') ||
-    lowered.includes('git write raced') ||
-    lowered.includes('workbook sync raced') ||
-    lowered.includes('workbook branch sync raced')
+    lowered.includes('git write raced')
   );
-}
-
-function friendlyRuntimeDetail(detail: string | null | undefined): Text | null {
-  if (!detail) return null;
-  const trimmed = detail.trim();
-  if (!trimmed) return null;
-  if (isGitWriteRaceDetail(trimmed)) {
-    return msg('documents.office.page.branchRaced', { noun: 'workbook' });
-  }
-  if (trimmed.startsWith('{') || trimmed.includes('"validations"')) {
-    return msg('documents.office.page.reconnecting');
-  }
-  if (trimmed.toLowerCase().includes('already exists')) {
-    return msg('documents.office.page.reconnecting');
-  }
-  return trimmed;
-}
-
-async function ensureSheetsRuntime(
-  workspaceId: string,
-  slug: string,
-  attempts = 6,
-): Promise<{
-  ensured: boolean;
-  sidecar_ready?: boolean;
-  detail?: Text | null;
-  phase?: string | null;
-  coder_workspace?: string | null;
-  branch?: string | null;
-  coder_ui_url?: string | null;
-  environment_id?: string | null;
-}> {
-  let lastDetail: Text | null = null;
-  let lastEnsured: {
-    ensured: boolean;
-    sidecar_ready?: boolean;
-    detail?: Text | null;
-    phase?: string | null;
-    coder_workspace?: string | null;
-    branch?: string | null;
-    coder_ui_url?: string | null;
-    environment_id?: string | null;
-  } | null = null;
-  let lastMeta: {
-    coder_workspace?: string | null;
-    branch?: string | null;
-    coder_ui_url?: string | null;
-    environment_id?: string | null;
-  } = {};
-  for (let i = 0; i < attempts; i++) {
-    const res = await authFetch(
-      `/api/sheets/projects/${encodeURIComponent(slug)}/runtime?workspace_id=${encodeURIComponent(workspaceId)}`,
-      { method: 'POST' },
-    );
-    const body = (await res.json().catch(() => ({}))) as {
-      ensured?: boolean;
-      sidecar_ready?: boolean;
-      detail?: string;
-      phase?: string;
-      coder_workspace?: string;
-      branch?: string;
-      coder_ui_url?: string;
-      environment_id?: string;
-    };
-    lastMeta = {
-      coder_workspace: body.coder_workspace ?? lastMeta.coder_workspace,
-      branch: body.branch ?? lastMeta.branch,
-      coder_ui_url: body.coder_ui_url ?? lastMeta.coder_ui_url,
-      environment_id: body.environment_id ?? lastMeta.environment_id,
-    };
-    if (res.ok && body.ensured) {
-      const result = {
-        ensured: true,
-        sidecar_ready: Boolean(body.sidecar_ready),
-        detail: friendlyRuntimeDetail(body.detail) ?? null,
-        phase: body.phase ?? null,
-        coder_workspace: body.coder_workspace ?? lastMeta.coder_workspace,
-        branch: body.branch ?? lastMeta.branch,
-        coder_ui_url: body.coder_ui_url ?? lastMeta.coder_ui_url,
-        environment_id: body.environment_id ?? lastMeta.environment_id,
-      };
-      // Settle only when sidecar is healthy. Returning on the first
-      // ensured=true stuck the degraded banner while :8378 was still starting.
-      if (result.sidecar_ready) {
-        return result;
-      }
-      lastEnsured = result;
-      if (i < attempts - 1) {
-        await new Promise((r) => setTimeout(r, 1500 * Math.min(i + 1, 4)));
-        continue;
-      }
-      return result;
-    }
-    lastDetail =
-      friendlyRuntimeDetail(body.detail) || msg('documents.office.page.ensureFailed', { status: res.status });
-    if (i < attempts - 1) {
-      await new Promise((r) => setTimeout(r, 1200 * (i + 1)));
-    }
-  }
-  if (lastEnsured) {
-    return lastEnsured;
-  }
-  return {
-    ensured: false,
-    detail: lastDetail,
-    coder_workspace: lastMeta.coder_workspace ?? null,
-    branch: lastMeta.branch ?? null,
-    coder_ui_url: lastMeta.coder_ui_url ?? null,
-    environment_id: lastMeta.environment_id ?? null,
-  };
 }
 
 export default function SheetsEditorPage() {
@@ -192,15 +80,10 @@ export default function SheetsEditorPage() {
   const setFilmstrip = useSheetsStore((s) => s.setFilmstrip);
   const setReorderOpenWorkbook = useSheetsStore((s) => s.setReorderOpenWorkbook);
   const setEditorMode = useSheetsStore((s) => s.setEditorMode);
-  const setRuntimeStatus = useSheetsStore((s) => s.setRuntimeStatus);
-  const setRuntimeMeta = useSheetsStore((s) => s.setRuntimeMeta);
   const setWorkbookDirty = useSheetsStore((s) => s.setWorkbookDirty);
-  const setWorkbookSource = useSheetsStore((s) => s.setWorkbookSource);
-  const runtimeStatus = useSheetsStore((s) => s.runtimeStatus);
-  const runtimeDetail = useSheetsStore((s) => s.runtimeDetail);
   const refreshToken = useSheetsStore((s) => s.refreshToken);
   const agentWriting = useSheetsStore((s) => s.agentWriting);
-  // A phone reads the workbook; editing, and so the agent pane and the runtime, are a computer's (D1).
+  // A phone reads the workbook; editing, and so the agent pane, is a computer's (D1).
   const isPhone = useIsMobile();
 
   const [title, setTitle] = useState(slug);
@@ -227,8 +110,6 @@ export default function SheetsEditorPage() {
   const saveInFlight = useRef(false);
   const saveRef = useRef<() => Promise<void>>(async () => {});
   const refreshRef = useRef<() => Promise<void>>(async () => {});
-  // A phone reads without the runtime; a window widened past a phone's width starts it then.
-  const runtimeSkippedRef = useRef(false);
 
   useEffect(() => {
     if (!slug || isPhone) return;
@@ -251,48 +132,18 @@ export default function SheetsEditorPage() {
   useEffect(() => {
     return () => {
       useSheetsStore.getState().setWorkbookDirty(false);
-      useSheetsStore.getState().setWorkbookSource(null);
     };
   }, []);
 
-  const applyRuntime = useCallback(
-    (runtime: Awaited<ReturnType<typeof ensureSheetsRuntime>>) => {
-      setRuntimeMeta({
-        forgejoBranch: runtime.branch ?? (slug ? `sheets/${slug}` : null),
-        coderWorkspace: runtime.coder_workspace ?? (slug ? `sheets-${slug}` : null),
-        coderPhase: runtime.phase ?? null,
-        coderUiUrl: runtime.coder_ui_url ?? null,
-      });
-      if (runtime.ensured && runtime.sidecar_ready) {
-        setRuntimeStatus('ready', runtime.phase ? text(msg('documents.office.page.runtimePhase', { phase: runtime.phase })) : null);
-      } else if (runtime.ensured) {
-        setRuntimeStatus(
-          'degraded',
-          text(runtime.detail || msg('documents.office.page.sidecarNotReady')),
-        );
-      } else {
-        setRuntimeStatus(
-          'error',
-          text(runtime.detail || msg('documents.office.page.coderFallback')),
-        );
-      }
-    },
-    [setRuntimeMeta, setRuntimeStatus, slug, text],
-  );
-
   const loadWorkbook = useCallback(
-    async (opts?: { quiet?: boolean; ensureRuntime?: boolean; keepEdits?: boolean }): Promise<boolean> => {
+    async (opts?: { quiet?: boolean; keepEdits?: boolean }): Promise<boolean> => {
       if (!workspaceId || !slug) return false;
       const quiet = Boolean(opts?.quiet);
-      const wantsRuntime = opts?.ensureRuntime !== false;
-      const ensureRuntime = wantsRuntime && !isMobileViewport();
-      if (wantsRuntime && !ensureRuntime) runtimeSkippedRef.current = true;
       const gen = ++loadGenRef.current;
       if (quiet) {
         setRefreshing(true);
       } else {
         setLoading(true);
-        if (ensureRuntime) setRuntimeStatus('ensuring');
       }
       setError(null);
       try {
@@ -313,14 +164,10 @@ export default function SheetsEditorPage() {
             .catch(() => ({}))) as { detail?: unknown };
           throw officeApiError(sheetsApiErrorMessage(body.detail, ''), msg('documents.office.page.loadFailed', { noun: 'workbook' }));
         }
-        const proj = (await projRes.json()) as {
-          title: string;
-          branch?: string;
-        };
+        const proj = (await projRes.json()) as { title: string };
         const workbook = (await workbookRes.json()) as {
           html: string;
           commit_sha?: string;
-          source?: string;
         };
         if (gen !== loadGenRef.current) return false;
         if (opts?.keepEdits && dirtyRef.current) {
@@ -339,47 +186,21 @@ export default function SheetsEditorPage() {
           ),
         );
         setDirty(false);
-        setWorkbookSource(
-          workbook.source === 'sidecar' || workbook.source === 'forgejo' ? workbook.source : null,
-        );
         setSelectedSlug(slug);
         setSelectedTitle(proj.title);
-        setRuntimeMeta({
-          forgejoBranch: proj.branch || `sheets/${slug}`,
-          coderWorkspace: `sheets-${slug}`,
-        });
-        if (quiet) {
-          const src =
-            workbook.source === 'sidecar'
-              ? 'workspace'
-              : workbook.source === 'forgejo'
-                ? 'forgejo'
-                : null;
-          setStatus(msg('documents.office.page.refreshed', { noun: 'workbook', source: src ?? 'none' }));
-        }
+        if (quiet) setStatus(msg('documents.office.page.refreshed', { noun: 'workbook' }));
         setLoading(false);
         setRefreshing(false);
-        if (ensureRuntime) {
-          const runtime = await ensureSheetsRuntime(workspaceId, slug, quiet ? 2 : 6);
-          if (gen === loadGenRef.current) applyRuntime(runtime);
-        }
         return true;
       } catch (e) {
         if (gen !== loadGenRef.current) return false;
         const message = (e as Error).message;
         const shown = officeErrorText(e);
-        // Workbook load Forgejo races are not a Coder outage; keep banners separate.
         setError(
           isGitWriteRaceDetail(message)
             ? msg('documents.office.page.syncRaced', { noun: 'workbook' })
             : shown,
         );
-        if (!quiet && !isGitWriteRaceDetail(message)) {
-          setRuntimeStatus('error', text(shown));
-        } else if (!quiet) {
-          const friendly = friendlyRuntimeDetail(message);
-          setRuntimeStatus('degraded', friendly ? text(friendly) : null);
-        }
         return false;
       } finally {
         if (gen === loadGenRef.current) {
@@ -393,13 +214,8 @@ export default function SheetsEditorPage() {
       slug,
       setSelectedSlug,
       setSelectedTitle,
-      setRuntimeStatus,
-      setRuntimeMeta,
-      setWorkbookSource,
       setSelectedIndex,
-      applyRuntime,
       revision,
-      text,
     ],
   );
 
@@ -412,18 +228,12 @@ export default function SheetsEditorPage() {
       });
       if (!ok) return;
     }
-    await loadWorkbook({ quiet: true, ensureRuntime: true });
+    await loadWorkbook({ quiet: true });
   }, [loadWorkbook, confirm, t, tc]);
 
   useEffect(() => {
-    void loadWorkbook({ quiet: false, ensureRuntime: true });
+    void loadWorkbook({ quiet: false });
   }, [loadWorkbook]);
-
-  useEffect(() => {
-    if (isPhone || !runtimeSkippedRef.current) return;
-    runtimeSkippedRef.current = false;
-    void loadWorkbook({ quiet: true, ensureRuntime: true });
-  }, [isPhone, loadWorkbook]);
 
   // Auto-refresh when Abi (or store) bumps refreshToken after a sheets write tool.
   useEffect(() => {
@@ -436,7 +246,7 @@ export default function SheetsEditorPage() {
       setStatus(msg('documents.office.page.updatedOnServer', { noun: 'workbook' }));
       return;
     }
-    void loadWorkbook({ quiet: true, ensureRuntime: false, keepEdits: true });
+    void loadWorkbook({ quiet: true, keepEdits: true });
   }, [refreshToken, loadWorkbook]);
 
   useEffect(() => {
@@ -606,7 +416,7 @@ export default function SheetsEditorPage() {
           setError(officeErrorText(e));
         } else if (dirtyRef.current) {
           revision.refused(e);
-        } else if (await loadWorkbook({ quiet: true, ensureRuntime: false, keepEdits: true })) {
+        } else if (await loadWorkbook({ quiet: true, keepEdits: true })) {
           // Nothing unsaved to lose: the latest version, as Slides does.
           setStatus(msg('documents.office.conflict.reloaded', { noun: 'workbook' }));
         }
@@ -806,7 +616,7 @@ export default function SheetsEditorPage() {
         <OfficeConflictNotice
           noun="workbook"
           busy={saving || refreshing}
-          onLoadLatest={() => void loadWorkbook({ quiet: true, ensureRuntime: false })}
+          onLoadLatest={() => void loadWorkbook({ quiet: true })}
           onKeepMine={() => {
             revision.keepMine();
             void save();
@@ -817,29 +627,6 @@ export default function SheetsEditorPage() {
       {agentWriting && (
         <div className="border-b border-workspace-accent/20 bg-workspace-accent-10 px-4 py-2 text-xs text-foreground">
           {tk('agentWriting')}
-        </div>
-      )}
-
-      {runtimeStatus === 'ensuring' && (
-        <div className="border-b border-border/60 bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
-          {t('reconnecting')}
-        </div>
-      )}
-
-      {(runtimeStatus === 'error' || runtimeStatus === 'degraded') && (
-        <div
-          className={cn(
-            'border-b px-4 py-2 text-xs',
-            runtimeStatus === 'error'
-              ? 'border-amber-500/20 bg-amber-500/10 text-amber-800 dark:text-amber-200'
-              : 'border-border/60 bg-muted/40 text-muted-foreground',
-          )}
-        >
-          {runtimeStatus === 'error'
-            ? runtimeDetail && isGitWriteRaceDetail(runtimeDetail)
-              ? runtimeDetail
-              : t('coderUnavailable', { detail: runtimeDetail || t('coderUnavailableDefault') })
-            : t('degraded', { noun: 'workbook', detail: runtimeDetail || t('sidecarNotReadyDefault') })}
         </div>
       )}
 

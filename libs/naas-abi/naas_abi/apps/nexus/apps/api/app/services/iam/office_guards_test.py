@@ -64,8 +64,6 @@ class Kind:
     reads: tuple[tuple[str, dict[str, str]], ...]
     # Routes that change something: (method, path, body). Their workspace is in the body.
     writes: tuple[tuple[str, str, dict[str, Any]], ...]
-    # Routes that change something with the workspace in the query: (method, path).
-    queried_writes: tuple[tuple[str, str], ...]
     content: str
     html: str
 
@@ -82,7 +80,6 @@ def _kind(
     parts: str,
     read_parts: tuple[str, ...],
     extra_writes: tuple[tuple[str, str, dict[str, Any]], ...] = (),
-    queried_writes: tuple[tuple[str, str], ...] = (("POST", f"{PROJECT}/runtime"),),
     template_id: str | None = None,
 ) -> Kind:
     reads = [
@@ -99,7 +96,8 @@ def _kind(
     writes = [
         ("POST", "/projects", {"title": "Blocked", "slug": "blocked"}),
         ("PATCH", PROJECT, {"title": "Renamed"}),
-        ("PUT", f"{PROJECT}/{content}", {"html": html}),
+        # On an older revision: refused by a role before it is a conflict (#1301).
+        ("PUT", f"{PROJECT}/{content}", {"html": html, "base": "0" * 40}),
         (
             "POST",
             f"{PROJECT}/apply-template",
@@ -116,7 +114,6 @@ def _kind(
         module=module,
         reads=tuple(reads),
         writes=tuple(writes),
-        queried_writes=queried_writes,
         content=content,
         html=html,
     )
@@ -135,8 +132,6 @@ KINDS = (
             ("PUT", f"{PROJECT}/document", {"document": {}, "base": "0" * 40}),
             ("POST", f"{PROJECT}/publish", {}),
         ),
-        # A deck starts no Coder runtime (#2209).
-        queried_writes=(),
         # A base template, not a seed (#2204).
         template_id="abi/default",
     ),
@@ -167,14 +162,12 @@ BY_NAME = {kind.name: kind for kind in KINDS}
 class Client:
     """The three routers on one app, called as one user or another."""
 
-    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def __init__(self) -> None:
         self.user = "member"
         app = FastAPI()
         app.state.source_control = SourceControlService(InMemoryAdapter())
         for kind in KINDS:
             app.include_router(kind.module.router, prefix=f"/{kind.name}")
-            if hasattr(kind.module, "_get_coding_environment"):
-                monkeypatch.setattr(kind.module, "_get_coding_environment", lambda _r: None)
         app.dependency_overrides[get_current_user_required] = lambda: User.model_construct(
             id=self.user, email=f"{self.user}@example.com", name=self.user
         )
@@ -217,8 +210,8 @@ def _attach_deny(team: NexusIam, user: str, resource: str) -> None:
 
 
 @pytest.fixture
-def client(team, monkeypatch) -> Client:
-    return Client(monkeypatch)
+def client(team) -> Client:
+    return Client()
 
 
 @pytest.fixture(params=KINDS, ids=lambda kind: kind.name)
@@ -242,9 +235,6 @@ def test_a_viewer_changes_nothing(client: Client, kind: Kind) -> None:
     for method, path, body in kind.writes:
         response = client.call("viewer", kind, method, path, body)
         assert response.status_code == 403, (method, path, response.text)
-    for method, path in kind.queried_writes:
-        response = client.call("viewer", kind, method, path)
-        assert response.status_code == 403, (method, path, response.text)
     project = client.call("member", kind, "GET", PROJECT).json()
     assert project["title"] == "Roles"
     after = client.call("member", kind, "GET", f"{PROJECT}/{kind.content}").json()
@@ -259,9 +249,6 @@ def test_a_member_and_an_admin_write(client: Client, kind: Kind) -> None:
         for method, path, body in kind.writes:
             response = client.call(user, kind, method, path, body)
             assert response.status_code != 403, (user, method, path, response.text)
-        for method, path in kind.queried_writes:
-            response = client.call(user, kind, method, path)
-            assert response.status_code != 403, (user, method, path, response.text)
     renamed = client.call("member", kind, "PATCH", PROJECT, {"title": "Mine"})
     assert renamed.status_code == 200, renamed.text
     if kind.name == "slides":
@@ -270,7 +257,9 @@ def test_a_member_and_an_admin_write(client: Client, kind: Kind) -> None:
         body = {"document": read["document"], "base": read["commit_sha"]}
         saved = client.call("admin", kind, "PUT", f"{PROJECT}/document", body)
     else:
-        saved = client.call("admin", kind, "PUT", f"{PROJECT}/{kind.content}", {"html": kind.html})
+        read = client.call("admin", kind, "GET", f"{PROJECT}/{kind.content}").json()
+        body = {"html": kind.html, "base": read["commit_sha"]}
+        saved = client.call("admin", kind, "PUT", f"{PROJECT}/{kind.content}", body)
     assert saved.status_code == 200, saved.text
 
 
@@ -283,8 +272,6 @@ def test_a_stranger_reaches_nothing(client: Client, kind: Kind) -> None:
     for method, path, body in kind.writes:
         response = client.call("stranger", kind, method, path, body)
         assert response.status_code == 403, (method, path, response.text)
-    for method, path in kind.queried_writes:
-        assert client.call("stranger", kind, method, path).status_code == 403
 
 
 def test_a_member_of_another_workspace_is_a_stranger_here(
@@ -352,7 +339,7 @@ def test_the_history_diff_keeps_base_and_head_to_commit_ids(
 
 
 @pytest.mark.parametrize("disabled", EVERY_FEATURE)
-def test_a_kind_whose_feature_is_off_is_refused_for_the_role(monkeypatch, disabled: str) -> None:
+def test_a_kind_whose_feature_is_off_is_refused_for_the_role(disabled: str) -> None:
     everything = ["maps", "chat", "files", *EVERY_FEATURE]
     left = [feature for feature in everything if feature != disabled]
     flags = FeatureFlagsConfig(
@@ -369,7 +356,7 @@ def test_a_kind_whose_feature_is_off_is_refused_for_the_role(monkeypatch, disabl
     for user in ("owner", "member", "viewer"):
         nexus.grant(user, user, scope)
     with nexus.installed():
-        http = Client(monkeypatch)
+        http = Client()
         for other in KINDS:
             for user in ("member", "viewer"):
                 response = http.call(user, other, "GET", "/projects")

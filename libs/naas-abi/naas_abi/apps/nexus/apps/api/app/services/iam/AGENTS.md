@@ -285,6 +285,10 @@ a catalog, run the route matrix.
   `abi` always runs in process (`inprocess://abi`), Settings › Servers cannot create a server of the type `abi`, and
   chat ignores a saved one. No route asks for the actions, so they authorize nothing, and they stay for the same
   reason (their description says "Deprecated").
+- **The office runtime action stays declared** (catalog 31). `EnsureProjectRuntime` decided
+  `POST /api/{slides,documents,sheets}/projects/{slug}/runtime`, which started a Coder workspace for an open item. The
+  routes are removed (#2209, #2351): it authorizes nothing, and it stays for the same reason (its description says
+  "Deprecated").
 
 ## Access policies and default groups
 

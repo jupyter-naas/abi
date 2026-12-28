@@ -22,9 +22,8 @@ What actually runs:
    `documents_slots.py` (HTML). `rename_document` also writes
    `project.json` `title` on the HTTP/agent path.
 2. FastAPI `POST /commands` calls those verbs and commits to git,
-   which is authoritative; the sidecar's copy follows. A write names
-   the revision it was read at (`base`); a document that changed since
-   answers 409 and is left as it is
+   the only copy. A write names the revision it was read at (`base`);
+   a document that changed since answers 409 and is left as it is
    (`docs/adr/20261227_nexus_office_save_conflicts.md`).
 3. Agent tools use the same names and the same Python mutators.
 4. The web UI calls the HTTP API (PATCH for a sidebar-typed rename,

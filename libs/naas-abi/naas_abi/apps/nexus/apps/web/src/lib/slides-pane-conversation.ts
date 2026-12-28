@@ -9,7 +9,7 @@ export function slidesDeckConversationPath(slug: string): string {
   return `slides/${slug}/deck.html`;
 }
 
-/** Namespaced Forgejo/sidecar path. Legacy unscoped path is only a fallback. */
+/** Namespaced git path. Legacy unscoped path is only a fallback. */
 export function slidesOpenDeckPath(workspaceId: string, slug: string): string {
   const ws = workspaceId.trim();
   const clean = slug.trim();

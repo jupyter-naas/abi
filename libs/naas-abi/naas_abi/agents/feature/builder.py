@@ -167,7 +167,7 @@ def build_feature_agent(
     """Construct a feature office agent the way SlidesAgent.New does.
 
     Default tools stay on so the coding-workspace filesystem tools are there
-    when a Coder sidecar is bound to the request. The Markdown pretty-display
+    when Code binds a workspace to the request. The Markdown pretty-display
     pass stays off.
     """
     from naas_abi import ABIModule

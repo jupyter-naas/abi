@@ -315,7 +315,7 @@ export default function SlidesEditorPage() {
         setSelectedTitle(proj.title);
         // The deck's repository and branch, as the API names them (#2209).
         setDeckRepo({ repoId: proj.repo_id ?? null, branch: proj.branch });
-        if (quiet) setStatus(msg('documents.office.page.refreshed', { noun: 'deck', source: 'forgejo' }));
+        if (quiet) setStatus(msg('documents.office.page.refreshed', { noun: 'deck' }));
         // A quiet refresh of the page File → New left must not end that create.
         if (!quiet) clearOfficeCreate();
       } catch (e) {

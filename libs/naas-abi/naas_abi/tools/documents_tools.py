@@ -2,7 +2,6 @@
 
 Git storage is authoritative: tools read the document with its revision and save on
 that revision, so a document that changed in between is left as it is (``conflict``).
-When a Coder workspace sidecar is bound to the request, its copy follows each save.
 
 Documents live at ``documents/<slug>/document.html`` on branch ``documents/<slug>``. When the
 user has a document open in Nexus, ``documents_active_slug`` is set so tools default
@@ -33,7 +32,6 @@ from naas_abi_core.services.agent.context import (
     agent_user_email,
     agent_user_id,
     agent_user_name,
-    coder_workspace_base,
     documents_active_mode,
     documents_active_slug,
     documents_active_title,
@@ -41,7 +39,6 @@ from naas_abi_core.services.agent.context import (
     documents_research_required,
     note_documents_write,
 )
-from naas_abi_core.services.agent.tools.workspace_tools import _call as _sidecar_call
 from naas_abi_core.services.source_control.names import commit_ok
 from naas_abi_core.services.source_control.SourceControlPorts import (
     BranchNameConflictError,
@@ -546,36 +543,10 @@ def _open_document_note(slug: str) -> dict[str, Any]:
     return note
 
 
-def _sidecar_available() -> bool:
-    return bool(coder_workspace_base.get())
-
-
-def _write_document_via_sidecar(slug: str, html: str) -> dict[str, Any]:
-    paths = _resolve_paths(slug)
-    if paths.get("error"):
-        return {"error": paths["error"], "source": "sidecar"}
-    result = _sidecar_call(
-        "write_file", {"path": paths["document_path"], "content": html}
-    )
-    if result.get("error") or result.get("ok") is False:
-        return {
-            "error": result.get("error") or "sidecar write failed",
-            "source": "sidecar",
-        }
-    return {
-        "ok": True,
-        "slug": slug,
-        "path": paths["document_path"],
-        "source": "sidecar",
-        "bytes": result.get("bytes"),
-    }
-
-
 def _load_document_text(slug: str) -> tuple[str | dict[str, Any], str | None]:
     """The document (or an error) and the revision to pass ``_persist_document``.
 
-    Git storage is authoritative; the sidecar's copy is a mirror. A document that
-    is not there yet reads as the seed, with no revision.
+    A document that is not there yet reads as the seed, with no revision.
     """
     paths = _resolve_paths(slug)
     if paths.get("error"):
@@ -670,9 +641,8 @@ def _persist_document(
     default_type: str = "chore",
     meta: Callable[[dict[str, Any] | None], dict[str, Any] | None] | None = None,
 ) -> dict[str, Any]:
-    """Save on ``base``, the revision ``_load_document_text`` gave, then bring the
-    sidecar's copy up to date. A document that changed since is left as it is
-    (``conflict``), the sidecar's copy too.
+    """Save on ``base``, the revision ``_load_document_text`` gave. A document that
+    changed since is left as it is (``conflict``).
 
     ``default_type`` is the Conventional Commits type this *tool* implies
     (feat for additions, fix/refactor for edits, ...) — used only when
@@ -693,13 +663,6 @@ def _persist_document(
         )
         if result.get("error"):
             return result
-        result["sources"] = ["forgejo"]
-        if _sidecar_available():
-            mirror = _write_document_via_sidecar(slug, html)
-            if mirror.get("ok"):
-                result["sources"].append("sidecar")
-            else:
-                result["sidecar_error"] = mirror.get("error")
         result.update(leftover_write_note(html))
         return result
     except Exception as exc:  # noqa: BLE001
