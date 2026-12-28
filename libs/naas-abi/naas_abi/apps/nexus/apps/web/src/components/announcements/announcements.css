@@ -85,8 +85,11 @@
 
 .announcement-message {
   overflow-wrap: anywhere;
-  white-space: pre-line;
   color: var(--foreground-hex, #18181b);
+}
+
+.announcement-message p {
+  white-space: pre-line;
 }
 
 .announcement-message p + p {

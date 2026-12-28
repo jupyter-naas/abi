@@ -11,6 +11,7 @@ from naas_abi.apps.nexus.apps.api.app.models import (
     AnnouncementClosingModel,
     AnnouncementModel,
     UserModel,
+    WorkspaceModel,
 )
 from naas_abi.apps.nexus.apps.api.app.services.announcements.port import (
     Announcement,
@@ -26,6 +27,7 @@ from sqlalchemy import and_, delete, insert, or_, select, update
 _T = AnnouncementModel.__table__
 _C = AnnouncementClosingModel.__table__
 _U = UserModel.__table__
+_W = WorkspaceModel.__table__
 
 
 def _at(place: Place) -> Any:
@@ -156,3 +158,11 @@ class SqlAnnouncementsStore(AnnouncementsStorePort):
         )
         async with self._engine().connect() as conn:
             return {row.announcement_id: row.revision for row in (await conn.execute(query)).all()}
+
+    async def workspaces_of(self, organization_id: str) -> list[str]:
+        """The ids of the organization's workspaces (``IamAudience``)."""
+        async with self._engine().connect() as connection:
+            rows = await connection.execute(
+                select(_W.c.id).where(_W.c.organization_id == organization_id)
+            )
+            return list(rows.scalars())

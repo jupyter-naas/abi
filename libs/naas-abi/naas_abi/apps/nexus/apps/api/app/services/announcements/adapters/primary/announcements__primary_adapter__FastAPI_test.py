@@ -1,7 +1,7 @@
 """The announcements' routes on a real IAM (``knowledge_team``: ``ws-1`` and ``ws-2`` of
 ``org-1``, a user of each role, ``root`` the platform admin, ``stranger`` in neither; here
-also ``orgadmin``, who administers the organization, and ``outsider``, who works in
-``org-2``)."""
+also ``orgadmin``, who administers the organization, ``guest``, invited to ``ws-1`` alone, and
+``outsider``, who works in ``org-2``)."""
 
 from __future__ import annotations
 
@@ -29,6 +29,12 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.testing import (
     client,
     knowledge_team,
 )
+from naas_abi.apps.nexus.apps.api.app.services.settings.ontologies.modules.SettingsEventOntology import (  # noqa: E501
+    ConfigurationChange,
+)
+from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.event_audit_log import (
+    change_event,
+)
 
 PLATFORM = "/api/platform/announcements"
 ORG = "/api/organizations/org-1/announcements"
@@ -49,7 +55,12 @@ EVERYONE = {
     "owner2",
     "outsider",
     "stranger",
+    "guest",
 }
+
+
+async def workspaces_of(organization_id: str) -> list[str]:
+    return {"org-1": ["ws-1", "ws-2"], "org-2": ["ws-3"]}.get(organization_id, [])
 
 
 @pytest.fixture
@@ -58,7 +69,9 @@ def service() -> Iterator[AnnouncementsService]:
         nexus.grant("orgadmin", "admin", nexus.org("org-1"))
         nexus.grant("outsider", "member", nexus.org("org-2"))
         nexus.grant("outsider", "member", nexus.workspace("org-2", "ws-3"))
-        yield AnnouncementsService(InMemoryAnnouncementsStore(), IamAudience())
+        # Invited to a workspace alone: no role at its organization.
+        nexus.grant("guest", "member", nexus.workspace("org-1", "ws-1"))
+        yield AnnouncementsService(InMemoryAnnouncementsStore(), IamAudience(workspaces_of))
 
 
 async def call(service, user: str, method: str, path: str, **kw):
@@ -123,6 +136,7 @@ async def test_each_level_reaches_its_own_people_and_nobody_else(service) -> Non
         await announce(service, base, title=title)
     here = {"workspace_id": "ws-1", "organization_id": "org-1"}
     assert set(await titles(service, "viewer", **here)) == {"platform", "org", "ws"}
+    assert set(await titles(service, "guest", **here)) == {"platform", "org", "ws"}
     # In the organization, in another of its workspaces.
     assert set(await titles(service, "viewer2", **here)) == {"platform", "org"}
     for user in ("outsider", "stranger"):
@@ -168,3 +182,33 @@ async def test_a_refusal_says_why(service) -> None:
     refused = await call(service, "root", "POST", f"{PLATFORM}/{made['id']}/publish")
     assert refused.status_code == 422
     assert "end is past" in refused.json()["detail"]
+
+
+async def test_each_change_is_one_the_event_log_can_record(service, admin_changes) -> None:
+    """A change the log has no type for is refused (503): every operation has one."""
+    made = await announce(service, ORG, "orgadmin")
+    one = f"{ORG}/{made['id']}"
+    await call(service, "orgadmin", "PUT", one, json=body(title="Moved"))
+    await call(service, "orgadmin", "POST", f"{one}/withdraw")
+    draft = (await call(service, "orgadmin", "POST", ORG, json=body())).json()
+    await call(service, "orgadmin", "DELETE", f"{ORG}/{draft['id']}")
+    done = [r for r in admin_changes.records if r.phase == "succeeded"]
+    assert [r.action.operation for r in done] == [
+        "create_announcement",
+        "publish_announcement",
+        "edit_announcement",
+        "withdraw_announcement",
+        "create_announcement",
+        "delete_announcement",
+    ]
+    for record in done:
+        assert isinstance(change_event(record, routes.AUDIT_PREFIX), ConfigurationChange)
+    assert done[0].action.detail == "organization org-1: Maintenance"
+
+
+async def test_who_works_in_one_workspace_closes_the_organizations(service) -> None:
+    found = await announce(service, ORG)
+    close, closing = f"/api/announcements/{found['id']}/close", {"json": {"revision": 1}}
+    assert (await call(service, "outsider", "POST", close, **closing)).status_code == 404
+    assert (await call(service, "guest", "POST", close, **closing)).status_code == 204
+    assert await titles(service, "guest", workspace_id="ws-1") == []

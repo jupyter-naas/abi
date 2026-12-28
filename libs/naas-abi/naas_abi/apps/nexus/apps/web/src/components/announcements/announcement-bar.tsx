@@ -1,6 +1,6 @@
 import type { ReactNode, Ref } from 'react';
 import { useTranslations } from 'next-intl';
-import { AlertTriangle, Info, OctagonAlert, type LucideIcon } from 'lucide-react';
+import { AlertTriangle, Info, Siren, type LucideIcon } from 'lucide-react';
 import type { AnnouncementType } from '@/lib/announcements';
 import { cn } from '@/lib/utils';
 import './announcements.css';
@@ -9,7 +9,7 @@ import './announcements.css';
 export const ANNOUNCEMENT_ICONS: Record<AnnouncementType, LucideIcon> = {
   info: Info,
   warning: AlertTriangle,
-  critical: OctagonAlert,
+  critical: Siren,
 };
 
 /** The line of an announcement: its type, its title, then its controls. The banner and its preview. */

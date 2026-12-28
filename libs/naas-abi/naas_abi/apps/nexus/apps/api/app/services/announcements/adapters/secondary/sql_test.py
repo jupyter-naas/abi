@@ -50,7 +50,11 @@ async def store(nexus_db) -> SqlAnnouncementsStore:
         db.add(UserModel(id="alice", email="alice@example.com", name="Alice"))
         db.add(OrganizationModel(id="org-1", name="One", slug="one", owner_id="alice"))
         await db.flush()
-        db.add(WorkspaceModel(id="ws-1", name="One", slug="one", owner_id="alice"))
+        db.add(
+            WorkspaceModel(
+                id="ws-1", name="One", slug="one", owner_id="alice", organization_id="org-1"
+            )
+        )
         await db.commit()
     return SqlAnnouncementsStore(lambda: nexus_db.kw["bind"])
 
@@ -92,3 +96,8 @@ async def test_the_last_revision_closed_is_kept(store) -> None:
     assert await store.closed_by("alice", ["a", "b"]) == {"a": 2}
     assert await store.closed_by("bob", ["a"]) == {}
     assert await store.closed_by("alice", []) == {}
+
+
+async def test_an_organizations_workspaces(store) -> None:
+    assert await store.workspaces_of("org-1") == ["ws-1"]
+    assert await store.workspaces_of("org-2") == []

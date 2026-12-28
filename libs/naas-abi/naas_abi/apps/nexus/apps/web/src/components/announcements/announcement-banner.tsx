@@ -139,7 +139,7 @@ export function AnnouncementBanner() {
         {items.length > 1 ? (
           <button type="button" className="announcement-action" data-action="next" title={t('next')} onClick={next}>
             <span className="sr-only">{t('next')} </span>
-            {t('position', { position: index + 1, total: items.length })}
+            <bdi>{t('position', { position: index + 1, total: items.length })}</bdi>
             <ChevronRight size={14} aria-hidden="true" />
           </button>
         ) : null}

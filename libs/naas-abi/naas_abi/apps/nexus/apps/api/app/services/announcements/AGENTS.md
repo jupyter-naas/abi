@@ -15,7 +15,7 @@ links), an optional start and a required end.
 | `service.py` | `AnnouncementsService`: the settings page (`list`, `create`, `edit`, `publish`, `withdraw`, `delete`), the banner (`current`, `close`) |
 | `adapters/primary/announcements__primary_adapter__FastAPI.py` | The routes below, their guards and events |
 | `adapters/secondary/sql.py` | The store on `announcements` and `announcement_closings` (migration `0093_announcements.sql`) |
-| `adapters/secondary/iam_audience.py` | The audience as IAM decides it: `GetWorkspace`, `GetOrganization` |
+| `adapters/secondary/iam_audience.py` | The audience as IAM decides it: `GetWorkspace`; for an organization `GetOrganization`, or `GetWorkspace` in one of its workspaces (somebody invited to a workspace alone holds nothing at the organization) |
 | `adapters/secondary/memory.py` | The store of the tests |
 
 ## Routes

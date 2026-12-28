@@ -71,9 +71,8 @@ def get_announcements_service() -> AnnouncementsService:
             SqlAnnouncementsStore,
         )
 
-        _service = AnnouncementsService(
-            SqlAnnouncementsStore(lambda: database.async_engine), IamAudience()
-        )
+        store = SqlAnnouncementsStore(lambda: database.async_engine)
+        _service = AnnouncementsService(store, IamAudience(store.workspaces_of))
     return _service
 
 
