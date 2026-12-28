@@ -3,13 +3,14 @@
 /**
  * The Agent sessions panel: "New session", then the person's sessions in this workspace in
  * three groups (Waiting, Running, Recent). Each row shows the title (else the profile and the
- * start time), a state mark and the last activity. More pages load on scroll.
+ * start time), what its agent works with, a state mark and the last activity. More pages load on scroll.
  */
 import { useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Plus } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { AgentSettingsLine } from '@/components/agent-session/agent-settings-line';
 import { useAgentSessionsList } from '@/components/agent-session/workspace-agent-sessions';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
@@ -91,7 +92,10 @@ export function AgentSessionsSection() {
                   aria-label={stateLabel(session.state)}
                   title={stateLabel(session.state)}
                 />
-                <span className="agent-session-list-row-title">{sessionLabel(session, profiles)}</span>
+                <span className="agent-session-list-row-text">
+                  <span className="agent-session-list-row-title">{sessionLabel(session, profiles)}</span>
+                  <AgentSettingsLine settings={session.settings ?? null} />
+                </span>
                 <span className="agent-session-list-row-time">{lastActivity(session)}</span>
               </Link>
             );

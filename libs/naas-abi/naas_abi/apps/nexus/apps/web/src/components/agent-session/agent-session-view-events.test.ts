@@ -15,7 +15,13 @@ vi.mock('@/lib/agent-sessions/stream', async (importOriginal) => {
     ...real,
     followSession: vi.fn(async (args: Record<string, unknown> & { onEvent: (event: unknown) => void }) => {
       followed.args = args;
-      args.onEvent({ session_id: 's1', seq: 1, at: '2026-12-01T10:00:00Z', kind: 'status', turn_id: null, data: { state: 'running' } });
+      const event = (seq: number, kind: string, data: Record<string, unknown>) =>
+        args.onEvent({ session_id: 's1', seq, at: '2026-12-01T10:00:00Z', kind, turn_id: null, data });
+      event(1, 'status', { state: 'running' });
+      const model = { asked: 'claude-sonnet-5', value: 'claude-sonnet-5', source: 'used', refused: false };
+      const effort = { asked: 'high', value: 'high', source: 'used', refused: false };
+      event(2, 'agent_settings', { program: 'Claude Code', model, effort });
+      event(3, 'agent_settings', { program: 'Claude Code', model, effort: { ...effort, value: 'low' } });
     }),
   };
 });
@@ -44,6 +50,11 @@ describe("AgentSessionView: another stream of the session's events (a work run's
     expect(mounted.host.querySelector('.agent-session-title')?.textContent).toBe('Scoping agent');
     expect(mounted.host.textContent).toContain('Scoping · Running');
     expect(mounted.host.querySelector('[data-testid="agent-session-state"]')?.textContent).toContain('Running');
+    // What the agent works with comes from the events: the reader needs no right on the session.
+    expect(mounted.host.querySelector('header [data-testid="agent-settings-line"]')?.textContent).toBe(
+      'Claude Code · Sonnet 5 · Low (asked for High)',
+    );
+    expect(mounted.host.querySelector('.agent-session-chip-row')?.textContent).toBe('Effort: Low');
     expect(mounted.host.querySelector('[data-read-only]')).not.toBeNull();
     expect(mounted.host.querySelector('[data-testid="agent-session-composer"]')).toBeNull();
     expect(mounted.host.querySelector('[data-testid="agent-session-stop"]')).toBeNull();
