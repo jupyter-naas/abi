@@ -181,9 +181,33 @@ class IdentityGraphStorePort(ABC):
 
 
 @dataclass(frozen=True)
+class PersonAccess:
+    """What one person may do now, where they hold a role: the actions IAM allows them
+    (qualified, ``nexus:ListFiles``) and the features they can use (#2236)."""
+
+    user_id: str
+    # By workspace, and by organization, id.
+    workspaces: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    organizations: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    # On the platform itself: a platform administrator's.
+    platform: tuple[str, ...] = ()
+    # Feature keys, by workspace id.
+    features: dict[str, tuple[str, ...]] = field(default_factory=dict)
+
+
+class PersonAccessPort(ABC):
+    """What each person may do, as IAM decides it."""
+
+    @abstractmethod
+    async def access(self, snapshot: IdentitySnapshot) -> list[PersonAccess]:
+        """That of each user of ``snapshot`` IAM knows, where they hold a role."""
+        raise NotImplementedError
+
+
+@dataclass(frozen=True)
 class PlatformGraph:
-    """One of the platform's graphs (#2235): the platform's own, an organization's or a
-    workspace's."""
+    """One of the platform's graphs (#2235): the platform's own, an organization's, a
+    workspace's, or one person's (#2236)."""
 
     uri: URIRef
     label: str
@@ -191,6 +215,8 @@ class PlatformGraph:
     # The organization it is about, or the one its workspace is in.
     organization_id: str | None = None
     workspace_id: str | None = None
+    # The person it is about, their access in it.
+    person: PersonAccess | None = None
 
 
 class PlatformGraphAccessPort(ABC):
@@ -206,7 +232,8 @@ class PlatformGraphAccessPort(ABC):
     async def allow(self, graphs: Sequence[PlatformGraph]) -> None:
         """Let the admins of an organization read its graph and those of its workspaces,
         the admins of a workspace read its own, and take away the right to read any other
-        (a deleted organization's or workspace's)."""
+        (a deleted organization's or workspace's). A person's needs nothing: IAM lets them
+        alone read it."""
         raise NotImplementedError
 
 

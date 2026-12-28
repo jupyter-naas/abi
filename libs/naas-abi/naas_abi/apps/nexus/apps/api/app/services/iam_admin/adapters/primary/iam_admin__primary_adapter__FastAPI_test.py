@@ -685,6 +685,26 @@ def test_a_group_holding_a_role_at_a_workspace_tells_that_workspace(world, told)
     assert told == [("ws-2", False)]
 
 
+def test_what_follows_what_people_may_do_is_told_of_each_change(world, monkeypatch):
+    """A policy attached, a member of a group with no place: the graph about each person
+    (#2236) says what they may do."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
+
+    told: list[None] = []
+    monkeypatch.setattr(AUTHZ, "_access_listeners", [])
+    AUTHZ.on_access_changed(lambda: told.append(None))
+    group = post(world, "/groups", name="data-team").json()
+    member = _principal_id(world, "member")
+    told.clear()
+
+    url = f"/api/iam/admin/groups/{group['id']}/members/{member}"
+    assert world.client.put(url, headers=as_("viewer")).status_code in (403, 404)
+    get(world, f"/groups/{group['id']}")
+    assert told == []
+    assert world.client.put(url, headers=as_("root")).status_code == 200
+    assert told == [None]
+
+
 def test_what_follows_a_group_failing_leaves_its_member_change_made(world):
     async def failing(group_id: str) -> None:
         raise RuntimeError("The shared graphs could not follow")

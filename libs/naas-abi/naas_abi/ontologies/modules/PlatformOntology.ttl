@@ -89,6 +89,54 @@ abi:isActionOf a owl:AnnotationProperty ;
     skos:definition "Links an action type (an abi:ActionType subclass) to the service whose IAM catalog defines it. Inverse of has action."@en .
 
 #################################################################
+#    Permissions: what a role, a policy and a feature lead to
+#################################################################
+
+# An action type is a class, of processes. What someone may do is not a process but
+# an entry of a catalog, by name: an individual, which a graph links to and a person
+# finds, lists and follows (#2236).
+abi:Permission a owl:Class ;
+    rdfs:label "Permission"@en ;
+    skos:definition "A generically dependent continuant: the entry of a service's IAM action catalog for one action, which a policy allows or denies by name. Who is granted it may run that action."@en ;
+    skos:example "nexus:ListFiles; triple_store:Query"@en ;
+    skos:scopeNote "An individual, part of its service (nexus:hasPart), <http://ontology.naas.ai/abi/permission/<service>/<Action>>, labelled by the action's qualified name; abi:actionLevel says its access level. Written in the platform's graphs, from the IAM catalogs. Not the Common Core Ontologies' Action Permission (ont00000751), which permits by itself: this one permits nobody until a policy grants it."@en ;
+    rdfs:subClassOf abi:GenericallyDependentContinuant .
+
+abi:IAMPolicy a owl:Class ;
+    rdfs:label "IAM Policy"@en ;
+    skos:definition "A generically dependent continuant: a policy of the platform's IAM, the permissions it grants to whom it is attached to."@en ;
+    skos:example "builtin.viewer; builtin.admin"@en ;
+    rdfs:subClassOf abi:GenericallyDependentContinuant .
+
+# From an individual to a class: an annotation, as abi:hasAction.
+abi:permitsAction a owl:AnnotationProperty ;
+    rdfs:label "permits action"@en ;
+    skos:definition "Links a permission (an abi:Permission individual) to the type of the action it lets run (an abi:ActionType subclass)."@en .
+
+abi:grantsPermission a owl:ObjectProperty ;
+    rdfs:label "grants permission"@en ;
+    skos:definition "Relates a role, or an IAM policy, to a permission it gives. In a person's graph, a role grants what IAM allows that person where they bear it."@en ;
+    rdfs:range abi:Permission .
+
+abi:opensService a owl:ObjectProperty ;
+    rdfs:label "opens service"@en ;
+    skos:definition "Relates a role, or an IAM policy, to a service it grants at least one permission of: where to look, before each permission."@en ;
+    rdfs:range abi:Service .
+
+abi:isGrantedBy a owl:ObjectProperty ;
+    rdfs:subPropertyOf abi:concretizes ;
+    rdfs:label "is granted by"@en ;
+    skos:definition "Relates an access role to the IAM policy that grants it: the policy attached to the person where they bear the role."@en ;
+    rdfs:domain abi:Role ;
+    rdfs:range abi:IAMPolicy .
+
+nexus:gatesPermission a owl:ObjectProperty ;
+    rdfs:label "gates permission"@en ;
+    skos:definition "Relates a Nexus feature to a permission that is of no use without it: whoever runs the action must also be allowed nexus:UseFeature on the feature."@en ;
+    rdfs:domain nexus:Feature ;
+    rdfs:range abi:Permission .
+
+#################################################################
 #    Features and the actions they gate
 #################################################################
 

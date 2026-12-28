@@ -34,6 +34,7 @@ from naas_abi_core.services.iam.tests.iam_harness import (
     statement,
     workspace,
 )
+from naas_abi_core.services.triple_store.iam_catalog import OWN_USER_GRAPH
 
 QUERY = "triple_store:Query"
 INSERT = "triple_store:Insert"
@@ -358,13 +359,21 @@ def test_filter_returns_the_allowed_subset_in_order_and_drops_denied_items(h):
     with h.as_(bob):
         result = h.iam.filter("triple_store:ListGraphs", items)
     assert result.allowed == [graph("b"), graph("a")]
-    assert result.prefix_hints == [workspace() + "/triple_store:graph/"]
+    assert result.prefix_hints == [
+        workspace() + "/triple_store:graph/",
+        _own_graph(bob),
+    ]
+
+
+def _own_graph(person) -> str:
+    """The graph about a person, which everyone may read of themselves."""
+    return OWN_USER_GRAPH.replace("${principal.id}", person.id)
 
 
 def test_filter_hints(h):
     bob = h.user()
     with h.as_(bob):
-        assert h.iam.filter(QUERY, [graph("a")]).prefix_hints == []
+        assert h.iam.filter(QUERY, [graph("a")]).prefix_hints == [_own_graph(bob)]
     h.grant(
         bob.id,
         statement(
@@ -375,10 +384,15 @@ def test_filter_hints(h):
         assert h.iam.filter(QUERY, []).prefix_hints == [
             graph("hr"),
             graph("sales-"),
+            _own_graph(bob),
         ]
     # On behalf of a user, the user's bounded hints win over api's "anything".
     with h.as_(actor="api", on_behalf_of=bob):
-        assert h.iam.filter(QUERY, []).prefix_hints == [graph("hr"), graph("sales-")]
+        assert h.iam.filter(QUERY, []).prefix_hints == [
+            graph("hr"),
+            graph("sales-"),
+            _own_graph(bob),
+        ]
     with h.as_(actor="api"):
         assert h.iam.filter(QUERY, []).prefix_hints == [""]
 
@@ -883,7 +897,7 @@ def test_an_attachment_below_a_container_counts_at_every_container_under_it(h):
     assert not h.allowed(GET_WORKSPACE, workspace("ws-1", "org-2"), bob)
     # Lists push the container down.
     with h.as_(bob):
-        assert h.iam.filter(QUERY, []).prefix_hints == [org("org-1")]
+        assert h.iam.filter(QUERY, []).prefix_hints == [org("org-1"), _own_graph(bob)]
 
 
 def test_a_policy_at_a_module_container_reaches_only_what_it_holds(h):

@@ -125,9 +125,16 @@ class Evaluator:
         return FilterResult(allowed, self._prefix_hints(ctx, actor, user, action))
 
     def allows_every(
-        self, ctx: CallContext, action: str, service: str, resource_type: str
+        self,
+        ctx: CallContext,
+        action: str,
+        service: str,
+        resource_type: str,
+        *,
+        but_sealed: bool = False,
     ) -> bool:
-        """Whether ``action`` is allowed on every resource of the type.
+        """Whether ``action`` is allowed on every resource of the type (with
+        ``but_sealed``, on every one no seal closes to the caller).
 
         Conservative: True only when nothing could deny any of them, that is
         no seal closing the action on the type to the caller, no narrowing token,
@@ -140,10 +147,10 @@ class Evaluator:
             return False
         if ctx.on_behalf_of is not None and (user is None or user.status != "active"):
             return False
-        if any(
+        if not but_sealed and any(
             seal.closes(action)
-            and not _opens(seal, ctx)
-            and _may_name_type(seal.pattern, service, resource_type)
+            and not opens(seal, ctx)
+            and may_name_type(seal.pattern, service, resource_type)
             for seal in self._source.seals()
         ):
             return False
@@ -177,7 +184,11 @@ class Evaluator:
         # 2. Sealed resources open to their owner only, whatever the policies say.
         # Acting for a user never opens one, whoever the actor is: a call made for
         # a user (Nexus's, over the engine's facade) is the user's, not the owner's.
-        if any(not _opens(seal, ctx) for seal in self._seals(action, resource)):
+        # What a seal leaves to one person (``Seal.person``) goes on to the policies.
+        if any(
+            not opens(seal, ctx) and not _is_theirs(seal, ctx, user or actor, resource)
+            for seal in self._seals(action, resource)
+        ):
             return denied("sealed")
         # 3. Each side on its own.
         user_id = _user_id(ctx)
@@ -299,9 +310,18 @@ def _narrowed(subject: Subject | None, action: str) -> Subject | None:
     return replace(subject, statements=kept)
 
 
-def _opens(seal: Seal, ctx: CallContext) -> bool:
+def opens(seal: Seal, ctx: CallContext) -> bool:
     """Whether ``seal`` opens to the call: its owner's own, never for a user."""
     return ctx.on_behalf_of is None and _owns(seal, ctx)
+
+
+def _is_theirs(seal: Seal, ctx: CallContext, person: Subject, resource: str) -> bool:
+    """Whether ``resource`` is what the seal leaves to ``person``, the user of the
+    call (``Seal.person``)."""
+    if not seal.person or ctx.user is None:
+        return False
+    theirs = _expanded(seal.person, None, _encoded(person.principal_id), None)
+    return theirs is not None and matches(theirs, resource)
 
 
 def _owns(seal: Seal, ctx: CallContext) -> bool:
@@ -561,12 +581,20 @@ _PROBES = ("\x00", "\x00\x00")
 _NAMED_TYPE = re.compile(r"(?:^abi:|/)([a-z][a-z0-9_]*):([a-z][a-z0-9_]*)/[^:]*$")
 
 
-def _may_name_type(pattern: str, service: str, resource_type: str) -> bool:
+def may_name_type(pattern: str, service: str, resource_type: str) -> bool:
     """Whether ``pattern`` may match some resource of the type."""
     named = _NAMED_TYPE.search(pattern)
     if named is None:
         return True
     return named.groups() == (service, resource_type)
+
+
+@lru_cache(maxsize=1024)
+def actions_naming(pattern: str) -> tuple[str, ...]:
+    """The action patterns that may be on what ``pattern`` names: its service's, when
+    it says a type."""
+    named = _NAMED_TYPE.search(pattern)
+    return ("*",) if named is None else (f"{named[1]}:*",)
 
 
 def _spans_type(

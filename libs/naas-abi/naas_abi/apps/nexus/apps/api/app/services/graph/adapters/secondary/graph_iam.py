@@ -19,7 +19,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.names import org_of, workspac
 from naas_abi.apps.nexus.graph_policy_config import SCHEMA_GRAPH, is_nexus_system_graph
 from naas_abi_core.engine.call_context import as_service_account, use_call_context
 from naas_abi_core.services.iam.names import PLATFORM, encode_id, resource_name
-from naas_abi_core.services.triple_store.iam_catalog import GRAPH, SERVICE
+from naas_abi_core.services.triple_store.iam_catalog import GRAPH, SERVICE, user_graph
 
 # Any graph IRI of a workspace stands for "a new graph there": roles and the
 # workspace's own statements name ``graph/*``.
@@ -49,6 +49,12 @@ def allowed(action: str, iris: Iterable[str], *, user: Any) -> set[str]:
     with use_call_context(AUTHZ.context(user)):
         granted = set(runtime.iam().filter(f"{SERVICE}:{action}", names.values()).allowed)
     return {iri for iri, name in names.items() if name in granted}
+
+
+def own_graph(user: Any) -> str | None:
+    """The graph about the user (#2236); None with no user."""
+    user_id = AUTHZ.user_id(user)
+    return user_graph(user_id) if user_id is not None else None
 
 
 def may_create(container: str, *, user: Any) -> bool:

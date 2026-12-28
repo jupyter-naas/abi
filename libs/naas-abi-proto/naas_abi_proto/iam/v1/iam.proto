@@ -378,6 +378,21 @@ message GrantableResponse {
   repeated GrantableCatalog catalogs = 2;
 }
 
+// What a principal may do at a scope: per catalog, the actions allowed there and
+// the resource patterns they are allowed on, minus the Denies. Unlike grantable, it
+// counts what was only given to them.
+message EffectiveActionsRequest {
+  abi.common.v1.CallContext context = 1;
+  string scope = 2;
+  // Whose. Empty: the caller, who needs no iam: action for it; about another,
+  // iam:ListAttachments on them at the scope.
+  string principal_id = 3;
+}
+message EffectiveActionsResponse {
+  abi.common.v1.CallError error = 1;
+  repeated GrantableCatalog catalogs = 2;
+}
+
 // The existing resources of a type that the caller may list, in a container
 // (services/iam/AGENTS.md, "Publishers and listing"). About the caller, so it
 // needs no iam: action.

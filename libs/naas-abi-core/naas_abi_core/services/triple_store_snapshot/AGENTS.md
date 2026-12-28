@@ -4,7 +4,7 @@
 
 ## Purpose
 
-This service snapshots every named graph of the triple store (system graphs included) to object storage. It lists snapshots, restores one graph or all of them, and applies retention. It is a domain over ports only, so it works unchanged over every triple store adapter that keeps named graphs and over every object storage adapter.
+This service snapshots every named graph of the triple store (system graphs included; not the graphs about one person, `graph/platform/user/<id>`, which that person alone may read and Nexus writes again) to object storage. It lists snapshots, restores one graph or all of them, and applies retention. It is a domain over ports only, so it works unchanged over every triple store adapter that keeps named graphs and over every object storage adapter.
 
 ## Files
 

@@ -267,3 +267,48 @@ def test_an_organisation_admin_still_gives_only_what_it_holds_where_it_applies(h
             lambda: h.iam.attach_policy(wide.id, t.colleague.id, ORG_WIDE),
             graph("secret"),
         )
+
+
+def test_what_is_held_is_shared_between_equal_holdings_only(h, monkeypatch):
+    """The members of an install hold one of a few roles: what a role allows is worked
+    out once, whichever the workspace, and again for whoever holds anything else."""
+    from naas_abi_core.services.iam import grants
+
+    worked_out: list[str] = []
+    grantable = grants.Holdings.grantable
+    monkeypatch.setattr(
+        grants.Holdings,
+        "grantable",
+        lambda self, scope, **k: (
+            worked_out.append(scope) or grantable(self, scope, **k)
+        ),
+    )
+    t = contract.team(h.iam)
+    ws2 = contract.WS2
+    with as_service_account("engine"):
+        other = h.iam.ensure_user("https://idp.example", "other-member")
+        h.iam.attach_policy(roles.MEMBER, other.id, ws2)
+
+        def of(person, scope):
+            return h.iam.effective_actions(scope, principal_id=person.id)
+
+        first = of(t.member, WS1)
+        assert of(t.colleague, ws2) == of(other, ws2) == of(t.member, WS1) == first
+        assert worked_out == [WS1]
+        # A Deny on one graph of ws-2, for one of them; then a wider pattern that
+        # reaches some workspaces and not others.
+        for person, effect, action, resource, scope in (
+            (other, "Deny", contract.INSERT, "${scope}/triple_store:graph/a", ws2),
+            (t.member, "Allow", "triple_store:DropGraph", f"{WS1[:-1]}?/*", None),
+        ):
+            policy = h.iam.create_policy(
+                f"{effect} {action}",
+                contract.document(statement(effect, [action], [resource])),
+            )
+            h.iam.attach_policy(policy.id, person.id, scope)
+        assert of(other, ws2) != first == of(t.colleague, ws2)
+        assert of(t.member, WS1) != first
+        for person, scope in ((other, ws2), (t.member, WS1), (t.member, ws2)):
+            again = of(person, scope)
+            h.iam._held.clear()
+            assert of(person, scope) == again

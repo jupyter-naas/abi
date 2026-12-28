@@ -11,6 +11,8 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.query.search import (
     _fragment,
     search_entities,
 )
+from naas_abi.apps.nexus.apps.api.app.services.graph.query.sparql_safe import sparql_is_permission
+from naas_abi_core.services.iam.action_types import permission_iri
 
 DOC = "http://ontology.naas.ai/documents#"
 G = "http://ontology.naas.ai/graph/data"
@@ -142,6 +144,21 @@ def test_classes_first_then_individuals_and_sorting() -> None:
         "Alpha order",
         "Beta order",
     ]
+
+
+def test_iams_permissions_come_after_the_other_individuals() -> None:
+    """A search for "workspace" matches dozens of them: the people come first (#2236)."""
+    permission = permission_iri("nexus", "UpdateWorkspace")
+    store = _RoutedStore(
+        individuals=[
+            _row(uri=permission, cls=DOC + "Permission", label="nexus:UpdateWorkspace", g=G),
+            _row(uri=DOC + "zoe", cls=DOC + "Person", label="Zoe Workspace", g=G),
+        ],
+    )
+    hits = search_entities(store, graph_uris=[G], query="workspace", limit=20)
+    assert [h.label for h in hits] == ["Zoe Workspace", "nexus:UpdateWorkspace"]
+    # Before the limit, not only on what it leaves.
+    assert f"ORDER BY {sparql_is_permission('?uri')}" in store.queries[1]
 
 
 def test_limit_caps_each_kind() -> None:

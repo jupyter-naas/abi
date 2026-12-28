@@ -157,6 +157,7 @@ class Authz:
         self._containers: dict[str, tuple[str, float]] = {}
         self._offers: dict[str, tuple[Any, float]] = {}
         self._offer_listeners: list[Callable[[], None]] = []
+        self._access_listeners: list[Callable[[], None]] = []
 
     # -- identity ------------------------------------------------------------
 
@@ -221,6 +222,17 @@ class Authz:
         changed it: what is derived from the offers (the platform's graphs) follows."""
         if listener not in self._offer_listeners:
             self._offer_listeners.append(listener)
+
+    def access_changed(self) -> None:
+        """Tell what is derived from what people may do that IAM was changed by hand: a
+        policy attached or detached, a member of a group."""
+        for listener in self._access_listeners:
+            listener()
+
+    def on_access_changed(self, listener: Callable[[], None]) -> None:
+        """``listener()`` after such a change in this process (``access_changed``)."""
+        if listener not in self._access_listeners:
+            self._access_listeners.append(listener)
 
     def _drop_workspace(self, workspace: str | None) -> None:
         if workspace is None:

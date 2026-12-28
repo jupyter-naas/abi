@@ -21,8 +21,10 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.query.query__schema import 
 )
 from naas_abi.apps.nexus.apps.api.app.services.graph.query.sparql_safe import (
     sparql_iri,
+    sparql_is_permission,
     sparql_string_literal,
 )
+from naas_abi_core.services.iam.action_types import is_permission
 
 _RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
 _RDFS_LABEL = "http://www.w3.org/2000/01/rdf-schema#label"
@@ -118,7 +120,7 @@ def search_entities(
                 FILTER({match("?mv")})
             }})
         }} }} GROUP BY ?uri ?g
-        ORDER BY LCASE(?label) ?uri ?g
+        ORDER BY {sparql_is_permission("?uri")} LCASE(?label) ?uri ?g
         LIMIT {int(limit)}
         """
     )
@@ -166,7 +168,7 @@ def search_entities(
                 instance_count=0,
             )
         )
-    ind_hits.sort(key=lambda h: h.label.lower())
+    ind_hits.sort(key=lambda h: (is_permission(h.uri), h.label.lower()))
 
     # classes first, then individuals — each kind capped at `limit`.
     return tuple(class_hits[:limit] + ind_hits[:limit])

@@ -192,12 +192,15 @@ class ResourceGuard:
         decision = iam.authorize(self.action(action), self.name(type, parts))
         return decision.reason in ("explicit_deny", "sealed", "suspended")
 
-    def allows_every(self, action: str, type: str) -> bool:
-        """Whether the caller may perform ``action`` on every resource of the type."""
+    def allows_every(self, action: str, type: str, *, but_sealed: bool = False) -> bool:
+        """Whether the caller may perform ``action`` on every resource of the type
+        (with ``but_sealed``, every one that no seal closes to them)."""
         iam = self.iam
         if iam is None:
             return True
-        return iam.allows_every(self.action(action), self.service, type)
+        return iam.allows_every(
+            self.action(action), self.service, type, but_sealed=but_sealed
+        )
 
     def filter(
         self,
