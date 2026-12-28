@@ -868,7 +868,7 @@ export default function OrgUsersPage() {
             <aside
               className={
                 isMobile
-                  ? 'fixed inset-x-0 bottom-0 top-[var(--top-banners-height,0px)] z-40 flex flex-col bg-background'
+                  ? 'fixed inset-x-0 bottom-0 below-banners z-40 flex flex-col bg-background'
                   : 'flex h-full shrink-0 flex-col border-s border-border/50 bg-background'
               }
               style={isMobile ? undefined : { width: paneWidth }}

@@ -612,7 +612,7 @@ function AgentIdCard({ mod, onClose, cfg, workspaceId }: { mod: ModuleInfo; onCl
   return (
     <>
       <div className="fixed inset-0 z-40 bg-black/20 backdrop-blur-sm" onClick={onClose} />
-      <div className="fixed bottom-0 end-0 top-[var(--top-banners-height,0px)] z-50 flex w-full max-w-md flex-col bg-background shadow-2xl border-s">
+      <div className="fixed bottom-0 end-0 below-banners z-50 flex w-full max-w-md flex-col bg-background shadow-2xl border-s">
         <div className="flex items-center justify-between border-b px-5 py-4">
           <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{t('title')}</span>
           <button onClick={onClose} aria-label={tc('close')} className="p-1 text-muted-foreground hover:bg-muted hover:text-foreground">

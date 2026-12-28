@@ -1007,6 +1007,11 @@ html[data-announcement] body {
   padding-top: var(--top-banners-height);
 }
 
+/* A panel fixed to the window starts below them. */
+.below-banners {
+  top: var(--top-banners-height, 0px);
+}
+
 html[data-view-as] .h-screen,
 html[data-announcement] .h-screen {
   height: calc(100vh - var(--top-banners-height));
