@@ -172,7 +172,7 @@ ENDINGS = {
     "final review": RULE_TO_MOVE,
     "final security": RULE_TO_APPROVE,
     "qa": "`task.show` prints the task and its notes at any time. Start by bringing the app up, listening on 127.0.0.1 only, if it has one, then tell me what you'd check and wait for me.",
-    "join": "When the way is clear, write a note that says so with `task.note`, then stop: I land the task again with Retry, or an administrator of its workspace does when I may not land it.",
+    "join": "When the way is clear, write a note that says so with `task.note`, then stop: I land the task again with Retry, or a workspace administrator does when I may not.",
 }
 
 
@@ -459,7 +459,7 @@ def test_join_brief_carries_the_latest_notes():
             "done",
             (
                 "write what you found for the builder, then send it back:\n\n    task.note <your findings, as its text>\n"
-                "    task.move in_progress\n\nWhen the way is clear, write a note that says so with `task.note`, then stop: I land the task again with Retry, or an administrator of its workspace does when I may not land it."
+                "    task.move in_progress\n\nWhen the way is clear, write a note that says so with `task.note`, then stop: I land the task again with Retry, or a workspace administrator does when I may not."
             ),
         ),
     ],
@@ -586,7 +586,7 @@ def test_the_landing_agent_sends_work_back_waits_for_me_or_lands_again():
     )
     assert "then stop: the task waits in Done for me." in brief
     assert (
-        "When the way is clear, write a note that says so with `task.note`, then stop: I land the task again with Retry, or an administrator of its workspace does when I may not land it."
+        "When the way is clear, write a note that says so with `task.note`, then stop: I land the task again with Retry, or a workspace administrator does when I may not."
         in brief
     )
     assert brief.index("task.move in_progress") < brief.index("When the way is clear")
@@ -622,7 +622,7 @@ def test_the_landing_agent_of_a_pull_request_rebases_onto_the_remote_s_target_th
         and "merges it, then removes the branch" in brief
     )
     assert (
-        "When the way is clear, write a note that says so with `task.note`, then stop: I land the task again with Retry, or an administrator of its workspace does when I may not land it."
+        "When the way is clear, write a note that says so with `task.note`, then stop: I land the task again with Retry, or a workspace administrator does when I may not."
         in brief
     )
 
@@ -680,7 +680,7 @@ def test_a_resumed_landing_agent_hears_why_landing_failed_again_and_what_was_wri
     assert "I pulled main in the shared checkout." in note
     assert (
         "Check git again before you decide." in note
-        and "When the way is clear, write a note that says so with `task.note`, then stop: I land the task again with Retry, or an administrator of its workspace does when I may not land it."
+        and "When the way is clear, write a note that says so with `task.note`, then stop: I land the task again with Retry, or a workspace administrator does when I may not."
         in note
     )
     assert "Notes" not in landing_note(12, PUSH_REJECTED)

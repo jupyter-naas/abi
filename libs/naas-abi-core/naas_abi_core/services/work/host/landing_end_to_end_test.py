@@ -15,6 +15,7 @@ and the PostgreSQL document adapters.
   head.
 - A task that lands on a new branch, with a push after QA: Done merges nothing onto the new branch and says why; a
   Retry refuses again; once the task went through QA again, the new branch holds the new head, and Done lands it.
+- A build that moves on through its tool before it pushed: refused, with what to do; once it pushed, it moves on.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.in_memory_source_contro
 from naas_abi_core.services.work.tests.landing_world import (
     InMemoryForge,
     World,
+    a_build_moves_on_once_its_work_is_pushed,
     a_new_branch_task_with_a_push_after_the_review_merges_nothing,
     a_push_after_the_read_merges_nothing,
     a_push_after_the_review_merges_nothing,
@@ -84,3 +86,7 @@ def test_a_new_branch_task_with_a_push_after_the_review_merges_nothing_until_it_
     world: World, repository: str
 ):
     a_new_branch_task_with_a_push_after_the_review_merges_nothing(world, repository)
+
+
+def test_a_build_moves_on_once_its_work_is_pushed(world: World, repository: str):
+    a_build_moves_on_once_its_work_is_pushed(world, repository)

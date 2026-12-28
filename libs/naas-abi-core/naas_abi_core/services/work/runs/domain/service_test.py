@@ -2129,7 +2129,7 @@ async def test_git_refusing_a_landing_starts_the_done_agent_on_the_task_s_branch
     )
     assert (
         f"Landing it failed: {PUSH_REJECTED}" in spec.brief
-        and "I land the task again with Retry, or an administrator of its workspace does when I may not land it."
+        and "I land the task again with Retry, or a workspace administrator does when I may not."
         in spec.brief
     )
     assert spec.brief.index("Never touch main.") < spec.brief.index(INSTRUCTIONS)

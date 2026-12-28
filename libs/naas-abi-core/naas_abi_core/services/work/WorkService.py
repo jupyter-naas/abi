@@ -144,6 +144,7 @@ from naas_abi_core.services.work.workflows.domain import models as workflow_mode
 from naas_abi_core.services.work.WorkPorts import (
     CLEARABLE_SCHEDULE_FIELDS,
     MAX_BOARD_TASK_IDS,
+    AgentClone,
     Board,
     Event,
     File,
@@ -1922,7 +1923,8 @@ class WorkService(CoordinatorOperations, ServiceBase):
             self._require_task("LandTask", card, workspace)
         except PermissionDeniedError as denied:
             raise WorkRefused(
-                f"You may not land #{card.id} (work:LandTask): ask an administrator of its workspace to land it.",
+                f"You may not land #{card.id} (work:LandTask): a workspace administrator can land it, or retry this "
+                "landing.",
                 action=denied.action,
                 resource=denied.resource,
             ) from denied
@@ -2348,7 +2350,12 @@ class WorkService(CoordinatorOperations, ServiceBase):
     # The operations of a run's agent on its own task
 
     def agent_task(
-        self, session_id: str, container: str, op: str, args: dict[str, Any]
+        self,
+        session_id: str,
+        container: str,
+        op: str,
+        args: dict[str, Any],
+        clone: AgentClone | None = None,
     ) -> dict[str, Any]:
         """One operation of `AgentTaskOps` for the agent of the session `session_id`, on the task linked to it, as the
         session's owner (the call's caller). `container` is the session's container, as the `agent_session` service
@@ -2366,7 +2373,10 @@ class WorkService(CoordinatorOperations, ServiceBase):
         the work service's, as after that person's own move, and a key of one session holds no right to start
         another one. The person's own rights still decide each of these: a move into the column that lands needs their
         `LandTask`, and their right to merge into the repository, as their own move there does. The board asks it while
-        it makes the move (`_agent_change`): a vote, or an approval that a hold keeps in place, needs neither."""
+        it makes the move (`_agent_change`): a vote, or an approval that a hold keeps in place, needs neither.
+
+        `clone`: the clone in the session's sandbox. With it, a build that moves its task on is refused while the
+        forge lacks its work (`_require_pushed`)."""
         _session_id(session_id)
         if not isinstance(op, str) or op not in AGENT_TASK_ACTIONS:
             refused = isinstance(op, str) and op in AGENT_TASK_REFUSED
@@ -2417,6 +2427,9 @@ class WorkService(CoordinatorOperations, ServiceBase):
 
         changes = not reads and op not in AGENT_TASK_STAGED
         if changes:
+            if op in ("move", "approve") and clone is not None:
+                stage = args.get("stage") if op == "move" else None
+                self._require_pushed(session_id, card.id, stage, clone, workspace)
             done = self._agent_change(session_id, op, args, card, workspace)
         else:
             done = self._in(
@@ -2433,6 +2446,36 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 **_agent_task_targets(op, args, done),
             )
         return _plain_json(done)
+
+    def _require_pushed(
+        self,
+        session_id: str,
+        task_id: int,
+        stage: Any,
+        clone: AgentClone,
+        workspace: str,
+    ) -> None:
+        """A build's work is on the forge before its agent moves the task on: `WorkInvalid` says what to push. Read as
+        the session's owner without the key's scope, which holds no right on the forge. A clone or a forge that can't
+        be read stops nothing (`RunService.check_pushed`)."""
+        if stage is not None and not isinstance(stage, str):
+            return  # the board refuses it
+        with _past_the_key():
+            work = self._in(
+                workspace, lambda w: w.runs.work_to_push(task_id, session_id, stage)
+            )
+            if work is None or work.repository != clone.repository:
+                return  # nothing to push, or the project changed its repository since: this clone can't push there
+            head: str | None = None
+            try:
+                head = clone.head()  # in the caller's thread: it reads the sandbox
+            except Exception:  # not read: the check says so on the task
+                log.warning(
+                    "work: the clone of session %s was not read",
+                    session_id,
+                    exc_info=True,
+                )
+            self._in(workspace, lambda w: w.runs.check_pushed(work, head))
 
     def _agent_change(
         self,

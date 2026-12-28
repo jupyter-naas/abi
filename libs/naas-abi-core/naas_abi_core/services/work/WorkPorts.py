@@ -18,7 +18,7 @@ refused action raises IAM's `PermissionDeniedError`, or `WorkNotFound` when the 
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Protocol
@@ -81,6 +81,15 @@ class WorkRefused(WorkError, PermissionDeniedError):
 
     def __init__(self, message: str, *, action: str = "", resource: str = "") -> None:
         PermissionDeniedError.__init__(self, action, resource, message=message)
+
+
+@dataclass(frozen=True)
+class AgentClone:
+    """The clone of a repository (its `source_control` id) in the sandbox of an agent's session. `head` reads the commit
+    it is on, and raises when it can't. In process only, as `WorkService.agent_task`."""
+
+    repository: str
+    head: Callable[[], str]
 
 
 class WorkBusy(WorkError):

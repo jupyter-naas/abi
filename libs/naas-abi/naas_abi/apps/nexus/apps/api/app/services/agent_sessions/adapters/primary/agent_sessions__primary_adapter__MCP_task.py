@@ -6,13 +6,15 @@ session key.
 
 Every tool calls ``WorkService.agent_task`` with the id and the container of the
 key's session, never a value the agent gives: the task is the one linked to that
-session, and the work service checks the owner's rights on it. Three tools also
+session, and the work service checks the owner's rights on it. These tools also
 use the session's sandbox, through the ``agent_session`` service:
 
 * ``task_files`` puts each file of the task into the sandbox, once its sha256 is
   checked here;
 * ``task_attach`` reads each path from the sandbox, then uploads the files, which
   the work service attaches all at once or not at all;
+* ``task_move`` and ``task_approve`` give the work service the session's clone: a
+  build that moves on is refused while the forge lacks the commit it is on;
 * ``task_note`` with ``at`` reads the lines it pins from the session's clone, and
   the commit the clone is on: lines not committed yet are not in that commit, so
   the tool's text asks for a commit first.
@@ -54,7 +56,12 @@ from naas_abi_core.services.work.board.domain.files import (
 from naas_abi_core.services.work.board.domain.models import InvalidTask
 from naas_abi_core.services.work.board.domain.plan import parse_new_task, parse_subtask
 from naas_abi_core.services.work.runs.domain.agent_tools import TASK_TOOLS
-from naas_abi_core.services.work.WorkPorts import WorkInvalid, WorkNotFound, WorkUnavailable
+from naas_abi_core.services.work.WorkPorts import (
+    AgentClone,
+    WorkInvalid,
+    WorkNotFound,
+    WorkUnavailable,
+)
 
 # Where a session's start clones its repository: ``/sandbox/<name>``.
 CLONES = "/sandbox"
@@ -117,11 +124,14 @@ class Tools:
             raise WorkInvalid(str(exc)) from None
         return answer
 
-    def _op(self, op: str, **args: Any) -> dict[str, Any]:
+    def _op(self, op: str, clone: AgentClone | None = None, /, **args: Any) -> dict[str, Any]:
         agent_task = getattr(self.work, "agent_task", None)
         if not callable(agent_task):  # a client of the work service: no such call there
             raise WorkUnavailable(NOT_SERVED_HERE)
-        done: dict[str, Any] = agent_task(self.session.id, self.session.container, op, args)
+        given = {"clone": clone} if clone is not None else {}
+        done: dict[str, Any] = agent_task(
+            self.session.id, self.session.container, op, args, **given
+        )
         return done
 
     # -- the task --------------------------------------------------------------------------
@@ -161,10 +171,18 @@ class Tools:
         return Answer(done, f"Note added to #{done['id']}.")
 
     def _move(self, stage: str) -> Answer:
-        return _taken(self._op("move", stage=stage))
+        return _taken(self._leave("move", stage=stage))
 
     def _approve(self) -> Answer:
-        return _taken(self._op("approve"))
+        return _taken(self._leave("approve"))
+
+    def _leave(self, op: str, **args: Any) -> dict[str, Any]:
+        """The operation with the session's clone: read only for a build."""
+        repository = self.session.repository
+        if not repository:
+            return self._op(op, **args)
+        clone = f"{CLONES}/{repository_folder(repository)}"
+        return self._op(op, AgentClone(repository, partial(self._commit, clone)), **args)
 
     def _workflow(self, name: str | int | None = None) -> Answer:
         if name is None:

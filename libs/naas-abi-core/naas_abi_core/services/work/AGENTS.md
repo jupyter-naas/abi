@@ -461,7 +461,8 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   reviewer or a helper that resumes first brings its clone to the pushed branch (`Changes.fetched`), and the briefs
   compare with `origin/<base>`, since a clone has most branches only so. `Stay.clone`, `Changes.clone` and
   `Family.clone` say that the project has a repository. A project with no repository, or a run with no branch, starts
-  with no clone, and its briefs ask for no push. `SessionStart.setup` is not
+  with no clone, and its briefs ask for no push. A brief alone is not enough: the agent's own move checks it (see
+  "The call for agents"). `SessionStart.setup` is not
   run yet.
 
 **The organisations: coordinators, waits and Masters.** Beside the composition of each workspace, the host composes
@@ -561,7 +562,14 @@ composed (the host tests that need none).
   lock, once the votes are counted, just before the task leaves its column. A move that would land the task stops there
   with nothing saved, the right is asked for the place it lands in, and the move is made again; it goes through only
   when it lands in a place that was checked (after 3 other places, `WorkConflict`). So a vote or an approval that leaves
-  the task where it is needs no right to land, and the vote that ends a dispute into the column that lands does. The
+  the task where it is needs no right to land, and the vote that ends a dispute into the column that lands does.
+  A build moves on only with its work on the forge (`_require_pushed`): with the session's clone (`AgentClone`, given
+  by ABI's MCP route), a forward `move` or an `approve` of the task's build is refused, before the board is asked,
+  while the forge lacks its branch (`RunService.work_to_push`) or the commit its clone is on (`check_pushed`). The
+  refusal says to commit, push and move again. The forge is read as the owner without the key's scope, 20 s at most
+  (`ROUND_HEAD_SECONDS`), never under the board's lock. A forge or a clone that can't be read stops nothing: a note of
+  the work service says so to the next agents, once a stay. A person's move is not checked, nor a move back, a session
+  with no clone, or a project whose repository changed since the clone. Files not committed are not seen. The
   board's refusals are `WorkInvalid` or `WorkNotFound` with its words; each change is
   recorded (`agent_<op>`: `agent_move`, `agent_note`...), with the target of `note_to` (`target`) and the tasks that
   `create_task`, `add_subtask` and `split` made (`made`; a proposal's id as `proposal`), never a read nor a staged part
@@ -1713,6 +1721,8 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
     head and opens its pull request into main. A push after QA: Done merges nothing onto the new branch and fails
     with "The task's branch moved after the review at …"; a Retry refuses again. Back to QA (the new branch takes the
     new head, pinned to it), then Done lands it, with the pull request left open for others.
+  - `a_build_moves_on_once_its_work_is_pushed`: the build's own move (`agent_task`, with its session's clone) is
+    refused while the forge lacks the branch, then while it lacks the clone's last commit; then it goes on.
 
   `host/landing_end_to_end_test.py` runs them on the in-memory forges (the default one and `github`), on SQLite and
   PostgreSQL, in CI. `host/landing_live_test.py` runs them on live scratch repositories: Forgejo as the default forge,

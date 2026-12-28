@@ -870,6 +870,26 @@ def test_a_note_on_a_task_of_the_family_names_it():
     assert ops.calls == [("note_to", {"task": 12, "body": "Mind the API."})]
 
 
+@pytest.mark.parametrize("name, given", [("task_move", {"stage": "review"}), ("task_approve", {})])
+def test_a_move_gives_the_sessions_clone_to_the_work_service(name: str, given: dict[str, Any]):
+    """The work service reads it for a build only; a session with no clone gives none."""
+    clones: list[Any] = []
+
+    class Moves:
+        def agent_task(self, _id: str, _container: str, _op: str, args: Any, **more: Any) -> Any:
+            assert args == given
+            clones.append(more.get("clone"))
+            return {"id": 12, "label": "Review", "moved": True}
+
+    files = Clone({"/sandbox/web/.git/HEAD": f"{COMMIT}\n"})
+    for repository in ("github:acme/web", None):
+        session: Any = SimpleNamespace(id="s-1", container="c", repository=repository)
+        task_tools.Tools(session=session, sessions=files, work=Moves()).call(name, dict(given))
+
+    clone, none = clones
+    assert (clone.repository, clone.head(), none) == ("github:acme/web", COMMIT, None)
+
+
 def _pin(git: dict[str, str], at: str, repository: str | None = "acme/web") -> dict[str, Any]:
     files = {"/sandbox/web/src/a.py": "one\ntwo\nthree\n"}
     files |= {f"/sandbox/web/.git/{name}": text for name, text in git.items()}

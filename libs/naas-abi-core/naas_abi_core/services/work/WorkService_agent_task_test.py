@@ -575,7 +575,7 @@ def test_an_agents_move_that_lands_needs_its_owners_right_to_land(
     assert isinstance(refused.value, WorkRefused)
     assert refused.value.action == "work:LandTask"
     assert str(refused.value) == (
-        f"You may not land #{b.task.id} (work:LandTask): ask an administrator of its workspace to land it."
+        f"You may not land #{b.task.id} (work:LandTask): a workspace administrator can land it, or retry this landing."
     )
     assert asked == [(b.task.id, "review")]
     with h.as_(people["admin"]):

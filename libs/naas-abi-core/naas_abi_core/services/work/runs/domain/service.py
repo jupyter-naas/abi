@@ -31,6 +31,7 @@ from naas_abi_core.services.work.branches import branch_name
 from naas_abi_core.services.work.runs.domain.briefs import (
     NEW_FINDINGS,
     PUSH_ASK,
+    SHORT,
     Changes,
     FailedLanding,
     Family,
@@ -75,6 +76,7 @@ from naas_abi_core.services.work.runs.domain.family import family_of, unlanded
 from naas_abi_core.services.work.runs.domain.models import (
     NO_WORKFLOW,
     Availability,
+    By,
     ChangesPlace,
     Column,
     FileInfo,
@@ -103,6 +105,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     TaskInfo,
     TaskLanding,
     Workflow,
+    WorkToPush,
     availability,
     is_real_run,
 )
@@ -2561,6 +2564,90 @@ class RunService:
         except LookupError:
             return await self._runs.of_task(task_id)
         return await self._sessions_of(task)
+
+    # The work a build moves on with
+
+    async def work_to_push(
+        self, task_id: int, session_id: str, stage: str | None
+    ) -> WorkToPush | None:
+        """What the forge must have before the agent of `session_id` moves its task on to `stage` (None: approves it),
+        since the next agents and the landing read the branch there. None when nothing is to check: it is no build
+        the work service started on a branch, it sends the task back or takes no edge of agents (the board says so),
+        or the project has no repository."""
+        if self._heads is None:
+            return None
+        task = await self._tasks.task(task_id)
+        run = await self._live_in(task_id, session_id)
+        if (
+            run is None
+            or run.origin is not Origin.STARTED
+            or run.role is not Role.BUILDS
+            or run.branch is None
+            or run.column != task.stage
+        ):
+            return None
+        if stage is not None and task.workflow.column(stage) is not None:
+            edge = task.workflow.edge(task.stage, stage)
+            if edge is None or edge.by is not By.AGENTS or task.workflow.backward(edge):
+                return None
+        project = await self._projects.project(task.project_id)
+        if project.forge is None:
+            return None
+        return WorkToPush(
+            task_id, project.forge.repository, run.branch, task.stage_since
+        )
+
+    async def check_pushed(self, work: WorkToPush, head: str | None) -> None:
+        """Refuses the move (RunRefused, saying what to do) when the forge lacks the branch, or the branch lacks
+        `head`, the commit the agent's clone is on. What can't be read decides nothing: the move goes on, and a note
+        of the work service says so to the next agents, once a stay. `head` None: the clone was not read."""
+        assert self._heads is not None
+        repository, branch = work.repository, work.branch
+        push = (
+            f"Commit your work, push it (`git push -u origin HEAD:{branch}`; add `--force-with-lease` after a rebase), "
+            "then move the task again."
+        )
+        try:
+            async with asyncio.timeout(ROUND_HEAD_SECONDS):
+                there = await self._heads.head(repository, branch)
+                holds = (
+                    there is not None
+                    and head is not None
+                    and await self._heads.holds(repository, branch, head)
+                )
+        except Exception:
+            log.warning(
+                "work: whether %s of %s is pushed was not read",
+                branch,
+                repository,
+                exc_info=True,
+            )
+            await self._unchecked(work, "the forge could not be read")
+            return
+        if there is None:
+            raise RunRefused(
+                f"{repository} has no branch {branch}: the next agents and the landing read your work there, not in "
+                f"your checkout. {push}"
+            )
+        if head is None:
+            await self._unchecked(work, "the agent's checkout could not be read")
+        elif not holds:
+            raise RunRefused(
+                f"The branch {branch} of {repository} does not have {head[:SHORT]}, the commit your checkout is on: the "
+                f"next agents and the landing read your work there, not in your checkout. {push}"
+            )
+
+    async def _unchecked(self, work: WorkToPush, why: str) -> None:
+        body = (
+            f"The work service could not check that the build pushed all its work to {work.branch}: {why}. The move goes "
+            "on. If that branch lacks work the summary names, send the task back."
+        )
+        for note in await self._tasks.notes(work.task_id):
+            if note.body == body and (
+                work.since is None or note.created_at >= work.since
+            ):
+                return  # told already in this stay
+        await self._tasks.add_note(work.task_id, body)
 
     async def may_be_starting(self, project_id: int, session_id: str) -> bool:
         """Whether the agent session may be one a run of the project is starting or resuming: its agent has its brief

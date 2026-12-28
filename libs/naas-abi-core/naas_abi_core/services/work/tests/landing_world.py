@@ -19,6 +19,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
+import pytest
+
 from naas_abi_core.engine.call_context import as_service_account, current_call_context
 from naas_abi_core.engine.IEngine import IEngine
 from naas_abi_core.services.agent_session.adapters.secondary.LivePublisherAdapters import (
@@ -43,8 +45,9 @@ from naas_abi_core.services.agent_session.iam_catalog import (
 )
 from naas_abi_core.services.agent_session.tests.support import FAKE, build
 from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStoreMemory
+from naas_abi_core.services.iam.catalog import ActionSpec, ResourceType
 from naas_abi_core.services.iam.IAMService import IAMService
-from naas_abi_core.services.iam.tests.iam_harness import NEXUS, IAMHarness
+from naas_abi_core.services.iam.tests.iam_harness import NEXUS, IAMHarness, statement
 from naas_abi_core.services.source_control.iam_catalog import CATALOG as SC_CATALOG
 from naas_abi_core.services.source_control.SourceControlPorts import (
     PROPOSAL_CLOSED,
@@ -81,11 +84,13 @@ from naas_abi_core.services.work.runs.adapters.secondary.source_control_heads im
 )
 from naas_abi_core.services.work.runs.domain.models import RunStatus
 from naas_abi_core.services.work.WorkPorts import (
+    AgentClone,
     LineComment,
     NewProject,
     NewTask,
     Run,
     SendBack,
+    WorkInvalid,
 )
 from naas_abi_core.services.work.WorkService import WorkService
 
@@ -190,6 +195,18 @@ class LiveForge:
         if branch in self.branches(repository):
             with contextlib.suppress(BranchNotFoundError):
                 adapter.delete_branch(repo_id=repo, name=branch)
+
+
+# Nexus's own actions also have the switch of a workspace's features, which an agent's tool asks for.
+FEATURES = dataclasses.replace(
+    NEXUS,
+    version=NEXUS.version + 1,
+    resource_types=(
+        *NEXUS.resource_types,
+        ResourceType("feature", id="opaque", policy_only=True),
+    ),
+    actions=(*NEXUS.actions, ActionSpec("UseFeature", "read", ("feature",))),
+)
 
 
 class LocalBus:
@@ -458,12 +475,17 @@ def landing_world(
     """The world on `sc` (its forges unbound to IAM yet), with `forge` beside it."""
     iam = IAMService(IAMStoreMemory())
     iam.bootstrap()
-    for catalog in (NEXUS, CATALOG, SC_CATALOG, AGENT_SESSION_CATALOG):
+    for catalog in (FEATURES, CATALOG, SC_CATALOG, AGENT_SESSION_CATALOG):
         iam._register_catalog(catalog)
     h = IAMHarness(iam)
     workspace = h.register(WS)
     people = {"ada": h.user("ada")}
     h.attach("builtin.admin", people["ada"].id, workspace)
+    h.grant(
+        people["ada"].id,
+        statement("Allow", ["nexus:UseFeature"], ["${scope}/nexus:feature/work"]),
+        scope=workspace,
+    )
     sc.set_services(IEngine.Services(iam=iam))
 
     bus = LocalBus()
@@ -957,3 +979,39 @@ def a_new_branch_task_with_a_push_after_the_review_merges_nothing(
     finally:
         world.forge.clean(repository, branch)
         world.forge.clean(repository, new)
+
+
+def a_build_moves_on_once_its_work_is_pushed(world: World, repository: str) -> None:
+    """The agent's own move, as ABI's MCP route makes it (`WorkService.agent_task`, with its session's clone): refused
+    while the forge lacks the branch, then while it lacks the clone's last commit; it goes on once all is pushed."""
+    project_id = project_on(world, repository)
+    with world.as_ada():
+        task = world.work.create_task(project_id, NewTask(world.title, stage="ready"))
+    world.move(task.id, "in_progress")
+    session = world.agent.store.get_session(world.working(task.id))
+    with world.as_ada():
+        branch = world.work.get_changes(task.id).branch
+    assert branch
+    commit = ["c1" * 20]
+
+    def moves() -> dict[str, Any]:
+        clone = AgentClone(session.repository, lambda: commit[0])
+        with world.as_ada():
+            return world.work.agent_task(
+                session.id, session.container, "move", {"stage": "review"}, clone
+            )
+
+    world.forge.clean(repository, branch)
+    try:
+        with pytest.raises(WorkInvalid, match=f"has no branch {branch}.*git push"):
+            moves()
+        pushed = world.push(repository, branch, FIRST, "Check the password")
+        with pytest.raises(WorkInvalid, match="does not have c1c1c1c1c1c1.*git push"):
+            moves()
+        assert world.stage(task.id) == "in_progress"
+
+        commit[0] = pushed
+        assert moves()["moved"] and world.stage(task.id) == "review"
+        world.release(session.id)
+    finally:
+        world.forge.clean(repository, branch)

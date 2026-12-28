@@ -310,7 +310,7 @@ Running `task.split` again gives the job a new plan, and replaces only the subta
 # An agent has no tool that lands a task: a person does it, with Retry, and only an administrator may (`LandTask`).
 WAY_IS_CLEAR = (
     "When the way is clear, write a note that says so with `task.note`, then stop: I land the task again "
-    "with Retry, or an administrator of its workspace does when I may not land it."
+    "with Retry, or a workspace administrator does when I may not."
 )
 
 

@@ -674,6 +674,17 @@ class ForgeInfo:
 
 
 @dataclass(frozen=True)
+class WorkToPush:
+    """The work of a build that moves its task on: the forge must have it, on `branch` of `repository`. `since`: when the
+    task entered the column that builds."""
+
+    task_id: int
+    repository: str
+    branch: str
+    since: datetime | None = None
+
+
+@dataclass(frozen=True)
 class PullRequestRecord:
     """A task's pull request, or why it has none: a task has at most one record. `number` is None while there is no pull
     request, with the `reason` (subtasks, landing off, a target the remote lacks, the project's switch) or when opening
