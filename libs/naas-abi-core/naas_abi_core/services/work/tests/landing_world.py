@@ -991,14 +991,15 @@ def a_build_moves_on_once_its_work_is_pushed(world: World, repository: str) -> N
     session = world.agent.store.get_session(world.working(task.id))
     with world.as_ada():
         branch = world.work.get_changes(task.id).branch
-    assert branch
+    cloned, container = session.repository, session.container
+    assert branch and cloned and container
     commit = ["c1" * 20]
 
     def moves() -> dict[str, Any]:
-        clone = AgentClone(session.repository, lambda: commit[0])
+        clone = AgentClone(cloned, lambda: commit[0])
         with world.as_ada():
             return world.work.agent_task(
-                session.id, session.container, "move", {"stage": "review"}, clone
+                session.id, container, "move", {"stage": "review"}, clone
             )
 
     world.forge.clean(repository, branch)
