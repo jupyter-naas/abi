@@ -90,6 +90,7 @@ def profile_json(profile: AgentProfile) -> dict[str, Any]:
         "tools": list(spec.tools),
         "prompt": spec.prompt,
         "mode": spec.mode,
+        "effort": spec.effort,
         "runs": spec.runs,
         # Slot -> the name of a secret: never a value.
         "secrets": dict(spec.secrets),

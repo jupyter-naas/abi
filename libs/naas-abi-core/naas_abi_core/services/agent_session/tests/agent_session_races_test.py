@@ -159,7 +159,13 @@ def test_a_prompt_during_the_start_waits_for_the_agent(make, tmp_path):
     turn = service.prompt(session.id, "text")
     end = wait_turn_end(service, session.id, turn)
     assert end.data["stop_reason"] == "end_turn"
-    assert kinds(service, session.id)[:4] == ["status", "mode", "status", "turn_start"]
+    assert kinds(service, session.id)[:5] == [
+        "status",
+        "mode",
+        "agent_settings",
+        "status",
+        "turn_start",
+    ]
     wait_state(service, session.id, "idle")
     assert service.prompt(session.id, "mode")  # no turn left reserved
     assert_numbered(service, session.id)

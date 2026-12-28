@@ -55,6 +55,12 @@ Words in the prompt choose what it does, in their order:
                 (``file://``), or ``missing``; a blank line between them
 ``meta``        says the ``_meta`` of the session's new or load (its keys
                 with no ``_``: ``systemPrompt``, ``claudeCode``...)
+``newmodel``    as a typed ``/model haiku``: its option, then its answers, are
+                of another model (only as one of the programs below)
+``neweffort``   as a typed ``/effort low`` (only as one of the programs below)
+``helper``      what a helper agent makes the program send: options and a
+                hook's output of another ACP session, and a hook of this one
+                that says nothing (only as one of the programs below)
 ==============  ===========================================================
 
 With no known word, it answers ``echo: <the prompt>``.
@@ -68,6 +74,15 @@ Its environment can take them away: ``FAKE_ACP_NO_LOAD=1`` (no
 ``loadSession``), ``FAKE_ACP_NO_HTTP_MCP=1`` (no HTTP MCP).
 ``FAKE_ACP_WORDS`` (comma-separated) limits the words it acts on to those: a
 work agent's brief, full of words, is then echoed.
+
+It reports no model and no effort, unless ``FAKE_ACP_AS`` names a program that
+it reports as: ``claude-code``, ``codex`` or ``opencode`` (the agent's name,
+the options' ids and what follows a change, as their pinned versions do).
+``FAKE_ACP_MODEL`` is then its model at a start (else ``fake-own-model``),
+``FAKE_ACP_USED_MODEL`` the model of the provider's answers (else its
+option's), ``FAKE_ACP_EFFORTS`` (comma-separated) the levels it takes (else
+``low,medium,high,max``; empty: it has no such option), and
+``FAKE_ACP_EFFORT_HANGS=1`` makes it never answer a change of the effort.
 
 **TUI mode** (a terminal takeover's own TUI)::
 
@@ -108,6 +123,7 @@ from acp.schema import (
     AvailableCommand,
     AvailableCommandsUpdate,
     ClientCapabilities,
+    ConfigOptionUpdate,
     ContentToolCallContent,
     Cost,
     CurrentModeUpdate,
@@ -123,9 +139,12 @@ from acp.schema import (
     PermissionOption,
     PlanEntry,
     PromptResponse,
+    SessionConfigOptionSelect,
+    SessionConfigSelectOption,
     SessionMode,
     SessionModeState,
     SessionNotification,
+    SetSessionConfigOptionResponse,
     SetSessionModeResponse,
     TextContentBlock,
     ToolCallLocation,
@@ -140,6 +159,14 @@ from acp.schema import (
 NAME = "fake-acp-agent"
 VERSION = "1.0.0"
 MODES = ("default", "auto")
+# What ``FAKE_ACP_AS`` names: the agent's name, the id of its effort option,
+# and that option's value at a start.
+PROGRAMS = {
+    "claude-code": ("@agentclientprotocol/claude-agent-acp", "effort", "default"),
+    "codex": ("@agentclientprotocol/codex-acp", "reasoning_effort", "low"),
+    "opencode": ("OpenCode", "effort", "low"),
+}
+OTHER_MODEL, OTHER_MODEL_USED = "haiku", "claude-haiku-5-5"
 
 
 def _text(value: str) -> TextContentBlock:
@@ -185,6 +212,19 @@ class FakeAcpAgent:
             if words is None
             else {w.strip() for w in words.split(",") if w.strip()}
         )
+        self._as = given.get("FAKE_ACP_AS") or ""
+        self._first_model = given.get("FAKE_ACP_MODEL") or "fake-own-model"
+        self._used_model = given.get("FAKE_ACP_USED_MODEL")
+        self._efforts = [
+            e
+            for e in given.get("FAKE_ACP_EFFORTS", "low,medium,high,max").split(",")
+            if e
+        ]
+        self._effort_hangs = given.get("FAKE_ACP_EFFORT_HANGS") == "1"
+        # Each session's options (model, effort), and the effort it works
+        # with, which its option may not say.
+        self._options: dict[str, dict[str, str]] = {}
+        self._real_effort: dict[str, str] = {}
         self._exit_hook = exit_hook
         (self.state / "sessions").mkdir(parents=True, exist_ok=True)
         self.in_process = in_process
@@ -241,8 +281,129 @@ class FakeAcpAgent:
                 load_session=self._can_load,
                 mcp_capabilities=McpCapabilities(http=self._http_mcp),
             ),
-            agent_info=Implementation(name=NAME, version=VERSION),
+            agent_info=Implementation(
+                name=PROGRAMS[self._as][0] if self._as else NAME, version=VERSION
+            ),
         )
+
+    # -- the model and the effort (``FAKE_ACP_AS``) -----------------------------------
+
+    def _config(self, session_id: str) -> list[Any] | None:
+        """The options of the session; at its new or load, those of a start."""
+        if not self._as:
+            return None
+        _name, effort_id, first = PROGRAMS[self._as]
+        now = self._options.setdefault(
+            session_id, {"model": self._first_model, "effort": first}
+        )
+        rows = [("model", "model", now["model"], [now["model"], OTHER_MODEL])]
+        if self._efforts:
+            levels = [first, *self._efforts]
+            rows.append((effort_id, "thought_level", now["effort"], levels))
+        return [
+            SessionConfigOptionSelect(
+                type="select",
+                id=option_id,
+                name=option_id,
+                category=category,
+                current_value=value,
+                options=[
+                    SessionConfigSelectOption(name=v, value=v)
+                    for v in dict.fromkeys(values)
+                ],
+            )
+            for option_id, category, value, values in rows
+        ]
+
+    async def _tell_options(self, session_id: str) -> None:
+        await self._send(
+            session_id,
+            ConfigOptionUpdate(config_options=self._config(session_id) or []),
+            keep=False,
+        )
+
+    async def set_config_option(
+        self, config_id: str, session_id: str, value: str | bool, **kwargs: Any
+    ) -> SetSessionConfigOptionResponse:
+        options = self._config(session_id) or []
+        option = next((o for o in options if o.id == config_id), None)
+        if option is None or value not in [o.value for o in option.options]:
+            raise RequestError.invalid_params({"configId": config_id, "value": value})
+        if option.category == "thought_level":
+            if self._effort_hangs:
+                await asyncio.Event().wait()
+            self._options[session_id]["effort"] = str(value)
+            self._real_effort[session_id] = str(value)
+        else:
+            self._options[session_id]["model"] = str(value)
+        if self._as == "codex":
+            await self._tell_options(session_id)
+        return SetSessionConfigOptionResponse(
+            config_options=self._config(session_id) or []
+        )
+
+    async def _hook(
+        self, session_id: str, stdout: str, *, of: str | None = None
+    ) -> None:
+        """A hook's output as Claude Code's adapter sends it, when the client
+        asked for both in the session's ``_meta``."""
+        asked = (self._meta.get(session_id) or {}).get("claudeCode") or {}
+        options = asked.get("options") or {}
+        hooks = (options.get("settings") or {}).get("hooks") or {}
+        if (
+            not asked.get("emitRawSDKMessages")
+            or not options.get("includeHookEvents")
+            or "Stop" not in hooks
+        ):
+            return
+        assert self.client is not None
+        await self.client.ext_notification(
+            "claude/sdkMessage",
+            {
+                "sessionId": of or session_id,
+                "message": {
+                    "type": "system",
+                    "subtype": "hook_response",
+                    "hook_event": "Stop",
+                    "stdout": stdout,
+                },
+            },
+        )
+
+    async def _turn_reports(self, session_id: str) -> None:
+        """What Claude Code says at the end of a turn: the model of the
+        provider's answer, then its hook."""
+        if self._as != "claude-code":
+            return
+        model = self._options[session_id]["model"]
+        used = OTHER_MODEL_USED if model == OTHER_MODEL else self._used_model or model
+        await self._send(
+            session_id,
+            UsageUpdate(used=1200, size=200000, field_meta={"_claude/model": used}),
+            keep=False,
+        )
+        effort = self._real_effort.get(session_id, "high") if self._efforts else ""
+        await self._hook(session_id, f"abi-effort={effort}")
+
+    async def _do_newmodel(self, session_id: str, cancelled: asyncio.Event) -> None:
+        if self._as:
+            self._options[session_id]["model"] = OTHER_MODEL
+            await self._tell_options(session_id)
+
+    async def _do_neweffort(self, session_id: str, cancelled: asyncio.Event) -> None:
+        if self._as:
+            self._real_effort[session_id] = "low"
+            if self._as != "claude-code":  # which says it by its hook alone
+                self._options[session_id]["effort"] = "low"
+                await self._tell_options(session_id)
+
+    async def _do_helper(self, session_id: str, cancelled: asyncio.Event) -> None:
+        if self._as:
+            other = uuid.uuid4().hex
+            self._options[other] = {"model": "helper-model", "effort": "medium"}
+            await self._tell_options(other)
+            await self._hook(session_id, "abi-effort=medium", of=other)
+            await self._hook(session_id, "")
 
     def _mode_state(self, session_id: str) -> SessionModeState:
         return SessionModeState(
@@ -257,7 +418,9 @@ class FakeAcpAgent:
         self._meta[session_id] = _meta_of(kwargs)
         self._mcp[session_id] = _servers(kwargs.get("mcp_servers"))
         return NewSessionResponse(
-            session_id=session_id, modes=self._mode_state(session_id)
+            session_id=session_id,
+            modes=self._mode_state(session_id),
+            config_options=self._config(session_id),
         )
 
     async def load_session(
@@ -271,6 +434,8 @@ class FakeAcpAgent:
         self._system[session_id] = kwargs.get("systemPrompt")
         self._meta[session_id] = _meta_of(kwargs)
         self._mcp[session_id] = _servers(kwargs.get("mcp_servers"))
+        self._options.pop(session_id, None)
+        self._real_effort.pop(session_id, None)
         for line in history.read_text().splitlines():
             if not line.strip():
                 continue
@@ -289,7 +454,10 @@ class FakeAcpAgent:
             ),
             keep=False,
         )
-        return LoadSessionResponse(modes=self._mode_state(session_id))
+        return LoadSessionResponse(
+            modes=self._mode_state(session_id),
+            config_options=self._config(session_id),
+        )
 
     async def set_session_mode(
         self, session_id: str, mode_id: str, **kwargs: Any
@@ -335,6 +503,7 @@ class FakeAcpAgent:
                 usage = outcome
         if not known:
             await self._say(session_id, f"echo: {text}")
+        await self._turn_reports(session_id)
         return PromptResponse(stop_reason="end_turn", usage=usage)
 
     # -- behaviours -----------------------------------------------------------------

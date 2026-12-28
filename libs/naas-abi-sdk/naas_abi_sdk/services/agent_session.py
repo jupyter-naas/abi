@@ -327,6 +327,7 @@ class AgentSessionService:
         repository: str | None = None,
         branch: str | None = None,
         credential: str | None = None,
+        effort: str | None = None,
     ) -> AgentSession:
         """The session, state ``starting``, at once; the agent starts on the
         serving engine, then takes ``prompt`` if given.
@@ -335,6 +336,10 @@ class AgentSessionService:
         organisation's key) or the id of one of the caller's own logins; None:
         the first entry of the caller's order that has room. A login is used
         only for a person's own call (not a module's: ``LOGIN_NOT_IN_PERSON``).
+
+        ``effort``: the level the agent works with (``high``), in place of its
+        profile's. A program that refuses it starts all the same: the
+        session's ``settings`` say so.
 
         ``machine_id``: run the agent on that enrolled machine of the caller
         (``MACHINE_OFFLINE`` when its node is away; not found when it is not
@@ -356,6 +361,7 @@ class AgentSessionService:
                 "repository": repository,
                 "branch": branch,
                 "credential": credential,
+                "effort": effort,
             },
         )
         return decode((await self._call("start", request)).session)
@@ -395,12 +401,20 @@ class AgentSessionService:
         request = pb.CancelRequest(session_id=session_id)
         return (await self._call("cancel", request)).cancelled
 
-    async def resume(self, session_id: str, *, credential: str | None = None) -> str:
+    async def resume(
+        self,
+        session_id: str,
+        *,
+        credential: str | None = None,
+        effort: str | None = None,
+    ) -> str:
         """Start a stopped session's agent again; the session's state.
         ``credential``: as at a start; None: the session's own, else the
-        owner's order."""
+        owner's order. ``effort``: the session's from now on; empty: none
+        chosen; None: the session's own."""
         request = message(
-            pb.ResumeRequest, {"session_id": session_id, "credential": credential}
+            pb.ResumeRequest,
+            {"session_id": session_id, "credential": credential, "effort": effort},
         )
         return (await self._call("resume", request)).state
 

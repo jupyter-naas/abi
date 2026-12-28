@@ -325,6 +325,9 @@ class AgentProfileConfiguration(BaseModel):
     description: str = ""
     program: str
     model: str
+    # The effort of its agents, a level of the program (``high``); none: the
+    # program's own default. A program that refuses it starts all the same.
+    effort: str | None = None
     tools: list[str] = Field(default_factory=list)
     prompt: str = ""
     mode: str | None = None
@@ -354,6 +357,7 @@ class AgentProfileConfiguration(BaseModel):
             description=self.description,
             program=self.program,
             model=self.model,
+            effort=self.effort,
             tools=tuple(self.tools),
             prompt=self.prompt,
             mode=self.mode,

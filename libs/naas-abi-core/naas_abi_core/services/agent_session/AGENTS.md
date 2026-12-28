@@ -40,6 +40,7 @@ agent_session/
 ├── AgentSessionPorts.py        # domain: Session, states, events, errors, ports (no adapter import)
 ├── AgentSessionService.py      # the operations, IAM checks, EventStream
 ├── AgentSessionRunner.py       # the ACP runner: its own asyncio loop thread
+├── agent_reports.py            # what each program reports of its model and its effort (pure readers)
 ├── MachinePorts.py             # machines: Machine, codes, errors, the Machines/MachineStore/MachineAccounts ports
 ├── MachineService.py           # codes, enrolment, list, get, remove, heartbeats
 ├── ProfilePorts.py             # programs, profiles, their checks; ProfileStore, OfferCheck, CredentialDelivery
@@ -176,6 +177,10 @@ wait). On the wire only its time goes (`usage_wait_until`). It also keeps a **co
 profile** (`profile`: the program's command, environment, model, prompt and
 the names of its secrets, never a value): a change or a delete of the profile
 does not change a session that runs, and a resume starts the same agent.
+Its `settings` are the program, the model and the effort that its agent works
+with, as its program last reported them
+([What the agent works with](#what-the-agent-works-with)); a document stored
+before them has none, and reads as what its profile asks for.
 While it is taken over it has a `lease` (the holder, since when, the writer
 tab, the last time a tab came or left); an `import_mark` (the count of the
 ACP history at the takeover and the digest of its last update) waits for the
@@ -196,13 +201,13 @@ import of the TUI's turns. Neither holds a terminal byte.
 
 | Operation | What it does |
 |---|---|
-| `start(workspace_id, profile_id, title?, prompt?, machine_id?, direct?, repository?, branch?, credential?)` | Checks `StartSession`, the machine ("Sessions on a machine"), the `repository` and `branch` names ([Sandboxes](#sandboxes); `INVALID_REQUEST`), `UseProfile` on the profile, the profile itself, a named `credential` ([The credential of a session](#the-credential-of-a-session)) and the workspace's offer (the feature and the profile's model: a refusal is a 403 at once, no session, no agent), and the live-agent limit; writes the session (`starting`) with its profile copy and returns at once. In the background: open the transport, `initialize`, `session/new`, `session/set_mode` if the profile names a mode, then the first prompt if given. |
+| `start(workspace_id, profile_id, title?, prompt?, machine_id?, direct?, repository?, branch?, credential?, effort?)` | Checks `StartSession`, the machine ("Sessions on a machine"), the `repository` and `branch` names ([Sandboxes](#sandboxes); `INVALID_REQUEST`), `UseProfile` on the profile, the profile itself, a named `credential` ([The credential of a session](#the-credential-of-a-session)) and the workspace's offer (the feature and the profile's model: a refusal is a 403 at once, no session, no agent), and the live-agent limit; writes the session (`starting`) with its profile copy and returns at once. In the background: open the transport, `initialize`, `session/new`, `session/set_mode` if the profile names a mode, `session/set_config_option` if an effort is chosen (the start's `effort`, else the profile's), then the first prompt if given. An `effort` that is not a level's name: `INVALID_CONTENT`. |
 | `prompt(session, content)` | Returns the turn id at once; the turn runs in the background. On `stopped`, it resumes first. A turn running: `TURN_RUNNING`. `content`: text blocks, and `resource_link` blocks to the session's own files ([Files](#files)); links only are a prompt too. |
 | `add_file(session, name, content_type, data, size?)` | Checks `AddFile` (the owner only) and the state (not `closed` or `failed`), writes the file into the session's sandbox, outside its clone, and returns its `resource_link` block, for a next prompt. See [Files](#files). |
 | `read_file(session, path, max_bytes)` | In process only. Checks `ReadFile` (the owner only), the state (not `closed` or `failed`) and the path's form, reads the regular file at `path` in the session's sandbox (under `/sandbox` or `/tmp` on OpenShell) and returns a `SessionFile` (name, size, sha256, bytes on the engine). See [Files that ABI reads](#files-that-abi-reads). |
 | `answer(session, request_id, Answer)` | A permission takes an offered `option_id`; a question takes `action` (`accept` with `content`, `decline`, `cancel`). Not open: `REQUEST_NOT_OPEN`; an option not offered: `INVALID_ANSWER`. |
 | `cancel(session)` | Sends `session/cancel` and answers each open request with `cancelled`, as ACP requires. The turn ends with the agent's `cancelled`. A turn not sent to the agent yet ends at once with `cancelled`. No turn: nothing (returns False, no audit event). A process that does not run the runner: `UNAVAILABLE`. |
-| `resume(session, credential?)` | A named `credential` is checked first, as at a start. On `stopped`: open the transport, `initialize`, `session/load`. The updates that `session/load` sends again are dropped (they are stored). No `loadSession`: `RESUME_UNSUPPORTED`, the session stays `stopped` and readable. A live agent: nothing. |
+| `resume(session, credential?, effort?)` | A named `credential` is checked first, as at a start. On `stopped`: open the transport, `initialize`, `session/load`. The updates that `session/load` sends again are dropped (they are stored). No `loadSession`: `RESUME_UNSUPPORTED`, the session stays `stopped` and readable. A live agent: nothing. `effort`: the session's from now on, asked of a live agent too (empty: none chosen; none: the session's own). |
 | `close(session)` | Ends a running turn (`cancelled`), closes the waits, stops the agent, state `closed`. Can be done again. |
 | `list(workspace_id?, state?, cursor, limit)`, `list_all(...)`, `get(session)` | The caller's own sessions, newest first; `list_all` is every user's (admin). |
 | `events(session, after_seq, limit)` | A page of stored events, in `seq` order. |
@@ -278,6 +283,7 @@ effort; the store is the truth.
 | `question` / `question_answer` | `request_id`, `message`, `schema` (form) or `url`, `tool_call_id` / `action` (`accept`, `decline`, `cancel`), `content`, `by` | `elicitation/create` |
 | `usage` | `context` (`used`, `size`) and `cost` (`amount`, `currency`), or `tokens` (`input`, `output`, `total`, `thought`, `cache_read`, `cache_write`) | `usage_update`, or the prompt answer's `usage` |
 | `mode` | `mode` | `current_mode_update` |
+| `agent_settings` | `program` (its name), `model` and `effort`, each with `asked`, `value` (the real one; null: not reported), `source` (`used`, `option`, `asked`, null) and `refused`; all of them each time ([What the agent works with](#what-the-agent-works-with)) | the options of `session/new`, `session/load`, `session/set_config_option` and `config_option_update`, and the program's own reports |
 | `turn_start` / `turn_end` | `turn_id` / `turn_id`, `stop_reason`: ACP's `end_turn`, `max_tokens`, `max_turn_requests`, `refusal`, `cancelled`, or the service's `interrupted`, `error` | `session/prompt` and its answer |
 | `takeover` | `by`, `turn_cancelled` | the service |
 | `give_back` | `reason` (`button`, `tui_exit`, `no_browser`, `engine_stop`, `close`, `error`), `by`, `import` (`done`, `skipped`, `none`), `count` (the events imported) | the service |
@@ -289,7 +295,8 @@ effort; the store is the truth.
 - The TUI's turns, imported at the give-back, are `user_message`, `text`,
   `tool_call`, `diff`, `plan`, `usage` and `mode` events with `source:
   "terminal"` in their data and no turn id.
-- Other ACP updates (`available_commands_update`, ...) are not stored.
+- Other ACP updates (`available_commands_update`, ...) are not stored, nor
+  any update of another ACP session id (a helper agent's).
 - An event is at most `max_event_bytes` (256 KiB) of JSON: the longest strings
   are cut, and the data gets `truncated: true`. Values are made portable for
   the document store (no NUL, integers within 64 bits).
@@ -369,6 +376,58 @@ effort; the store is the truth.
   `stopped`.
 - Background work runs with the caller's `CallContext` (the owner's); the
   store and the bus are the service's own storage (`own_storage`).
+
+## What the agent works with
+
+The model and the effort of a session are two values, each with what was
+**asked** for (the profile's; for the effort, the start's first) and what the
+program **reports**. The surest report wins:
+
+1. `used`: the program says that it works with it (the provider's answer);
+2. `option`: the program's own setting says it;
+3. neither: only `asked` is known. It is never given as the real value
+   (`value` is null). `default` and an empty value are no report.
+
+`Session.agent_settings` gives them; the routes give them as the event does.
+`agent_settings` is written at a start of the agent, just before its `idle`
+status, then each time a reader would see another value; a report that only
+makes a value surer changes the session alone. A new start of the agent
+(a resume, a give-back) keeps nothing of the last one: it reads again. A
+stopped session keeps the values that its agent last worked with. While a
+session is taken over, the person works in the TUI, which reports nothing
+here: the values go back to what was asked for.
+
+**The effort asked for** is set after `session/new` and after each
+`session/load`, before any prompt, with `session/set_config_option` on the
+option of the category `thought_level`. No effort chosen: no call. A program
+with no such option, a level that it refuses, or no answer in
+`EFFORT_SECONDS` (10) does not stop the start: the effort is `refused` and the
+agent works with its own. A profile's `effort`, and a start's, is a level's
+name (`[a-z][a-z0-9_-]*`, never `default`); the levels are the program's, and
+some models take fewer.
+
+**What each program reports** (`agent_reports.py`, seen on the versions of
+ABI's agent image):
+
+| Program | Model | Effort |
+|---|---|---|
+| Claude Code (`claude-agent-acp` 0.113.0) | `usage_update._meta["_claude/model"]` (used), the option `model` | a hook (used), the option `effort`. Levels: `low`, `medium`, `high`, `xhigh`, `max`; a model with no effort has no option |
+| Codex (`codex-acp` 2.12.1) | the option `model` | the option `reasoning_effort`. Levels: `low`, `medium`, `high`, `xhigh`, and by model `max`, `ultra` |
+| OpenCode (1.19.6) | the option `model` | the option `effort`. Levels: `low`, `medium`, `high`, `xhigh`, `max`, by model |
+| another ACP agent | its option of category `model` | its option of category `thought_level` |
+
+**Claude Code's hook.** Its option does not say the real effort: it is
+`default` until one is set, and a typed `/effort` does not change it. So
+`_meta.claudeCode` of `session/new` and `session/load` gets a hook for
+`PreToolUse` and `Stop` that writes `abi-effort=$CLAUDE_EFFORT`, and asks for
+the raw messages of hooks; `_meta` that is there stays (lists are added to).
+The adapter gives the hook's output back as the notification
+`_claude/sdkMessage`, which is read and never written to the timeline. The
+hook says nothing in a helper agent, which has an effort of its own under the
+same session id. If the hook gives nothing (a new version, a hook that a
+policy turns off), the session works, and the effort is the option's or not
+reported. The runner sends all this only to the program that answers
+`initialize` with that adapter's name.
 
 ## Ports
 
@@ -646,8 +705,9 @@ one.
    usage, the mode) is not history, and it changes between two loads.
 4. The TUI starts on a PTY (80×24 until a tab sets its size). The live-agent
    limit counts it.
-5. Status `taken_over` (detail `taken over by <principal>`), the `lease`,
-   then the `takeover` event and the audit event.
+5. The `agent_settings` go back to what was asked for. Status `taken_over`
+   (detail `taken over by <principal>`), the `lease`, then the `takeover`
+   event and the audit event.
 
 **How long.** Steps 2 to 4 stop an agent and start two processes in its
 sandbox; a give-back stops the TUI and starts the agent. The engine works on
@@ -1532,7 +1592,8 @@ credentials its agent gets on an enrolled machine (`machine_credentials`).
 Only the engine configuration sets a program.
 
 A **profile** (`ProfileSpec`) picks a program, a model of that program, tools
-(`list_agents`, `ask_agent`, `ask`), a prompt, a mode, where it runs
+(`list_agents`, `ask_agent`, `ask`), a prompt, a mode, an `effort` (see
+[What the agent works with](#what-the-agent-works-with)), where it runs
 (`sandbox` or `local`), the **names** of the secrets for the program's slots,
 and the environment keys the program allows. It never sets a command, an
 image, an endpoint, a provider or the program's own model id: a request that
