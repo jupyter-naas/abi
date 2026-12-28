@@ -31,6 +31,7 @@ from naas_abi_core.services.iam.policy import POLICY_VERSION
 
 SERVICE = "model_registry"
 CHAT_ACTIONS = tuple(f"{SERVICE}:{a}" for a in ("ListModels", "Resolve", "Chat", "ChatStream"))
+CHAT = f"{SERVICE}:Chat"
 EMBED = f"{SERVICE}:Embed"
 RESOLVE = f"{SERVICE}:Resolve"
 MEMBER_SET = "member"
@@ -66,6 +67,8 @@ def every_model() -> str:
 
 # An Allow no model id matches: a set of nothing (an id holds no NUL).
 _NO_MODEL = model_resource("\x00")
+# A model no set names, which stands for any of them (as ``graph_iam.NEW_GRAPH`` for a graph).
+_ANY_MODEL = model_resource("urn:nexus:any-model")
 
 
 def set_document(canonical_ids: Iterable[str]) -> dict[str, Any]:
@@ -115,6 +118,15 @@ def embeddings_document(embedding_ids: Iterable[str]) -> dict[str, Any]:
             }
         )
     return {"version": POLICY_VERSION, "statements": statements}
+
+
+def may_chat_with(iam: Any, canonical_ids: Iterable[str]) -> frozenset[str] | None:
+    """Of these models, those the caller's sets let them chat with; None: any model."""
+    names = {model_resource(i): i for i in canonical_ids}
+    allowed = iam.filter(CHAT, [_ANY_MODEL, *sorted(names)]).allowed
+    if _ANY_MODEL in allowed:
+        return None
+    return frozenset(names[r] for r in allowed)
 
 
 @dataclass(frozen=True)
@@ -251,6 +263,7 @@ __all__ = [
     "ensure_configured",
     "ensure_model_policies",
     "level_model_policy_ids",
+    "may_chat_with",
     "model_policies",
     "set_document",
     "set_name",

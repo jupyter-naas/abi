@@ -716,9 +716,9 @@ def run_effective_actions_say_where_they_come_from(
                 explained = iam.explain(action, resource, principal_id=person.id)
                 if explained.allowed:
                     by = explained.statement
-                    assert (by.policy_id, by.via_group) in {
-                        (o.policy_id, o.group_id) for o in told[action].origins
-                    }, (person.subject, action)
+                    assert by is not None and by.policy_id is not None
+                    decided = ActionOrigin(by.policy_id, by.via_group)
+                    assert decided in told[action].origins, (person.subject, action)
                 elif action in told and not _sealed(iam, action, resource):
                     assert told[action].everywhere is False, (person.subject, action)
         assert all(

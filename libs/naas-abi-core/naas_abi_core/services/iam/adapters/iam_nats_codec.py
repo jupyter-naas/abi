@@ -674,7 +674,8 @@ def grantable_to_pb(catalog: GrantableCatalog) -> pb.GrantableCatalog:
                 action=a.action,
                 resources=list(a.resources),
                 excluded=list(a.excluded),
-                everywhere=a.everywhere,
+                # None is unset, which the stubs do not say.
+                everywhere=a.everywhere,  # type: ignore[arg-type]
                 origins=[
                     pb.ActionOrigin(policy_id=o.policy_id, group_id=o.group_id or "")
                     for o in a.origins

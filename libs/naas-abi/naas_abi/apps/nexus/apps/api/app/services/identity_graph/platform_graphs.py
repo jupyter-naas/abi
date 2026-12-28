@@ -226,6 +226,10 @@ class PlatformGraphBuilder(IdentityGraphBuilder):
             name = self.organization_names.get(organization, organization)
             every = iris.organization_graphs_iri(organization)
             give([self._thing(KnowledgeGraph, every, f"Every graph of {name}")])
+        if offer.own_graphs:
+            name = self.workspace_names.get(offer.workspace_id, offer.workspace_id)
+            every = iris.workspace_graphs_iri(offer.workspace_id)
+            give([self._thing(KnowledgeGraph, every, f"Every graph of {name}")])
 
     def _thing(self, cls: type, iri: str, label: str, **fields: Any) -> URIRef:
         thing = URIRef(iri)

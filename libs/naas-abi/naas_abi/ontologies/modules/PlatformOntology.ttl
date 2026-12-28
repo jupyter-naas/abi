@@ -108,6 +108,13 @@ abi:IAMPolicy a owl:Class ;
     skos:example "builtin.viewer; builtin.admin"@en ;
     rdfs:subClassOf abi:GenericallyDependentContinuant .
 
+abi:IAMGroup a owl:Class ;
+    rdfs:label "IAM Group"@en ;
+    skos:definition "A generically dependent continuant: a group of the platform's IAM, the record of the accounts that the policies attached to it reach."@en ;
+    skos:example "Members; Workspace admins"@en ;
+    skos:scopeNote "Not the people themselves (an object aggregate), who are an organization's or a workspace's."@en ;
+    rdfs:subClassOf abi:GenericallyDependentContinuant .
+
 # From an individual to a class: an annotation, as abi:hasAction.
 abi:permitsAction a owl:AnnotationProperty ;
     rdfs:label "permits action"@en ;
@@ -115,7 +122,14 @@ abi:permitsAction a owl:AnnotationProperty ;
 
 abi:grantsPermission a owl:ObjectProperty ;
     rdfs:label "grants permission"@en ;
-    skos:definition "Relates a role, or an IAM policy, to a permission it gives. In a person's graph, a role grants what IAM allows that person where they bear it."@en ;
+    skos:definition "Relates a role, or an IAM policy, to a permission it gives. In a person's graph, a role grants what IAM allows that person where they bear it, on everything there, and a policy what it allows them."@en ;
+    rdfs:range abi:Permission .
+
+abi:grantsPermissionOnSome a owl:ObjectProperty ;
+    rdfs:label "grants permission on some things only"@en ;
+    skos:definition "Relates a role, in a person's graph, to a permission IAM allows that person where they bear it on some of the things it is about, not on all of them: their own, or the ones a policy names."@en ;
+    skos:example "nexus:DeleteConversation, on one's own conversations; module:UseAgent, on the agents a workspace offers"@en ;
+    rdfs:domain abi:Role ;
     rdfs:range abi:Permission .
 
 abi:opensService a owl:ObjectProperty ;
@@ -128,6 +142,19 @@ abi:isGrantedBy a owl:ObjectProperty ;
     rdfs:label "is granted by"@en ;
     skos:definition "Relates an access role to the IAM policy that grants it: the policy attached to the person where they bear the role."@en ;
     rdfs:domain abi:Role ;
+    rdfs:range abi:IAMPolicy .
+
+abi:isGrantedThrough a owl:ObjectProperty ;
+    rdfs:subPropertyOf abi:concretizes ;
+    rdfs:label "is granted through"@en ;
+    skos:definition "Relates an access role to the IAM group that brings the person who bears it a policy there."@en ;
+    rdfs:domain abi:Role ;
+    rdfs:range abi:IAMGroup .
+
+abi:holdsPolicy a owl:ObjectProperty ;
+    rdfs:label "holds policy"@en ;
+    skos:definition "Relates an IAM group to a policy attached to it, which reaches whoever is in the group."@en ;
+    rdfs:domain abi:IAMGroup ;
     rdfs:range abi:IAMPolicy .
 
 nexus:gatesPermission a owl:ObjectProperty ;

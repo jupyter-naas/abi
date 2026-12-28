@@ -74,6 +74,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam import (
 from naas_abi.apps.nexus.apps.api.app.services.iam.given_files import Mode
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import scoped_resource
 from naas_abi_core.services.iam import module_scopes
+from naas_abi_core.services.iam.IAMPorts import GrantableAction
 from naas_abi_core.services.iam.names import PLATFORM, matches, substitute
 from naas_abi_core.services.iam.policy import MAX_PATTERNS, POLICY_VERSION
 
@@ -915,6 +916,54 @@ def within_ceiling(offer: Offer, ceiling: Offer) -> Offer:
         datasets_closed=offer.datasets_closed | ceiling.datasets_closed,
         vectors_closed=offer.vectors_closed | ceiling.vectors_closed,
     )
+
+
+# -- what someone may use of it (issue #2347) ---------------------------------------------
+
+
+def usable_items(
+    kind: str, offered: Iterable[Item], held: Mapping[str, GrantableAction]
+) -> frozenset[Item]:
+    """The ``offered`` module items someone may use in the workspace, where IAM allows them
+    ``held`` (``effective_actions``, by action): by name or whole module, and those they
+    may use of a module offered whole."""
+    use = held.get(_use_action(kind))
+    if use is None:
+        return frozenset()
+    kept: set[Item] = set()
+    for module, name in offered:
+        if _holds(use, item_pattern(kind, module, name)):
+            kept.add((module, name))
+        elif name == WHOLE_MODULE:
+            named = {_item_of(kind, r) for r in use.resources if _holds(use, r)}
+            kept.update(i for i in named if i is not None and i[0] == module)
+    return frozenset(kept)
+
+
+def usable_ids(
+    field_name: str, offered: Iterable[str], held: Mapping[str, GrantableAction]
+) -> frozenset[str]:
+    """The same of an id section (``ID_SECTIONS``)."""
+    _sid, action, type_name = ID_SECTIONS[field_name]
+    use = held.get(action)
+    if use is None:
+        return frozenset()
+    ids = frozenset(offered)
+    kept = {i for i in ids if _holds(use, id_resource(type_name, i))}
+    if "*" in ids - kept:
+        named = {_id_of(type_name, r) for r in use.resources if _holds(use, r)}
+        kept.update(i for i in named if i is not None)
+    return frozenset(kept)
+
+
+def _holds(held: GrantableAction, resource: str) -> bool:
+    """Whether ``resource``, written ``${scope}/...`` as the patterns are, is held."""
+
+    def named(patterns: Iterable[str]) -> bool:
+        name = resource.removeprefix(SCOPE)
+        return any(p.startswith(SCOPE) and matches(p[len(SCOPE) :], name) for p in patterns)
+
+    return named(held.resources) and not named(held.excluded)
 
 
 # -- what its organization refuses (issue #2052) ------------------------------------------

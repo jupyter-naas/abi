@@ -92,6 +92,15 @@ def organization_graphs_iri(organization_id: str) -> URIRef:
     return _iri("organization-graphs", organization_id)
 
 
+def workspace_graphs_iri(workspace_id: str) -> URIRef:
+    """Every graph of a workspace itself, those made later too."""
+    return _iri("workspace-graphs", workspace_id)
+
+
+def iam_group_iri(group_id: str) -> URIRef:
+    return _iri("iam-group", group_id)
+
+
 def deployment_site_iri(host: str) -> URIRef:
     return _iri("deployment", host)
 

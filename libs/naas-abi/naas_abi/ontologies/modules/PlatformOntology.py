@@ -1,4 +1,4 @@
-# onto2py-source-sha256: d8480c1fd3b6769c7744b6078c309a48057191dc38c7750075dc4c185706f549
+# onto2py-source-sha256: 0ad2c09d03380ea0fddb3a04c72b83241ee9a33fa33bd9e113834dc060daa649
 from __future__ import annotations
 
 import contextlib
@@ -381,6 +381,44 @@ class IAMPolicy(RDFEntity):
     ] = os.environ.get("USER")
 
 
+class IAMGroup(RDFEntity):
+    """
+    IAM Group
+    """
+
+    _class_uri: ClassVar[str] = "http://ontology.naas.ai/abi/IAMGroup"
+    _name: ClassVar[str] = "IAM Group"
+    _property_uris: ClassVar[dict] = {
+        "created": "http://purl.org/dc/terms/created",
+        "creator": "http://purl.org/dc/terms/creator",
+        "holds_policy": "http://ontology.naas.ai/abi/holdsPolicy",
+        "label": "http://www.w3.org/2000/01/rdf-schema#label",
+    }
+    _object_properties: ClassVar[set[str]] = {"holds_policy"}
+
+    # Data properties
+    label: Annotated[str, Field(description="Label of the resource.")] | None = None
+    created: Annotated[
+        datetime.datetime | None,
+        Field(description="Date of creation of the resource."),
+    ] = datetime.datetime.now(datetime.UTC)
+    creator: Annotated[
+        Any | None,
+        Field(description="An entity responsible for making the resource."),
+    ] = os.environ.get("USER")
+
+    # Object properties
+    holds_policy: (
+        Annotated[
+            list[IAMPolicy | URIRef | str],
+            Field(
+                description="Relates an IAM group to a policy attached to it, which reaches whoever is in the group."
+            ),
+        ]
+        | None
+    ) = None
+
+
 class BuiltinRole(RDFEntity):
     """
     Built-in Role
@@ -415,4 +453,5 @@ class BuiltinRole(RDFEntity):
 Service.model_rebuild()
 Permission.model_rebuild()
 IAMPolicy.model_rebuild()
+IAMGroup.model_rebuild()
 BuiltinRole.model_rebuild()

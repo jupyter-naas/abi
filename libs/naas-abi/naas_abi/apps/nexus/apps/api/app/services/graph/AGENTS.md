@@ -85,7 +85,9 @@ rule of its own.
   (`explorer.network`).
 - The graph about a person (`graph/platform/user/<id>`, #2236, ADR `20261227_user_graphs`) is
   in every workspace's view, for that person (`graph_iam.own_graph`), and in no other list: IAM
-  seals its reads to them, so a platform administrator is refused it on every route.
+  seals its reads to them, so a platform administrator is refused it on every route. It says
+  where they belong, what IAM allows them there, on everything or on some things only, from which
+  policies and groups, and what they can use of what each workspace offers (#2347).
 - Dropping or clearing a graph shared for writing is the owning workspace's alone.
 - Strings that reach SPARQL are escaped (`query/sparql_safe.py`): Nexus reads every
   graph as itself when it consults its application graph.

@@ -9,16 +9,21 @@ Said with the terms of the other platform graphs (``platform_graphs``):
   platform, by ``abi:grantsPermission``, as a built-in policy is linked to its own, and to
   their services by ``abi:opensService``. They are the ones IAM allows *this* person there
   (``PersonAccess``): their role's, less what a Deny or the workspace's offer takes away,
-  plus what another policy or a group gives;
-- the features, from the workspace, by ``nexus:hasPart``: the ones the person can use
-  there, where a workspace's graph says all it offers.
+  plus what another policy or a group gives. One allowed on some things only (one graph,
+  one's own conversations) is said by ``abi:grantsPermissionOnSome`` instead: which ones is
+  not said, but for what a workspace offers;
+- where they come from (#2347): the role ``abi:isGrantedBy`` each policy that gives it
+  something there, which ``abi:grantsPermission`` what it gives, and ``abi:isGrantedThrough``
+  each group that brings one, which ``abi:holdsPolicy`` it;
+- the features, agents, apps, ontologies, models and graphs, from the workspace, as its own
+  graph says them: the ones the person can use there, where that graph says all it offers.
+  The workspace's own graphs are one individual, for whoever reads them all: naming each
+  would write the graph of every member again when one is made.
 
-An action allowed on some things only (one graph, one's own conversations) is allowed: the
-graph says which actions, not on what. No one else is named."""
+No one else is named."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from dataclasses import replace
 
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph import iris
@@ -29,10 +34,12 @@ from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_graphs im
 )
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_vocabulary import (
     describe_access,
+    describe_group,
+    describe_policy,
     grant,
 )
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
-    IdentityOffer,
+    HeldAccess,
     IdentitySnapshot,
     PersonAccess,
     PlatformGraph,
@@ -58,8 +65,8 @@ class PeopleSnapshots:
             self._organization_memberships.setdefault(om.user_id, []).append(om)
 
     def of(self, person: PersonAccess) -> IdentitySnapshot:
-        """What the person belongs to, their own memberships of it, and the features they
-        can use there."""
+        """What the person belongs to, their own memberships of it, and what they can use
+        there."""
         user = self._users[person.user_id]
         memberships = self._memberships.get(user.id, [])
         organization_memberships = self._organization_memberships.get(user.id, [])
@@ -85,10 +92,7 @@ class PeopleSnapshots:
             workspaces=[known_owner(w, {user.id}) for w in workspaces],
             memberships=memberships,
             organization_memberships=organization_memberships,
-            offers=[
-                IdentityOffer(workspace_id=w.id, features=person.features.get(w.id, ()))
-                for w in workspaces
-            ],
+            offers=list(person.usable),
         )
 
 
@@ -99,24 +103,37 @@ class PersonGraphBuilder(PlatformGraphBuilder):
 
     def vocabulary(self) -> None:
         user = self.person.user_id
-        allowed: list[tuple[URIRef, Sequence[str]]] = [
+        allowed: list[tuple[URIRef, HeldAccess]] = [
             (iris.superadmin_role_iri(user), self.person.platform),
             *(
-                (iris.organization_role_iri(organization, user), actions)
-                for organization, actions in self.person.organizations.items()
+                (iris.organization_role_iri(organization, user), held)
+                for organization, held in self.person.organizations.items()
             ),
             *(
-                (iris.workspace_role_iri(workspace, user), actions)
-                for workspace, actions in self.person.workspaces.items()
+                (iris.workspace_role_iri(workspace, user), held)
+                for workspace, held in self.person.workspaces.items()
             ),
         ]
-        for role, actions in allowed:
-            grant(self.graph, role, actions)
+        for role, held in allowed:
+            grant(self.graph, role, held.actions)
+            grant(self.graph, role, held.on_some, iris.ABI.grantsPermissionOnSome)
+            self.sources(role, held)
         describe_access(
             self.graph,
-            (action for _role, actions in allowed for action in actions),
-            (key for keys in self.person.features.values() for key in keys),
+            (action for _role, held in allowed for action in held.every_action),
+            (key for offer in self.person.usable for key in offer.features),
         )
+
+    def sources(self, role: URIRef, held: HeldAccess) -> None:
+        """The policies ``held`` comes from, and the groups that bring them."""
+        for source in held.sources:
+            policy = describe_policy(self.graph, source.policy_id, source.policy)
+            self.graph.add((role, iris.ABI.isGrantedBy, policy))
+            grant(self.graph, policy, source.actions)
+            if source.group_id is not None:
+                group = describe_group(self.graph, source.group_id, source.group or "")
+                self.graph.add((role, iris.ABI.isGrantedThrough, group))
+                self.graph.add((group, iris.ABI.holdsPolicy, policy))
 
 
 def person_graph(person: PersonAccess) -> PlatformGraph:
@@ -125,8 +142,9 @@ def person_graph(person: PersonAccess) -> PlatformGraph:
         uri=URIRef(user_graph(person.user_id)),
         label="My access",
         description=(
-            "Your organizations and workspaces, your role in each, what it allows you and "
-            "the features you can use. Only you can read it. Read only, kept by Nexus."
+            "Your organizations and workspaces, your role in each, what it allows you, where "
+            "that comes from and what you can use. Only you can read it. Read only, kept by "
+            "Nexus."
         ),
         person=person,
     )

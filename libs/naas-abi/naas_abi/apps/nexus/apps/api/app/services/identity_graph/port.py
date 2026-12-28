@@ -112,6 +112,8 @@ class IdentityOffer:
     graphs: tuple[str, ...] = ()
     # "Read all graphs, including future graphs" of its organization.
     every_graph: bool = False
+    # Every graph of the workspace itself: said to a person who reads them all.
+    own_graphs: bool = False
 
 
 @dataclass
@@ -181,18 +183,45 @@ class IdentityGraphStorePort(ABC):
 
 
 @dataclass(frozen=True)
+class AccessSource:
+    """Where some of what a person may do at a place comes from: a policy, by id and name,
+    the group it reaches them through (None: attached to them, or everyone's), and the
+    actions it allows them there by itself."""
+
+    policy_id: str
+    policy: str
+    group_id: str | None = None
+    group: str | None = None
+    actions: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class HeldAccess:
+    """What a person may do at one place (a workspace, an organization, the platform): the
+    actions IAM allows them (qualified, ``nexus:ListFiles``), on everything there or on
+    some things only (their own, or named ones), and where they come from."""
+
+    actions: tuple[str, ...] = ()
+    on_some: tuple[str, ...] = ()
+    sources: tuple[AccessSource, ...] = ()
+
+    @property
+    def every_action(self) -> tuple[str, ...]:
+        return (*self.actions, *self.on_some)
+
+
+@dataclass(frozen=True)
 class PersonAccess:
-    """What one person may do now, where they hold a role: the actions IAM allows them
-    (qualified, ``nexus:ListFiles``) and the features they can use (#2236)."""
+    """What one person may do and use now, where they hold a role (#2236, #2347)."""
 
     user_id: str
     # By workspace, and by organization, id.
-    workspaces: dict[str, tuple[str, ...]] = field(default_factory=dict)
-    organizations: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    workspaces: dict[str, HeldAccess] = field(default_factory=dict)
+    organizations: dict[str, HeldAccess] = field(default_factory=dict)
     # On the platform itself: a platform administrator's.
-    platform: tuple[str, ...] = ()
-    # Feature keys, by workspace id.
-    features: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    platform: HeldAccess = field(default_factory=HeldAccess)
+    # Of what each workspace offers, what they can use there: one per workspace.
+    usable: tuple[IdentityOffer, ...] = ()
 
 
 class PersonAccessPort(ABC):
