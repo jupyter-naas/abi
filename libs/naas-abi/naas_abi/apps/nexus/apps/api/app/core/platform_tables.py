@@ -378,6 +378,17 @@ _ENTRIES: list[PlatformTableEntry] = [
             "Edited texts",
             "Texts of Nexus changed in Platform Settings › Language, by language and key.",
         ),
+        (
+            "announcements",
+            "Announcements",
+            "Messages administrators show in a banner to the platform, an organization or a "
+            "workspace: type, title, message, dates, state, author.",
+        ),
+        (
+            "announcement_closings",
+            "Closed announcements",
+            "Who closed which announcement, and the revision they closed.",
+        ),
     ),
 ]
 

@@ -142,6 +142,8 @@ def test_registry_lists_every_nexus_table_by_section() -> None:
         ("Platform", "platform_settings"),
         ("Platform", "ui_languages"),
         ("Platform", "ui_texts"),
+        ("Platform", "announcements"),
+        ("Platform", "announcement_closings"),
     ]
     # One section is one run of tables: the page groups them in this order.
     sections = [entry.section for entry in PLATFORM_TABLES.values()]
