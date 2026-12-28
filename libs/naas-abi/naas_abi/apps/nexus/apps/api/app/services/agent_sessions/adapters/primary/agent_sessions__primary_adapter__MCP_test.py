@@ -86,6 +86,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
 )
 from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
 from naas_abi_core.services.agent_session.McpKeyPorts import ASK, LIST_AGENTS
+from naas_abi_core.services.agent_session.McpKeyPorts import WORK_TOOLS as TASK_TOOL_NAMES
 from naas_abi_core.services.agent_session.ProfileService import ProfileCatalog
 from naas_abi_core.services.iam.IAMPorts import TOKEN_TYPE_API_KEY, TokenExchange
 from sse_starlette.sse import AppStatus
@@ -419,11 +420,12 @@ def test_a_profile_with_only_ask_reaches_the_route(world: World):
     with world.as_user("ada"):
         world.service.create_profile("only-ask", only_ask, workspace_id="ws-1")
     project = world.project()
-    for container in (None, project):
+    # In a project the session has the Work tools of its own task as well.
+    for container, more in ((None, set()), (project, set(TASK_TOOL_NAMES))):
         session = world.start("only-ask", container=container)
         value = world.key(session.id)
         assert world.post(value).status_code == 200, container
-        assert world.tools(value) == {ASK}
+        assert world.tools(value) == {ASK} | more
 
 
 def test_a_user_without_the_feature_gets_404(world: World):

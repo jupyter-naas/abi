@@ -22,7 +22,8 @@ workspace, or a project of it where a work run started it), narrowed by the
 key's scope (the session's workspace and below it): at most the owner's
 rights.
 
-**Tools.** Only the tools of the session's profile (its copy from the start):
+**Tools.** Only the tools of the session's profile (its copy from the start),
+and the Work tools for a session in a project:
 
 * ``list_agents``: the ABI agents the owner may use in the session's workspace
   (as the OpenAI gateway lists them: the workspace's chat and ``UseAgent``).
@@ -38,6 +39,16 @@ rights.
   request, a cancel of the client) withdraws its question: it answers
   ``cancel`` (by the service), so no question stays open that nothing waits
   for.
+
+**The Work tools of a run's agent.** A session placed in a ``work:project``
+(the work service starts one for each agent of a run) has the 13 tools
+``task_show``, ``task_note``, ``task_move``... in addition to its profile's
+tools, also with a profile with no tools (``McpKeyPorts.session_tools``, as the
+runner mints the key). Each one runs ``WorkService.agent_task`` in process as
+the owner, on the task linked to the session (``..._MCP_task.py``): at most the
+owner's rights, and what the workflow lets an agent do. ``task_files``,
+``task_attach`` and ``task_note`` with ``at`` also use the session's sandbox. A
+session in a workspace has none of them.
 
 **Work tools.** A profile's ``tools`` may name a group, ``coordinator`` or
 ``master``: the session then has the work service's tools of a coordinator's
@@ -66,6 +77,7 @@ import json
 import re
 import time
 import uuid
+from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from functools import lru_cache
@@ -85,6 +97,12 @@ from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.adapters.primary.a
     FEATURE,
     get_agent_session_service,
 )
+from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.adapters.primary.agent_sessions__primary_adapter__MCP_task import (  # noqa: E501
+    NOT_SERVED_HERE,
+)
+from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.adapters.primary.agent_sessions__primary_adapter__MCP_task import (  # noqa: E501
+    Tools as TaskTools,
+)
 from naas_abi.apps.nexus.apps.api.app.services.auth.credentials import AGENT_SESSION
 from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ, AuthzDenied
 from naas_abi_core import logger
@@ -102,10 +120,11 @@ from naas_abi_core.services.agent_session.McpKeyPorts import (
     COORDINATOR,
     LIST_AGENTS,
     MASTER,
+    session_tools,
 )
 from naas_abi_core.services.iam.IAMPorts import IAMError, PermissionDeniedError
+from naas_abi_core.services.work.runs.domain.agent_tools import TASK_TOOLS, AgentTool, group_tools
 from naas_abi_core.services.work.runs.domain.agent_tools import TOOLS as WORK_TOOLS
-from naas_abi_core.services.work.runs.domain.agent_tools import AgentTool, group_tools
 from naas_abi_core.services.work.WorkPorts import (
     WorkConflict,
     WorkError,
@@ -138,12 +157,14 @@ NOT_ONE = (
     "This agent session isn't a live coordinator's, thread's or Master's: its work tools "
     "answer while it runs as one."
 )
+NOT_CONFIGURED = "The work service is not configured on this engine."
+UNAVAILABLE = "The work service is not available now: try again soon."
 
 
 @dataclass(frozen=True)
 class Bound:
     """The session a request's key is bound to, the service, and the work
-    service (None: not configured, or the profile names no work tool group)."""
+    service (None: not configured, or the session has no tool of it)."""
 
     service: Any
     session: Session
@@ -355,8 +376,20 @@ class WorkTool(Tool):
         return ToolResult(content=json.dumps(result, ensure_ascii=False), structured_content=result)
 
 
-def _work_tool(tool: AgentTool) -> WorkTool:
-    return WorkTool(
+class TaskTool(Tool):
+    """One Work tool of a run's agent, on the task linked to its session."""
+
+    async def run(self, arguments: dict[str, Any]) -> ToolResult:
+        bound = _bound()
+        if bound.work is None:
+            raise ToolError(NOT_CONFIGURED)
+        tools = TaskTools(session=bound.session, sessions=bound.service, work=bound.work)
+        answer = await _patient(tools.call, self.name, arguments)
+        return ToolResult(content=answer.text, structured_content=answer.data)
+
+
+def _work_tool(tool: AgentTool, kind: type[Tool] = WorkTool) -> Tool:
+    return kind(
         name=tool.name,
         description=tool.description,
         parameters=dict(tool.parameters),
@@ -374,14 +407,19 @@ def _current_context() -> Context | None:
 
 
 async def _work_call(bound: Bound, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-    """One call, in a worker thread; a progress notification every
-    ``KEEPALIVE_SECONDS`` while it runs. The work service's refusals as the
-    tool's error."""
     if bound.work is None:
-        raise ToolError("The work service is not configured on this engine.")
-    call = asyncio.ensure_future(
-        run_in_threadpool(bound.work.agent_operation, bound.session.id, name, arguments)
+        raise ToolError(NOT_CONFIGURED)
+    result: dict[str, Any] = await _patient(
+        bound.work.agent_operation, bound.session.id, name, arguments
     )
+    return result
+
+
+async def _patient(call_work: Callable[..., Any], *args: Any) -> Any:
+    """One call, in a worker thread; a progress notification every
+    ``KEEPALIVE_SECONDS`` while it runs. The refusals of the work service, of
+    IAM and of the session's sandbox as the tool's error."""
+    call = asyncio.ensure_future(run_in_threadpool(call_work, *args))
     call.add_done_callback(lambda done: done.cancelled() or done.exception())
     ctx = _current_context()
     progress = 0
@@ -391,19 +429,19 @@ async def _work_call(bound: Bound, name: str, arguments: dict[str, Any]) -> dict
             progress += 1
             await ctx.report_progress(progress, None, "The work service is working on it")
     try:
-        result: dict[str, Any] = call.result()
+        return call.result()
     except WorkNotFound as exc:
         raise ToolError(str(exc) or NOT_ONE) from None
     except (WorkInvalid, WorkConflict, PermissionDeniedError) as exc:
         raise ToolError(str(exc) or type(exc).__name__) from None
-    except WorkUnavailable:
-        raise ToolError("The work service is not available now: try again soon.") from None
+    except WorkUnavailable as exc:
+        said = str(exc) if str(exc) == NOT_SERVED_HERE else UNAVAILABLE
+        raise ToolError(said) from None
     except WorkUnknown as exc:
         raise ToolError(str(exc)) from None
     # Any other refusal (WorkBusy...): its reason, never a masked error.
-    except (WorkError, IAMError) as exc:
+    except (WorkError, IAMError, AgentSessionError) as exc:
         raise ToolError(str(exc) or type(exc).__name__) from None
-    return result
 
 
 def _groups(tools: frozenset[str]) -> list[str]:
@@ -433,7 +471,7 @@ class _WorkToolsListed(Middleware):
         return [tool for tool in tools if tool.name not in WORK_TOOLS or tool.name in now]
 
 
-@lru_cache(maxsize=8)
+@lru_cache(maxsize=16)
 def _server(tools: frozenset[str]) -> FastMCP:
     """The MCP server with ``tools`` only (one per set of tools)."""
     groups = _groups(tools)
@@ -445,6 +483,13 @@ def _server(tools: frozenset[str]) -> FastMCP:
         instructions += (
             " The work tools (coordinator_*, master_*) act on the work service "
             "as your agent's own account, for your person."
+        )
+    task_tools = [tool for name, tool in TASK_TOOLS.items() if name in tools]
+    if task_tools:
+        instructions += (
+            " The task_* tools act on the task linked to this session. A brief "
+            "names them as operations: the operation task.move is the tool "
+            "task_move, task.note the tool task_note, and so on."
         )
     server = FastMCP(
         "abi",
@@ -459,6 +504,8 @@ def _server(tools: frozenset[str]) -> FastMCP:
     for group in groups:
         for work_tool in group_tools(group):
             server.add_tool(_work_tool(work_tool))
+    for task_tool in task_tools:
+        server.add_tool(_work_tool(task_tool, TaskTool))
     if groups:
         server.add_middleware(_WorkToolsListed())
     return server
@@ -470,6 +517,11 @@ def _server(tools: frozenset[str]) -> FastMCP:
 def _refused(status: int, detail: str) -> Response:
     headers = {"WWW-Authenticate": "Bearer"} if status == 401 else None
     return JSONResponse({"detail": detail}, status_code=status, headers=headers)
+
+
+def _tools_of(session: Session) -> frozenset[str]:
+    """The tools of the session's agent: those its key was minted for."""
+    return frozenset(session_tools(session, session.profile))
 
 
 async def _binding(request: Request) -> Bound | Response:
@@ -498,7 +550,8 @@ async def _binding(request: Request) -> Bound | Response:
     ):
         return _refused(404, "Not found")
     work = None
-    if session.profile is not None and _groups(frozenset(session.profile.tools)):
+    tools = _tools_of(session)
+    if _groups(tools) or tools & TASK_TOOLS.keys():
         from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__primary_adapter__FastAPI import (  # noqa: E501
             get_work_service,
         )
@@ -521,8 +574,7 @@ class McpEndpoint:
         if isinstance(bound, Response):
             await bound(scope, receive, send)
             return
-        tools = frozenset(bound.session.profile.tools if bound.session.profile else ())
-        server = _server(tools)._mcp_server
+        server = _server(_tools_of(bound.session))._mcp_server
         context = replace(current_call_context(), container=bound.session.container)
         token = _BOUND.set(bound)
         try:
