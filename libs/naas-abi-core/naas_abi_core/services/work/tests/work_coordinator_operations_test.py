@@ -623,7 +623,9 @@ def test_an_approver_settles_only_a_request_that_names_them(
 def _holders(world: World, project: int) -> frozenset[str]:
     async def read() -> frozenset[str]:
         organisation = await world.host.organisation(ORG)
-        return await organisation.requests._approvers.holders(project)
+        approvers = organisation.requests._approvers
+        assert approvers is not None
+        return await approvers.holders(project)
 
     return world.on_loop(read)
 

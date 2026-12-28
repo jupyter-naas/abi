@@ -316,12 +316,12 @@ def test_an_approver_who_is_not_the_person_settles_only_a_request_that_names_the
         activity() as changes,
     ):
         nexus = grouped.nexus
-        as_ = Clients(build_app(nexus, service))
+        as_ = Clients(build_app(nexus, service, by_nexus_id=True))
         try:
             world = World(nexus, service, changes, as_)
             project = _project(world)
             key = f"project:{project}"
-            mia_id = nexus.principal("mia")
+            mia_id = "mia"  # calls name each person as Nexus does, by their Nexus id
             assert as_("mia").put(f"/coordinators/{key}", json={"enabled": True}).status_code == 200
             landing = _ask(service, mia_id, project, _task(world, project, "mia"), ["land"])
             # A move over no gate: her own right settles it.
