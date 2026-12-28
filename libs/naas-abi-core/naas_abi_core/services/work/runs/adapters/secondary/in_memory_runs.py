@@ -5,6 +5,7 @@ import itertools
 from dataclasses import dataclass, field
 
 from naas_abi_core.services.work.runs.domain.models import (
+    Recipient,
     SessionBlocked,
     SessionFailed,
     SessionFailure,
@@ -40,7 +41,7 @@ class InMemoryRuns:
         self.still_open: set[str] = set()
         # What the next calls do instead: an error raised, by operation ("start", "resume", "prompt", "stop",
         # "cancel"), once each. A start or resume that stops at a request first (`waiting`).
-        self.failures: dict[str, SessionFailed] = {}
+        self.failures: dict[str, Exception] = {}
         # Why a session failed, as the agent session service says it (`fail_session`).
         self.reasons: dict[str, SessionFailure] = {}
         self.waiting = False
@@ -49,6 +50,8 @@ class InMemoryRuns:
         self.start_state: SessionState | None = None
         # What a build's sandbox says it cut the task's branch from, when not what it was asked for.
         self.cut: SessionStarted | None = None
+        # Whom the next sessions start for, and the secrets they could get (`recipient`).
+        self.starts_for = Recipient("ada", ())
         self._ids = itertools.count(1)
         self._by_run: dict[str, str] = {}
 
@@ -64,9 +67,9 @@ class InMemoryRuns:
         if reason is not None or code is not None:
             self.reasons[session_id] = SessionFailure(reason, code)
 
-    def fail(self, operation: str, error: SessionFailed | str) -> None:
+    def fail(self, operation: str, error: Exception | str) -> None:
         self.failures[operation] = (
-            error if isinstance(error, SessionFailed) else SessionFailed(error)
+            SessionFailed(error) if isinstance(error, str) else error
         )
 
     def _raise(self, operation: str) -> None:
@@ -90,6 +93,10 @@ class InMemoryRuns:
         self._by_run[spec.run_id] = session_id
         self.started.append(spec)
         return self._started(self.sessions[session_id], spec)
+
+    async def recipient(self, spec: SessionStart) -> Recipient:
+        self._raise("recipient")
+        return self.starts_for
 
     def _started(self, session: Session, spec: SessionStart) -> SessionStarted:
         if self.cut is not None and spec.branch:

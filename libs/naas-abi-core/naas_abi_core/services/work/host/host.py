@@ -87,6 +87,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.refusing_runs import (
     RefusingRuns,
 )
 from naas_abi_core.services.work.runs.domain.models import (
+    Recipient,
     SessionStart,
     SessionStarted,
     SessionState,
@@ -1564,6 +1565,9 @@ class _Followed:
             return started
         finally:
             done()
+
+    async def recipient(self, spec: SessionStart) -> Recipient:
+        return await self._sessions.recipient(spec)
 
     async def resume(
         self, session_id: str, prompt: str, task_id: int | None = None
