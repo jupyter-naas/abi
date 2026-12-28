@@ -28,8 +28,25 @@ _CODES = {
     429: MODEL_RATE_LIMITED,
 }
 
-# OpenAI answers 429 for an account out of credits; only its code tells it apart.
-_NO_CREDITS = "insufficient_quota"
+# The error's own name says more than the status: OpenAI answers 429 for an account out
+# of credits, and an error inside a stream has no status of its own. Lower case.
+_NAMED = {
+    "insufficient_quota": MODEL_CREDITS_EXHAUSTED,  # OpenAI
+    "billing_error": MODEL_CREDITS_EXHAUSTED,  # Anthropic
+    "rate_limit_error": MODEL_RATE_LIMITED,  # Anthropic
+    "rate_limit_exceeded": MODEL_RATE_LIMITED,  # OpenAI
+    "throttlingexception": MODEL_RATE_LIMITED,  # Bedrock
+}
+_DOWN = {
+    "server_error",  # OpenAI
+    "api_error",  # Anthropic
+    "overloaded_error",
+    "internalserverexception",  # Bedrock
+    "modelstreamerrorexception",
+    "serviceunavailableexception",
+}
+# Anthropic answers 400 ``invalid_request_error`` without credits: only its text tells.
+_NO_CREDITS_TEXT = "credit balance is too low"
 
 # What a person reads in the chat.
 MODEL_ERROR_SENTENCES = {
@@ -48,7 +65,7 @@ MODEL_ERROR_SENTENCES = {
 }
 
 
-def _causes(exc: BaseException) -> Iterator[BaseException]:
+def causes(exc: BaseException) -> Iterator[BaseException]:
     """``exc`` and what it was explicitly raised from: LangChain wraps some errors."""
     current: BaseException | None = exc
     for _ in range(5):
@@ -63,6 +80,18 @@ def _body(exc: BaseException) -> dict:
     provider answers 200 with an error in the body."""
     first = exc.args[0] if exc.args else None
     return first if isinstance(first, dict) else {}
+
+
+def _names(exc: BaseException) -> set[str]:
+    """What the provider calls the error (``code``, ``type``), in lower case."""
+    found = [getattr(exc, "code", None), getattr(exc, "type", None)]
+    answers = (getattr(exc, "body", None), _body(exc), getattr(exc, "response", None))
+    for answer in answers:
+        if isinstance(answer, dict):
+            for error in (answer, answer.get("error"), answer.get("Error")):
+                if isinstance(error, dict):
+                    found += [error.get(key) for key in ("code", "type", "Code")]
+    return {name.lower() for name in found if isinstance(name, str)}
 
 
 def _statuses(exc: BaseException) -> Iterator[Any]:
@@ -80,7 +109,7 @@ def _statuses(exc: BaseException) -> Iterator[Any]:
 
 def provider_status(exc: BaseException) -> int | None:
     """The HTTP error status the provider answered, or None."""
-    for error in _causes(exc):
+    for error in causes(exc):
         for status in _statuses(error):
             if isinstance(status, int) and 400 <= status <= 599:
                 return int(status)
@@ -94,10 +123,18 @@ def model_error_code(exc: BaseException) -> str:
         isinstance(own, str) and own in MODEL_ERROR_SENTENCES
     ):  # the registry's answer over NATS
         return own
-    for error in _causes(exc):
-        if _NO_CREDITS in (getattr(error, "code", None), _body(error).get("code")):
+    for error in causes(exc):
+        for name in _names(error):
+            if name in _NAMED:
+                return _NAMED[name]
+        if provider_status(error) == 400 and _NO_CREDITS_TEXT in str(error).lower():
             return MODEL_CREDITS_EXHAUSTED
     return _CODES.get(provider_status(exc) or 0, MODEL_ERROR)
+
+
+def provider_is_down(exc: BaseException) -> bool:
+    """Whether the provider names a failure of its own, whatever the status."""
+    return any(_names(error) & _DOWN for error in causes(exc))
 
 
 def model_error_sentence(exc: BaseException) -> str | None:

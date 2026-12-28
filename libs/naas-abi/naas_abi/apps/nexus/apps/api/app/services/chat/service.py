@@ -1289,16 +1289,20 @@ class ChatService:
                 from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_models import (
                     for_turn,
                     models_in_workspace,
+                    turn_container,
                     turn_llm_model,
                 )
                 from naas_abi.apps.nexus.apps.api.app.services.provider_runtime import (
                     inprocess_agent_model_ids,
                 )
+                from naas_abi_core.engine.call_context import current_call_context, inside
 
-                turn_models = await models_in_workspace(
-                    request.workspace_id
-                    or await self._conversation_workspace(user_id, conversation_id)
+                turn_workspace = request.workspace_id or await self._conversation_workspace(
+                    user_id, conversation_id
                 )
+                turn_models = await models_in_workspace(turn_workspace)
+                # Where the turn is made: the engine keeps a backup model to its offer.
+                container = await turn_container(turn_workspace) if turn_workspace else None
                 llm_model = turn_llm_model(
                     turn_models,
                     provider_type=provider.type,
@@ -1307,7 +1311,7 @@ class ChatService:
                     agent_models=lambda: inprocess_agent_model_ids(provider.model),
                 )
 
-                with for_turn(turn_models):
+                with for_turn(turn_models), inside(container or current_call_context().container):
                     response_content = await complete_with_provider(
                         messages=provider_messages,
                         config=ProviderConfig(

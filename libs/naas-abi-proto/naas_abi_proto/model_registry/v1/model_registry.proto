@@ -5,6 +5,8 @@ import "naas_abi_proto/common/v1/common.proto";
 // JSON fields use UTF-8, finite JSON numbers and no Python object serialization.
 // Message data follows LangChain v1 message dictionaries (including tool chunks).
 // Runtime validation is authoritative; Protovalidate tooling is not yet enabled.
+// kind: "chat", "embedding", "transcription" (speech to text) or "speech" (text to
+// speech); empty: any.
 message ModelRef { string canonical_id = 1; string provider = 2; string kind = 3; string model_id = 4; }
 message ModelDescriptor {
   ModelRef ref = 1;
@@ -14,11 +16,20 @@ message ModelDescriptor {
   bytes metadata_json = 5;
 }
 message ChatMessage { string type = 1; bytes data_json = 2; }
+// A model, at one provider (empty: the preferred one).
+message ModelChoice { string canonical_id = 1; string provider = 2; }
+// The default model of a kind, then what is tried when it does not answer.
+message DefaultModels { string kind = 1; repeated ModelChoice choices = 2; }
 message ListModelsRequest { abi.common.v1.CallContext context = 1; }
 message ListModelsResponse {
   repeated ModelDescriptor models = 1;
   string default_chat_model_id = 2;
   string default_embedding_model_id = 3;
+  string default_transcription_model_id = 4;
+  string default_speech_model_id = 5;
+  // The defaults with their backups, and the order providers are asked in.
+  repeated DefaultModels defaults = 6;
+  repeated string provider_order = 7;
   abi.common.v1.CallError error = 15;
 }
 message ResolveRequest { abi.common.v1.CallContext context = 1; ModelRef ref = 2; }
@@ -56,3 +67,22 @@ message EmbedRequest {
 }
 message Vector { repeated double values = 1; }
 message EmbedResponse { repeated Vector vectors = 1; abi.common.v1.CallError error = 15; }
+// A recording and the audio of a reading are usually above a broker's payload: call
+// them through a transfer session (abi.svc.model_registry.v1.audio).
+message TranscribeRequest {
+  abi.common.v1.CallContext context = 1;
+  ModelRef ref = 2;
+  bytes audio = 3;
+  string filename = 4;
+  string media_type = 5;
+}
+message TranscribeResponse { string text = 1; abi.common.v1.CallError error = 15; }
+message SpeakRequest {
+  abi.common.v1.CallContext context = 1;
+  ModelRef ref = 2;
+  string text = 3;
+  string voice = 4;
+  // Read it as a story, for a model that can.
+  bool narration = 5;
+}
+message SpeakResponse { bytes audio = 1; string media_type = 2; abi.common.v1.CallError error = 15; }

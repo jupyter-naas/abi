@@ -128,6 +128,72 @@ def test_qwen_models_register_on_openrouter() -> None:
         )
 
 
+def test_audio_models_register_on_openrouter() -> None:
+    """What a generated project's default_transcription_model and
+    default_speech_model name, and the models that read long texts."""
+    module, registry = _make_module()
+    module.on_load()
+
+    for canonical_id, model_id in {
+        CanonicalModelId.GPT_4O_TRANSCRIBE: "openai/gpt-4o-transcribe",
+        CanonicalModelId.GPT_4O_MINI_TRANSCRIBE: "openai/gpt-4o-mini-transcribe",
+    }.items():
+        assert registry.get_transcription_model(canonical_id).model_id == model_id
+    for canonical_id, model_id, french in (
+        (CanonicalModelId.KOKORO_82M, "hexgrad/kokoro-82m", "ff_siwis"),
+        (
+            CanonicalModelId.MAI_VOICE_2,
+            "microsoft/mai-voice-2",
+            "fr-FR-Soleil:MAI-Voice-2",
+        ),
+        (
+            CanonicalModelId.MAI_VOICE_2_FLASH,
+            "microsoft/mai-voice-2-flash",
+            "fr-FR-Soleil:MAI-Voice-2",
+        ),
+    ):
+        got = registry.get_speech_model(canonical_id)
+        assert (got.model_id, got.provider) == (model_id, ModelProvider.OPENROUTER)
+        assert got.voices["fr"] == french
+
+    # Any other model of OpenRouter, by its id there.
+    other = registry.get_speech_model("org/new-tts", provider=ModelProvider.OPENROUTER)
+    assert (other.model_id, other.voices) == ("org/new-tts", {})
+
+
+def test_audio_calls_name_the_application_and_narrate(monkeypatch) -> None:
+    import asyncio
+    import json
+
+    import httpx
+    from naas_abi_marketplace.ai.openrouter import audio
+
+    sent: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(200, content=b"mp3")
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda **kw: client(transport=httpx.MockTransport(answer), **kw),
+    )
+    monkeypatch.setattr(audio, "_attribution", None)
+    model = audio.speech_model("microsoft/mai-voice-2", "test-key").model
+    audio.attribute_calls(lambda: {"X-Title": "Demo"})
+
+    asyncio.run(model.aspeak("Il était une fois", voice="Soleil", narration=True))
+
+    (request,) = sent
+    assert str(request.url) == "https://openrouter.ai/api/v1/audio/speech"
+    assert request.headers["x-title"] == "Demo"
+    body = json.loads(request.content)
+    assert body["provider"] == {"style": "narration", "styledegree": 1.3}
+    assert body["speed"] == 0.95
+
+
 def test_every_model_file_has_its_own_canonical_id() -> None:
     """Two files on one canonical id would shadow each other in the registry."""
     import re

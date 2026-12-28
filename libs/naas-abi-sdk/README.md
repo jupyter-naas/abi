@@ -599,6 +599,13 @@ also available. Like core, lookups return a wrapper whose `.model` is the usable
 LangChain model. Pass `.model` to your agent. Core's NATS registry client returns
 core wrappers automatically for existing local agents.
 
+Audio models are looked up the same way, `get_transcription_model` /
+`get_speech_model` or their `get_default_...`: `await listens.model.atranscribe(audio,
+filename="a.webm", media_type="audio/webm")` returns the text (a recording of at most
+25 MiB), `await speaks.model.aspeak(text, voice=...)` the `content` and `media_type`
+of the audio. The model's voices are in the wrapper's `metadata`. They need
+`model_registry:Transcribe` and `model_registry:Speak`.
+
 `chat.bind_tools([tool])` sends tool definitions; tool execution stays with your
 agent. Tool calls/results, streamed tool arguments, usage metadata and portable
 multimodal message content survive the boundary. Generic LangChain

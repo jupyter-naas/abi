@@ -9,7 +9,14 @@ from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, Too
 from naas_abi_proto.model_registry.v1 import model_registry_pb2 as pb
 
 from naas_abi_sdk.model_codec import decode_json, decode_message, encode_message
-from naas_abi_sdk.models import ChatModelProxy, ModelConnection
+from naas_abi_sdk.models import (
+    ChatModelProxy,
+    ModelConnection,
+    SpeechModelProxy,
+    SpokenAudio,
+    TranscriptionModelProxy,
+)
+from naas_abi_sdk.services.model_registry import ModelRegistryService
 from naas_abi_sdk.transport import RPCError
 
 
@@ -216,3 +223,63 @@ def test_proxy_keeps_a_callers_timeout_on_the_caller_side(monkeypatch):
         assert decode_json(request.options_json, {}) == {"temperature": 0.2}
 
     asyncio.run(scenario())
+
+
+def test_audio_models_are_resolved_and_used(monkeypatch):
+    sent = []
+
+    async def frames(client, operation, request):
+        sent.append((operation, request))
+        answer = {
+            "transcribe": pb.TranscribeResponse(text="hello"),
+            "speak": pb.SpeakResponse(audio=b"mp3", media_type="audio/mpeg"),
+        }[operation]
+        yield answer.SerializeToString()
+
+    monkeypatch.setattr("naas_abi_sdk.models.model_frames", frames)
+
+    async def resolve(request):
+        kind = request.ref.kind
+        ref = pb.ModelRef(
+            canonical_id=request.ref.canonical_id or "default", provider="p", kind=kind
+        )
+        return pb.ResolveResponse(model=pb.ModelDescriptor(ref=ref, model_id="org/m"))
+
+    async def scenario():
+        registry = ModelRegistryService(SimpleNamespace(resolve=resolve))
+        ear = await registry.get_default_transcription_model()
+        mouth = await registry.get_speech_model("kokoro-82m")
+        assert isinstance(ear.model, TranscriptionModelProxy)
+        assert isinstance(mouth.model, SpeechModelProxy)
+        assert (ear.canonical_id, mouth.canonical_id) == ("default", "kokoro-82m")
+        assert await ear.model.atranscribe(b"sound", filename="a.webm") == "hello"
+        spoken = await mouth.model.aspeak("hi", voice="heart", narration=True)
+        assert spoken == SpokenAudio(b"mp3", "audio/mpeg")
+
+    asyncio.run(scenario())
+    (_, heard), (_, said) = sent
+    assert (heard.ref.kind, heard.audio, heard.filename) == (
+        "transcription",
+        b"sound",
+        "a.webm",
+    )
+    assert (said.ref.kind, said.text, said.voice, said.narration) == (
+        "speech",
+        "hi",
+        "heart",
+        True,
+    )
+
+
+def test_a_kind_this_sdk_does_not_know_is_left_out_of_the_list():
+    async def list_models(request):
+        refs = [
+            pb.ModelRef(canonical_id=k, kind=k) for k in ("chat", "speech", "video")
+        ]
+        return pb.ListModelsResponse(
+            models=[pb.ModelDescriptor(ref=ref) for ref in refs]
+        )
+
+    registry = ModelRegistryService(SimpleNamespace(list_models=list_models))
+    listed = asyncio.run(registry.list_models())
+    assert [model.model_type for model in listed] == ["chat", "speech"]

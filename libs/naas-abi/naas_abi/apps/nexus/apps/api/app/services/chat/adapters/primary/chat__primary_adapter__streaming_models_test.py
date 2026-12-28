@@ -85,6 +85,11 @@ async def _turn(monkeypatch, provider: dict[str, Any], llm_model: str | None) ->
 
     monkeypatch.setattr(provider_runtime, "inprocess_agent_model_ids", lambda _name: {"gpt-x"})
     monkeypatch.setattr(provider_runtime, "stream_with_openai_compatible", fake_openai)
+    return await _frames(capture, llm_model)
+
+
+async def _frames(capture: _Capture, llm_model: str | None) -> _Capture:
+    """Run the turn and keep the frames it sends."""
     request = ChatRequest(
         conversation_id="conv-1",
         workspace_id=None,
@@ -138,3 +143,26 @@ async def test_an_agent_with_a_provider_of_its_own_on_another_model_is_refused(m
         monkeypatch, {"type": "openai", "endpoint": None, "model": "qwen-3.8"}, None
     )
     assert allowed.llm_model == "qwen-3.8"
+
+
+@pytest.mark.asyncio
+async def test_the_model_that_answered_instead_is_shown_and_stored(monkeypatch):
+    answered = {
+        "event": "model_fallback",
+        "llm_model": "claude-sonnet-5",
+        "fallback_from": "qwen-3.8",
+    }
+
+    async def with_a_backup(_messages, _config, **_kwargs):
+        yield answered
+        yield "ok"
+
+    capture = _Capture()
+    _install_fakes(monkeypatch, capture)
+    monkeypatch.setattr(streaming, "stream_with_abi_inprocess", with_a_backup)
+    capture = await _frames(capture, None)
+
+    assert answered in capture.frames
+    assert capture.metadata is not None
+    assert capture.metadata["llm_model"] == "claude-sonnet-5"
+    assert capture.metadata["fallback_from"] == "qwen-3.8"

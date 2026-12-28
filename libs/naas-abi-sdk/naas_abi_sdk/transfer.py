@@ -133,9 +133,14 @@ async def _open_transfer(
             )
 
 
+# The model operations with their own transfer sessions, for audio.
+AUDIO_OPERATIONS = frozenset({"transcribe", "speak"})
+
+
 async def model_frames(client, operation, request):
+    sessions = "audio" if operation in AUDIO_OPERATIONS else "transfer"
     async with open_transfer(
-        client._transport, "abi.svc.model_registry.v1.transfer", operation
+        client._transport, f"abi.svc.model_registry.v1.{sessions}", operation
     ) as transfer:
         await transfer.write(request.SerializeToString())
         await transfer.start()
