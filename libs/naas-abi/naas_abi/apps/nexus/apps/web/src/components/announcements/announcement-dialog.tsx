@@ -22,6 +22,9 @@ import { ANNOUNCEMENT_ICONS, AnnouncementBar } from './announcement-bar';
 import AnnouncementMessage from './announcement-message';
 import { dateProblem, defaultEnd, fromField, toField, type AnnouncementForm } from './announcement-dates';
 
+/** The error is under the last field: on a low window the form scrolls to it. */
+const reveal = (node: HTMLDivElement | null) => node?.scrollIntoView?.({ block: 'nearest' });
+
 /** Write an announcement, or edit one, under the banner it makes. */
 export function AnnouncementDialog({
   place,
@@ -39,11 +42,14 @@ export function AnnouncementDialog({
   const tc = useTranslations('common');
   const types = useTranslations('shell.announcements.types');
   const text = useText();
+  // A published one is only saved: its people see the change at once.
+  const published = announcement !== undefined && !['draft', 'withdrawn'].includes(announcement.state);
   const [form, setForm] = useState<AnnouncementForm>(() => ({
     type: announcement?.type ?? 'info',
     title: announcement?.title ?? '',
     message: announcement?.message ?? '',
-    starts: toField(announcement?.starts_at ?? null),
+    // Published without a start of its own, it started then: the date the list shows.
+    starts: toField(announcement?.starts_at ?? (published ? announcement.published_at : null)),
     ends: announcement ? toField(announcement.ends_at) : defaultEnd(),
   }));
   // Once written, a second try (its publication failed) edits it.
@@ -55,8 +61,6 @@ export function AnnouncementDialog({
     setForm((now) => ({ ...now, ...change }));
     setError(null);
   };
-  // A published one is only saved: its people see the change at once.
-  const published = announcement !== undefined && !['draft', 'withdrawn'].includes(announcement.state);
   const complete = form.title.trim() !== '' && form.ends !== '';
 
   const save = async (publish: boolean) => {
@@ -179,7 +183,11 @@ export function AnnouncementDialog({
             />
           </Field>
         </div>
-        {error ? <Notice tone="error">{text(error)}</Notice> : null}
+        {error ? (
+          <div ref={reveal}>
+            <Notice tone="error">{text(error)}</Notice>
+          </div>
+        ) : null}
       </form>
     </Dialog>
   );

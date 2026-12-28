@@ -138,7 +138,11 @@ describe('Settings › Announcements', () => {
     expect(dialog('[data-action="publish"]')).toBeNull();
     await mounted!.click(dialog('[data-action="save"]'));
     await mounted!.waitFor(() => expect(writes).toHaveLength(1));
-    expect(writes[0]).toMatchObject({ method: 'PUT', body: { ends_at: '2099-01-01T10:00:00.000Z' } });
+    expect(writes[0]).toMatchObject({
+      method: 'PUT',
+      // It keeps the start the list shows: its publication's.
+      body: { starts_at: '2026-12-01T10:00:00.000Z', ends_at: '2099-01-01T10:00:00.000Z' },
+    });
   });
 });
 

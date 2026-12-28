@@ -150,19 +150,16 @@ class AnnouncementsService:
 
     # -- the banner ----------------------------------------------------------
 
-    async def _places(
-        self, user: Any, workspace_id: str | None, organization_id: str | None
-    ) -> list[Place]:
-        """The places of the page the person is on, those they belong to."""
+    async def _places(self, workspace_id: str | None, organization_id: str | None) -> list[Place]:
+        """The places of a page of the workspace or of the organization."""
         organizations = {organization_id} if organization_id else set()
-        asked: list[Place] = []
+        places = [PLATFORM]
         if workspace_id:
-            asked.append(Place(Level.WORKSPACE, workspace_id))
+            places.append(Place(Level.WORKSPACE, workspace_id))
             organization = await self.audience.organization_of(workspace_id)
             if organization:
                 organizations.add(organization)
-        asked += [Place(Level.ORGANIZATION, one) for one in sorted(organizations)]
-        return [PLATFORM, *[place for place in asked if await self.audience.sees(user, place)]]
+        return places + [Place(Level.ORGANIZATION, one) for one in sorted(organizations)]
 
     async def current(
         self,
@@ -174,8 +171,11 @@ class AnnouncementsService:
         """What the banner goes through on a page of the workspace or of the organization: the
         most severe first, then the most recent, without those the person closed."""
         now = self.now()
-        places = await self._places(user, workspace_id, organization_id)
+        places = await self._places(workspace_id, organization_id)
         live = [a for a in await self.store.published(places, now) if a.phase(now) is Phase.LIVE]
+        # Every open tab reads this each minute: IAM is asked about a place only when it has one.
+        theirs = {place: await self.audience.sees(user, place) for place in {a.place for a in live}}
+        live = [a for a in live if theirs[a.place]]
         if not live:
             return []
         closed = await self.store.closed_by(user.id, [a.id for a in live])
