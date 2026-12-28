@@ -287,7 +287,8 @@ message ResumeRequest {
   string session_id = 2;
   // As StartRequest.credential. None: the session's own, else the owner's order.
   optional string credential = 3;
-  // The session's effort from now on; empty: none chosen. None: its own.
+  // The session's effort from now on; empty: its profile's own, as at a start
+  // with none. None: no change.
   optional string effort = 4;
 }
 

@@ -688,6 +688,7 @@ def resolve(profile: AgentProfile, program: Program) -> Profile:
             else {}
         ),
         effort=spec.effort,
+        own_effort=spec.effort,
         program_name=program.name or program.id,
         model_id=own_model,
     )

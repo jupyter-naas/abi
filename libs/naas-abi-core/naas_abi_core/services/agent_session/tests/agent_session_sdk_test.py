@@ -127,7 +127,7 @@ async def _efforts(url: str) -> None:
                 workspace_id="ws-1", profile_id="fake", effort="high"
             )
 
-        async def settled(effort: str | None):
+        async def settled(effort: str):
             for _ in range(300):
                 read = await sessions.get(session.id)
                 assert read.settings is not None and read.settings.effort is not None
@@ -145,7 +145,7 @@ async def _efforts(url: str) -> None:
         settings = await settled("ultra")
         assert settings.effort.option == "high" and settings.effort.refused
         await sessions.resume(session.id, effort="")
-        assert (await settled(None)).effort.option == "high"
+        assert (await settled("low")).effort.option == "low"  # the profile's own
         with inside(workspace_container("ws-1")):
             views = await sessions.list_profiles(workspace_id="ws-1")
         specs = [v.profile.spec for v in views if v.profile]

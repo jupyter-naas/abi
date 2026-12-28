@@ -207,7 +207,7 @@ import of the TUI's turns. Neither holds a terminal byte.
 | `read_file(session, path, max_bytes)` | In process only. Checks `ReadFile` (the owner only), the state (not `closed` or `failed`) and the path's form, reads the regular file at `path` in the session's sandbox (under `/sandbox` or `/tmp` on OpenShell) and returns a `SessionFile` (name, size, sha256, bytes on the engine). See [Files that ABI reads](#files-that-abi-reads). |
 | `answer(session, request_id, Answer)` | A permission takes an offered `option_id`; a question takes `action` (`accept` with `content`, `decline`, `cancel`). Not open: `REQUEST_NOT_OPEN`; an option not offered: `INVALID_ANSWER`. |
 | `cancel(session)` | Sends `session/cancel` and answers each open request with `cancelled`, as ACP requires. The turn ends with the agent's `cancelled`. A turn not sent to the agent yet ends at once with `cancelled`. No turn: nothing (returns False, no audit event). A process that does not run the runner: `UNAVAILABLE`. |
-| `resume(session, credential?, effort?)` | A named `credential` is checked first, as at a start. On `stopped`: open the transport, `initialize`, `session/load`. The updates that `session/load` sends again are dropped (they are stored). No `loadSession`: `RESUME_UNSUPPORTED`, the session stays `stopped` and readable. A live agent: nothing. `effort`: the session's from now on, asked of a live agent too (empty: none chosen; none: the session's own). |
+| `resume(session, credential?, effort?)` | A named `credential` is checked first, as at a start. On `stopped`: open the transport, `initialize`, `session/load`. The updates that `session/load` sends again are dropped (they are stored). No `loadSession`: `RESUME_UNSUPPORTED`, the session stays `stopped` and readable. A live agent: nothing. `effort`: the session's from now on, asked of a live agent too (empty: its profile's own, as at a start with none; none: no change). |
 | `close(session)` | Ends a running turn (`cancelled`), closes the waits, stops the agent, state `closed`. Can be done again. |
 | `list(workspace_id?, state?, cursor, limit)`, `list_all(...)`, `get(session)` | The caller's own sessions, newest first; `list_all` is every user's (admin). |
 | `events(session, after_seq, limit)` | A page of stored events, in `seq` order. |
@@ -390,8 +390,10 @@ program **reports**. The surest report wins:
 
 `Session.agent_settings` gives them; the routes give them as the event does.
 `agent_settings` is written at a start of the agent, just before its `idle`
-status, then each time a reader would see another value; a report that only
-makes a value surer changes the session alone. A new start of the agent
+status, then each time a reader would see another value, and for the first
+model `used` after a start (a reader of the events then knows that a later one
+is a change, also when the option says the same all the time). Any other report
+that only makes a value surer changes the session alone. A new start of the agent
 (a resume, a give-back) keeps nothing of the last one: it reads again. A
 stopped session keeps the values that its agent last worked with. While a
 session is taken over, the person works in the TUI, which reports nothing
@@ -404,7 +406,10 @@ with no such option, a level that it refuses, or no answer in
 `EFFORT_SECONDS` (10) does not stop the start: the effort is `refused` and the
 agent works with its own. A profile's `effort`, and a start's, is a level's
 name (`[a-z][a-z0-9_-]*`, never `default`); the levels are the program's, and
-some models take fewer.
+some models take fewer. The session's copy of its profile keeps the chosen
+effort and, apart from it, the profile's own (`own_effort`): a resume with an
+empty `effort` takes the choice back and returns to that one. A resume's effort
+is stored at once, so the next start sets it even if this agent ends first.
 
 **What each program reports** (`agent_reports.py`, seen on the versions of
 ABI's agent image):
@@ -426,7 +431,8 @@ The adapter gives the hook's output back as the notification
 hook says nothing in a helper agent, which has an effort of its own under the
 same session id. If the hook gives nothing (a new version, a hook that a
 policy turns off), the session works, and the effort is the option's or not
-reported. The runner sends all this only to the program that answers
+reported; an empty `abi-effort=` clears only what an earlier hook said. The
+runner sends all this only to the program that answers
 `initialize` with that adapter's name.
 
 ## Ports

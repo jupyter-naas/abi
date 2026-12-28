@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { registerTestCatalog } from '@/i18n/testing';
 import { emptyView, reduceEvents, type TimelineItem } from './reducer';
@@ -121,6 +123,25 @@ describe('the agent_settings events of a session', () => {
         report('claude-sonnet-5-5', 'used', 'high'),
       ).chips,
     ).toEqual([]);
+  });
+
+  // What the runner writes, recorded by its own test (`agent_session_model_effort_test.py`).
+  const WRITTEN: Record<string, Record<string, unknown>[]> = JSON.parse(
+    readFileSync(
+      resolve(
+        process.cwd(),
+        '../../../../../../naas-abi-core/naas_abi_core/services/agent_session/tests/data/agent_settings_events.json',
+      ),
+      'utf8',
+    ),
+  );
+
+  it.each([
+    ['the provider changes the model', [['claude-haiku-5-5', null]]],
+    ['typed changes', [['haiku', null], [null, 'low']]],
+    ['a change after a resume', [['claude-haiku-5-5', null]]],
+  ])("gives the chips of the runner's events: %s", (name, chips) => {
+    expect(after(...WRITTEN[name]).chips).toEqual(chips);
   });
 
   it('gives one when a resume goes back to the model of the start', () => {

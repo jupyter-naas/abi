@@ -4,6 +4,8 @@ reports as each program does)."""
 
 from __future__ import annotations
 
+import asyncio
+import json
 import subprocess
 from dataclasses import replace
 from pathlib import Path
@@ -111,6 +113,13 @@ def now(service: Any, session_id: str) -> AgentSettings:
     return settings
 
 
+def ended(service: Any, session_id: str) -> None:
+    """The agent stops with its engine; another engine then runs."""
+    service.stop_runner()
+    wait_state(service, session_id, "stopped")
+    service.start_runner("engine-2")
+
+
 def value(
     asked: str | None, value: str | None, source: str | None, refused: bool = False
 ) -> dict[str, Any]:
@@ -193,6 +202,34 @@ def test_a_typed_change_shows_at_once(engine: Any) -> None:
         asked=FAKE_MODEL, option="haiku", used="claude-haiku-5-5"
     )
     assert settings.effort.value == "low"  # its option still says high
+
+
+# The runner's events of three sessions, which the web app's timeline test reads
+# too (``settings.test.ts``): what the page gets is what the runner writes.
+WRITTEN = Path(__file__).parent / "data" / "agent_settings_events.json"
+
+
+@pytest.mark.parametrize(
+    ("case", "prompts"),
+    [
+        ("the provider changes the model", ["text", "fallback text", "text"]),
+        ("typed changes", ["text", "newmodel", "neweffort", "text"]),
+        ("a change after a resume", ["text", None, "text", "fallback text"]),
+    ],
+)
+def test_the_events_that_the_page_reads(
+    engine: Any, case: str, prompts: list[str | None]
+) -> None:
+    service = engine(program("claude-code", FAKE_ACP_MODEL="claude-sonnet-5"))
+    session_id = begin(service, effort="high")
+    for prompt in prompts:
+        if prompt is None:
+            ended(service, session_id)
+            service.resume(session_id)
+            wait_state(service, session_id, "idle")
+        else:
+            say(service, session_id, prompt)
+    assert told(service, session_id) == json.loads(WRITTEN.read_text())[case]
 
 
 def test_a_helper_agent_changes_nothing(engine: Any) -> None:
@@ -291,11 +328,9 @@ def test_a_resume_reads_again_and_sets_the_effort_again(engine: Any) -> None:
     session_id = begin(service, effort="max")
     say(service, session_id, "newmodel neweffort")
     assert now(service, session_id).effort.value == "low"
-    service.stop_runner()
-    wait_state(service, session_id, "stopped")
+    ended(service, session_id)
     # Stopped, it keeps what it last worked with.
     assert now(service, session_id).model.value == "claude-haiku-5-5"
-    service.start_runner("engine-2")
     service.resume(session_id)
     wait_state(service, session_id, "idle")
     settings = now(service, session_id)
@@ -316,6 +351,69 @@ def test_a_resume_may_change_the_effort(engine: Any) -> None:
     assert now(service, session_id).effort.value == "low"
     with pytest.raises(InvalidContentError):
         service.resume(session_id, effort="default")
+
+
+@pytest.mark.parametrize("live", [True, False])
+def test_a_resume_with_no_effort_returns_to_the_profiles(
+    engine: Any, live: bool
+) -> None:
+    service = engine(program("opencode"), effort="high")
+    session_id = begin(service)
+
+    def resume(effort: str) -> AgentValue:
+        if not live:
+            ended(service, session_id)
+        service.resume(session_id, effort=effort)
+        wait_state(service, session_id, "idle")
+        asked = effort or "high"
+        wait_for(
+            lambda: now(service, session_id).effort == AgentValue(asked, option=asked),
+            what=asked,
+        )
+        return now(service, session_id).effort
+
+    resume("")  # as its start: nothing was chosen
+    resume("max")
+    resume("")  # the choice is taken back
+    # A start with an effort of its own keeps the profile's apart too.
+    session_id = begin(service, effort="low")
+    resume("")
+
+
+@pytest.mark.parametrize("while_it_starts", [True, False])
+def test_a_resumes_effort_stays_when_its_start_fails(
+    engine: Any, monkeypatch: pytest.MonkeyPatch, while_it_starts: bool
+) -> None:
+    service = engine(program("opencode"))
+    session_id = begin(service)
+    ended(service, session_id)
+
+    def kept() -> bool:
+        return service.store.get_session(session_id).profile.effort == "max"
+
+    async def fails(*args: Any) -> None:
+        for _ in range(500):
+            if kept():
+                raise RuntimeError("no credential today")
+            await asyncio.sleep(0.01)
+        raise AssertionError("the effort was not kept")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(runner_module.AcpRunner, "_choose_credential", fails)
+        if while_it_starts:
+            service.resume(session_id)
+        service.resume(session_id, effort="max")
+        wait_for(
+            lambda: any(
+                "no credential today" in str(e.data)
+                for e in events(service, session_id)
+            ),
+            what="the failed start",
+        )
+        wait_state(service, session_id, "stopped")
+    service.resume(session_id)
+    wait_state(service, session_id, "idle")
+    assert now(service, session_id).effort == AgentValue("max", option="max")
 
 
 def test_a_takeover_shows_no_old_value(engine: Any) -> None:
@@ -344,7 +442,7 @@ def test_an_old_session_opens_with_what_was_asked_for(engine: Any) -> None:
     kept = session_from_data(stored, 1).settings
     assert kept is not None and kept.effort.option == "max"
     del stored["settings"]
-    for field in ("effort", "program_name", "model_id"):
+    for field in ("effort", "own_effort", "program_name", "model_id"):
         del stored["profile"][field]
     old = session_from_data(stored, 1)
     assert old.settings is None
@@ -470,7 +568,7 @@ def test_the_hooks_command_says_nothing_in_a_helper_agent(
 def test_only_the_hooks_own_output_is_read(
     changes: dict[str, Any], effort: str | None
 ) -> None:
-    known = AgentSettings(effort=AgentValue(used="low"))
+    known = AgentSettings(effort=AgentValue(used="low", option="max"))
     message = {
         "subtype": "hook_response",
         "hook_event": "Stop",
@@ -481,7 +579,8 @@ def test_only_the_hooks_own_output_is_read(
     params = {"sessionId": "s1", "message": message}
     for method in ("claude/sdkMessage", "_claude/sdkMessage"):
         read = reports.notification(known, method, params, "s1")
-        assert read.effort.used == effort
+        # With no level said, what the program accepted is still known.
+        assert read.effort == AgentValue(used=effort, option="max")
     assert reports.notification(known, "claude/sdkMessage", params, "s2") == known
     assert reports.notification(known, "other", params, "s1") == known
     assert reports.notification(known, "claude/sdkMessage", {}, None) == known

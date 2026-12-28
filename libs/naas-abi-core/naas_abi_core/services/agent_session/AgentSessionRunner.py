@@ -371,8 +371,10 @@ class _Live:
     reports: ProgramReports | None = None
     # The id of the program's option that sets the effort (None: none).
     effort_option: str | None = None
-    # The effort that a resume named ("": none chosen; None: the session's own).
+    # The effort that a resume named ("": the profile's own; None: no change).
     effort_choice: str | None = None
+    # The bring-up read the session from the store: a write follows its newest.
+    fresh: bool = False
 
 
 def _core_version() -> str:
@@ -1608,11 +1610,14 @@ class AcpRunner:
 
     def _tell_settings(self, live: _Live) -> None:
         """Write the settings: an ``agent_settings`` event with all of them
-        when a reader sees another value; else the session alone."""
-        settings = live.settings
-        if settings is None or settings == live.session.settings:
+        when a reader sees another value, and for the first model that the
+        program used (a reader that follows the events then knows what the
+        next one changes); else the session alone."""
+        settings, known = live.settings, live.session.settings
+        if settings is None or settings == known:
             return
-        if settings.reads_as(live.session.settings):
+        first_used = settings.model.used and not (known and known.model.used)
+        if settings.reads_as(known) and not first_used:
             self._save(live, settings=settings)
             return
         self._emit(
@@ -1662,18 +1667,31 @@ class AcpRunner:
             now = replace(now, used=None)
         self._report(live, replace(settings, effort=now))
 
+    def _keep_effort(self, live: _Live) -> None:
+        """The effort that a resume named, in the session's copy of its profile
+        (a session stored before copies has none to keep it in)."""
+        profile = live.session.profile
+        if profile is None or live.effort_choice is None:
+            return
+        chosen = _with_effort(profile, live.effort_choice)
+        if chosen != profile:
+            self._save(live, profile=chosen)
+
     async def _change_effort(self, live: _Live, effort: str) -> None:
-        """A resume of a live agent with another effort: the session's copy of
-        its profile keeps it, and the program is asked for it now ("": from its
-        next start, it keeps its own default)."""
+        """A resume of a live agent with another effort: kept at once (the next
+        start sets it, if this agent ends before it is asked), then the program
+        is asked for it. With none to ask for, the program keeps what it has
+        until its next start."""
+        live.effort_choice = effort
+        if live.fresh:  # else its bring-up keeps it
+            self._keep_effort(live)
         await live.up.wait()
         profile = live.session.profile
-        chosen = effort or None
         if not live.up_ok or live.stopping or profile is None:
             return
-        if profile.effort == chosen or live.settings is None:
+        chosen = profile.effort
+        if live.settings is None or live.settings.effort.asked == chosen:
             return
-        self._save(live, profile=replace(profile, effort=chosen))
         live.settings_held = True
         try:
             asked = replace(live.settings.effort, asked=chosen, refused=False)
@@ -1914,6 +1932,9 @@ class AcpRunner:
         if session.state in FINAL_STATES:
             self._forget(live)  # closed meanwhile: nothing to start
             return False
+        live.fresh = True
+        self._keep_effort(live)  # first: it stays when this start fails
+        session = live.session
         if session.usage_wait is not None:
             live.prior_wait = session.usage_wait
         if load or live.recheck_offer:
@@ -1975,13 +1996,11 @@ class AcpRunner:
             # The session's copy of its profile, from its start: a change of
             # the profile does not change it. A session stored before copies
             # resolves it again.
-            profile = session.profile or self.profiles.resolve(
+            profile = live.session.profile or self.profiles.resolve(
                 session.profile_id, session.workspace_id
             )
             if live.effort_choice is not None:
-                profile = replace(profile, effort=live.effort_choice or None)
-                if session.profile is not None and profile != session.profile:
-                    self._save(live, profile=profile)
+                profile = _with_effort(profile, live.effort_choice)
             # Its credential before its sandbox: a refusal makes none.
             await self._choose_credential(live, profile)
             # The session's sandbox first: its credentials go to it.
@@ -4785,6 +4804,12 @@ def _declares_http_mcp(capabilities: Any) -> bool:
     """The agent takes HTTP MCP servers (``mcpCapabilities.http``)."""
     mcp = getattr(capabilities, "mcp_capabilities", None)
     return bool(mcp is not None and getattr(mcp, "http", False))
+
+
+def _with_effort(profile: Profile, effort: str) -> Profile:
+    """The session's copy with a resume's effort; empty: the profile's own, as
+    a start with none."""
+    return replace(profile, effort=effort or profile.own_effort)
 
 
 def _prompt_meta(profile: Profile) -> dict[str, Any]:

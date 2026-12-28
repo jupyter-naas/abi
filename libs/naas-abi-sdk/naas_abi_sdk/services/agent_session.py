@@ -410,8 +410,8 @@ class AgentSessionService:
     ) -> str:
         """Start a stopped session's agent again; the session's state.
         ``credential``: as at a start; None: the session's own, else the
-        owner's order. ``effort``: the session's from now on; empty: none
-        chosen; None: the session's own."""
+        owner's order. ``effort``: the session's from now on; empty: its
+        profile's own, as at a start with none; None: no change."""
         request = message(
             pb.ResumeRequest,
             {"session_id": session_id, "credential": credential, "effort": effort},

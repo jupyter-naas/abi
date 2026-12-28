@@ -485,13 +485,16 @@ class Profile:
     # The effort to set at each start of the agent (the start's, else the
     # profile's); None: the program keeps its own default.
     effort: str | None = None
+    # The profile's own effort, whatever the start chose: a resume that takes
+    # the choice back returns to it.
+    own_effort: str | None = None
     program_name: str = ""  # the program's name, as people read it
     # The program's own id of ``model``: a report of it is ``model``.
     model_id: str | None = None
 
 
 # An effort that may be asked for: a program's own level (``high``). Its word
-# for "none chosen" is not one.
+# for its own default is not one.
 EFFORT = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 NO_EFFORT = "default"
 
@@ -1057,8 +1060,9 @@ class AgentSessions(ABC):
     ) -> SessionState:
         """Start a stopped session's agent again. ``credential``: as at a
         start; None: the session's own, else the owner's order. ``effort``:
-        the session's effort from now on, set on a live agent too; empty: none
-        chosen (from the agent's next start); None: the session's own."""
+        the session's effort from now on, set on a live agent too; empty: its
+        profile's own, as at a start with none (a profile with none: the
+        program's default, from the agent's next start); None: no change."""
 
     @abstractmethod
     def close(self, session_id: str) -> Session: ...

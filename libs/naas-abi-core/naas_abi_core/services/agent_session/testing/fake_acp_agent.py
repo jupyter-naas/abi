@@ -57,6 +57,8 @@ Words in the prompt choose what it does, in their order:
                 with no ``_``: ``systemPrompt``, ``claudeCode``...)
 ``newmodel``    as a typed ``/model haiku``: its option, then its answers, are
                 of another model (only as one of the programs below)
+``fallback``    from now on, the provider answers with another model; the
+                option stays as it is (only as ``claude-code``)
 ``neweffort``   as a typed ``/effort low`` (only as one of the programs below)
 ``helper``      what a helper agent makes the program send: options and a
                 hook's output of another ACP session, and a hook of this one
@@ -389,6 +391,9 @@ class FakeAcpAgent:
         if self._as:
             self._options[session_id]["model"] = OTHER_MODEL
             await self._tell_options(session_id)
+
+    async def _do_fallback(self, session_id: str, cancelled: asyncio.Event) -> None:
+        self._used_model = OTHER_MODEL_USED
 
     async def _do_neweffort(self, session_id: str, cancelled: asyncio.Event) -> None:
         if self._as:

@@ -206,12 +206,9 @@ class ClaudeCodeReports(ProgramReports):
         said = CLAUDE_EFFORT_SAID.fullmatch(str(message.get("stdout") or ""))
         if said is None:
             return settings  # another hook, or a helper agent's
+        # No level said: only the option is left (a model that takes no effort
+        # has none).
         effort = _concrete(said.group(1))
-        if effort is None:
-            # The model takes no effort: the option says nothing true either.
-            return replace(
-                settings, effort=replace(settings.effort, used=None, option=None)
-            )
         return replace(settings, effort=replace(settings.effort, used=effort))
 
 

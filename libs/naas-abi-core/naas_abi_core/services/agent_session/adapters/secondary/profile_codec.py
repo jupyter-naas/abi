@@ -118,6 +118,7 @@ def launch_profile_to_data(profile: Profile) -> dict[str, Any]:
         "terminal_env": dict(profile.terminal_env),
         "meta": dict(profile.meta),
         "effort": profile.effort,
+        "own_effort": profile.own_effort,
         "program_name": profile.program_name,
         "model_id": profile.model_id,
     }
@@ -161,6 +162,7 @@ def launch_profile_from_data(data: dict[str, Any] | None) -> Profile | None:
         meta=dict(data.get("meta") or {}),
         # Absent in a copy stored before efforts: none was asked for.
         effort=data.get("effort"),
+        own_effort=data.get("own_effort"),
         program_name=data.get("program_name") or "",
         model_id=data.get("model_id"),
     )

@@ -119,7 +119,7 @@ async def test_a_resumed_master_picks_its_conversation_up_without_a_brief():
         )
 
     assert runs.resumed == [(first.session_id, "")] * 2 and len(runs.started) == 1
-    # Its settings' effort now: none chosen, then another one.
+    # Its settings' effort now: none (its profile's own), then another one.
     assert runs.resumed_efforts == ["", "low"]
 
 

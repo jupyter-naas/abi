@@ -1573,8 +1573,8 @@ class AgentSessionService(ServiceBase, AgentSessions):
         """On ``stopped``: start the agent and load its session again.
         ``credential``: as at a start (checked before anything is done); None:
         the session's own, else the owner's order. ``effort``: the session's
-        from now on (a live agent gets it too); empty: none chosen; None: the
-        session's own."""
+        from now on (a live agent gets it too); empty: its profile's own, as
+        at a start with none; None: no change."""
         session, principal = self._act("Resume", session_id)
         effort = self._effort(effort)
         self._require_use(session.container)
