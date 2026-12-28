@@ -1360,7 +1360,7 @@ def _master(state: Any) -> MasterState:
         resumes=state.resumes,
         error=state.error,
         notice=state.notice,
-        kept_session_id=state.kept_session_id,
+        kept_session_ids=state.kept_session_ids,
     )
 
 

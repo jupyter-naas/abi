@@ -10,7 +10,7 @@
  * A person with no Master here (no role in this Business workspace or at its organisation) sees why, not
  * an error, and still the write requests of their coordinators' Masters and those they may approve.
  */
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Check, Play, RotateCcw, Square, X } from 'lucide-react';
 import { useTranslations } from 'next-intl';
@@ -131,14 +131,16 @@ export function MasterPanel({
         {master.notice && (
           <Notice>
             <span data-testid="master-notice">{master.notice}</span>{' '}
-            {master.kept_session_id && (
-              <Link
-                className="work-coordinators-link"
-                href={`/workspace/${encodeURIComponent(workspaceId)}/agent-sessions/${encodeURIComponent(master.kept_session_id)}`}
-              >
-                {t('oldSession')}
-              </Link>
-            )}
+            {(master.kept_session_ids ?? []).map((id, index, all) => (
+              <Fragment key={id}>
+                <Link
+                  className="work-coordinators-link"
+                  href={`/workspace/${encodeURIComponent(workspaceId)}/agent-sessions/${encodeURIComponent(id)}`}
+                >
+                  {all.length > 1 ? `${t('oldSession')} (${index + 1})` : t('oldSession')}
+                </Link>{' '}
+              </Fragment>
+            ))}
           </Notice>
         )}
         <div className="work-coordinators-row-actions">

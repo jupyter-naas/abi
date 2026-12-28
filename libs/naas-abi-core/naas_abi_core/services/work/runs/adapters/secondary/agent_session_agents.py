@@ -25,6 +25,7 @@ from typing import Any
 
 from naas_abi_core.engine.call_context import as_service_account, inside
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    CLEAN_STOPS,
     FINAL_STATES,
     Answer,
     EventKind,
@@ -273,8 +274,9 @@ class AgentSessionAgents(AgentSessionRuns):
     async def failure(self, session_id: str) -> SessionFailure | None:
         """Why the session failed or stopped: the message and the code of its last `error` event after its agent was
         last up (a start refused for want of a login says why), read as the caller. None for a session that runs, one
-        closed, and one that stopped with no error since (an idle stop, a restart). Raises SessionUnavailable when it
-        can't be read."""
+        closed, and one that stopped with no error since (an idle stop, a restart). What its last stop says decides
+        first (`CLEAN_STOPS`): a prompt that the offer refuses writes an error with no status, its agent stays up, and
+        the idle stop that comes later is no stop on that error. Raises SessionUnavailable when it can't be read."""
 
         def read() -> SessionFailure | None:
             session = self._sessions.get(session_id)
@@ -286,9 +288,9 @@ class AgentSessionAgents(AgentSessionRuns):
                 limit=FAILURE_EVENTS,
             )
             for event in reversed(list(events)):
-                if (
-                    event.kind is EventKind.STATUS
-                    and event.data.get("state") in UP_STATES
+                if event.kind is EventKind.STATUS and (
+                    event.data.get("state") in UP_STATES
+                    or event.data.get("detail") in CLEAN_STOPS
                 ):
                     return None
                 if event.kind is EventKind.ERROR:

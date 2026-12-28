@@ -133,6 +133,9 @@ class _Runtime:
     starting: bool = False
     launching: bool = False  # this process waits for the service's answer to a start: that answer decides
     error: str | None = None  # why its last start was refused or failed
+    # The `error` that says its session stopped with its conversation kept: no failed start while it is still the error
+    # shown, so what it holds stays with it.
+    stopped: str | None = None
     # Why a stop the service didn't answer may have left its session open: no failed start, so its waits and proposals
     # stay with it. Kept until a start goes through, or its settings change.
     stop_error: str | None = None
@@ -143,9 +146,6 @@ class _Runtime:
     # its agent was seen working on it (or stayed idle `settle` seconds after the request was answered).
     brief_pending: bool = False
     unblocked_at: float | None = None  # when its agent was first seen past that request
-    # Its session ended while it was live: with reasons waiting, the next look starts it again. A start that fails is
-    # never retried this way: its `error` says why.
-    ended: bool = False
     # Its last start was refused in a way a retry cannot clear: only a change, or its person's own act, starts it again.
     lasting: bool = False
     failures: int = 0  # starts that failed in a row: each waits longer before the next start by itself
@@ -156,6 +156,10 @@ class _Runtime:
     # Its session ended by the service (an idle stop, a restart), not by a stop of the work service: a report that it
     # runs again is a resume from outside (`sessions_changed`).
     service_stopped: bool = False
+
+    @property
+    def is_stopped(self) -> bool:
+        return self.error is not None and self.error == self.stopped
 
 
 class Coordinators:
@@ -388,7 +392,6 @@ class Coordinators:
                 _clear_failures(runtime)
                 if not config.enabled:
                     await self._reasons.clear(key)
-                    runtime.ended = False
                     await self._stop_quietly(main, runtime)
             for chat in self._thread_chats(key):
                 self._runtime(chat).error = None
@@ -448,7 +451,6 @@ class Coordinators:
         async with runtime.lock:
             if drop:
                 await self._reasons.clear(chat.coordinator, chat.thread)
-            runtime.ended = False
             await self._stop_quietly(chat, runtime)
         self._changed()
 
@@ -494,6 +496,7 @@ class Coordinators:
                 stop_unanswered=runtime is not None
                 and runtime.error is None
                 and runtime.stop_error is not None,
+                stopped=runtime is not None and runtime.is_stopped,
             )
         for chat, runtime in self._runtimes.items():
             if (
@@ -571,6 +574,7 @@ class Coordinators:
             stop_unanswered=runtime is not None
             and runtime.error is None
             and runtime.stop_error is not None,
+            stopped=runtime is not None and runtime.is_stopped,
         )
 
     # Waking
@@ -645,17 +649,19 @@ class Coordinators:
                 raise
             if again:
                 _clear_failures(runtime)  # its person's own act: it tries at once
-            if (
-                not runtime.starting
-                and not (session is not None and (session.live or session.launching))
-                and self._may_start_by_itself(runtime)
+            if not runtime.starting and not (
+                session is not None and (session.live or session.launching)
             ):
-                try:
-                    await self._start(chat, runtime, session)
-                except StartRefused as refused:
-                    runtime.error = str(refused)
-                    self._changed()
-                    raise
+                if self._may_start_by_itself(runtime):
+                    try:
+                        await self._start(chat, runtime, session)
+                    except StartRefused as refused:
+                        runtime.error = str(refused)
+                        self._changed()
+                        raise
+                elif session is not None and not session.owed:
+                    # Its wait goes on (a failed start, or a Stop during it): the sweep starts it when that is over.
+                    await self._save(replace(session, owed=True))
             if text is not None:
                 await self._reasons.add(
                     chat.coordinator, text, chat.thread, task_id, message
@@ -698,7 +704,8 @@ class Coordinators:
     async def stop(self, key: CoordinatorKey, by: str) -> CoordinatorState:
         """Its person's Stop (`by`, always given: the caller's principal id; another person's is refused with
         OutOfScope): a live coordinator stops now, whatever it was doing, and sleeps until something wakes it
-        again, when it resumes its conversation. What woke it and hasn't gone in yet waits for that start. One still
+        again, when it resumes its conversation: also one that waits to start again by itself, after an engine restart
+        too. What woke it and hasn't gone in yet waits for that start. One still
         starting is refused (StartRefused): stop it once it runs. Stopping one that doesn't run changes nothing. When the
         service doesn't answer, it is saved as stopped, its state's `error` says its session may still be open (marked
         `stop_unanswered`: no failed start), and StartRefused says it too."""
@@ -712,9 +719,10 @@ class Coordinators:
             if runtime.starting or (session is not None and session.launching):
                 label = session.label if session is not None else "The coordinator"
                 raise StartRefused(f"{label} is starting: stop it once it runs.")
-            runtime.ended = (
-                False  # stopped on purpose: nothing starts it again but a wake
-            )
+            if session is not None and session.owed:
+                # It waited to start again by itself, and said so: it sleeps now, until a wake, which tries at once.
+                _clear_failures(runtime)
+                runtime.error = None
             try:
                 await self._stop(chat, runtime)
             except StartRefused as refused:
@@ -743,14 +751,11 @@ class Coordinators:
                 label=launch.label,
                 thread_id=chat.thread,
                 resume=launch.resume is not None,
+                # Kept until its session is live: a restart that cuts this start changes nothing.
+                owed=before is not None and before.owed,
             )
         )
-        runtime.starting, runtime.launching, runtime.error, runtime.ended = (
-            True,
-            True,
-            None,
-            False,
-        )
+        runtime.starting, runtime.launching, runtime.error = True, True, None
         runtime.stop_error = None
         runtime.resuming = self._resuming(chat, launch)
         self._spawn(self._launch(chat, launch, before))
@@ -875,6 +880,7 @@ class Coordinators:
                             live=False,
                             launching=False,
                             resume=False,
+                            owed=True,
                         )
                     )
                 elif before is not None:
@@ -898,10 +904,13 @@ class Coordinators:
                     else f"It couldn't start: {error}"
                 )
                 if not gone:
-                    self._failed_once(
-                        runtime
-                    )  # a wake of the work service waits before it starts it again
-                runtime.ended = runtime.ended or gone
+                    # A wake of the work service waits before it starts it again. A start that was owed (after a loss
+                    # or a stop on an error) still is: the sweep asks again once that wait is over.
+                    wait = self._failed_once(runtime)
+                    if kept is not None and kept.owed:
+                        runtime.error = RETRY.format(
+                            why=_sentence(str(error)), wait=_duration(wait)
+                        )
             self._changed()
             if gone:
                 self._spawn(
@@ -1044,7 +1053,7 @@ class Coordinators:
                     await self._reconcile(chat)
                     await self._deliver(chat)
                     await self._sleep_if_idle(chat)
-                elif self._runtime(chat).ended:
+                elif session.owed:
                     await self._revive(chat)
             except Exception:
                 log.exception("looking at %s failed", session.label)
@@ -1070,15 +1079,16 @@ class Coordinators:
         return thread is not None and thread.is_open
 
     async def _revive(self, chat: ChatKey) -> None:
-        """A coordinator whose session ended with reasons waiting starts again (resuming as usual), so none is lost. A
-        refusal is tried again on the next look; a start that fails in the service is not."""
+        """A coordinator whose session ended by itself, with reasons waiting, starts again (resuming as usual), so none
+        is lost: `CoordinatorSession.owed`, saved, so that an engine restart changes nothing. A refusal is tried again
+        on the next look; a start that fails in the service, once its wait is over."""
         runtime = self._runtime(chat)
         async with runtime.lock:
             session = await self._sessions.get(chat.coordinator, chat.thread)
             if (
-                not runtime.ended
+                session is None
+                or not session.owed
                 or runtime.starting
-                or session is None
                 or session.live
                 or session.launching
             ):
@@ -1088,8 +1098,8 @@ class Coordinators:
             if not await self._wanted(chat) or not await self._reasons.pending(
                 chat.coordinator, chat.thread
             ):
-                runtime.ended = False  # the next wake starts it
-                if session.session_id and not runtime.lasting and runtime.error:
+                await self._save(replace(session, owed=False))  # the next wake does
+                if runtime.is_stopped:
                     # It stopped on an error, its wait is over and nothing waits for it: it sleeps, as after any stop.
                     runtime.error = None
                     self._changed()
@@ -1145,14 +1155,17 @@ class Coordinators:
         """Under its lock. Saved first: it is no longer live, whether the service answers or not. Its session stays
         named, for the next start to resume."""
         current = await self._sessions.get(chat.coordinator, chat.thread)
-        runtime.sent_at, runtime.ended, runtime.brief_pending = None, False, False
+        runtime.sent_at, runtime.brief_pending = None, False
         runtime.resuming = (
             None  # a resume still asked for is no longer its: no work tools for it
         )
         runtime.service_stopped = False
-        if current is None or not current.live:
+        if current is None or not (current.live or current.owed):
             return
-        await self._save(replace(current, live=False))
+        # On purpose: nothing starts it again but a wake.
+        await self._save(replace(current, live=False, owed=False))
+        if not current.live:
+            return
         self._changed()
         if current.session_id:
             await self._launcher.stop(current.session_id)
@@ -1178,15 +1191,25 @@ class Coordinators:
                 continue
             _clear_failures(runtime)
             runtime.error = None
-            runtime.ended = True
-            self._spawn(self._revive(chat))
+            self._spawn(self._owe(chat))
         self._changed()
+
+    async def _owe(self, chat: ChatKey) -> None:
+        """What held its start back is gone: it starts again now, with reasons waiting."""
+        async with self._runtime(chat).lock:
+            session = await self._sessions.get(chat.coordinator, chat.thread)
+            if session is None or session.live or session.launching:
+                return
+            if not session.owed:
+                await self._save(replace(session, owed=True))
+        await self._revive(chat)
 
     # The service's reports
 
     async def adopt(self) -> None:
         """After a restart: a coordinator saved live stays live until the service says its session ended. One whose start
-        the restart cut is starting until the next look asks again with its run id."""
+        the restart cut is starting until the next look asks again with its run id. One that waited to start by itself
+        (`CoordinatorSession.owed`) is tried at the next look; one stopped on purpose sleeps on."""
         now = self._clock()
         for session in await self._sessions.all():
             self._saved[session.chat] = session
@@ -1202,10 +1225,6 @@ class Coordinators:
             elif session.launching:
                 runtime.starting = True
                 self._spawn(self._relaunch(session.chat))
-            elif not session.live and session.session_id is None:
-                # Its last session was lost or failed, and the restart cut the wait before its fresh start: with
-                # reasons waiting, the next look starts it. (A stopped one keeps its session, and sleeps on.)
-                runtime.ended = True
         if self.live_sessions():
             self._tell(self._session_listeners)
 
@@ -1247,10 +1266,10 @@ class Coordinators:
             starts = seen.state in (SessionState.STARTING, SessionState.RESUMING)
             if not starts and not runtime.service_stopped:
                 return
-            runtime.service_stopped, runtime.ended = False, False
+            runtime.service_stopped = False
             runtime.sent_at, runtime.brief_pending = None, False
             runtime.error = None  # why it stopped: it runs again
-            await self._save(replace(current, live=True))
+            await self._save(replace(current, live=True, owed=False))
             log.info("%s runs again: its session was resumed", current.label)
         self._changed()
 
@@ -1265,20 +1284,26 @@ class Coordinators:
             runtime = self._runtime(chat)
             async with runtime.lock:
                 current = await self._sessions.get(chat.coordinator, chat.thread)
-                if current is None or not current.session_id:
+                if current is None:
+                    continue
+                if not current.session_id:
+                    if current.owed:  # its fresh start, after a loss: no more
+                        await self._save(replace(current, owed=False))
                     continue
                 # Its launcher reads whose session it is (to close it as that account): closed before it is forgotten.
                 closed = (
                     await self._launcher.close_session(current.session_id) or closed
                 )
                 runtime.resuming, runtime.service_stopped = None, False
-                runtime.sent_at, runtime.ended, runtime.brief_pending = (
-                    None,
-                    False,
-                    False,
-                )
+                runtime.sent_at, runtime.brief_pending = None, False
                 await self._save(
-                    replace(current, live=False, session_id=None, resume=False)
+                    replace(
+                        current,
+                        live=False,
+                        session_id=None,
+                        resume=False,
+                        owed=False,
+                    )
                 )
         self._changed()
         return closed
@@ -1340,16 +1365,14 @@ class Coordinators:
                 why = _sentence(seen.error)
                 if seen.lasting:
                     # The sweep checks it again in LASTING_RECHECK seconds, with reasons waiting.
-                    runtime.lasting, runtime.ended = True, True
+                    runtime.lasting = True
                     runtime.retry_at = self._clock() + LASTING_RECHECK
                     runtime.error = LASTING.format(why=why)
                 else:
+                    # The sweep starts it again once its wait is over, with reasons waiting.
                     wait = self._failed_once(runtime)
-                    runtime.ended = True  # the sweep starts it again once its wait is over, with reasons waiting
                     runtime.error = RETRY.format(why=why, wait=_duration(wait))
-                await self._save(
-                    replace(current, live=False, session_id=None, resume=False)
-                )
+                await self._save(_forgotten(current))
                 log.info("%s couldn't start: %s", current.label, runtime.error)
                 self._changed()
                 return
@@ -1360,11 +1383,7 @@ class Coordinators:
             if seen is not None and seen.ended and seen.error is not None:
                 # It stopped on an error that is no loss (the sandbox gateway is down, a login is gone, its agent
                 # exited): its conversation is kept, and resumed after the same waits as a failed start.
-                runtime.sent_at, runtime.brief_pending, runtime.ended = (
-                    None,
-                    False,
-                    True,
-                )
+                runtime.sent_at, runtime.brief_pending = None, False
                 runtime.service_stopped = True
                 why = _sentence(seen.error)
                 if seen.lasting:
@@ -1372,10 +1391,12 @@ class Coordinators:
                     runtime.retry_at = self._clock() + LASTING_RECHECK
                     runtime.error = LASTING.format(why=why)
                 else:
-                    runtime.error = STOPPED.format(
+                    # What it holds stays with it: it goes on by itself, and a wait reaches its person at the
+                    # waits' own timeout at the latest.
+                    runtime.error = runtime.stopped = STOPPED.format(
                         why=why, wait=_duration(self._failed_once(runtime))
                     )
-                await self._save(replace(current, live=False))
+                await self._save(replace(current, live=False, owed=True))
                 log.info("%s stopped: %s", current.label, runtime.error)
                 self._changed()
                 return
@@ -1387,9 +1408,9 @@ class Coordinators:
                     _clear_failures(runtime)
                 if not seen.ended:
                     return
-            runtime.sent_at, runtime.brief_pending, runtime.ended = None, False, True
+            runtime.sent_at, runtime.brief_pending = None, False
             runtime.service_stopped = True
-            await self._save(replace(current, live=False))
+            await self._save(replace(current, live=False, owed=True))
             self._spawn(self._revive(chat))  # with reasons waiting, it starts again
         self._changed()
 
@@ -1410,10 +1431,10 @@ class Coordinators:
                     current.label,
                     exc_info=True,
                 )
-        runtime.sent_at, runtime.brief_pending, runtime.ended = None, False, True
+        runtime.sent_at, runtime.brief_pending = None, False
         runtime.error = None
         wait = self._failed_once(runtime)
-        await self._save(replace(current, live=False, session_id=None, resume=False))
+        await self._save(_forgotten(current))
         log.warning(
             "%s lost its conversation (session %s, its sandbox %s): its next start is a fresh one, in %s",
             current.label,
@@ -1504,10 +1525,10 @@ class Coordinators:
     def _spawn(self, work: Coroutine[Any, Any, Any]) -> asyncio.Task:
         task = asyncio.create_task(work)
         self._pending.add(task)
-        task.add_done_callback(self._ended)
+        task.add_done_callback(self._looked)
         return task
 
-    def _ended(self, task: asyncio.Task) -> None:
+    def _looked(self, task: asyncio.Task) -> None:
         self._pending.discard(task)
         if not task.cancelled() and (error := task.exception()) is not None:
             # A read of the service that failed decides nothing: the next look (`tick`) reads again.
@@ -1529,6 +1550,11 @@ class Coordinators:
                 listener()
             except Exception:
                 log.exception("a coordinators listener failed")
+
+
+def _forgotten(session: CoordinatorSession) -> CoordinatorSession:
+    """Its agent session never runs again: a fresh one is owed, with reasons waiting."""
+    return replace(session, live=False, session_id=None, resume=False, owed=True)
 
 
 def _resumable(session: CoordinatorSession | None, recipe: Recipe) -> str | None:

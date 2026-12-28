@@ -26,6 +26,7 @@ class InMemoryAgentLauncher:
         self.unreadable = False  # True: a read of a session (`seen`) fails
         # What a fresh session reports first: STARTING, as the service does, for a start that fails later.
         self.starts_as = AgentState.RUNNING
+        self.resumes_to = AgentState.IDLE  # and what a resumed one does
         self.failure: str | None = None  # what the service answers to the next start
         self.sends = True  # False: prompts wait at a request and take nothing
         self.launches: list[MasterLaunch] = []
@@ -75,7 +76,7 @@ class InMemoryAgentLauncher:
         if launch.resume is not None:
             session_id = launch.resume
             self.report(
-                session_id, AgentState.WAITING if self.waiting else AgentState.IDLE
+                session_id, AgentState.WAITING if self.waiting else self.resumes_to
             )
         else:
             session_id = f"session-{next(self._ids)}"

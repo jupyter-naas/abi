@@ -1228,9 +1228,9 @@ message MasterState {
   // Its last conversation was lost: what was lost and what to do. It stays
   // while the fresh one runs.
   optional string notice = 10;
-  // The lost agent session, when it was kept with its sandbox: its person
-  // closes it once they no longer need its files.
-  optional string kept_session_id = 11;
+  // The lost agent sessions that were kept with their sandbox, oldest first:
+  // its person closes each once they no longer need its files.
+  repeated string kept_session_ids = 11;
 }
 
 // A Master's write request (WorkPorts.MasterRequest). action: one JSON object.

@@ -25,6 +25,7 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     LostSession,
     NewThread,
     Opener,
+    StartRefused,
 )
 from naas_abi_core.services.work.runs.domain.models import SessionState
 
@@ -85,6 +86,18 @@ class Chat:
         await self.stops(
             session, error="Resource not found", lost=True, replaced=replaced
         )
+
+    async def restarts(self) -> None:
+        """The engine restarts: what only its process knew is gone."""
+        await self.coordinators.close()
+        self.coordinators = self.parts.coordinators()
+        self.coordinators.on_lost(self.conversations.lost)
+        await self.coordinators.adopt()
+        await self.coordinators.settled()
+
+    async def stop(self) -> None:
+        """Its person's Stop; a thread's agent has none of its own, and stops as its coordinator goes off."""
+        await self.coordinators.stop(WEB, "ann")
 
     async def after(self, seconds: float) -> None:
         self.parts.clock.now += seconds
@@ -337,15 +350,125 @@ async def test_a_read_that_fails_decides_nothing_until_the_next_look(chat):
 async def test_after_a_restart_during_the_wait_the_fresh_one_still_starts(chat):
     await chat.wake()
     await chat.loses()
-    await chat.coordinators.close()
-
-    again = chat.parts.coordinators()
-    await again.adopt()
-    await again.tick()
-    await again.settled()
+    await chat.restarts()
+    await chat.after(1)
 
     assert chat.launches == [OLD, None]
-    await again.close()
+
+
+@pytest.mark.parametrize("lasting", [False, True], ids=["gateway", "login"])
+async def test_after_a_restart_during_the_wait_after_an_error_what_waits_goes_in(
+    chat, lasting
+):
+    """A deploy that restarts the gateway and the engine together: the resume failed, then the wait is cut."""
+    await chat.wake("From Ada: hello", message=True, again=True)
+    await chat.stops(error=GATEWAY, lasting=lasting)
+    await chat.restarts()
+    chat.parts.launcher.resumes_to = SessionState.IDLE
+    await chat.after(1)
+
+    assert chat.launches == [OLD, OLD]
+    assert briefs(chat.parts) == ["From Ada: hello"] and await chat.waiting() == []
+
+
+async def test_a_restart_that_cuts_a_start_that_was_owed_still_owes_it(chat):
+    await chat.wake()
+    await chat.stops(error=GATEWAY)
+    asked = chat.parts.launcher.launch
+
+    async def refuses(launch):
+        await asked(launch)
+        raise StartRefused("no answer")
+
+    chat.parts.launcher.launch = refuses
+    chat.parts.clock.now += 30
+    await chat.coordinators.tick()
+    await chat.restarts()  # asked again with its run id, and refused
+    chat.parts.launcher.launch = asked
+    assert not (await chat.saved()).live
+    await chat.after(120)
+
+    assert (await chat.saved()).live
+
+
+@pytest.mark.parametrize("why", ["loss", "error"])
+async def test_stopped_by_its_person_during_the_wait_it_sleeps_after_a_restart_too(why):
+    chat = await Chat(False).open()
+    await chat.wake()
+    await (chat.loses() if why == "loss" else chat.stops(error=GATEWAY))
+    await chat.stop()
+
+    # It no longer says that it starts again by itself.
+    assert await chat.error() is None
+    for _ in range(3):
+        await chat.after(600)
+    await chat.restarts()
+    for _ in range(3):
+        await chat.after(600)
+    assert chat.launches == [OLD]
+    assert await chat.waiting() == ["a task is blocked"]
+
+    await chat.wake("news")  # a wake starts it, on what is left of its conversation
+    assert chat.launches == [OLD, None if why == "loss" else OLD]
+    await chat.coordinators.close()
+
+
+async def test_its_end_during_the_wait_owes_nothing_any_more(chat):
+    await chat.wake()
+    await chat.loses()
+    await chat.coordinators.end(WEB)
+    await chat.restarts()
+    await chat.after(600)
+
+    assert chat.launches == [OLD]
+
+
+async def test_a_fresh_start_the_service_refuses_is_tried_again_and_waits_longer(chat):
+    await chat.wake()
+    await chat.loses()
+    launcher = chat.parts.launcher
+    launcher.failure = "The agent session service did not answer"
+    await chat.after(30)
+    assert chat.launches == [OLD, None]
+    assert "It tries again in 1 minute" in (await chat.error() or "")
+
+    launcher.failure = "The agent session service did not answer"
+    await chat.after(59)
+    assert chat.launches == [OLD, None]
+    await chat.after(1)
+    assert chat.launches == [OLD, None, None]
+    assert "It tries again in 2 minutes" in (await chat.error() or "")
+
+    await chat.after(120)
+    assert chat.launches == [OLD, None, None, None]
+    assert (await chat.saved()).live and await chat.error() is None
+    await chat.idle((await chat.saved()).session_id)
+    assert await chat.waiting() == []
+
+
+async def test_a_reason_that_comes_during_the_wait_of_a_start_refused_goes_in_after_it(
+    chat,
+):
+    chat.parts.launcher.failure = "no sandbox is free"
+    await chat.wake()
+    await chat.wake("news")
+    assert chat.launches == [OLD]
+    chat.parts.launcher.resumes_to = SessionState.IDLE
+    await chat.after(30)
+
+    assert chat.launches == [OLD, OLD] and (await chat.saved()).live
+
+
+async def test_its_waits_stay_with_it_while_it_goes_on_by_itself(chat):
+    """A short outage hands nothing to its person: its waits reach them at the waits' own timeout. A refusal that only
+    a change clears does."""
+    await chat.wake()
+    await chat.stops(error=GATEWAY)
+    assert await chat.error() and not await chat.handed_to_person()
+
+    await chat.after(30)
+    await chat.stops(error="No login of yours can run this profile", lasting=True)
+    assert await chat.handed_to_person()
 
 
 async def test_stopped_on_an_error_with_nothing_waiting_it_sleeps_once_its_wait_is_over(

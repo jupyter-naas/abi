@@ -100,7 +100,7 @@ def counts_json(counts: LogCounts) -> dict[str, int]:
 def thread_json(view: "ThreadView") -> dict[str, Any]:
     """A thread as the work API, the board and the coordinators' operations show it: who opened it, its projects (by id
     and name), the tasks it follows, its status, what I haven't read in it, and its agent's run (`live`: running,
-    `starting`, `idle`: asleep until written to, or `failed` with its `error`; an `error` with `stop_unanswered` is a stop
+    `starting`, `idle`: asleep until written to, or `failed` with its `error` (its start failed, or its session stopped on an error); an `error` with `stop_unanswered` is a stop
     the agent session service didn't answer, its session perhaps still open, no failed start)."""
     thread: CoordinatorThread = view.thread
     run = view.run
@@ -110,7 +110,7 @@ def thread_json(view: "ThreadView") -> dict[str, Any]:
         else "live"
         if run.live
         else "failed"
-        if run.failed
+        if run.failed or run.stopped
         else "idle"
     )
     return {

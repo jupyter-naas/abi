@@ -15,6 +15,7 @@ import pytest
 
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     EventKind,
+    ModelNotOfferedError,
     SessionState,
 )
 from naas_abi_core.services.agent_session.tests.support import Sandboxes
@@ -102,6 +103,27 @@ class Agent:
             what=f"{session_id} idle",
         )
 
+    def idle_stop(self, session_id: str) -> None:
+        """The service stops the idle agent."""
+        clock: Any = self.world.agent.runner.clock
+        clock.advance(601)
+        wait_for(
+            lambda: (
+                self.world.agent.runner.check_idle() is not None
+                and self.world.agent.store.get_session(session_id).state
+                is SessionState.STOPPED
+            ),
+            what="the idle stop",
+        )
+        wait_for(lambda: self.session() is None, what="its session ended")
+
+    def errors(self, session_id: str) -> list[str]:
+        return [
+            e.data["code"]
+            for e in self.world.agent.store.read_events(session_id, limit=1000)
+            if e.kind is EventKind.ERROR
+        ]
+
     def told(self) -> list[tuple[str, dict[str, Any]]]:
         """What it was told of a loss: each line, with the session kept, if any."""
         with self.world.as_("mia"):
@@ -109,7 +131,9 @@ class Agent:
                 state = self.world.work.get_master(WS)
                 if state.notice is None:
                     return []
-                return [(state.notice, {"kept": state.kept_session_id})]
+                return [
+                    (state.notice, {"kept": next(iter(state.kept_session_ids), None)})
+                ]
             log = self.world.work.read_coordinator_log(self.name, thread_id=self.thread)
         return [
             (
@@ -145,16 +169,7 @@ def test_a_lost_session_gives_one_fresh_session_and_says_what_was_lost(
     agent.idle(old)
     wait_for(lambda: agent.told() == [])
 
-    # The service stops the idle agent.
-    world.agent.runner.clock.advance(601)
-    wait_for(
-        lambda: (
-            world.agent.runner.check_idle() is not None
-            and world.agent.store.get_session(old).state is SessionState.STOPPED
-        ),
-        what="the idle stop",
-    )
-    wait_for(lambda: agent.session() is None, what="its session ended")
+    agent.idle_stop(old)
     record = world.agent.store.get_session(old)
     if lost == "replaced":
         sandboxes.lose(record, LATER)
@@ -210,3 +225,55 @@ def test_a_lost_session_gives_one_fresh_session_and_says_what_was_lost(
             ),
             what="her message in the fresh session",
         )
+
+
+def test_a_master_whose_resume_the_offer_refuses_does_not_stay_live(world):
+    """The service writes the refusal and no status: no report comes, and the first look reads the session as starting."""
+    agent = Agent(world, "master")
+    agent.acts("")
+    old = wait_for(agent.session, what="its first session")
+    agent.idle(old)
+    agent.idle_stop(old)
+
+    def refuses(container: str, model: str) -> Exception:
+        time.sleep(0.5)  # after the first look at the resumed session
+        return ModelNotOfferedError("its model")
+
+    world.agent.runner.offer_refusal = refuses
+    agent.acts("")
+
+    def why() -> str | None:
+        agent.look()
+        with world.as_("mia"):
+            state = world.work.get_master(WS)
+        return None if state.live or state.starting else state.error
+
+    assert "not offered" in wait_for(why, what="why it stopped")
+    assert agent.errors(old) == ["offer_refused"]
+
+
+def test_an_idle_stop_after_a_refused_prompt_is_no_stop_on_an_error(world):
+    agent = Agent(world, "coordinator")
+    agent.acts("Look at the board")
+    old = wait_for(agent.session, what="its first session")
+    agent.idle(old)
+    world.agent.runner.offer_refusal = lambda container, model: ModelNotOfferedError(
+        "its model"
+    )
+    wait_for(
+        lambda: agent.acts("Are you there?") or agent.look() or agent.errors(old),
+        what="the refused prompt",
+    )
+    assert world.agent.store.get_session(old).state is SessionState.IDLE
+    world.agent.runner.offer_refusal = None
+
+    async def hold() -> None:  # nothing waits for it, so that it sleeps on
+        await agent.org.coordinators._reasons.clear(agent.key)
+
+    world.on_loop(hold)
+    agent.idle_stop(old)
+    agent.look()
+
+    state = world.on_loop(lambda: agent.org.coordinators.state(agent.key))
+    assert (state.live, state.error, state.failed_to_start) == (False, None, False)
+    assert agent.told() == []

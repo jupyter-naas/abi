@@ -347,8 +347,8 @@ class MasterResponse(_Response):
     """The caller's own Master: ``live`` or ``starting``, its agent session, the project
     it runs in, its recipe, whether a Start picks its last conversation up (``resumes``),
     and why its last start failed or it stopped (``error``). ``notice``: its last
-    conversation was lost, and what to do; ``kept_session_id``: that lost session, when it
-    was kept with its sandbox, for its person to close."""
+    conversation was lost, and what to do; ``kept_session_ids``: the lost sessions that
+    were kept with their sandbox, for its person to close."""
 
     live: bool
     starting: bool
@@ -360,7 +360,7 @@ class MasterResponse(_Response):
     resumes: bool
     error: str | None
     notice: str | None = None
-    kept_session_id: str | None = None
+    kept_session_ids: list[str] = []
 
 
 class MasterRequestResponse(_Response):

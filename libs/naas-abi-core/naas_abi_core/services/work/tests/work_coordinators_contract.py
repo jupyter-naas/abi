@@ -317,7 +317,7 @@ class WorkCoordinatorsContract:
                     1,
                     "claude",
                     notice="Your Master lost its conversation.",
-                    kept_session="session-9",
+                    kept_sessions=("session-9", "session-8"),
                 )
             )
 
@@ -325,13 +325,13 @@ class WorkCoordinatorsContract:
             service.host.run(lost)
         with as_person(MIA):
             state = work.get_master(WS)
-        assert (state.notice, state.kept_session_id) == (
+        assert (state.notice, state.kept_session_ids) == (
             "Your Master lost its conversation.",
-            "session-9",
+            ("session-9", "session-8"),
         )
         with as_person(MAX):
             state = work.get_master(WS)
-        assert (state.notice, state.kept_session_id) == (None, None)
+        assert (state.notice, state.kept_session_ids) == (None, ())
 
     def test_a_person_answers_their_own_master_s_requests(
         self, work: WorkCoordinators, service: WorkService, project: Project

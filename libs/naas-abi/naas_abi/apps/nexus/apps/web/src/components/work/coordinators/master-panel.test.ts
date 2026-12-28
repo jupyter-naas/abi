@@ -102,7 +102,7 @@ describe('MasterPanel: a Master that lost its conversation', () => {
   it('says what was lost while the fresh one runs, with the session its person can close', async () => {
     mounted = await mount(MasterPanel, {
       ...props([]),
-      master: master({ notice: 'Your Master lost its conversation.', kept_session_id: 's/1' }),
+      master: master({ notice: 'Your Master lost its conversation.', kept_session_ids: ['s/1'] }),
     });
 
     const notice = mounted.host.querySelector('[data-testid="master-notice"]');
@@ -112,8 +112,18 @@ describe('MasterPanel: a Master that lost its conversation', () => {
     expect(link?.textContent).toBe('Open the old session');
   });
 
+  it('gives a link to each session that two losses left', async () => {
+    mounted = await mount(MasterPanel, { ...props([]), master: master({ notice: 'Lost.', kept_session_ids: ['s-1', 's-2'] }) });
+
+    const links = [...(mounted.host.querySelector('[data-testid="master-notice"]')?.parentElement?.querySelectorAll('a') ?? [])];
+    expect(links.map((a) => [a.getAttribute('href'), a.textContent])).toEqual([
+      ['/workspace/ws-1/agent-sessions/s-1', 'Open the old session (1)'],
+      ['/workspace/ws-1/agent-sessions/s-2', 'Open the old session (2)'],
+    ]);
+  });
+
   it('gives no link to a session that is gone, and says nothing when nothing was lost', async () => {
-    mounted = await mount(MasterPanel, { ...props([]), master: master({ notice: 'Lost.', kept_session_id: null }) });
+    mounted = await mount(MasterPanel, { ...props([]), master: master({ notice: 'Lost.', kept_session_ids: [] }) });
     expect(mounted.host.querySelector('[data-testid="master-notice"]')?.parentElement?.querySelector('a')).toBeNull();
     await mounted.unmount();
 

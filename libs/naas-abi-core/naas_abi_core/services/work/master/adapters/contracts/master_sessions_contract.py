@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 
 from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.master.domain.models import (
+    AfterLoss,
     MasterEnd,
     MasterKey,
     MasterKind,
@@ -90,7 +91,8 @@ class MasterSessionsContract:
             session_id=None,
             live=False,
             notice="Your Master lost its conversation.",
-            kept_session="session-9",
+            kept_sessions=("session-9", "session-8"),
+            after_loss=AfterLoss.OWED,
         )
         await sessions.save(lost)
 

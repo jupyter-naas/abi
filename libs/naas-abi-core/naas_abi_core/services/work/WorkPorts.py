@@ -986,7 +986,7 @@ class MasterState:
     """The caller's own Master in an organisation: `live`, `starting`, its agent session, the project it runs in, its
     recipe, whether a Start picks its last conversation up again (`resumes`), and why its last start failed or it
     stopped (`error`). `notice`: its last conversation was lost, and what to do; it stays while the fresh one runs.
-    `kept_session_id`: that lost agent session, when it was kept with its sandbox, for its person to close."""
+    `kept_session_ids`: the lost agent sessions that were kept with their sandbox, for its person to close."""
 
     live: bool
     starting: bool
@@ -998,7 +998,7 @@ class MasterState:
     resumes: bool = False
     error: str | None = None
     notice: str | None = None
-    kept_session_id: str | None = None
+    kept_session_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -94,12 +94,17 @@ from naas_abi_core.engine.call_context import (
 )
 from naas_abi_core.services.agent_session.acp_transport import ByteStreamTransport
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    ENGINE_RESTART,
+    ENGINE_SHUTDOWN,
     FINAL_STATES,
+    IDLE_STOP,
     LIVE_STATES,
+    MACHINE_LOST,
     ORGANISATION_CREDENTIAL,
     PLACEMENT_ENVIRONMENT,
     PLACEMENT_WORKDIR,
     SOURCE_TERMINAL,
+    TAKEN_OVER_STOP,
     TERMINAL_ENGINE_SECONDS,
     TERMINAL_SESSION_ID,
     AgentConnection,
@@ -194,7 +199,6 @@ RENEW_RETRY_SECONDS = 60.0
 RENEW_RETRY_MAX_SECONDS = 1800.0
 SERVICE_ACTOR = "service"  # ``by`` of what the service closes itself
 # The status detail of a session whose machine went offline under its agent.
-MACHINE_LOST = "machine offline"
 # A TUI starts at this size; the first tab with the keyboard sets its own.
 TERMINAL_SIZE = TerminalSize(80, 24)
 # An ACP session id that goes into the TUI's command line.
@@ -826,7 +830,7 @@ class AcpRunner:
             self._idle_task.cancel()
         try:
             with as_service_account("engine"):
-                self._call(self._interrupt_all("engine shutdown"), timeout=CALL_TIMEOUT)
+                self._call(self._interrupt_all(ENGINE_SHUTDOWN), timeout=CALL_TIMEOUT)
         except Exception as exc:  # noqa: BLE001 - shutdown goes on
             logger.warning(
                 f"agent_session: interrupting the live sessions failed: {exc}"
@@ -3380,7 +3384,7 @@ class AcpRunner:
                 record = claimed.mcp_key
                 while record is not None:
                     # The crashed agent's session keys end with it.
-                    self._revoke_key(claimed, record.key_id, "engine restart")
+                    self._revoke_key(claimed, record.key_id, ENGINE_RESTART)
                     record = record.previous
                 newest = self.store.newest_seq(claimed)
                 live = _Live(
@@ -3401,7 +3405,7 @@ class AcpRunner:
                         self._status(
                             live,
                             final,
-                            "engine restart",
+                            ENGINE_RESTART,
                             runner=None,
                             current_turn_id=None,
                             open_requests=(),
@@ -3415,7 +3419,7 @@ class AcpRunner:
                         left,
                         StopReason.INTERRUPTED,
                         state=final,
-                        detail="engine restart",
+                        detail=ENGINE_RESTART,
                         runner=None,
                         **lease_end,
                     )
@@ -3425,7 +3429,7 @@ class AcpRunner:
                     self._status(
                         live,
                         final,
-                        "engine restart",
+                        ENGINE_RESTART,
                         runner=None,
                         current_turn_id=None,
                         **lease_end,
@@ -3525,7 +3529,7 @@ class AcpRunner:
         for live in stopping:
             try:
                 await self._stop_connection(live)
-                self._status(live, SessionState.STOPPED, "idle", runner=None)
+                self._status(live, SessionState.STOPPED, IDLE_STOP, runner=None)
             except _Fenced:
                 pass
             except Exception as exc:  # noqa: BLE001 - the other agents still stop
@@ -4252,7 +4256,7 @@ class AcpRunner:
                         left,
                         StopReason.CANCELLED,
                         state=SessionState.STOPPED,
-                        detail="taken over",
+                        detail=TAKEN_OVER_STOP,
                     )
                 elif left is not None:
                     self._end_unstarted_turn(old, StopReason.CANCELLED)

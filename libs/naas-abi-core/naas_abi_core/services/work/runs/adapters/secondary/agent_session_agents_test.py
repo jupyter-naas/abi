@@ -293,6 +293,8 @@ def _failure(session: FailedSessions) -> SessionFailure | None:
 STARTING = (EventKind.STATUS, {"state": "starting"})
 IDLE = (EventKind.STATUS, {"state": "idle"})
 STOPPED = (EventKind.STATUS, {"state": "stopped"})
+IDLE_STOPPED = (EventKind.STATUS, {"state": "stopped", "detail": "idle"})
+MACHINE_OFFLINE = {"state": "stopped", "detail": "machine offline"}
 TEXT = (EventKind.TEXT, {"text": "…"})
 
 
@@ -321,6 +323,9 @@ def test_a_stopped_session_says_that_its_conversation_is_lost(sandbox):
         (STARTING, _error("resume_failed"), STOPPED, STARTING, IDLE, STOPPED),
         # An error in a turn that did not end the agent.
         (IDLE, _error("acp_error"), IDLE, STOPPED),
+        # A prompt the offer refused while the agent stayed up, then a normal idle stop.
+        (IDLE, _error("offer_refused"), IDLE_STOPPED),
+        (IDLE, _error("offer_refused"), (EventKind.STATUS, MACHINE_OFFLINE)),
         # A session with no error.
         (STARTING, IDLE, STOPPED),
         # It runs again: its last error is over, or not decided yet.
@@ -328,10 +333,25 @@ def test_a_stopped_session_says_that_its_conversation_is_lost(sandbox):
         # Closed: its last error does not matter.
         (_error("resume_failed"), STOPPED, (EventKind.STATUS, {"state": "closed"})),
     ],
-    ids=["idle stop", "turn error", "no error", "starting", "closed"],
+    ids=[
+        "idle stop",
+        "turn error",
+        "refused prompt, idle stop",
+        "refused prompt, machine offline",
+        "no error",
+        "starting",
+        "closed",
+    ],
 )
 def test_an_error_before_the_agent_was_last_up_is_not_why_it_stopped(events):
     assert _failure(_session(*events)) is None
+
+
+def test_a_resume_refused_after_an_idle_stop_is_why_it_does_not_run():
+    """The offer refuses the resume of a stopped session: an error, and no status after it."""
+    failure = _failure(_session(IDLE, IDLE_STOPPED, _error("offer_refused")))
+
+    assert failure is not None and failure.code == "offer_refused"
 
 
 def test_the_error_that_ended_an_agent_after_a_long_turn_is_found():

@@ -137,8 +137,8 @@ export interface MasterState {
   error: string | null;
   /** Its last conversation was lost: what was lost and what to do. It stays while the fresh one runs. */
   notice?: string | null;
-  /** That lost agent session, when it was kept with its sandbox: its person closes it. */
-  kept_session_id?: string | null;
+  /** The lost agent sessions kept with their sandbox, oldest first: its person closes them. */
+  kept_session_ids?: string[];
 }
 
 export interface MasterRequest {

@@ -57,6 +57,19 @@ class Panel:
         self.agent.sessions_changed({session})
         await self.agent.settled()
 
+    async def restarts(self) -> None:
+        """The engine restarts: what only its process knew is gone."""
+        await self.agent.close()
+        self.agent = self.parts.agent()
+        await self.agent.adopt()
+        await self.agent.settled()
+
+    async def current(self) -> str:
+        """The agent session it has now."""
+        session = await self.parts.sessions.get(OWNER)
+        assert session is not None and session.session_id is not None
+        return session.session_id
+
     async def after(self, seconds: float) -> None:
         self.parts.now += seconds
         await self.agent.tick()
@@ -111,7 +124,7 @@ async def test_the_panel_says_what_was_lost_and_keeps_saying_it_while_the_fresh_
     # Only a sandbox known to be another one is said to be gone; a kept session is named, for its person to close.
     assert ("is gone" in state.notice) is replaced
     assert ("was not deleted" in state.notice) is not replaced
-    assert state.kept_session_id == (None if replaced else OLD)
+    assert state.kept_session_ids == (() if replaced else (OLD,))
 
     # It outlives a restart, and ends with the next Start (or New) after the fresh one ran.
     again = panel.parts.agent()
@@ -169,6 +182,11 @@ async def test_a_fresh_start_that_fails_waits_longer_each_time_and_not_without_e
         await panel.after(3600)
     assert len(panel.launches) == starts
     assert "Start starts a fresh conversation" in ((await panel.state()).error or "")
+    # Nor after an engine restart.
+    await panel.restarts()
+    for _ in range(3):
+        await panel.after(3600)
+    assert len(panel.launches) == starts and (await panel.state()).notice
 
 
 async def test_a_fresh_start_the_service_refuses_is_tried_again(panel):
@@ -184,6 +202,20 @@ async def test_a_fresh_start_the_service_refuses_is_tried_again(panel):
     assert state.live and state.error is None and state.notice
 
 
+async def test_stopped_after_a_refused_fresh_start_it_no_longer_says_that_it_tries_again(
+    panel,
+):
+    await panel.loses()
+    panel.parts.launcher.failure = "It couldn't start: no answer"
+    await panel.after(30)
+    await panel.agent.stop("usr_ada")
+
+    state = await panel.state()
+    assert state.error is None and state.notice
+    await panel.after(3600)
+    assert panel.launches == [OLD, None]
+
+
 async def test_a_fresh_start_with_no_usable_login_waits_for_its_person(panel):
     await panel.loses()
     await panel.after(30)
@@ -193,6 +225,9 @@ async def test_a_fresh_start_with_no_usable_login_waits_for_its_person(panel):
 
     assert panel.launches == [OLD, None]
     assert "No login of yours can run it." in ((await panel.state()).error or "")
+    await panel.restarts()
+    await panel.after(3600)
+    assert panel.launches == [OLD, None]
 
 
 @pytest.mark.parametrize(
@@ -265,15 +300,10 @@ async def test_a_read_that_fails_decides_nothing_until_the_next_look(panel):
 
 async def test_after_a_restart_during_the_wait_the_fresh_one_still_starts(panel):
     await panel.loses()
-    await panel.agent.close()
-
-    again = panel.parts.agent()
-    await again.adopt()
-    await again.tick()
-    await again.settled()
+    await panel.restarts()
+    await panel.after(1)
 
     assert panel.launches == [OLD, None]
-    await again.close()
 
 
 @pytest.mark.parametrize("how", ["stop", "end"])
@@ -284,13 +314,84 @@ async def test_a_master_ended_during_the_wait_starts_no_more(panel, how):
     for _ in range(3):
         await panel.after(60)
     assert panel.launches == [OLD]
-    if how == "end":
-        again = panel.parts.agent()
-        await again.adopt()
-        await again.tick()
-        await again.settled()
-        assert panel.launches == [OLD]
-        await again.close()
+    await panel.restarts()
+    for _ in range(3):
+        await panel.after(3600)
+    assert panel.launches == [OLD]
+    # Its person still reads what was lost, and their Start is the fresh one.
+    assert (await panel.state()).notice
+    await panel.agent.start(by=ADA)
+    await panel.agent.settled()
+    assert panel.launches == [OLD, None] and (await panel.state()).notice
+
+
+@pytest.mark.parametrize("was_up", [False, True], ids=["never up", "up"])
+async def test_a_fresh_one_that_stops_on_an_error_waits_for_its_person_and_keeps_the_notice(
+    panel, was_up
+):
+    """At a usage limit, the service leaves the fresh session `stopped`, not failed: no start each 30 s without end."""
+    await panel.loses(replaced=False)
+    panel.parts.launcher.starts_as = AgentState.STARTING
+    panel.parts.launcher.resumes_to = AgentState.STARTING
+    await panel.after(30)
+    fresh = await panel.current()
+    if was_up:
+        panel.parts.launcher.report(fresh, AgentState.IDLE)
+        panel.agent.sessions_changed({fresh})
+        await panel.agent.settled()
+    await panel.stops(fresh, error="The usage limit is reached")
+    for _ in range(20):
+        await panel.after(30)
+
+    assert panel.launches == [OLD, None]
+    state = await panel.state()
+    assert "usage limit" in (state.error or "") and state.resumes
+    assert state.notice and state.kept_session_ids == (OLD,)
+
+    # The next Start picks that conversation up, and still says what was lost, until it ran.
+    await panel.agent.start(by=ADA)
+    await panel.agent.settled()
+    assert panel.launches == [OLD, None, fresh]
+    state = await panel.state()
+    assert state.notice and state.kept_session_ids == (OLD,)
+
+
+async def test_a_start_refused_with_no_report_does_not_stay_live(panel):
+    """The offer refuses the resume of a stopped session: the service writes an error and no status, so no report comes,
+    and the first look still read it as starting."""
+    await panel.agent.stop("usr_ada")
+    panel.parts.launcher.resumes_to = AgentState.STARTING
+    await panel.agent.start(by=ADA)
+    await panel.agent.settled()
+    assert (await panel.state()).live
+    panel.parts.launcher.report(
+        OLD, AgentState.CLOSED, error="The model is not offered"
+    )
+    await panel.after(30)
+
+    state = await panel.state()
+    assert not state.live and "The model is not offered." in (state.error or "")
+
+
+@pytest.mark.parametrize("replaced", [True, False], ids=["replaced", "kept"])
+async def test_a_second_loss_keeps_the_session_of_the_first(panel, replaced):
+    await panel.loses(replaced=False)
+    await panel.after(30)
+    fresh = await panel.current()
+    await panel.loses(fresh, replaced=replaced)
+
+    state = await panel.state()
+    assert state.kept_session_ids == ((OLD,) if replaced else (OLD, fresh))
+    assert "The old session of an earlier loss was not deleted" in (state.notice or "")
+    assert panel.parts.launcher.closes == ([fresh] if replaced else [])
+
+
+async def test_the_end_of_a_person_s_master_still_names_the_sessions_it_left(panel):
+    await panel.loses(replaced=False)
+    await panel.agent.end(OWNER)
+
+    session = await panel.parts.sessions.get(OWNER)
+    assert session is not None and session.kept_sessions == (OLD,)
 
 
 async def test_a_close_that_fails_does_not_stop_the_fresh_start(panel):

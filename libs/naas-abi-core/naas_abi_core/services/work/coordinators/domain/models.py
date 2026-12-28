@@ -371,6 +371,9 @@ class CoordinatorSession:
     label: str = ""  # "Coordinator · acme/web"; a thread's "Thread · <title>"
     thread_id: int | None = None
     resume: bool = False  # the start under way resumes `session_id`
+    # Its session ended by itself (stopped, failed or lost), and with reasons waiting it starts again by itself, once
+    # its wait is over. Never after a stop on purpose (its person's Stop, a switch-off, a halt, an idle stop, its end).
+    owed: bool = False
 
     @property
     def chat(self) -> ChatKey:
@@ -494,6 +497,8 @@ class CoordinatorState:
     queued: int
     error: str | None
     stop_unanswered: bool = False  # `error` is a stop the service didn't answer, not a start refused or failed
+    # `error` is why its session stopped, its conversation kept: it goes on by itself, so what it holds stays with it.
+    stopped: bool = False
 
     @property
     def failed_to_start(self) -> bool:
@@ -503,6 +508,7 @@ class CoordinatorState:
             and not self.starting
             and self.error is not None
             and not self.stop_unanswered
+            and not self.stopped
         )
 
 
@@ -1010,20 +1016,22 @@ class ThreadLaunch:
 @dataclass(frozen=True)
 class ThreadRun:
     """A thread's agent as the API shows it: live, starting, its agent session, and why its last start was refused or
-    failed, or (`stop_unanswered`) why a stop the service didn't answer may have left its session open, which is no
-    failed start."""
+    failed, or (`stop_unanswered`) why a stop the service didn't answer may have left its session open, or (`stopped`)
+    why its session stopped, its conversation kept: these two are no failed start."""
 
     live: bool = False
     starting: bool = False
     session_id: str | None = None
     error: str | None = None
     stop_unanswered: bool = False
+    stopped: bool = False
 
     @property
     def failed(self) -> bool:
         return (
             self.error is not None
             and not self.stop_unanswered
+            and not self.stopped
             and not self.live
             and not self.starting
         )

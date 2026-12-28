@@ -88,6 +88,18 @@ LIVE_STATES = frozenset(
 )
 FINAL_STATES = frozenset({SessionState.CLOSED, SessionState.FAILED})
 
+# The ``detail`` of a ``status`` event ``stopped`` for a stop that no error
+# caused: an ``error`` event before it (a prompt that the offer refused while
+# the agent stayed up) is not why the agent stopped.
+IDLE_STOP = "idle"
+ENGINE_RESTART = "engine restart"
+ENGINE_SHUTDOWN = "engine shutdown"
+TAKEN_OVER_STOP = "taken over"
+MACHINE_LOST = "machine offline"
+CLEAN_STOPS = frozenset(
+    {IDLE_STOP, ENGINE_RESTART, ENGINE_SHUTDOWN, TAKEN_OVER_STOP, MACHINE_LOST}
+)
+
 
 class EventKind(StrEnum):
     STATUS = "status"

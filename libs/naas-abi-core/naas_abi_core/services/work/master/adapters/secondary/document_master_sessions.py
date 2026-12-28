@@ -11,6 +11,7 @@ from typing import Any
 from naas_abi_core.services.document.DocumentPort import FieldSpec, Value
 from naas_abi_core.services.work.actor import Actor, actor_json
 from naas_abi_core.services.work.master.domain.models import (
+    AfterLoss,
     MasterEnd,
     MasterKey,
     MasterKind,
@@ -82,7 +83,8 @@ def _data(organisation_id: str, session: MasterSession) -> dict[str, Value]:
         "resume": session.resume,
         "by": actor_json(session.by),
         "notice": session.notice,
-        "kept_session": session.kept_session,
+        "kept_sessions": list(session.kept_sessions),
+        "after_loss": session.after_loss.value if session.after_loss else None,
     }
 
 
@@ -108,7 +110,8 @@ def _session(stored: Stored) -> MasterSession:
         resume=bool(data.get("resume")),
         by=Actor(data["by"]["id"], data["by"]["name"]) if data.get("by") else None,
         notice=data.get("notice"),
-        kept_session=data.get("kept_session"),
+        kept_sessions=tuple(data.get("kept_sessions") or ()),
+        after_loss=AfterLoss(data["after_loss"]) if data.get("after_loss") else None,
     )
 
 

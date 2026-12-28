@@ -233,10 +233,23 @@ class MasterSession:
     # they pick its conversation up again.
     by: Actor | None = None
     # A person's own Master that lost its conversation: what its panel says of it, kept with the fresh conversation that
-    # took its place, until New or the next Start after that one ran. `kept_session`: the lost session when its sandbox
-    # may still hold files, for its person to close.
+    # took its place, until New or the next Start after that one ran. `kept_sessions`: the lost sessions whose sandbox
+    # may still hold files, oldest first, for its person to close. `after_loss`: where its fresh conversation is.
     notice: str | None = None
-    kept_session: str | None = None
+    kept_sessions: tuple[str, ...] = ()
+    after_loss: "AfterLoss | None" = None
+
+
+class AfterLoss(StrEnum):
+    """Where the fresh conversation of a person's own Master is, after a loss:
+    - `owed`: it starts by itself, once its wait is over;
+    - `held`: nothing starts it by itself any more (its person's Stop, the last wait, a lasting refusal), or it stopped on
+      an error: its person's Start does, and the panel still says what was lost;
+    - `ran`: its agent was up: the next Start ends what the panel says."""
+
+    OWED = "owed"
+    HELD = "held"
+    RAN = "ran"
 
 
 class StartRefused(MasterError):
@@ -350,7 +363,7 @@ class MasterState:
     """What the web app shows of a person's Master: whether it runs (or is starting), its agent session, and what runs
     it. `error` is why the last start failed, or why it stopped; `resumes`, whether Start picks its last conversation up
     again. `notice`: its last conversation was lost, what was lost and what to do; it stays while the fresh one runs.
-    `kept_session_id`: that lost session, when it was kept with its sandbox, for its person to close."""
+    `kept_session_ids`: the lost sessions kept with their sandbox, for its person to close."""
 
     live: bool
     starting: bool
@@ -362,7 +375,7 @@ class MasterState:
     resumes: bool
     error: str | None = None
     notice: str | None = None
-    kept_session_id: str | None = None
+    kept_session_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

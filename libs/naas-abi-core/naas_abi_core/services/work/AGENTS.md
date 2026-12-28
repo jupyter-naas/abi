@@ -1346,13 +1346,20 @@ and each document id that holds its key, holds the person: a principal id as `ca
   a session that is closed or failed.
 - **A session that stopped, and why.** For a stopped session, `SessionFailures.failure` gives the last `error` event
   that came after its agent was last up (`AgentSessionAgents.failure`): an older one, or an error in a turn that did not
-  end the agent, says nothing of the stop. The service answers a resume before it writes that the agent starts, so for
+  end the agent, says nothing of the stop. What the stop says of itself decides first (`CLEAN_STOPS`: idle, an engine
+  restart or shutdown, a takeover, a machine offline): the offer that refuses a prompt writes an error with no status
+  while the agent stays up, and the idle stop that comes later is a normal one. The service answers a resume before it writes that the agent starts, so for
   that time (`RESUME_GRACE`) the session counts as starting, and the earlier error does not count twice. Then, for a
   coordinator, a thread's agent and a person's own Master alike (`_reconcile`):
   - *No error* (an idle stop, a restart): as before, the next start resumes it.
   - *An error that is no loss* (the sandbox gateway down, the agent's exit, a usage limit, a login gone): its
     conversation is kept, never forgotten nor closed. A coordinator's and a thread's next start resumes it, after the
-    waits of a start that fails (below); its state shows the reason. A Master waits for its person's Start. A session
+    waits of a start that fails (below); its state shows the reason (`CoordinatorState.stopped`). That is no failed
+    start: the coordinator goes on by itself, so its waits and its proposals stay with it, and a short outage hands
+    nothing to its person. A long one does: each wait still reaches them at the waits' timeout. A refusal that only a
+    change clears (a login gone) hands them over at once, as a start that fails does. A Master waits for its person's
+    Start; a fresh one after a loss that stops on an error too (a usage limit), and its panel still says what was
+    lost. A session
     that the service continues by itself (a usage limit that ends) is taken back live (`_back`), with no reason left.
   - *A lost conversation* (`conversation_lost`: `SeenAgent.lost`): no resume can bring it back. The session is
     forgotten, and one fresh session starts by itself, with its brief, its tools and the reasons that wait, after the
@@ -1364,9 +1371,18 @@ and each document id that holds its key, holds the person: a principal id as `ca
     not pushed may still be there. A close that fails is logged, and the fresh start goes on.
   - *Its person is told, once.* A `lost` entry in the coordinator's chat or in the thread (`Conversations.lost`, with
     the session and whether its sandbox was replaced; it counts as unread, and is nothing the agent has to answer), and
-    the Master's `notice` in its panel (`MasterState.notice`, `kept_session_id`), which stays while the fresh one runs
-    and goes at the next Start or New after that. A Master's also asks for the last message again, which it does not
+    the Master's `notice` in its panel (`MasterState.notice`, `kept_session_ids`), which stays while the fresh one runs
+    and goes at New, or at the first Start after the fresh one ran and did not stop on an error. A second loss before
+    that keeps the session of the first one named: its files may still be there. The end of a Master whose person left
+    (`end`) closes its last session only, and keeps the kept ones named. A Master's also asks for the last message again, which it does not
     keep.
+  - *That a start by itself is owed is saved* (`CoordinatorSession.owed`, `MasterSession.after_loss`), so an engine
+    restart during the wait changes nothing: the next look tries at once. It is set when the session ends by itself,
+    stays while a start of it is asked for, and also when the service refuses that start, and goes once a start is live
+    (a Master's: seen up). Its person's Stop clears it, and so do a switch-off, a halt and `end`: the agent then sleeps,
+    after a restart too, until a wake or a Start.
+  - *A Master's live session is read again at each look until its agent was seen up* (`_Runtime.unsettled`): the offer
+    may refuse a resume with an error and no status, of which no report comes.
   - *A read that fails decides nothing*: no fresh start, no close, no counted failure. The next look (`tick`) reads
     again.
 
