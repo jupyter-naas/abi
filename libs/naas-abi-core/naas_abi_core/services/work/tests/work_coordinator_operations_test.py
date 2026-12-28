@@ -3,7 +3,8 @@ acts for its caller alone. On the SQLite and the PostgreSQL document adapters; n
 is refused, saying why).
 
 In workspace `ws-1` of organisation `org-1`: `mia` and `max` are Members, `ada` its Admin, `olga` the organisation's
-Admin, `otto` a Member of another workspace, `wes` a Member of `ws-1` with no role at the organisation. Every person with
+Admin, `otto` a Member of another workspace, `wes` a Member of `ws-1` with no role at the organisation. `sue`, whom only the tests that name her add, is an Admin like `ada`, of the
+old Nexus login: calls name her by her Nexus id, and IAM's groups by her principal id. Every person with
 a role in the organisation (at it, or in one of its workspaces) has their own organisation coordinator and Master there
 (IAM's personal grant, `roles.PERSONAL_PLACED`); a person with none has none (404).
 """
@@ -87,7 +88,8 @@ class World:
         return self.h.as_(self.people[name])
 
     def id(self, name: str) -> str:
-        return self.people[name].id
+        """The id calls name them by."""
+        return IAMService.user_name(self.people[name])
 
     def on_loop(self, operation: Callable[[], Any]) -> Any:
         with as_service_account("engine"):
@@ -153,6 +155,24 @@ def world(work_store, object_storage) -> Iterator[World]:
         yield World(h, work, history, people, workspace, audit)
     finally:
         host.stop()
+
+
+SUE = "user-0123456789ab"
+
+
+def _approver(world: World, name: str) -> None:
+    """`ada`, or `sue`: added here, an Admin and in the workspace's admins as `ada` is."""
+    if name != "sue":
+        return
+    sue = world.people["sue"] = world.h.nexus_user(SUE, display_name="Sue Ward")
+    world.h.attach("builtin.admin", sue.id, world.workspace)
+    iam = world.h.iam
+    with as_service_account("engine"):
+        [admins] = [
+            g for g in iam.list_groups(limit=200).items if g.name == "ws-1 admins"
+        ]
+        iam.add_group_member(admins.id, sue.id)
+    assert world.id("sue") == SUE != sue.id
 
 
 @pytest.fixture
@@ -546,7 +566,11 @@ def test_a_person_who_left_the_organisation_has_no_request_of_its_coordinator(
                 call()
 
 
-def test_an_approver_settles_only_a_request_that_names_them(world: World, project: int):
+@pytest.mark.parametrize("approver", ["ada", "sue"])
+def test_an_approver_settles_only_a_request_that_names_them(
+    world: World, project: int, approver: str
+):
+    _approver(world, approver)
     with world.as_("mia"):
         world.work.configure_coordinator(f"project:{project}", True)
         moved = world.work.create_task(project, NewTask("Write docs", stage="ready"))
@@ -565,7 +589,7 @@ def test_an_approver_settles_only_a_request_that_names_them(world: World, projec
         assert listed[own].says == "move it to Review"
         with pytest.raises(PermissionDeniedError):
             world.work.approve_coordinator_request(WS, needs)
-    with world.as_("ada"):
+    with world.as_(approver):
         listed = {r.id: r for r in world.work.list_coordinator_requests(WS)}
         assert set(listed) == {needs}
         assert listed[needs].may_approve and not listed[needs].yours
@@ -581,7 +605,7 @@ def test_an_approver_settles_only_a_request_that_names_them(world: World, projec
             with pytest.raises(WorkNotFound):
                 call()
 
-    with world.as_("ada"):
+    with world.as_(approver):
         settled = world.work.approve_coordinator_request(WS, needs)
         assert settled.state != "open"
     with world.as_("mia"):
@@ -594,6 +618,70 @@ def test_an_approver_settles_only_a_request_that_names_them(world: World, projec
     assert [a["request"] for a in world.recorded("decline_coordinator_request")] == [
         own
     ]
+
+
+def _holders(world: World, project: int) -> frozenset[str]:
+    async def read() -> frozenset[str]:
+        organisation = await world.host.organisation(ORG)
+        return await organisation.requests._approvers.holders(project)
+
+    return world.on_loop(read)
+
+
+def test_the_request_approvers_are_named_by_the_ids_of_their_calls(
+    world: World, project: int, monkeypatch: pytest.MonkeyPatch
+):
+    """IAM lists each member by their principal id: the records say the id calls use. A member with no right to approve
+    is no approver, a member with no record keeps their id, and a read of the records that fails raises: it never gives
+    a shorter list."""
+    _approver(world, "sue")
+    iam = world.h.iam
+    mia = world.people["mia"].id
+    old = world.h.nexus_user("user-ba9876543210")
+    with as_service_account("engine"):
+        members = iam.create_group(
+            "ws-1 members", scope=world.workspace, membership_of=world.workspace
+        )
+        for member in (mia, old.id):
+            iam.add_group_member(members.id, member)
+    assert _holders(world, project) == {world.people["ada"].id, SUE}
+
+    records = iam.get_principals
+    ada = world.people["ada"].id
+    with monkeypatch.context() as patched:
+        patched.setattr(
+            iam,
+            "get_principals",
+            lambda ids: {k: v for k, v in records(ids).items() if k != ada},
+        )
+        assert _holders(world, project) == {ada, SUE}
+
+    def fails(ids: Any) -> Any:
+        raise RuntimeError("the store did not answer")
+
+    monkeypatch.setattr(iam, "get_principals", fails)
+    with pytest.raises(RuntimeError, match="did not answer"):
+        _holders(world, project)
+
+
+def test_a_person_of_the_old_login_is_named_in_their_messages_and_chats(
+    world: World, project: int
+):
+    """Calls name Sue by her Nexus id: her messages to her agents and her chats say the name IAM keeps, never an id."""
+    _approver(world, "sue")
+    key = f"project:{project}"
+    assert world.work._person_label(SUE) == "Sue Ward"
+    assert world.work._person_label("user-000000000000") == ""
+    with world.as_("sue"):
+        actor = world.work._actor()
+        assert (actor.id, actor.name) == (SUE, "Sue Ward")
+        world.work.configure_coordinator(key, True)
+        said = world.work.talk_to_coordinator(key, "What is left on web?")
+        world.work.wake_coordinator(key)
+        texts = [e.text for e in world.work.read_coordinator_log(key).entries]
+    assert said.author == "Sue Ward"
+    assert "Sue Ward woke it." in texts
+    assert not any(SUE in t or world.people["sue"].id in t for t in texts)
 
 
 # Masters
@@ -654,9 +742,11 @@ def test_a_person_s_own_master_requests_stay_listed_behind_other_people_s(
         assert len(world.work.list_master_requests(WS)) == 60
 
 
+@pytest.mark.parametrize("approver", ["ada", "sue"])
 def test_an_approver_answers_only_a_master_request_that_names_them(
-    world: World, project: int
+    world: World, project: int, approver: str
 ):
+    _approver(world, approver)
     with world.as_("mia"):
         task = world.work.create_task(project, NewTask("Write docs", stage="ready"))
     own = _master_request(world, "mia", "POST", f"/api/work/tasks/{task.id}/notes")
@@ -676,7 +766,7 @@ def test_an_approver_answers_only_a_master_request_that_names_them(
         with pytest.raises(PermissionDeniedError):
             world.work.approve_master_request(WS, needs)
         assert world.work.read_master_output(WS, own) == ""
-    with world.as_("ada"):
+    with world.as_(approver):
         assert [r.id for r in world.work.list_master_requests(WS)] == [needs]
         with pytest.raises(WorkNotFound):
             world.work.approve_master_request(WS, own)
@@ -686,7 +776,7 @@ def test_an_approver_answers_only_a_master_request_that_names_them(
         assert world.work.list_master_requests(WS) == []
         with pytest.raises(WorkNotFound):
             world.work.deny_master_request(WS, needs)
-    with world.as_("ada"):
+    with world.as_(approver):
         denied = world.work.deny_master_request(WS, needs, "Keep it.")
         assert (denied.state, denied.comment) == ("denied", "Keep it.")
     with world.as_("mia"):

@@ -89,7 +89,7 @@ from naas_abi_core.services.work.WorkPorts import (
 
 if TYPE_CHECKING:
     from naas_abi_core.services.iam.guard import ServiceGuard
-    from naas_abi_core.services.iam.IAMPorts import IIAMService
+    from naas_abi_core.services.iam.IAMPorts import IIAMService, PrincipalRecord
     from naas_abi_core.services.work.host.host import WorkHost
     from naas_abi_core.services.work.host.organisation import OrganisationWork
 
@@ -967,7 +967,7 @@ class CoordinatorOperations:
         if iam is None:
             return actor
         try:
-            record = iam.get_principal(actor.id)  # the caller's own record
+            record = person_record(iam, actor.id)  # the caller's own record
         except Exception:  # a name never fails an operation
             log.warning("No name read for %s: its id names it", actor.id, exc_info=True)
             return actor
@@ -1085,6 +1085,13 @@ def _in_person(person: str) -> bool:
     starts their coordinator after a failed start too. Not an agent's session key, a personal API key or a service
     account acting for them: their call queues its text and waits as a wake of the work service does."""
     return in_person(current_call_context(), person)
+
+
+def person_record(iam: IIAMService, person: str) -> PrincipalRecord:
+    """IAM's record of the person that calls name `person` (`call_subject()`): by their principal id, or, for a user of
+    the old Nexus login, by their Nexus id, which only `resolve_user` knows. A principal that is not a user has its own
+    record. IAMNotFoundError for an id IAM does not know."""
+    return iam.resolve_user(person) or iam.get_principal(person)
 
 
 def _actor() -> Actor:

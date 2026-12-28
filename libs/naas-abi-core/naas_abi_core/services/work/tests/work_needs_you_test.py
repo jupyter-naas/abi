@@ -17,11 +17,14 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import pytest
+
 from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.services.agent_session import (
     AgentSessionPorts as agent_session_ports,
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import Answer, EventKind
+from naas_abi_core.services.iam.IAMService import IAMService
 from naas_abi_core.services.iam.tests.iam_harness import statement
 from naas_abi_core.services.notification.NotificationPorts import (
     NEEDS_YOU,
@@ -53,7 +56,11 @@ def _items(world: World, who: str, bucket: str = "needs_you") -> list[Notificati
     assert world.notifications is not None
     store = world.notifications._store
     return store.list_items(
-        world.people[who].id, bucket, newest_first=False, limit=100, cursor=None
+        IAMService.user_name(world.people[who]),
+        bucket,
+        newest_first=False,
+        limit=100,
+        cursor=None,
     ).items
 
 
@@ -445,24 +452,32 @@ def test_up_the_chain_the_workspace_coordinator_holds_the_wait_until_the_timeout
     _closed(world, "mia", item.key)
 
 
-def _admins(world: World) -> None:
+def _admins(world: World, who: str = "ada") -> None:
     """The workspace's admins, as Nexus keeps them: a membership group of the workspace. Its members are the
-    project's request approvers."""
+    project's request approvers: `ada`, or `sue`, added here, of the old Nexus login: calls, and her inbox, name her by
+    her Nexus id, and the group by her principal id."""
     iam = world.h.iam
+    if who == "sue":
+        sue = world.people["sue"] = world.h.nexus_user("user-0123456789ab")
+        assert IAMService.user_name(sue) == "user-0123456789ab" != sue.id
+        world.h.attach("builtin.admin", sue.id, world.h.register(WS, ORG))
     with as_service_account("engine"):
         workspace = iam.container("nexus", "workspace", WS)
         admins = iam.create_group(
             "ws-1 admins", scope=workspace, membership_of=workspace
         )
         iam.attach_policy("builtin.admin", admins.id, workspace)
-        iam.add_group_member(admins.id, world.people["ada"].id)
+        iam.add_group_member(admins.id, world.people[who].id)
 
 
-def test_a_request_that_needs_an_admin_goes_to_its_person_and_the_approvers(world):
-    _admins(world)
+@pytest.mark.parametrize("approver", ["ada", "sue"])
+def test_a_request_that_needs_an_admin_goes_to_its_person_and_the_approvers(
+    world, approver
+):
+    _admins(world, approver)
     world.h.grant(world.people["mia"].id, statement("Deny", ["work:MoveTask"], ["*"]))
     project = _project(world)
-    mia, ada = world.people["mia"].id, world.people["ada"].id
+    mia = world.people["mia"].id
     key = project_key(project.id, mia)
     _switch(world, "mia", f"project:{project.id}")
     org = world.on_loop(lambda: world.host.organisation(ORG))
@@ -486,7 +501,7 @@ def test_a_request_that_needs_an_admin_goes_to_its_person_and_the_approvers(worl
     request = asked["request"]["id"]
 
     keyed = f"work/{ORG}/request/{request}"
-    for who in ("mia", "ada"):
+    for who in ("mia", approver):
         [item] = wait_for(lambda who=who: _items(world, who), what=f"{who}'s item")
         assert item.key == keyed
         assert item.title == f"Request {request} on task {task.id} waits for an answer"
@@ -494,20 +509,22 @@ def test_a_request_that_needs_an_admin_goes_to_its_person_and_the_approvers(worl
         assert "It is ready." not in item.body
     assert _items(world, "max") == []
 
-    with world.as_("ada"):
+    with world.as_(approver):
         settled = world.work.approve_coordinator_request(WS, request)
-    assert (settled.state, settled.settled_by, settled.ran) == ("approved", ada, 1)
-    with world.as_("ada"):
+    by = IAMService.user_name(world.people[approver])
+    assert (settled.state, settled.settled_by, settled.ran) == ("approved", by, 1)
+    with world.as_(approver):
         assert world.work.get_task(task.id).task.stage == "scoping"
-    # The request's item closes for both. The move ran as Ada's: the run it started in Scoping is her session, and its
-    # next wait (its agent ended its turn) is an item of hers, under a key of its own.
-    for who in ("mia", "ada"):
+    # The request's item closes for both. The move ran as the approver's: the run it started in Scoping is their session, and its
+    # next wait (its agent ended its turn) is an item of theirs, under a key of its own.
+    for who in ("mia", approver):
         _closed(world, who, keyed)
     assert not any(i.key == keyed for i in _items(world, "max", "recent"))
 
 
-def test_a_wait_on_a_task_with_no_owner_goes_to_the_request_approvers(world):
-    _admins(world)
+@pytest.mark.parametrize("approver", ["ada", "sue"])
+def test_a_wait_on_a_task_with_no_owner_goes_to_the_request_approvers(world, approver):
+    _admins(world, approver)
     project = _project(world)
 
     async def nobodys() -> Any:
@@ -518,10 +535,22 @@ def test_a_wait_on_a_task_with_no_owner_goes_to_the_request_approvers(world):
     assert task.owner_id is None
     with world.as_("ada"):
         world.work.move_task(task.id, "in_progress")
+        session = wait_for(
+            lambda: next(
+                (r.session_id for r in world.work.get_task(task.id).runs), None
+            ),
+            what="the build's session",
+        )
+        # Its session's own wait is Ada's, who started it. Once the session ended, the wait is the task's own.
+        world.agent.close(session)
     org = world.on_loop(lambda: world.host.organisation(ORG))
-    # Its task's own wait is on no one: it goes to the project's request approvers.
+    wait_for(
+        lambda: any(w.kind == "ended" and w.person is None for w in org._open),
+        what="the task's own wait",
+    )
+    # It is on no one: it goes to the project's request approvers.
     try:
-        [item] = wait_for(lambda: _items(world, "ada"), what="the approvers' item")
+        [item] = wait_for(lambda: _items(world, approver), what="the approvers' item")
     except AssertionError:
         raise AssertionError(f"no item; the waits: {org._open}") from None
     assert item.title == f"Task {task.id} waits on you"
