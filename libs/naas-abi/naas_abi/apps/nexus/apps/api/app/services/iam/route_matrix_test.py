@@ -76,6 +76,10 @@ ACCOUNT_ROUTES: dict[tuple[str, str], str] = {
         "DELETE",
         "/api/iam/view-as",
     ): "Stop: ends the caller's own view; it gives up a right and asks none",
+    (
+        "POST",
+        "/api/announcements/{announcement_id}/close",
+    ): "hides a banner from the caller alone; one they do not see is 404",
     ("GET", "/api/iam/admin/access"): "what the caller may do, decided by IAM for the caller only",
     ("GET", "/api/iam/admin/grantable"): (
         "what the caller may grant, decided by IAM for the caller only"
@@ -339,6 +343,22 @@ def test_the_platform_language_routes_declare_what_they_authorize(table) -> None
     }
     assert found == PLATFORM_LANGUAGE_ROUTES
     assert TYPES_BY_NAME[TYPE_OF["UpdatePlatformLanguages"]].placement == "platform"
+
+
+def test_the_announcements_of_a_level_are_its_administrators(table) -> None:
+    """#2366: one action per level, on every route of its settings page; the platform's is no
+    role's."""
+    for base, action in (
+        ("/api/platform/announcements", "ManagePlatformAnnouncements"),
+        ("/api/organizations/{org_id}/announcements", "ManageOrganizationAnnouncements"),
+        ("/api/workspaces/{workspace_id}/announcements", "ManageWorkspaceAnnouncements"),
+    ):
+        found = {key: calls for key, calls in table.items() if key[1].startswith(base)}
+        assert len(found) == 6, base
+        for key, calls in found.items():
+            assert {d.action for d in _declared(calls)} == {action}, key
+        assert LEVEL_OF[action] == "admin"
+    assert TYPES_BY_NAME[TYPE_OF["ManagePlatformAnnouncements"]].placement == "platform"
 
 
 def test_a_write_method_never_authorizes_only_a_read(table) -> None:

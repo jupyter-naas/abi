@@ -16,7 +16,7 @@
   abi:pythonPackage "naas_abi.apps.nexus.apps.api.app.services.iam" ;
   abi:ontologyResource "ontologies/modules/NexusActionTypes.ttl" .
 
-# nexus: 229 actions.
+# nexus: 232 actions.
 
 <http://ontology.naas.ai/abi/action/nexus/AddOrganizationDomain> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
@@ -1005,6 +1005,22 @@
     abi:iamAction "nexus:ListWorkspaces" ;
     abi:actionLevel "list" .
 
+<http://ontology.naas.ai/abi/action/nexus/ManageOrganizationAnnouncements> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ManageOrganizationAnnouncements"@en ;
+    skos:definition "A run of the IAM action nexus:ManageOrganizationAnnouncements, a admin action on organization."@en ;
+    rdfs:comment "Write, publish and withdraw the announcements shown to the organization."@en ;
+    abi:iamAction "nexus:ManageOrganizationAnnouncements" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/ManagePlatformAnnouncements> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ManagePlatformAnnouncements"@en ;
+    skos:definition "A run of the IAM action nexus:ManagePlatformAnnouncements, a admin action on platform_announcements."@en ;
+    rdfs:comment "Write, publish and withdraw the announcements shown to the whole platform."@en ;
+    abi:iamAction "nexus:ManagePlatformAnnouncements" ;
+    abi:actionLevel "admin" .
+
 <http://ontology.naas.ai/abi/action/nexus/ManageSystem> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
     rdfs:label "nexus:ManageSystem"@en ;
@@ -1017,6 +1033,14 @@
     rdfs:label "nexus:ManageTasks"@en ;
     skos:definition "A run of the IAM action nexus:ManageTasks, a admin action on task."@en ;
     abi:iamAction "nexus:ManageTasks" ;
+    abi:actionLevel "admin" .
+
+<http://ontology.naas.ai/abi/action/nexus/ManageWorkspaceAnnouncements> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "nexus:ManageWorkspaceAnnouncements"@en ;
+    skos:definition "A run of the IAM action nexus:ManageWorkspaceAnnouncements, a admin action on workspace."@en ;
+    rdfs:comment "Write, publish and withdraw the announcements shown to the workspace."@en ;
+    abi:iamAction "nexus:ManageWorkspaceAnnouncements" ;
     abi:actionLevel "admin" .
 
 <http://ontology.naas.ai/abi/action/nexus/MarkSkillUsed> a owl:Class ;
