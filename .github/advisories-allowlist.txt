@@ -40,3 +40,4 @@ PYSEC-2026-2275 ignore  # requests 2.32.5: held by arxiv<=2.4.1 (requests<2.33),
 GHSA-6655-6qjp-jx7x ignore  # soupsieve 2.10: only below Python 3.11.5; soupsieve 4 needs 3.11.5
 GHSA-7g44-g9rc-x53w ignore  # soupsieve 2.10: only below Python 3.11.5; soupsieve 4 needs 3.11.5
 GHSA-mmhr-3c5m-f64f ignore  # soupsieve 2.10: only below Python 3.11.5; soupsieve 4 needs 3.11.5
+GHSA-rr9w-vmjp-9cg9 until-fixed  # pillow 13.0.0: no fixed release; ImageMath is not called anywhere in the repository (Pillow is only used for Image in the terminal agent style and by pdfplumber)
