@@ -735,6 +735,59 @@ def test_a_task_of_another_project_reads_as_no_task_here(world: World):
     assert world.notes(elsewhere) == []
 
 
+def _stops_idle(world: World, task: int, session: str) -> None:
+    """The agent waits for its person past the idle limit: its session stops and its run ends."""
+    runner = world.agent.runner
+    limit, runner.settings = runner.settings, replace(runner.settings, idle_stop_seconds=0)
+    try:
+        runner.check_idle()
+    finally:
+        runner.settings = limit
+    assert world.state(session) == "stopped"
+    wait_for(lambda: world.runs(task)[0]["status"] == "exited", what="the end of the run")
+
+
+def _answers(world: World, session: str, text: str) -> None:
+    """The person answers on the session's own route."""
+    with world.served.client("mia") as client:
+        sent = client.post(f"/api/agent-sessions/{session}/prompt", json={"content": text})
+    assert sent.status_code < 300, sent.text
+
+
+def test_an_agent_answered_after_its_idle_stop_has_its_tools_and_moves_its_task_on(world: World):
+    """The same session goes on, with a new key: the agent notes and moves its task by itself."""
+    _project_id, task, session = _building(world)
+    before = world.key(session)
+    _stops_idle(world, task, session)
+
+    _answers(
+        world,
+        session,
+        'call task_note {"text": "Done as you said."}\ncall task_move {"stage": "review"}',
+    )
+
+    wait_for(lambda: world.task(task)["stage"] == "review", what="the agent's move")
+    assert world.key(session) != before
+    [note] = [n for n in world.notes(task) if n["body"] == "Done as you said."]
+    assert note["author"] == "build"
+    [build] = [r for r in world.runs(task) if r["agent"] == "build"]
+    assert build["session_id"] == session
+
+
+def test_an_agent_answered_once_its_task_left_the_column_is_told_so(world: World):
+    _project_id, task, session = _building(world)
+    _stops_idle(world, task, session)
+    world.request("mia", "POST", f"/tasks/{task}/move", json={"stage": "ready"})
+    _answers(world, session, "Yes, do it.")
+    wait_for(lambda: world.state(session) == "idle", what="the agent up again")
+
+    said = _refusal(world.tool(session, "task_note", text="x"))
+
+    assert said.startswith(f"#{task} left In progress while you were stopped")
+    assert "start an agent on the task" in said
+    assert world.notes(task) == []
+
+
 def test_a_session_with_no_linked_task_gets_nothing_from_the_tools(world: World):
     project = _project(world)
     container = world.nexus.iam.container("work", "project", str(project))

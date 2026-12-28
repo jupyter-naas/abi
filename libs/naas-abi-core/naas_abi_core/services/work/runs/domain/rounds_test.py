@@ -308,6 +308,30 @@ async def test_what_can_t_be_read_stops_no_move_and_a_note_says_so_once():
     assert "checkout could not be read" in w.tasks.written[12][-1].body
 
 
+async def test_the_right_to_list_is_asked_only_for_a_branch_the_list_lacks():
+    heads = Heads()
+    w, build = await at_work(heads)
+    work = await w.service.work_to_push(12, build.session_id, "review")
+    asked = []
+
+    def down():
+        asked.append(1)
+        raise ConnectionError("no answer from 10.0.0.1")
+
+    await w.service.check_pushed(work, CLONE_HEAD, down)
+    assert asked == [] and 12 not in w.tasks.written
+
+    heads.found = None
+    await w.service.check_pushed(work, CLONE_HEAD, down)  # not read: decides nothing
+    assert asked == [1]
+    [note] = w.tasks.written[12]
+    assert "the right to list it could not be read" in note.body
+    assert "10.0.0.1" not in note.body
+
+    with pytest.raises(RunRefused, match="has no branch"):
+        await w.service.check_pushed(work, CLONE_HEAD, lambda: True)
+
+
 async def test_a_forge_that_does_not_answer_stops_no_move(monkeypatch):
     class Silent(Heads):
         async def head(self, repository, branch):
