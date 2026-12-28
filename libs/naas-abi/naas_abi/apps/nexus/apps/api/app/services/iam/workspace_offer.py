@@ -922,48 +922,58 @@ def within_ceiling(offer: Offer, ceiling: Offer) -> Offer:
 
 
 def usable_items(
-    kind: str, offered: Iterable[Item], held: Mapping[str, GrantableAction]
+    kind: str,
+    offered: Iterable[Item],
+    held: Mapping[str, GrantableAction],
+    known: frozenset[Item] = frozenset(),
 ) -> frozenset[Item]:
     """The ``offered`` module items someone may use in the workspace, where IAM allows them
-    ``held`` (``effective_actions``, by action): by name or whole module, and those they
-    may use of a module offered whole."""
+    ``held`` (``effective_actions``, by action): by name or whole module. Of a module
+    offered whole they may use in part, the items they may, of those their policies name and
+    those the deployment has (``known``)."""
     use = held.get(_use_action(kind))
     if use is None:
         return frozenset()
-    kept: set[Item] = set()
-    for module, name in offered:
-        if _holds(use, item_pattern(kind, module, name)):
-            kept.add((module, name))
-        elif name == WHOLE_MODULE:
-            named = {_item_of(kind, r) for r in use.resources if _holds(use, r)}
-            kept.update(i for i in named if i is not None and i[0] == module)
-    return frozenset(kept)
+
+    def usable(items: Iterable[Item]) -> set[Item]:
+        return {i for i in items if _holds(use, item_pattern(kind, *i))}
+
+    items = frozenset(offered)
+    kept = usable(items)
+    in_part = {module for module, name in items - kept if name == WHOLE_MODULE}
+    named = {i for r in use.resources if (i := _item_of(kind, r)) is not None}
+    return frozenset(kept | usable(i for i in named | known if i[0] in in_part))
 
 
 def usable_ids(
-    field_name: str, offered: Iterable[str], held: Mapping[str, GrantableAction]
+    field_name: str,
+    offered: Iterable[str],
+    held: Mapping[str, GrantableAction],
+    known: frozenset[str] = frozenset(),
 ) -> frozenset[str]:
     """The same of an id section (``ID_SECTIONS``)."""
     _sid, action, type_name = ID_SECTIONS[field_name]
     use = held.get(action)
     if use is None:
         return frozenset()
+
+    def usable(ids: Iterable[str]) -> set[str]:
+        return {i for i in ids if _holds(use, id_resource(type_name, i))}
+
     ids = frozenset(offered)
-    kept = {i for i in ids if _holds(use, id_resource(type_name, i))}
+    kept = usable(ids)
     if "*" in ids - kept:
-        named = {_id_of(type_name, r) for r in use.resources if _holds(use, r)}
-        kept.update(i for i in named if i is not None)
+        named = {i for r in use.resources if (i := _id_of(type_name, r)) is not None}
+        kept |= usable(named | known)
     return frozenset(kept)
 
 
-def _holds(held: GrantableAction, resource: str) -> bool:
-    """Whether ``resource``, written ``${scope}/...`` as the patterns are, is held."""
-
-    def named(patterns: Iterable[str]) -> bool:
-        name = resource.removeprefix(SCOPE)
-        return any(p.startswith(SCOPE) and matches(p[len(SCOPE) :], name) for p in patterns)
-
-    return named(held.resources) and not named(held.excluded)
+def _holds(held: GrantableAction, pattern: str) -> bool:
+    """Whether all of ``pattern`` is held (a whole module of which one item is denied is
+    not), written ``${scope}/...`` as what is held is."""
+    return any(matches(p, pattern) for p in held.resources) and not any(
+        matches(d, pattern) or matches(pattern, d) for d in held.excluded
+    )
 
 
 # -- what its organization refuses (issue #2052) ------------------------------------------

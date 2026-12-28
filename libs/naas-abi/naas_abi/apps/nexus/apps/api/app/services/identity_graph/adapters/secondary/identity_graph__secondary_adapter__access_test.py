@@ -8,11 +8,15 @@ import datetime
 import pytest
 import pytest_asyncio
 from naas_abi.apps.nexus.apps.api.app.services.iam import container_defaults
+from naas_abi.apps.nexus.apps.api.app.services.iam.given_graphs import read_all_names
 from naas_abi.apps.nexus.apps.api.app.services.iam.memberships import MEMBERSHIPS
-from naas_abi.apps.nexus.apps.api.app.services.iam.model_sets import ensure_model_policies
+from naas_abi.apps.nexus.apps.api.app.services.iam.model_sets import (
+    ensure_model_policies,
+    model_resource,
+)
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import org_container
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam, widen_org
-from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import Offer
+from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import Known, Offer
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.adapters.secondary import (
     identity_graph__secondary_adapter__access as access,
 )
@@ -30,7 +34,7 @@ from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
     PlatformSnapshot,
 )
 from naas_abi_core.engine.call_context import as_service_account
-from naas_abi_core.services.iam.names import resource_name
+from naas_abi_core.services.iam.names import PLATFORM, resource_name
 
 T0 = datetime.datetime(2026, 5, 1, 9, 30)
 FLEET, SECRET = "http://ontology.naas.ai/graph/fleet", "http://ontology.naas.ai/graph/secret"
@@ -49,7 +53,14 @@ LEVELS = {"viewer": "viewer", "member": "member", "wadmin": "admin"}
 async def world(monkeypatch):
     nexus = NexusIam(features_with_roles=False)
     with nexus.installed():
-        monkeypatch.setattr(access, "known_models", lambda: frozenset({"acme-large", "acme-small"}))
+
+        async def deployment_known() -> Known:
+            return Known(
+                models=frozenset({"acme-large", "acme-small"}),
+                items={"agents": frozenset({("crm", "open"), ("crm", "secret"), ("hr", "x")})},
+            )
+
+        monkeypatch.setattr(access, "deployment_known", deployment_known)
         with as_service_account("api"):
             ensure_model_policies(nexus.iam, ["acme-small"], [])
         org = nexus.grouped_org("org-1", "Acme")
@@ -117,6 +128,28 @@ async def test_a_refused_item_and_a_closed_graph_are_not_theirs(world) -> None:
 
 
 @pytest.mark.asyncio
+async def test_what_is_offered_whole_is_named_when_one_of_it_is_refused(world) -> None:
+    world.deny("wadmin", ["module:UseAgent"], ["${scope}/module:agent/crm/secret"], world.W)
+    world.deny("wadmin", ["model_registry:Chat"], [model_resource("acme-large")], PLATFORM)
+    (offer,) = (await _read())["wadmin"].usable
+
+    assert offer.agents == (("crm", "open"), ("people", "a"))
+    assert offer.models == ("acme-small",)
+
+
+@pytest.mark.asyncio
+async def test_every_graph_of_the_organization_is_theirs_until_one_is_refused(world) -> None:
+    org = org_container("org-1")
+    offer = OFFER.merged(Offer.of(graphs_all=read_all_names(org)))
+    with as_service_account("api"):
+        container_defaults.widen_offer(world.iam, world.access_policy, offer)
+    assert (await _read(offer))["member"].usable[0].every_graph is True
+
+    world.deny("member", ["triple_store:Query"], [f"{org}/triple_store:graph/x"], org)
+    assert (await _read(offer))["member"].usable[0].every_graph is False
+
+
+@pytest.mark.asyncio
 async def test_a_given_graph_is_theirs_when_iam_lets_them_read_it(world) -> None:
     """The snapshot says both given; IAM was told of one."""
     given = resource_name("triple_store", "graph", FLEET, kind="opaque")
@@ -143,10 +176,10 @@ async def test_each_right_says_where_it_comes_from_and_how_far_it_goes(world) ->
     assert "nexus:ListFiles" in by["builtin.member"]
     assert by["Member access"] >= {"module:UseAgent", "nexus:UseFeature"}
     # Every right comes from somewhere.
-    assert set().union(*by.values()) == set(member.every_action)
-    assert "nexus:ListFiles" in member.actions
+    assert set().union(*by.values()) == set(member.actions)
+    assert "nexus:ListFiles" in member.everywhere
     assert {"module:UseAgent", "nexus:DeleteConversation"} <= set(member.on_some)
-    assert not set(member.actions) & set(member.on_some)
+    assert not set(member.everywhere) & set(member.on_some)
 
     wadmin = people["wadmin"].workspaces["ws-1"]
     assert ("builtin.admin", "Alpha admins") in {(s.policy, s.group) for s in wadmin.sources}

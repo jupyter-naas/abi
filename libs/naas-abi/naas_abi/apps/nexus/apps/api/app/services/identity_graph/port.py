@@ -191,7 +191,7 @@ class AccessSource:
     policy_id: str
     policy: str
     group_id: str | None = None
-    group: str | None = None
+    group: str = ""
     actions: tuple[str, ...] = ()
 
 
@@ -201,13 +201,13 @@ class HeldAccess:
     actions IAM allows them (qualified, ``nexus:ListFiles``), on everything there or on
     some things only (their own, or named ones), and where they come from."""
 
-    actions: tuple[str, ...] = ()
+    everywhere: tuple[str, ...] = ()
     on_some: tuple[str, ...] = ()
     sources: tuple[AccessSource, ...] = ()
 
     @property
-    def every_action(self) -> tuple[str, ...]:
-        return (*self.actions, *self.on_some)
+    def actions(self) -> tuple[str, ...]:
+        return (*self.everywhere, *self.on_some)
 
 
 @dataclass(frozen=True)

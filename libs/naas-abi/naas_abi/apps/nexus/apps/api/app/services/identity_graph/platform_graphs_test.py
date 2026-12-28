@@ -10,6 +10,7 @@ from dataclasses import replace
 import pytest
 from naas_abi.apps.nexus.apps.api.app.services.event_log.bridge import platform_catalogs
 from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import network
+from naas_abi.apps.nexus.apps.api.app.services.iam import iam_ontology
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import FEATURE_OF
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph import iris
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.person_graphs import (
@@ -617,7 +618,7 @@ def _bob() -> PersonAccess:
         user_id="usr-bob",
         workspaces={
             "ws-sales": HeldAccess(
-                actions=("acme_crm:Export", "nexus:ListFiles"),
+                everywhere=("acme_crm:Export", "nexus:ListFiles"),
                 on_some=("nexus:CreateConversation", "nexus:UseFeature"),
                 sources=(
                     AccessSource(
@@ -651,9 +652,9 @@ def _bob() -> PersonAccess:
 def _alice() -> PersonAccess:
     return PersonAccess(
         user_id="usr-alice",
-        workspaces={"ws-sales": HeldAccess(actions=("nexus:UpdateWorkspace",))},
-        organizations={"org-acme": HeldAccess(actions=("nexus:UpdateOrganization",))},
-        platform=HeldAccess(actions=("nexus:ReadSystem",)),
+        workspaces={"ws-sales": HeldAccess(everywhere=("nexus:UpdateWorkspace",))},
+        organizations={"org-acme": HeldAccess(everywhere=("nexus:UpdateOrganization",))},
+        platform=HeldAccess(everywhere=("nexus:ReadSystem",)),
         usable=(replace(ACME_OFFER, features=("chat", "files", "settings")),),
     )
 
@@ -705,7 +706,7 @@ def test_a_persons_graph_says_where_each_right_comes_from(snapshot) -> None:
     and to the groups that bring them; a policy of one's own comes through none."""
     graph = _of(snapshot, _bob())
     sales = iris.workspace_role_iri("ws-sales", "usr-bob")
-    group = iris.iam_group_iri("grp_members")
+    group = URIRef(iam_ontology.group_iri("grp_members"))
 
     assert _named(graph, sales, ABI.isGrantedBy) == {"builtin.member", "Member access", "Exports"}
     assert _named(graph, sales, ABI.isGrantedThrough) == {"Members"}
@@ -857,7 +858,7 @@ def test_explore_opens_a_persons_graph_on_one_network(workspaces) -> None:
         user_id="usr-bob",
         workspaces={
             f"ws-{w}": HeldAccess(
-                actions=held,
+                everywhere=held,
                 on_some=("module:UseAgent",),
                 sources=(
                     AccessSource("builtin.member", "builtin.member", "grp", "Members", held),

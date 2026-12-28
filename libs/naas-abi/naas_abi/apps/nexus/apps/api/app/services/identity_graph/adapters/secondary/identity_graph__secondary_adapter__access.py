@@ -8,7 +8,7 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary import g
 from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
 from naas_abi.apps.nexus.apps.api.app.services.iam.container_defaults import (
     _as_api,
-    known_models,
+    deployment_known,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.model_sets import may_chat_with
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
@@ -18,6 +18,8 @@ from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
 from naas_abi.apps.nexus.apps.api.app.services.iam.user_features import user_feature_flags
 from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import (
     EVERY_MODEL,
+    WHOLE_MODULE,
+    Known,
     usable_ids,
     usable_items,
 )
@@ -49,7 +51,11 @@ class PersonAccessSecondaryAdapterIam(PersonAccessPort):
     read, asked as them."""
 
     async def access(self, snapshot: IdentitySnapshot) -> list[PersonAccess]:
-        people = await run_in_threadpool(lambda: _as_api(lambda iam: _Reading(iam, snapshot).all()))
+        # To name, of what is offered whole, what someone may use in part.
+        known = await deployment_known() if any(map(_offers_whole, snapshot.offers)) else Known()
+        people = await run_in_threadpool(
+            lambda: _as_api(lambda iam: _Reading(iam, snapshot, known).all())
+        )
         organization_of = {w.id: w.organization_id for w in snapshot.workspaces}
         enabled = snapshot.platform.enabled_features if snapshot.platform is not None else []
         found = []
@@ -71,16 +77,22 @@ class PersonAccessSecondaryAdapterIam(PersonAccessPort):
         return found
 
 
+def _offers_whole(offer: IdentityOffer) -> bool:
+    return EVERY_MODEL in offer.models or any(
+        name == WHOLE_MODULE for _module, name in (*offer.agents, *offer.apps)
+    )
+
+
 class _Reading:
     """One reading of everyone's access, as Nexus: what many share is asked once."""
 
-    def __init__(self, iam: Any, snapshot: IdentitySnapshot) -> None:
+    def __init__(self, iam: Any, snapshot: IdentitySnapshot, known: Known) -> None:
         self.iam = iam
         self.snapshot = snapshot
         self.organization_of = {w.id: w.organization_id for w in snapshot.workspaces}
         self.offers = {o.workspace_id: o for o in snapshot.offers}
-        every = any(EVERY_MODEL in o.models for o in snapshot.offers)
-        self.models = (known_models() if every else None) or frozenset()
+        self.models = known.models or frozenset()
+        self.items = known.items or {}
         self.names: dict[str, str] = {}
 
     def all(self) -> list[PersonAccess]:
@@ -115,7 +127,7 @@ class _Reading:
                         if user.is_superadmin
                         else HeldAccess()
                     ),
-                    usable=self.usable(user.id, held),
+                    usable=self.usable(user.id, record.id, held),
                 )
             )
         return found
@@ -131,7 +143,7 @@ class _Reading:
                 by.setdefault(origin, []).append(name)
         return HeldAccess(
             # An engine that does not say (None) says no less than the action is allowed.
-            actions=tuple(sorted(a for a, h in held.items() if h.everywhere is not False)),
+            everywhere=tuple(sorted(a for a, h in held.items() if h.everywhere is not False)),
             on_some=tuple(sorted(a for a, h in held.items() if h.everywhere is False)),
             sources=tuple(
                 AccessSource(
@@ -141,7 +153,7 @@ class _Reading:
                     group=(
                         self.name(origin.group_id, self.iam.get_group)
                         if origin.group_id is not None
-                        else None
+                        else ""
                     ),
                     actions=tuple(actions),
                 )
@@ -164,64 +176,58 @@ class _Reading:
         return self.names[id]
 
     def usable(
-        self, user_id: str, held: Mapping[str, Mapping[str, GrantableAction]]
+        self,
+        user_id: str,
+        principal_id: str,
+        held: Mapping[str, Mapping[str, GrantableAction]],
     ) -> tuple[IdentityOffer, ...]:
-        """Of what each workspace offers, what the person may use there, but its features."""
-        found = []
-        for workspace, actions in held.items():
-            offer = self.offers.get(workspace) or IdentityOffer(workspace_id=workspace)
-            query = actions.get(QUERY)
-            found.append(
-                replace(
-                    offer,
-                    features=(),
-                    agents=tuple(sorted(usable_items("agents", offer.agents, actions))),
-                    apps=tuple(sorted(usable_items("apps", offer.apps, actions))),
-                    ontologies=tuple(sorted(usable_ids("ontologies", offer.ontologies, actions))),
-                    models=tuple(sorted(usable_ids("models", offer.models, actions))),
-                    own_graphs=query is not None and query.everywhere is True,
-                )
-            )
+        """Of what each workspace offers, what the person may use there; its features are
+        ``access``'s to say."""
+        offers = {w: self.offers.get(w) or IdentityOffer(workspace_id=w) for w in held}
+        models = {
+            w: usable_ids("models", o.models, held[w], self.models) for w, o in offers.items()
+        }
         with use_call_context(AUTHZ.context(user_id)):
-            models = self.models_of(found)
-            graphs = graph_iam.allowed("Query", {g for o in found for g in o.graphs}, user=user_id)
-            organizations = {self.organization_of[o.workspace_id] for o in found if o.every_graph}
-            every = self.every_graph_of(organizations - {None})
+            chat, others = (
+                may_chat_with(self.iam, self.models.union(*models.values()))
+                if any(models.values())
+                else (frozenset(), False)
+            )
+            graphs = graph_iam.allowed(
+                "Query", {g for o in offers.values() for g in o.graphs}, user=user_id
+            )
+        every_graph = {
+            organization
+            for organization in {
+                self.organization_of[w] for w, o in offers.items() if o.every_graph
+            }
+            if _on_everything(self.held(org_container(organization), principal_id).get(QUERY))
+        }
+
+        def chattable(offered: frozenset[str]) -> frozenset[str]:
+            # "Every model" for who may chat with each, those to come included.
+            if EVERY_MODEL not in offered:
+                return offered & chat
+            return offered if others and self.models <= chat else self.models & chat
+
+        def items(kind: str, w: str, offered: Iterable[tuple[str, str]]) -> tuple:
+            known = self.items.get(kind, frozenset())
+            return tuple(sorted(usable_items(kind, offered, held[w], known)))
+
         return tuple(
             replace(
                 o,
-                models=models[o.workspace_id],
+                agents=items("agents", w, o.agents),
+                apps=items("apps", w, o.apps),
+                ontologies=tuple(sorted(usable_ids("ontologies", o.ontologies, held[w]))),
+                models=tuple(sorted(chattable(models[w]))),
                 graphs=tuple(g for g in o.graphs if g in graphs),
-                every_graph=o.every_graph and self.organization_of[o.workspace_id] in every,
+                every_graph=o.every_graph and self.organization_of[w] in every_graph,
+                own_graphs=_on_everything(held[w].get(QUERY)),
             )
-            for o in found
+            for w, o in offers.items()
         )
 
-    def models_of(self, offers: Iterable[IdentityOffer]) -> dict[str, tuple[str, ...]]:
-        """By workspace, the models it offers that the caller's sets let them chat with.
-        "Every model" stays so for who may chat with any, else it is those, by name."""
-        offered = {
-            o.workspace_id: self.models if EVERY_MODEL in o.models else frozenset(o.models)
-            for o in offers
-            if o.models
-        }
-        mine = may_chat_with(self.iam, frozenset().union(*offered.values())) if offered else None
-        return {
-            o.workspace_id: (
-                o.models
-                if mine is None
-                else tuple(sorted(mine & offered.get(o.workspace_id, frozenset())))
-            )
-            for o in offers
-        }
 
-    def every_graph_of(self, organizations: Iterable[str | None]) -> set[str]:
-        """The organizations whose graphs, future ones included, the caller may read."""
-        names = {
-            graph_iam.graph_name(graph_iam.NEW_GRAPH, container=org_container(o)): o
-            for o in organizations
-            if o is not None
-        }
-        if not names:
-            return set()
-        return {names[n] for n in self.iam.filter(QUERY, sorted(names)).allowed}
+def _on_everything(held: GrantableAction | None) -> bool:
+    return held is not None and held.everywhere is True

@@ -89,6 +89,8 @@ on one resource, `grantable` for what one may give to others.
    ontologies that is the offer met with the patterns `effective_actions` already gives
    (`workspace_offer.usable_items`, `usable_ids`), which costs no other question to IAM; the models
    are also those the person's model sets let them chat with, and the graphs those they may query.
+   A module or "every model" of which something is refused them is named item by item instead,
+   from what the deployment has (`container_defaults.deployment_known`).
    The workspace's own graphs are one individual, "Every graph of <W>", for whoever reads them all.
    *Not chosen:* naming each of them, which would write the graph of every member whole again each
    time a graph is made. Not said: the agents built inside a workspace, which the workspace's own
@@ -117,10 +119,13 @@ then says exactly what the pages show.
   about 4,200 triples (6,100 at most) and writes in about 0.3 s; the first sync writes the 287 of
   them in about 80 s, on top of the 34 s of the other graphs; a sync where nothing changed takes
   0.2 s more than what asking IAM costs.
-- With what they can use and where it comes from (#2347), on another machine, against the same
-  install before: asking IAM takes 5.1 s instead of 4.8 (7.3 s the first time instead of 7.1), a
-  person's graph is about 5,000 triples instead of 4,200 (7,100 at most instead of 6,000), and the
-  first sync takes the same 85 s.
+- With what they can use and where it comes from (#2347), the same size of install (300 people,
+  1,000 memberships, 100 workspaces) with the groups, levels and offers Nexus makes, against the
+  code before on the same machine: asking IAM takes 14.9 s instead of 12.2 the first time, 10.5
+  instead of 8.5 after; a person's graph is about 4,600 triples instead of 3,700 (7,300 at most
+  instead of 6,000); the first sync with everyone's graph takes 88 s instead of 72. IAM works the
+  origins out once for all who hold the same, whichever groups they hold it through
+  (`Holdings.seen_with_origins`).
 - "Every graph" is no longer true of a platform admin, so the triple store cannot skip its checks
   for them. A query that says its graphs by `FROM` is told apart without parsing (0.5 ms against
   0.3); one that says them by `GRAPH` or `VALUES` is parsed the first time (5 to 10 ms) and kept.

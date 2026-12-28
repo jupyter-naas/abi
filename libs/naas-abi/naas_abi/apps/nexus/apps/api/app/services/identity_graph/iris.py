@@ -97,10 +97,6 @@ def workspace_graphs_iri(workspace_id: str) -> URIRef:
     return _iri("workspace-graphs", workspace_id)
 
 
-def iam_group_iri(group_id: str) -> URIRef:
-    return _iri("iam-group", group_id)
-
-
 def deployment_site_iri(host: str) -> URIRef:
     return _iri("deployment", host)
 

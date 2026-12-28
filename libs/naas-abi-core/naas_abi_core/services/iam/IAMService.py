@@ -85,6 +85,7 @@ from naas_abi_core.services.iam.iam_catalog import CATALOG, SEALS
 from naas_abi_core.services.iam.IAMPorts import (
     KIND_PREFIXES,
     MOVE_COUNTS,
+    ActionOrigin,
     Attachment,
     AuditEvent,
     Bound,
@@ -4247,22 +4248,31 @@ class IAMService(IIAMService, PolicySource):
     ) -> list[GrantableCatalog]:
         """``holdings.grantable(scope)``, kept for whoever holds the same at such a
         container: the graphs of what each person may do (#2236) ask it of every
-        membership of the platform. With ``origins``, for whoever holds it through the
-        same policies and groups."""
+        membership of the platform. With ``origins``, the same, whatever the policies
+        and groups each holds it through: theirs are named in the answer."""
         catalogs = tuple(self._registry.all())
-        key = (origins, holdings.seen_from(scope, origins=origins))
+        mine: tuple[ActionOrigin, ...] = ()
+        if origins:
+            seen, mine = holdings.seen_with_origins(scope)
+        else:
+            seen = holdings.seen_from(scope)
 
-        def read() -> tuple[tuple[ActionCatalog, ...], list[GrantableCatalog]]:
+        def read() -> tuple[
+            tuple[ActionCatalog, ...],
+            tuple[ActionOrigin, ...],
+            list[GrantableCatalog],
+        ]:
             if origins:
-                return catalogs, holdings.with_origins(
-                    scope, self._held_there(holdings, scope)
-                )
-            return catalogs, holdings.grantable(scope)
+                held = self._held_there(holdings, scope)
+                return catalogs, mine, holdings.with_origins(scope, held)
+            return catalogs, (), holdings.grantable(scope)
 
-        of, found = self._held.get(key, read)
+        of, theirs, found = self._held.get((origins, seen), read)
         if of != catalogs:  # a catalog was registered since
             self._held.clear()
-            _of, found = self._held.get(key, read)
+            _of, theirs, found = self._held.get((origins, seen), read)
+        if theirs != mine:
+            return grants.renamed(found, dict(zip(theirs, mine)))
         return list(found)
 
     def effective_actions(

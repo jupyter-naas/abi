@@ -115,12 +115,12 @@ class PersonGraphBuilder(PlatformGraphBuilder):
             ),
         ]
         for role, held in allowed:
-            grant(self.graph, role, held.actions)
+            grant(self.graph, role, held.everywhere)
             grant(self.graph, role, held.on_some, iris.ABI.grantsPermissionOnSome)
             self.sources(role, held)
         describe_access(
             self.graph,
-            (action for _role, held in allowed for action in held.every_action),
+            (action for _role, held in allowed for action in held.actions),
             (key for offer in self.person.usable for key in offer.features),
         )
 
@@ -131,7 +131,7 @@ class PersonGraphBuilder(PlatformGraphBuilder):
             self.graph.add((role, iris.ABI.isGrantedBy, policy))
             grant(self.graph, policy, source.actions)
             if source.group_id is not None:
-                group = describe_group(self.graph, source.group_id, source.group or "")
+                group = describe_group(self.graph, source.group_id, source.group)
                 self.graph.add((role, iris.ABI.isGrantedThrough, group))
                 self.graph.add((group, iris.ABI.holdsPolicy, policy))
 

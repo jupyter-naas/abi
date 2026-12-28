@@ -703,6 +703,13 @@ def run_effective_actions_say_where_they_come_from(
         statement("Allow", [INSERT], [GRAPHS]),
         statement("Deny", [INSERT], ["${scope}/triple_store:graph/closed"]),
     )
+    # What is in the workspace, not the workspace itself.
+    inside = custom(
+        iam,
+        "inside",
+        statement("Allow", ["nexus:GetWorkspace"], [f"{WS1}/*"]),
+        scope=None,
+    )
     # No container sits in a workspace, and what sits at the platform alone does not.
     resources = [
         (action, resource)
@@ -750,6 +757,7 @@ def run_effective_actions_say_where_they_come_from(
     assert of(one_graph)[INSERT].everywhere is False
     assert of(one_graph)[INSERT].resources == of(twin)[INSERT].resources
     assert of(one_graph)[INSERT].origins != of(twin)[INSERT].origins
+    assert of(inside)["nexus:GetWorkspace"].everywhere is False
     assert of(barred)[INSERT].everywhere is False
     assert of(barred)[QUERY].everywhere
     assert of(t.root)[QUERY].everywhere
@@ -757,8 +765,7 @@ def run_effective_actions_say_where_they_come_from(
 
 def _sealed(iam: IAMService, action: str, resource: str) -> bool:
     return any(
-        matches(seal.pattern, resource) and (not seal.actions or action in seal.actions)
-        for seal in iam.seals()
+        matches(seal.pattern, resource) and seal.closes(action) for seal in iam.seals()
     )
 
 

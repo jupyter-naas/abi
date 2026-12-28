@@ -120,13 +120,12 @@ def embeddings_document(embedding_ids: Iterable[str]) -> dict[str, Any]:
     return {"version": POLICY_VERSION, "statements": statements}
 
 
-def may_chat_with(iam: Any, canonical_ids: Iterable[str]) -> frozenset[str] | None:
-    """Of these models, those the caller's sets let them chat with; None: any model."""
+def may_chat_with(iam: Any, canonical_ids: Iterable[str]) -> tuple[frozenset[str], bool]:
+    """Of these models, those the caller's sets let them chat with; and whether they let
+    them chat with any other too."""
     names = {model_resource(i): i for i in canonical_ids}
     allowed = iam.filter(CHAT, [_ANY_MODEL, *sorted(names)]).allowed
-    if _ANY_MODEL in allowed:
-        return None
-    return frozenset(names[r] for r in allowed)
+    return frozenset(names[r] for r in allowed if r in names), _ANY_MODEL in allowed
 
 
 @dataclass(frozen=True)

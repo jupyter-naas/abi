@@ -145,7 +145,6 @@ abi:isGrantedBy a owl:ObjectProperty ;
     rdfs:range abi:IAMPolicy .
 
 abi:isGrantedThrough a owl:ObjectProperty ;
-    rdfs:subPropertyOf abi:concretizes ;
     rdfs:label "is granted through"@en ;
     skos:definition "Relates an access role to the IAM group that brings the person who bears it a policy there."@en ;
     rdfs:domain abi:Role ;

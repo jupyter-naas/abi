@@ -42,7 +42,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_right
 from collections import deque
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -964,6 +964,40 @@ class _ByAction:
                 yield from group
 
 
+def _proven(
+    answers: dict[object, bool], question: object, prove: Callable[[], bool]
+) -> bool:
+    """``prove()``, once per question, within a budget of its own: too costly is no."""
+    if question not in answers:
+        with budget(own=True):
+            try:
+                answers[question] = prove()
+            except Exhausted:
+                answers[question] = False
+    return answers[question]
+
+
+def _in_order(origins: Iterable[ActionOrigin]) -> tuple[ActionOrigin, ...]:
+    return tuple(sorted(origins, key=lambda o: (o.policy_id, o.group_id or "")))
+
+
+def renamed(
+    catalogs: Iterable[GrantableCatalog], names: Mapping[ActionOrigin, ActionOrigin]
+) -> list[GrantableCatalog]:
+    """What ``with_origins`` said of someone, for someone who holds the same from
+    ``names[origin]`` where they hold it from ``origin`` (``seen_with_origins``)."""
+    return [
+        replace(
+            catalog,
+            actions=tuple(
+                replace(a, origins=_in_order(names[o] for o in a.origins))
+                for a in catalog.actions
+            ),
+        )
+        for catalog in catalogs
+    ]
+
+
 @dataclass
 class Holdings:
     sides: Sequence[Side]
@@ -1096,7 +1130,12 @@ class Holdings:
                     service,
                     t,
                     containers,
-                    declared.parents if declared else (),
+                    # At the platform alone: in no container.
+                    ("-",)
+                    if existing
+                    and declared is not None
+                    and declared.placement == "platform"
+                    else (declared.parents if declared else ()),
                     nesting,
                     existing and declared is not None and declared.id != "path",
                 ),
@@ -1233,12 +1272,24 @@ class Holdings:
                     )
         return None
 
-    def seen_from(self, scope: str, *, origins: bool = False) -> tuple[object, ...]:
+    def seen_from(self, scope: str) -> tuple[object, ...]:
         """What ``grantable`` at ``scope`` depends on, written from there: the same for
         everyone who holds the same at containers of the same types, whichever they
-        are (the members of an install's workspaces hold one of four roles). With
-        ``origins``, what ``with_origins`` does: held through the same policies and
-        groups too."""
+        are (the members of an install's workspaces hold one of four roles)."""
+        return self._seen_from(scope, None)
+
+    def seen_with_origins(
+        self, scope: str
+    ) -> tuple[tuple[object, ...], tuple[ActionOrigin, ...]]:
+        """The same of what ``with_origins`` depends on, and the origins it names: the
+        key says which statements share one, not which one, for each workspace has
+        groups of its own that give the same (``renamed``)."""
+        numbers: dict[ActionOrigin, int] = {}
+        return self._seen_from(scope, numbers), tuple(numbers)
+
+    def _seen_from(
+        self, scope: str, numbers: dict[ActionOrigin, int] | None
+    ) -> tuple[object, ...]:
         scope = container_of_scope(validate_scope(scope))
 
         def reads(patterns: Iterable[str]) -> tuple[object, ...]:
@@ -1246,20 +1297,24 @@ class Holdings:
                 seen for p in patterns if (seen := _seen_from(p, scope)) is not None
             )
 
+        def number(s: HeldStatement) -> int | None:
+            if numbers is None or s.policy_id is None:
+                return None
+            origin = ActionOrigin(s.policy_id, s.group_id)
+            return numbers.setdefault(origin, len(numbers))
+
         sides = []
         for side in self.sides:
-            said = (
-                (
-                    s.effect,
-                    s.actions,
+            said = []
+            for s in side.statements:
+                named = (
                     reads(s.resources),
                     reads(s.containers_only),
                     reads(s.not_platform_own),
-                    *((s.policy_id, s.group_id) if origins else ()),
                 )
-                for s in side.statements
-            )
-            sides.append((side.active, tuple(s for s in said if any(s[2:5]))))
+                if any(named):
+                    said.append((s.effect, s.actions, *named, number(s)))
+            sides.append((side.active, tuple(said)))
         at = tuple((step.service, step.type) for step in parse_container(scope))
         return (at, *sides)
 
@@ -1327,11 +1382,7 @@ class Holdings:
         the scope itself included and not what the containers under it hold, and no Deny
         of a policy takes one back: a seal's names (``policy_id`` None) are the
         engine's, nobody's to miss."""
-        typed = tuple(
-            t
-            for t in self._typed_universes(action)
-            if scope == PLATFORM or not self._platform_type(t[0].final)
-        )
+        typed = tuple(self._typed_universes(action, existing=True))
         held = tuple(
             tuple(self._allowed(i, action, on_containers=c) for _u, c in typed)
             for i in range(len(self.sides))
@@ -1343,37 +1394,23 @@ class Holdings:
             if policy_id is not None
         )
         # The container itself is all there is of its own type there.
-        own = parse_container(scope)[-1:]
-        itself = f"{own[0].service}:{own[0].type}/" if own else None
+        itself = {f"{s.service}:{s.type}/" for s in parse_container(scope)[-1:]}
 
         def on_all(patterns: tuple[str, ...], u: Universe) -> bool:
-            names = [f"{_under(scope)}{u.final}*"]
-            if u.final == itself:
-                names.append(scope)
-            return any(covered(n, patterns, u) for n in names) and not any(
-                denied and overlaps(n, denied, u) for n in names
+            names = scope if u.final in itself else f"{_under(scope)}{u.final}*"
+            return covered(names, patterns, u) and not (
+                denied and overlaps(names, denied, u)
             )
 
-        question = (typed, held, denied)
-        if question not in answers:
-            with budget(own=True):
-                try:
-                    answers[question] = all(
-                        on_all(patterns, u)
-                        for side in held
-                        for patterns, (u, _container) in zip(side, typed)
-                    )
-                except Exhausted:
-                    answers[question] = False
-        return answers[question]
-
-    def _platform_type(self, final: str) -> bool:
-        """Whether a type (``<service>:<type>/``) sits at the platform alone, so that a
-        container holds none."""
-        service, _, name = final.rstrip("/").partition(":")
-        catalog = self.catalogs.get(service)
-        declared = catalog.resource_type(name) if catalog is not None else None
-        return declared is not None and declared.placement == "platform"
+        return _proven(
+            answers,
+            (typed, held, denied),
+            lambda: all(
+                on_all(patterns, u)
+                for side in held
+                for patterns, (u, _container) in zip(side, typed)
+            ),
+        )
 
     def _origins(
         self, action: str, scope: str, answers: dict[object, bool]
@@ -1391,17 +1428,14 @@ class Holdings:
         found = []
         for origin, statements in by.items():
             own = self._named(statements, action, on_containers)
-            question = (typed, own, denies)
-            if question not in answers:
-                with budget(own=True):
-                    try:
-                        at = self._patterns_at(scope, typed, own, (), denies, ())
-                        answers[question] = at is not None
-                    except Exhausted:
-                        answers[question] = False
-            if answers[question]:
+
+            def gives(own: tuple[str, ...] = own) -> bool:
+                at = self._patterns_at(scope, typed, own, (), denies, ())
+                return at is not None
+
+            if _proven(answers, (typed, own, denies), gives):
                 found.append(origin)
-        return tuple(sorted(found, key=lambda o: (o.policy_id, o.group_id or "")))
+        return _in_order(found)
 
     def _held_at(
         self,

@@ -30,11 +30,7 @@ from naas_abi.apps.nexus.apps.api.app.services.event_log.bridge import platform_
 from naas_abi.apps.nexus.apps.api.app.services.event_log.summary import label_of
 from naas_abi.apps.nexus.apps.api.app.services.iam import iam_ontology
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import FEATURE_OF, NEXUS_CATALOG
-from naas_abi.apps.nexus.apps.api.app.services.identity_graph.iris import (
-    ABI,
-    NEXUS,
-    iam_group_iri,
-)
+from naas_abi.apps.nexus.apps.api.app.services.identity_graph.iris import ABI, NEXUS
 from naas_abi.ontologies.modules.NexusPlatformOntology import Feature
 from naas_abi_core.services.iam import roles
 from naas_abi_core.services.iam.action_types import action_iri, permission_iri
@@ -144,7 +140,7 @@ def describe_policy(graph: Graph, policy: str, name: str | None = None) -> URIRe
 
 
 def describe_group(graph: Graph, group: str, name: str) -> URIRef:
-    return _individual(graph, iam_group_iri(group), ABI.IAMGroup, name)
+    return _individual(graph, iam_ontology.group_iri(group), ABI.IAMGroup, name)
 
 
 def gate_of(qualified: str) -> str | None:
