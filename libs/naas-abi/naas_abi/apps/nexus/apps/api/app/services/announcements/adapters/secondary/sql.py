@@ -113,7 +113,6 @@ class SqlAnnouncementsStore(AnnouncementsStorePort):
 
     async def delete(self, announcement_id: str) -> None:
         async with self._engine().begin() as conn:
-            await conn.execute(delete(_C).where(_C.c.announcement_id == announcement_id))
             await conn.execute(delete(_T).where(_T.c.id == announcement_id))
 
     async def get(self, announcement_id: str) -> Announcement | None:

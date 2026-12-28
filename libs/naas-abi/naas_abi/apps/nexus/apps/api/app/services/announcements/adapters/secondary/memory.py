@@ -29,7 +29,6 @@ class InMemoryAnnouncementsStore(AnnouncementsStorePort):
 
     async def delete(self, announcement_id: str) -> None:
         self.rows.pop(announcement_id, None)
-        self.closed = {k: v for k, v in self.closed.items() if k[0] != announcement_id}
 
     async def get(self, announcement_id: str) -> Announcement | None:
         return self.rows.get(announcement_id)

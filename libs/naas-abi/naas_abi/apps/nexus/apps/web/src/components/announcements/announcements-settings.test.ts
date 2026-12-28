@@ -31,7 +31,6 @@ const row = (id: string, state: AnnouncementState): Announcement => ({
   state,
   published_at: state === 'draft' ? null : '2026-12-01T10:00:00Z',
   author: 'Root',
-  created_at: '2026-12-01T09:00:00Z',
 });
 
 let rows: Announcement[];
@@ -159,7 +158,6 @@ describe('the dates of an announcement', () => {
 
   it('end in a week by default, and always after their start', () => {
     expect(Date.parse(fromField(defaultEnd(new Date(now)))!) - now).toBeGreaterThan(6 * 86_400_000);
-    expect(dateProblem(form('', ''), false, now)).toBe('endMissing');
     expect(dateProblem(form('2026-12-30T10:00', '2026-12-30T10:00'), false, now)).toBe('endBeforeStart');
     expect(dateProblem(form('', '2026-12-01T10:00'), true, now)).toBe('endPast');
     expect(dateProblem(form('', '2026-12-01T10:00'), false, now)).toBeNull();

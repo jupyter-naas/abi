@@ -5,7 +5,7 @@ import dynamic from 'next/dynamic';
 import { usePathname } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { ChevronRight, X } from 'lucide-react';
-import { Dialog } from '@/components/ui/dialog';
+import { usePoll } from '@/app/settings/system/use-poll';
 import { toast } from '@/components/ui/toast';
 import { useIsomorphicLayoutEffect } from '@/hooks/use-isomorphic-layout-effect';
 import { failureText, msg } from '@/i18n/message';
@@ -17,10 +17,10 @@ import {
   type CurrentAnnouncement,
 } from '@/lib/announcements';
 import { selectSession, useAuthStore } from '@/stores/auth';
-import { ANNOUNCEMENT_ICONS, AnnouncementBar } from './announcement-bar';
+import { AnnouncementBar } from './announcement-bar';
 
-// Read only once Details opens: the banner is on every page, Markdown is not.
-const AnnouncementMessage = dynamic(() => import('./announcement-message'));
+// Loaded once Details opens: the banner is on every page, the dialog and Markdown are not.
+const AnnouncementDetails = dynamic(() => import('./announcement-details'));
 
 /** Between two reads: a published announcement shows, and an ended one leaves, within a minute. */
 export const READ_EVERY_MS = 45_000;
@@ -32,42 +32,39 @@ function useCurrentAnnouncements() {
   const viewed = useAuthStore((s) => s.view?.workspace.id);
   // A view ("View as") is held to its workspace, whatever the page.
   const scope = viewed ? `workspace_id=${encodeURIComponent(viewed)}` : announcementScope(pathname);
-  const [found, setFound] = useState<{ scope: string; items: CurrentAnnouncement[] } | null>(null);
+  // Until the new page's own answer, the banner stays as it was: no blink between two pages.
+  const [items, setItems] = useState<CurrentAnnouncement[]>([]);
+  const [reads, setReads] = useState(0);
+
+  usePoll(
+    async (signal) => {
+      const found = await readCurrentAnnouncements(scope);
+      // A read that failed changes nothing.
+      if (found && !signal.aborted) setItems(found);
+    },
+    READ_EVERY_MS,
+    Boolean(session),
+    [session, scope, reads],
+  );
 
   useEffect(() => {
-    if (!session) {
-      setFound(null);
-      return;
-    }
-    let gone = false;
-    let last = 0;
-    const read = async () => {
-      const mine = ++last;
-      const items = await readCurrentAnnouncements(scope);
-      // A read that failed changes nothing; an older answer never replaces a newer one.
-      if (!gone && items && mine === last) setFound({ scope, items });
+    const again = () => setReads((count) => count + 1);
+    const onReturn = () => {
+      if (!document.hidden) again();
     };
-    const readIfVisible = () => {
-      if (document.visibilityState !== 'hidden') void read();
-    };
-    void read();
-    const timer = window.setInterval(readIfVisible, READ_EVERY_MS);
-    document.addEventListener('visibilitychange', readIfVisible);
-    const off = onAnnouncementsChanged(() => void read());
+    document.addEventListener('visibilitychange', onReturn);
+    const off = onAnnouncementsChanged(again);
     return () => {
-      gone = true;
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', readIfVisible);
+      document.removeEventListener('visibilitychange', onReturn);
       off();
     };
-  }, [session, scope]);
+  }, []);
 
-  const remove = useCallback(
-    (id: string) => setFound((now) => now && { ...now, items: now.items.filter((item) => item.id !== id) }),
-    [],
-  );
-  // Until the new page's own answer, the banner stays as it was: no blink between two pages.
-  return { items: session ? (found?.items ?? []) : [], remove, viewing: viewed !== undefined };
+  // Nothing of one person's is shown to the next.
+  useEffect(() => () => setItems([]), [session]);
+
+  const remove = useCallback((id: string) => setItems((now) => now.filter((item) => item.id !== id)), []);
+  return { items, remove, viewing: viewed !== undefined };
 }
 
 /**
@@ -121,7 +118,6 @@ export function AnnouncementBanner() {
       toast.error(failureText(reason, msg('shell.announcements.closeFailed')));
     }
   };
-  const Icon = ANNOUNCEMENT_ICONS[shown.type];
 
   return (
     <div role="region" aria-label={t('label')} data-announcement-banner="">
@@ -156,17 +152,7 @@ export function AnnouncementBanner() {
           </button>
         ) : null}
       </AnnouncementBar>
-      {details ? (
-        <Dialog
-          title={shown.title}
-          size="sm"
-          icon={<Icon size={18} aria-hidden="true" />}
-          tone={shown.type === 'critical' ? 'danger' : 'neutral'}
-          onClose={() => setDetails(false)}
-        >
-          {shown.message ? <AnnouncementMessage>{shown.message}</AnnouncementMessage> : null}
-        </Dialog>
-      ) : null}
+      {details ? <AnnouncementDetails announcement={shown} onClose={() => setDetails(false)} /> : null}
     </div>
   );
 }

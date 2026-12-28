@@ -59,7 +59,7 @@ DENIED = "Only administrators manage the announcements"
 _service: AnnouncementsService | None = None
 
 
-def get_announcements_service() -> AnnouncementsService:
+async def get_announcements_service() -> AnnouncementsService:
     """The process's service: Nexus's database, IAM's people."""
     global _service
     if _service is None:
@@ -84,8 +84,8 @@ def _utc(value: datetime) -> str:
 UtcDatetime = Annotated[datetime, PlainSerializer(_utc, return_type=str)]
 
 
-def _naive(value: datetime | None) -> datetime | None:
-    return value.astimezone(UTC).replace(tzinfo=None) if value is not None else None
+def _naive(value: datetime) -> datetime:
+    return value.astimezone(UTC).replace(tzinfo=None)
 
 
 class AnnouncementIn(BaseModel):
@@ -100,14 +100,12 @@ class AnnouncementIn(BaseModel):
     ends_at: AwareDatetime
 
     def content(self) -> Content:
-        ends_at = _naive(self.ends_at)
-        assert ends_at is not None
         return Content(
             kind=self.type,
             title=self.title,
             message=self.message,
-            starts_at=_naive(self.starts_at),
-            ends_at=ends_at,
+            starts_at=_naive(self.starts_at) if self.starts_at else None,
+            ends_at=_naive(self.ends_at),
         )
 
 
@@ -122,7 +120,6 @@ class AnnouncementOut(BaseModel):
     state: Phase
     published_at: UtcDatetime | None
     author: str | None
-    created_at: UtcDatetime
 
 
 class AnnouncementsOut(BaseModel):
@@ -136,7 +133,6 @@ class BannerOut(BaseModel):
     type: Kind
     title: str
     message: str
-    ends_at: UtcDatetime
 
 
 class BannersOut(BaseModel):
@@ -161,7 +157,6 @@ def _out(found: Announcement, now: datetime) -> AnnouncementOut:
         state=found.phase(now),
         published_at=found.published_at,
         author=found.author,
-        created_at=found.created_at,
     )
 
 
@@ -181,7 +176,7 @@ router = APIRouter(dependencies=[Depends(get_current_user_required)])
 @router.get(
     "/current",
     response_model=BannersOut,
-    dependencies=[declares("GetWorkspace"), declares("GetOrganization")],
+    dependencies=[declares("ListWorkspaceMembers"), declares("GetOrganization")],
 )
 async def current_announcements(
     workspace_id: str | None = None,
@@ -202,7 +197,6 @@ async def current_announcements(
                 type=a.content.kind,
                 title=a.content.title,
                 message=a.content.message,
-                ends_at=a.content.ends_at,
             )
             for a in shown
         ]
@@ -224,18 +218,25 @@ def _management(base: str, allowed: Any, place_of: Callable[..., Place]) -> APIR
     routes = APIRouter(dependencies=[Depends(get_current_user_required), allowed])
 
     async def audited(
-        operation: str, place: Place, user: User, detail: str, call: Callable[[], Awaitable[T]]
+        operation: str,
+        place: Place,
+        user: User,
+        call: Callable[[], Awaitable[T]],
+        *,
+        id: str | None = None,
+        title: str = "",
     ) -> T:
+        """Recorded on the announcement; a new one, which has no id yet, on its place."""
         where = f"{place.level.value} {place.id}" if place.id else place.level.value
         return await _answer(
             audited_change(
                 AUDIT_PREFIX,
                 AUDIT_SERVICE,
                 operation,
-                "announcements",
+                id or place.id or place.level.value,
                 call,
                 user=user,
-                detail=f"{where}: {detail}",
+                detail=f"{where}: {title}" if title else where,
             )
         )
 
@@ -260,8 +261,8 @@ def _management(base: str, allowed: Any, place_of: Callable[..., Place]) -> APIR
             "create_announcement",
             place,
             current_user,
-            body.title,
             lambda: service.create(place, body.content(), by=current_user.id),
+            title=body.title,
         )
         return _out(created, service.now())
 
@@ -277,8 +278,9 @@ def _management(base: str, allowed: Any, place_of: Callable[..., Place]) -> APIR
             "edit_announcement",
             place,
             current_user,
-            f"{announcement_id} {body.title}",
             lambda: service.edit(place, announcement_id, body.content()),
+            id=announcement_id,
+            title=body.title,
         )
         return _out(edited, service.now())
 
@@ -293,8 +295,8 @@ def _management(base: str, allowed: Any, place_of: Callable[..., Place]) -> APIR
             "publish_announcement",
             place,
             current_user,
-            announcement_id,
             lambda: service.publish(place, announcement_id),
+            id=announcement_id,
         )
         return _out(published, service.now())
 
@@ -309,8 +311,8 @@ def _management(base: str, allowed: Any, place_of: Callable[..., Place]) -> APIR
             "withdraw_announcement",
             place,
             current_user,
-            announcement_id,
             lambda: service.withdraw(place, announcement_id),
+            id=announcement_id,
         )
         return _out(withdrawn, service.now())
 
@@ -326,8 +328,8 @@ def _management(base: str, allowed: Any, place_of: Callable[..., Place]) -> APIR
             "delete_announcement",
             place,
             current_user,
-            announcement_id,
             lambda: service.delete(place, announcement_id),
+            id=announcement_id,
         )
 
     return routes

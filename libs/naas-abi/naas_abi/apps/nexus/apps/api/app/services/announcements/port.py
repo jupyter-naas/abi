@@ -115,7 +115,7 @@ class AnnouncementsStorePort(ABC):
 
     @abstractmethod
     async def delete(self, announcement_id: str) -> None:
-        """Remove it, with who closed it."""
+        """Remove a draft: nobody saw it, so nobody closed it."""
 
     @abstractmethod
     async def get(self, announcement_id: str) -> Announcement | None:

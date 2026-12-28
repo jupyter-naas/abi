@@ -27,13 +27,11 @@ export function defaultEnd(now: Date = new Date()): string {
   return toField(end);
 }
 
-export type DateProblem = 'endMissing' | 'endBeforeStart' | 'endPast';
+export type DateProblem = 'endBeforeStart' | 'endPast';
 
-/** What is wrong with the dates, if anything. `publishing`: a past end would show nothing. */
+/** What is wrong with the dates of a complete form, if anything. `publishing`: a past end would show nothing. */
 export function dateProblem(form: AnnouncementForm, publishing: boolean, now: number = Date.now()): DateProblem | null {
-  const ends = fromField(form.ends);
-  if (!ends) return 'endMissing';
-  const starts = fromField(form.starts);
-  if (starts && ends <= starts) return 'endBeforeStart';
-  return publishing && Date.parse(ends) <= now ? 'endPast' : null;
+  const ends = Date.parse(form.ends);
+  if (ends <= Date.parse(form.starts)) return 'endBeforeStart';
+  return publishing && ends <= now ? 'endPast' : null;
 }

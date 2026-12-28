@@ -18,7 +18,6 @@ const one = (id: string, change: Partial<CurrentAnnouncement> = {}): CurrentAnno
   type: 'info',
   title: `Title ${id}`,
   message: '',
-  ends_at: '2030-01-01T00:00:00Z',
   ...change,
 });
 
@@ -145,16 +144,16 @@ describe('the banner of the announcements', () => {
 
   it('reads again within a minute, unless the tab is hidden', async () => {
     expect(READ_EVERY_MS).toBeLessThan(60_000);
-    const every = vi.spyOn(window, 'setInterval');
+    const every = vi.spyOn(window, 'setTimeout');
     await show();
-    const tick = every.mock.calls.find((call) => call[1] === READ_EVERY_MS)![0] as () => void;
+    const tick = () => (every.mock.calls.filter((call) => call[1] === READ_EVERY_MS).at(-1)![0] as () => void)();
     current = [one('a')];
-    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    const visibility = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
     const before = reads().length;
     await act(async () => tick());
     await mounted!.flush();
     expect(reads()).toHaveLength(before);
-    visibility.mockReturnValue('visible');
+    visibility.mockReturnValue(false);
     await act(async () => tick());
     await mounted!.waitFor(() => expect(bar()).not.toBeNull());
     visibility.mockRestore();

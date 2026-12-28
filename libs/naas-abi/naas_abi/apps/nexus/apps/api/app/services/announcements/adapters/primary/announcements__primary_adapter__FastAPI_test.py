@@ -204,6 +204,9 @@ async def test_each_change_is_one_the_event_log_can_record(service, admin_change
     for record in done:
         assert isinstance(change_event(record, routes.AUDIT_PREFIX), ConfigurationChange)
     assert done[0].action.detail == "organization org-1: Maintenance"
+    # On the announcement, so its history is read back; a new one has no id yet.
+    ids = [r.action.resource_id for r in done]
+    assert ids == ["org-1", *[made["id"]] * 3, "org-1", draft["id"]]
 
 
 async def test_who_works_in_one_workspace_closes_the_organizations(service) -> None:

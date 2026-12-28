@@ -77,16 +77,14 @@ async def test_the_published_ones_of_several_places_that_have_not_ended(store) -
     assert await store.published([], NOW) == []
 
 
-async def test_a_change_replaces_it_and_a_delete_takes_its_closings(store) -> None:
+async def test_a_change_replaces_it_and_a_delete_removes_it(store) -> None:
     found = made("a", PLATFORM)
     await store.add(found)
     await store.save(replace(found, state=State.WITHDRAWN, revision=2))
     read = await store.get("a")
     assert (read.state, read.revision) == (State.WITHDRAWN, 2)
-    await store.close("a", "alice", 2)
     await store.delete("a")
     assert await store.get("a") is None
-    assert await store.closed_by("alice", ["a"]) == {}
 
 
 async def test_the_last_revision_closed_is_kept(store) -> None:

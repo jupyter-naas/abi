@@ -16,7 +16,6 @@ import {
   moveAnnouncement,
   saveAnnouncement,
   type Announcement,
-  type AnnouncementPlace,
 } from '@/lib/announcements';
 import { ANNOUNCEMENT_ICONS, AnnouncementBar } from './announcement-bar';
 import AnnouncementMessage from './announcement-message';
@@ -27,12 +26,13 @@ const reveal = (node: HTMLDivElement | null) => node?.scrollIntoView?.({ block: 
 
 /** Write an announcement, or edit one, under the banner it makes. */
 export function AnnouncementDialog({
-  place,
+  path,
   announcement,
   onClose,
   onSaved,
 }: {
-  place: AnnouncementPlace;
+  /** Its level's routes (`announcementsPath`). */
+  path: string;
   /** The one to edit; none: a new one. */
   announcement?: Announcement;
   onClose: () => void;
@@ -61,23 +61,23 @@ export function AnnouncementDialog({
     setForm((now) => ({ ...now, ...change }));
     setError(null);
   };
-  const complete = form.title.trim() !== '' && form.ends !== '';
+  const ends_at = fromField(form.ends);
+  const complete = form.title.trim() !== '' && ends_at !== null;
 
   const save = async (publish: boolean) => {
     if (!complete || saving) return;
     const problem = dateProblem(form, publish);
-    const ends_at = fromField(form.ends);
-    if (problem || !ends_at) {
-      setError(msg(`settings.announcements.dialog.${problem ?? 'endMissing'}`));
+    if (problem) {
+      setError(msg(`settings.announcements.dialog.${problem}`));
       return;
     }
     setSaving(true);
     setError(null);
     const { type, title, message } = form;
     try {
-      const saved = await saveAnnouncement(place, id, { type, title, message, starts_at: fromField(form.starts), ends_at });
+      const saved = await saveAnnouncement(path, id, { type, title, message, starts_at: fromField(form.starts), ends_at });
       setId(saved.id);
-      if (publish) await moveAnnouncement(place, saved.id, 'publish');
+      if (publish) await moveAnnouncement(path, saved.id, 'publish');
       onSaved();
     } catch (reason) {
       setError(failureText(reason, msg('settings.announcements.saveFailed')));

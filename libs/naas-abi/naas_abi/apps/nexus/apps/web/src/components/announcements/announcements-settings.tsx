@@ -23,6 +23,7 @@ import { dateTime, type Formatter } from '@/i18n/format';
 import { failureText, msg, useText, type Text } from '@/i18n/message';
 import {
   announcementsChanged,
+  announcementsPath,
   deleteAnnouncement,
   listAnnouncements,
   moveAnnouncement,
@@ -64,20 +65,16 @@ export function AnnouncementsSettings({ place }: { place: AnnouncementPlace }) {
   const [writing, setWriting] = useState<Announcement | 'new' | null>(null);
 
   const { level } = place;
-  const holder = place.level === 'platform' ? '' : place.id;
-  const here = useMemo(
-    () => (level === 'platform' ? { level } : { level, id: holder }) as AnnouncementPlace,
-    [level, holder],
-  );
+  const path = announcementsPath(place);
 
   const load = useCallback(async () => {
     setLoadError(null);
     try {
-      setRows(await listAnnouncements(here));
+      setRows(await listAnnouncements(path));
     } catch (reason) {
       setLoadError(failureText(reason, msg('settings.announcements.loadFailed')));
     }
-  }, [here]);
+  }, [path]);
 
   useEffect(() => {
     void load();
@@ -100,7 +97,7 @@ export function AnnouncementsSettings({ place }: { place: AnnouncementPlace }) {
 
   const remove = async (row: Announcement) => {
     const ok = await confirm({ title: tc('deleteNamedConfirm', { name: row.title }), confirmLabel: tc('delete') });
-    if (ok) await run(deleteAnnouncement(here, row.id));
+    if (ok) await run(deleteAnnouncement(path, row.id));
   };
 
   const actionsOf = (row: Announcement): MenuEntry[] => {
@@ -108,7 +105,7 @@ export function AnnouncementsSettings({ place }: { place: AnnouncementPlace }) {
     const publish: MenuEntry = {
       id: 'publish',
       label: t('publish'),
-      onSelect: () => void run(moveAnnouncement(here, row.id, 'publish')),
+      onSelect: () => void run(moveAnnouncement(path, row.id, 'publish')),
     };
     if (row.state === 'draft') {
       return [edit, publish, { id: 'delete', label: tc('delete'), destructive: true, onSelect: () => void remove(row) }];
@@ -117,7 +114,7 @@ export function AnnouncementsSettings({ place }: { place: AnnouncementPlace }) {
     if (row.state === 'ended') return [edit];
     return [
       edit,
-      { id: 'withdraw', label: t('withdraw'), onSelect: () => void run(moveAnnouncement(here, row.id, 'withdraw')) },
+      { id: 'withdraw', label: t('withdraw'), onSelect: () => void run(moveAnnouncement(path, row.id, 'withdraw')) },
     ];
   };
 
@@ -243,7 +240,7 @@ export function AnnouncementsSettings({ place }: { place: AnnouncementPlace }) {
       )}
       {writing ? (
         <AnnouncementDialog
-          place={here}
+          path={path}
           announcement={writing === 'new' ? undefined : writing}
           onClose={() => setWriting(null)}
           onSaved={() => {

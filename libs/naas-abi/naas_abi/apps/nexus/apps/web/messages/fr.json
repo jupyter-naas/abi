@@ -11014,7 +11014,8 @@
           "settings": {
             "workspace": "Paramètres de l’espace de travail",
             "organization": "Paramètres de l’organisation",
-            "platform": "Paramètres de la plateforme"
+            "platform": "Paramètres de la plateforme",
+            "announcements": "Annonces"
           },
           "access": "Accès",
           "people": "Personnes",
@@ -11059,7 +11060,6 @@
         "closableHint": "Chaque personne peut la fermer.",
         "staysHint": "Reste jusqu’à sa fin ou son retrait : personne ne peut la fermer.",
         "saveDraft": "Enregistrer le brouillon",
-        "endMissing": "Choisissez une date de fin.",
         "endBeforeStart": "La fin doit être après le début.",
         "endPast": "La date de fin est passée : choisissez-en une plus tardive."
       }

@@ -11014,7 +11014,8 @@
           "settings": {
             "workspace": "Workspace settings",
             "organization": "Organization settings",
-            "platform": "Platform settings"
+            "platform": "Platform settings",
+            "announcements": "Announcements"
           },
           "access": "Access",
           "people": "People",
@@ -11059,7 +11060,6 @@
         "closableHint": "Each person can close it.",
         "staysHint": "Stays until it ends or is withdrawn: nobody can close it.",
         "saveDraft": "Save draft",
-        "endMissing": "Choose when it ends.",
         "endBeforeStart": "It must end after it starts.",
         "endPast": "Its end is past: choose a later one."
       }

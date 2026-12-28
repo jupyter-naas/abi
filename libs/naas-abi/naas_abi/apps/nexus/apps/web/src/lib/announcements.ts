@@ -21,7 +21,6 @@ export type CurrentAnnouncement = {
   title: string;
   /** Markdown: bold, italics and links only. */
   message: string;
-  ends_at: string;
 };
 
 /** What the settings page lists. */
@@ -35,7 +34,6 @@ export type Announcement = {
   state: AnnouncementState;
   published_at: string | null;
   author: string | null;
-  created_at: string;
 };
 
 export type AnnouncementContent = Pick<Announcement, 'type' | 'title' | 'message' | 'starts_at' | 'ends_at'>;
@@ -50,6 +48,7 @@ export type AnnouncementPlace =
   | { level: 'organization'; id: string }
   | { level: 'workspace'; id: string };
 
+/** The routes of a level's settings page: what the calls below take. */
 export function announcementsPath(place: AnnouncementPlace): string {
   if (place.level === 'platform') return '/api/platform/announcements';
   const holder = place.level === 'organization' ? 'organizations' : 'workspaces';
@@ -107,8 +106,8 @@ export function onAnnouncementsChanged(listener: () => void): () => void {
 }
 
 /** Every announcement written at a place, the newest first. Throws a `TextError`. */
-export async function listAnnouncements(place: AnnouncementPlace): Promise<Announcement[]> {
-  const response = await authFetch(announcementsPath(place), {}, { settingsCache: false });
+export async function listAnnouncements(path: string): Promise<Announcement[]> {
+  const response = await authFetch(path, {}, { settingsCache: false });
   if (!response.ok) throw new TextError(await readApiError(response, msg('settings.announcements.loadFailed')));
   return ((await response.json()) as { announcements: Announcement[] }).announcements;
 }
@@ -117,25 +116,24 @@ const FAILED = msg('settings.announcements.saveFailed');
 
 /** Write a new draft (no `id`) or replace the content of one. Throws a `TextError`. */
 export async function saveAnnouncement(
-  place: AnnouncementPlace,
+  path: string,
   id: string | null,
   content: AnnouncementContent,
 ): Promise<Announcement> {
-  const base = announcementsPath(place);
   const response = id
-    ? await send(`${base}/${encodeURIComponent(id)}`, 'PUT', FAILED, content)
-    : await send(base, 'POST', FAILED, content);
+    ? await send(`${path}/${encodeURIComponent(id)}`, 'PUT', FAILED, content)
+    : await send(path, 'POST', FAILED, content);
   return (await response.json()) as Announcement;
 }
 
 export type AnnouncementMove = 'publish' | 'withdraw';
 
 /** Show it to its people, or take it back. Throws a `TextError`. */
-export async function moveAnnouncement(place: AnnouncementPlace, id: string, move: AnnouncementMove): Promise<void> {
-  await send(`${announcementsPath(place)}/${encodeURIComponent(id)}/${move}`, 'POST', FAILED);
+export async function moveAnnouncement(path: string, id: string, move: AnnouncementMove): Promise<void> {
+  await send(`${path}/${encodeURIComponent(id)}/${move}`, 'POST', FAILED);
 }
 
 /** Drafts only. Throws a `TextError`. */
-export async function deleteAnnouncement(place: AnnouncementPlace, id: string): Promise<void> {
-  await send(`${announcementsPath(place)}/${encodeURIComponent(id)}`, 'DELETE', FAILED);
+export async function deleteAnnouncement(path: string, id: string): Promise<void> {
+  await send(`${path}/${encodeURIComponent(id)}`, 'DELETE', FAILED);
 }

@@ -9,7 +9,7 @@ from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
-from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import UTC
+from naas_abi.apps.nexus.apps.api.app.core.datetime_compat import utc_now
 from naas_abi.apps.nexus.apps.api.app.services.announcements.port import (
     PLATFORM,
     Announcement,
@@ -29,11 +29,6 @@ MAX_TITLE = 120
 MAX_MESSAGE = 1000
 # The most severe first.
 _ORDER = {Kind.CRITICAL: 0, Kind.WARNING: 1, Kind.INFO: 2}
-
-
-def utc_now() -> datetime:
-    """Now, naive UTC, as the database keeps it."""
-    return datetime.now(UTC).replace(tzinfo=None)
 
 
 def _checked(content: Content) -> Content:
@@ -74,9 +69,6 @@ class AnnouncementsService:
             raise AnnouncementNotFound(announcement_id)
         return found
 
-    async def _read_back(self, announcement: Announcement) -> Announcement:
-        return await self.store.get(announcement.id) or announcement
-
     async def create(self, place: Place, content: Content, *, by: str | None) -> Announcement:
         """A new draft."""
         now = self.now()
@@ -92,7 +84,8 @@ class AnnouncementsService:
             updated_at=now,
         )
         await self.store.add(draft)
-        return await self._read_back(draft)
+        # Read back with its author's name.
+        return await self.store.get(draft.id) or draft
 
     async def edit(self, place: Place, announcement_id: str, content: Content) -> Announcement:
         """Replace the content. New words or another type show again to who closed it; new
@@ -112,7 +105,7 @@ class AnnouncementsService:
             updated_at=self.now(),
         )
         await self.store.save(changed)
-        return await self._read_back(changed)
+        return changed
 
     async def publish(self, place: Place, announcement_id: str) -> Announcement:
         """Show it from its start to its end. One that was withdrawn is announced anew."""
@@ -131,7 +124,7 @@ class AnnouncementsService:
             updated_at=now,
         )
         await self.store.save(published)
-        return await self._read_back(published)
+        return published
 
     async def withdraw(self, place: Place, announcement_id: str) -> Announcement:
         found = await self._at(place, announcement_id)
@@ -139,7 +132,7 @@ class AnnouncementsService:
             raise InvalidAnnouncement("A draft is not published: delete it instead")
         withdrawn = replace(found, state=State.WITHDRAWN, updated_at=self.now())
         await self.store.save(withdrawn)
-        return await self._read_back(withdrawn)
+        return withdrawn
 
     async def delete(self, place: Place, announcement_id: str) -> None:
         """A draft only: what was published stays in the list."""
@@ -151,15 +144,15 @@ class AnnouncementsService:
     # -- the banner ----------------------------------------------------------
 
     async def _places(self, workspace_id: str | None, organization_id: str | None) -> list[Place]:
-        """The places of a page of the workspace or of the organization."""
-        organizations = {organization_id} if organization_id else set()
+        """The places of a page: the platform, then the workspace and its organization, or the
+        organization alone."""
         places = [PLATFORM]
         if workspace_id:
             places.append(Place(Level.WORKSPACE, workspace_id))
-            organization = await self.audience.organization_of(workspace_id)
-            if organization:
-                organizations.add(organization)
-        return places + [Place(Level.ORGANIZATION, one) for one in sorted(organizations)]
+            organization_id = await self.audience.organization_of(workspace_id)
+        if organization_id:
+            places.append(Place(Level.ORGANIZATION, organization_id))
+        return places
 
     async def current(
         self,
@@ -168,20 +161,22 @@ class AnnouncementsService:
         workspace_id: str | None = None,
         organization_id: str | None = None,
     ) -> list[Announcement]:
-        """What the banner goes through on a page of the workspace or of the organization: the
+        """What the banner goes through on a page of the workspace, or of the organization: the
         most severe first, then the most recent, without those the person closed."""
         now = self.now()
         places = await self._places(workspace_id, organization_id)
         live = [a for a in await self.store.published(places, now) if a.phase(now) is Phase.LIVE]
-        # Every open tab reads this each minute: IAM is asked about a place only when it has one.
-        theirs = {place: await self.audience.sees(user, place) for place in {a.place for a in live}}
-        live = [a for a in live if theirs[a.place]]
         if not live:
             return []
         closed = await self.store.closed_by(user.id, [a.id for a in live])
-        shown = [
+        open_ = [
             a for a in live if a.content.kind is Kind.CRITICAL or closed.get(a.id, 0) < a.revision
         ]
+        # Every open tab reads this each minute: IAM is asked last, about a place that has one.
+        theirs = {
+            place: await self.audience.sees(user, place) for place in {a.place for a in open_}
+        }
+        shown = [a for a in open_ if theirs[a.place]]
         shown.sort(key=lambda a: a.shown_from or a.created_at, reverse=True)
         return sorted(shown, key=lambda a: _ORDER[a.content.kind])
 
