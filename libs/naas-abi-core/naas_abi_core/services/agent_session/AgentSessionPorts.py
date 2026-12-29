@@ -933,6 +933,14 @@ class AgentSessions(ABC):
     def cancel(self, session_id: str) -> bool: ...
 
     @abstractmethod
+    def stop(self, session_id: str) -> Session:
+        """Stop the session's agent and free its place among the live agents
+        before it returns: the turn is cancelled, the open requests close, the
+        session is ``stopped`` with its sandbox and its files, and a prompt or
+        a resume loads it again. An agent that the owner holds in a terminal
+        goes on; an ended session does not change."""
+
+    @abstractmethod
     def resume(self, session_id: str, *, credential: str | None = None) -> SessionState:
         """Start a stopped session's agent again. ``credential``: as at a
         start; None: the session's own, else the owner's order."""

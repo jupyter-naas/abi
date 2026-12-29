@@ -275,6 +275,32 @@ def test_cancel_emits_its_audit_event_only_when_a_turn_was_cancelled(
     assert [c.session_id for c in cancels] == [session.id]
 
 
+def test_stop_ends_the_agent_and_a_prompt_loads_its_session_again(service, monkeypatch):
+    emitted: list[object] = []
+    monkeypatch.setattr(getattr(service, "_local", service), "_emit", emitted.append)
+    session = started(service)
+    turn = service.prompt(session.id, "wait")
+    wait_state(service, session.id, "running")
+    stopped = service.stop(session.id)
+    assert stopped.state == SessionState.STOPPED and stopped.runner is None
+    assert wait_turn_end(service, session.id, turn).data["stop_reason"] == "cancelled"
+    assert service.stop(session.id).state == SessionState.STOPPED  # nothing more
+    cancels = [e for e in emitted if isinstance(e, AgentSessionCancelled)]
+    assert [c.session_id for c in cancels] == [session.id]
+    turn = service.prompt(session.id, "text")
+    assert wait_turn_end(service, session.id, turn).data["stop_reason"] == "end_turn"
+    assert service.get(session.id).acp_session_id == stopped.acp_session_id
+
+
+def test_stop_without_the_runner_is_unavailable(tmp_path):
+    service = build(tmp_path)
+    service.start_runner("engine-1")
+    session = started(service)
+    service.stop_runner()
+    with pytest.raises(ServiceNotRunningError):
+        service.stop(session.id)
+
+
 def test_cancel_without_the_runner_is_unavailable_and_emits_nothing(tmp_path):
     service = build(tmp_path)
     service.start_runner("engine-1")

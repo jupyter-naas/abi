@@ -395,6 +395,15 @@ class AgentSessionService:
         request = pb.CancelRequest(session_id=session_id)
         return (await self._call("cancel", request)).cancelled
 
+    async def stop(self, session_id: str) -> AgentSession:
+        """Stop the agent: its turn is cancelled, its open requests close and
+        its place among the engine's live agents is free on return. The
+        session is ``stopped`` with its sandbox and files: a prompt or a
+        resume loads it again. An agent that its owner holds in a terminal
+        goes on; an ended session does not change."""
+        request = pb.StopRequest(session_id=session_id)
+        return decode((await self._call("stop", request)).session)
+
     async def resume(self, session_id: str, *, credential: str | None = None) -> str:
         """Start a stopped session's agent again; the session's state.
         ``credential``: as at a start; None: the session's own, else the

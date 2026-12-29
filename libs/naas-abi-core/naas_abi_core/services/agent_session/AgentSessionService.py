@@ -45,7 +45,6 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     AgentSessions,
     AgentTransport,
     Answer,
-    CapacityError,
     Clock,
     EventKind,
     FeatureNotOfferedError,
@@ -1128,49 +1127,45 @@ class AgentSessionService(ServiceBase, AgentSessions):
             )
             raise refusal
         runner = self.runner
-        runner._require_loop()
-        if runner.live_count() >= runner.settings.max_live_agents:
-            raise CapacityError(
-                f"This engine runs {runner.settings.max_live_agents} live agents already"
-            )
         now = self.clock.now()
-        session = self.store.create_session(
-            Session(
-                id=self.ids.new("session"),
-                owner=principal,
-                workspace_id=workspace_id,
-                container=container,
-                profile_id=profile_id,
-                title=title or "",
-                state=SessionState.STARTING,
-                created_at=now,
-                updated_at=now,
-                last_activity_at=now,
-                runner=runner.instance_id,
-                machine_id=machine.id if machine is not None else None,
-                direct=direct,
-                profile=profile,
-                repository=repository,
-                branch=branch,
-                cut_from=cut_from,
-                started_by=self._acting_account(),
-                started_by_name=self._acting_account_name(),
-                # None: not recorded, as for a session stored before, or one on an
-                # enrolled machine, whose node gives its own credentials.
-                keys_given=() if machine is None else None,
+        session_id = self.ids.new("session")
+        # The place first: a start that finds none leaves no session.
+        with runner.place_for(session_id):
+            session = self.store.create_session(
+                Session(
+                    id=session_id,
+                    owner=principal,
+                    workspace_id=workspace_id,
+                    container=container,
+                    profile_id=profile_id,
+                    title=title or "",
+                    state=SessionState.STARTING,
+                    created_at=now,
+                    updated_at=now,
+                    last_activity_at=now,
+                    runner=runner.instance_id,
+                    machine_id=machine.id if machine is not None else None,
+                    direct=direct,
+                    profile=profile,
+                    repository=repository,
+                    branch=branch,
+                    cut_from=cut_from,
+                    started_by=self._acting_account(),
+                    started_by_name=self._acting_account_name(),
+                    # None: not recorded, as for a session stored before, or one on an
+                    # enrolled machine, whose node gives its own credentials.
+                    keys_given=() if machine is None else None,
+                )
             )
-        )
-        self._guard.place_new("session", [principal, session.id], action="StartSession")
-        try:
+            self._guard.place_new(
+                "session", [principal, session.id], action="StartSession"
+            )
             runner.start_session(
                 session,
                 content,
                 placement=None if machine is None else self._placement(direct, missing),
                 credential=credential,
             )
-        except CapacityError:
-            self.store.put_session(session.but(state=SessionState.FAILED, runner=None))
-            raise
         self._emit(
             AgentSessionStarted(
                 user=principal,
@@ -1544,6 +1539,29 @@ class AgentSessionService(ServiceBase, AgentSessions):
                 )
             )
         return cancelled
+
+    def stop(self, session_id: str) -> Session:
+        """Stop the session's agent: its turn is cancelled, its open requests
+        close, and its place among the live agents is free when this returns.
+        The session is ``stopped``: its sandbox and its files stay, and a
+        prompt or a resume loads it again. One whose agent had no agent session
+        yet is ``failed``: nothing can load it. An agent that its owner holds
+        in a terminal goes on, and an ended session does not change. A process
+        that does not run the runner gives ``UNAVAILABLE``, as ``cancel``."""
+        session, principal = self._act("Cancel", session_id)
+        self.runner._require_loop()  # UNAVAILABLE
+        if session.state in FINAL_STATES:
+            return session
+        stopped, cancelled = self.runner.stop_agent(session, principal)
+        if cancelled:
+            self._emit(
+                AgentSessionCancelled(
+                    user=principal,
+                    actor=self._acting_account(),
+                    session_id=session_id,
+                )
+            )
+        return stopped
 
     def resume(self, session_id: str, *, credential: str | None = None) -> SessionState:
         """On ``stopped``: start the agent and load its session again.

@@ -440,6 +440,21 @@ def test_with_no_login_with_room_the_session_waits_and_continues_at_the_reset(ri
     assert runner.continue_waits() == []
 
 
+def test_a_stop_ends_the_wait_for_the_reset(rig):
+    """A stopped agent does not start again by itself."""
+    login = rig.world.add(rig.world.alice, "Only", fake_token("o"))
+    session = rig.started(credential=login.id)
+    _full(rig, hours=1)
+    _prompt(rig, session.id, "limit")
+    _waiting(rig, session.id)
+    with rig.as_(rig.world.alice):
+        stopped = rig.service.stop(session.id)
+    assert stopped.state == SessionState.STOPPED and stopped.usage_wait is None
+    rig.world.clock.advance(3601)
+    _low(rig)
+    assert rig.service.runner.continue_waits() == []
+
+
 def test_never_the_organisations_key_even_first_in_the_order(rig):
     login = rig.world.add(rig.world.alice, "Only", fake_token("o"))
     with rig.as_(rig.world.alice):

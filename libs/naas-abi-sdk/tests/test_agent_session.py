@@ -547,3 +547,16 @@ def test_a_session_s_open_requests_say_which_another_service_took():
         RequestRef("r1", "permission"),
         RequestRef("r2", "question", taken=True),
     ]
+
+
+def test_a_stop_gives_the_session_as_it_is_then():
+    client = AsyncMock()
+    client.stop.return_value = pb.StopResponse(
+        session=pb.AgentSession(id="s-1", state="stopped", owner="m")
+    )
+    sessions = FACTORIES["agent_session"](client)
+
+    session = asyncio.run(sessions.stop("s-1"))
+
+    assert client.stop.call_args.args[0].session_id == "s-1"
+    assert (session.id, session.state) == ("s-1", "stopped")

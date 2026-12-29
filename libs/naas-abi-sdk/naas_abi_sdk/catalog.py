@@ -14,6 +14,7 @@ OPERATIONS = {
         "prompt",
         "answer",
         "cancel",
+        "stop",
         "resume",
         "close",
         "list",

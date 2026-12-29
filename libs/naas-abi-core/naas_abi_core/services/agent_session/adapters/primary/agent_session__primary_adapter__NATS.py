@@ -457,6 +457,7 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
             "prompt": (pb.PromptRequest, pb.PromptResponse, self._prompt),
             "answer": (pb.AnswerRequest, pb.AnswerResponse, self._answer),
             "cancel": (pb.CancelRequest, pb.CancelResponse, self._cancel),
+            "stop": (pb.StopRequest, pb.StopResponse, self._stop),
             "resume": (pb.ResumeRequest, pb.ResumeResponse, self._resume),
             "close": (pb.CloseRequest, pb.CloseResponse, self._close),
             "list": (pb.ListRequest, pb.ListResponse, self._list),
@@ -757,6 +758,11 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
 
     def _cancel(self, req: pb.CancelRequest) -> pb.CancelResponse:
         return pb.CancelResponse(cancelled=self._sessions.cancel(req.session_id))
+
+    def _stop(self, req: pb.StopRequest) -> pb.StopResponse:
+        return pb.StopResponse(
+            session=session_to_pb(self._sessions.stop(req.session_id))
+        )
 
     def _resume(self, req: pb.ResumeRequest) -> pb.ResumeResponse:
         credential = req.credential if req.HasField("credential") else None

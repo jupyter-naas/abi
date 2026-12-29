@@ -255,6 +255,18 @@ message CancelResponse {
   bool cancelled = 2;
 }
 
+message StopRequest {
+  abi.common.v1.CallContext context = 1;
+  string session_id = 2;
+}
+
+message StopResponse {
+  abi.common.v1.CallError error = 1;
+  // Its agent stopped, and its place among the live agents is free. An agent
+  // that its owner holds in a terminal (taken_over) goes on.
+  AgentSession session = 2;
+}
+
 message ResumeRequest {
   abi.common.v1.CallContext context = 1;
   string session_id = 2;

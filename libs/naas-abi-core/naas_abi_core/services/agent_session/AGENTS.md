@@ -196,12 +196,13 @@ import of the TUI's turns. Neither holds a terminal byte.
 
 | Operation | What it does |
 |---|---|
-| `start(workspace_id, profile_id, title?, prompt?, machine_id?, direct?, repository?, branch?, credential?)` | Checks `StartSession`, the machine ("Sessions on a machine"), the `repository` and `branch` names ([Sandboxes](#sandboxes); `INVALID_REQUEST`), `UseProfile` on the profile, the profile itself, a named `credential` ([The credential of a session](#the-credential-of-a-session)) and the workspace's offer (the feature and the profile's model: a refusal is a 403 at once, no session, no agent), and the live-agent limit; writes the session (`starting`) with its profile copy and returns at once. In the background: open the transport, `initialize`, `session/new`, `session/set_mode` if the profile names a mode, then the first prompt if given. |
+| `start(workspace_id, profile_id, title?, prompt?, machine_id?, direct?, repository?, branch?, credential?)` | Checks `StartSession`, the machine ("Sessions on a machine"), the `repository` and `branch` names ([Sandboxes](#sandboxes); `INVALID_REQUEST`), `UseProfile` on the profile, the profile itself, a named `credential` ([The credential of a session](#the-credential-of-a-session)) and the workspace's offer (the feature and the profile's model: a refusal is a 403 at once, no session, no agent), and the live-agent limit (`CAPACITY`: no session is written); writes the session (`starting`) with its profile copy and returns at once. In the background: open the transport, `initialize`, `session/new`, `session/set_mode` if the profile names a mode, then the first prompt if given. |
 | `prompt(session, content)` | Returns the turn id at once; the turn runs in the background. On `stopped`, it resumes first. A turn running: `TURN_RUNNING`. `content`: text blocks, and `resource_link` blocks to the session's own files ([Files](#files)); links only are a prompt too. |
 | `add_file(session, name, content_type, data, size?)` | Checks `AddFile` (the owner only) and the state (not `closed` or `failed`), writes the file into the session's sandbox, outside its clone, and returns its `resource_link` block, for a next prompt. See [Files](#files). |
 | `read_file(session, path, max_bytes)` | In process only. Checks `ReadFile` (the owner only), the state (not `closed` or `failed`) and the path's form, reads the regular file at `path` in the session's sandbox (under `/sandbox` or `/tmp` on OpenShell) and returns a `SessionFile` (name, size, sha256, bytes on the engine). See [Files that ABI reads](#files-that-abi-reads). |
 | `answer(session, request_id, Answer)` | A permission takes an offered `option_id`; a question takes `action` (`accept` with `content`, `decline`, `cancel`). Not open: `REQUEST_NOT_OPEN`; an option not offered: `INVALID_ANSWER`. |
 | `cancel(session)` | Sends `session/cancel` and answers each open request with `cancelled`, as ACP requires. The turn ends with the agent's `cancelled`. A turn not sent to the agent yet ends at once with `cancelled`. No turn: nothing (returns False, no audit event). A process that does not run the runner: `UNAVAILABLE`. |
+| `stop(session)` | Stops the agent and frees its place before it returns: the turn is cancelled as `cancel` does (an agent that does not end it in `takeover_cancel_seconds` is stopped all the same: the turn ends `cancelled`), open requests close, the state is `stopped`. The sandbox and its files stay; a prompt or a resume loads the session again. Checks `Cancel`; the audit event only when a turn was cancelled. An agent that had no ACP session yet: `failed` (nothing can load it), its sandbox goes. A session that waits for a usage limit waits no more. An agent that its owner holds in a terminal goes on. A session `stopped`, `closed` or `failed`: nothing. A process that does not run the runner: `UNAVAILABLE`. The work service stops the agent of a run that ended with it. |
 | `resume(session, credential?)` | A named `credential` is checked first, as at a start. On `stopped`: open the transport, `initialize`, `session/load`. The updates that `session/load` sends again are dropped (they are stored). No `loadSession`: `RESUME_UNSUPPORTED`, the session stays `stopped` and readable. A live agent: nothing. |
 | `close(session)` | Ends a running turn (`cancelled`), closes the waits, stops the agent, state `closed`. Can be done again. |
 | `list(workspace_id?, state?, cursor, limit)`, `list_all(...)`, `get(session)` | The caller's own sessions, newest first; `list_all` is every user's (admin). |
@@ -353,7 +354,12 @@ effort; the store is the truth.
   request for `idle_stop_seconds` (1800) stops; the session becomes `stopped`
   (checked each `idle_check_seconds`, 30).
 - **Limit:** `max_live_agents` (8) live agents per engine. Over it, `start`,
-  `prompt` on `stopped` and `resume` give `CAPACITY`.
+  `prompt` on `stopped` and `resume` give `CAPACITY`. A start holds its place
+  (`place_for`) before it writes its session, so one that finds no place leaves
+  no session. The runner never stops an agent to give its place to another one:
+  a place becomes free at an idle stop, a `stop`, a `close`, an exit or a failed
+  start. The work service's runs wait for one (`services/work/AGENTS.md`); any
+  other caller gets the refusal.
 - **Engine shutdown:** each running turn ends with `interrupted`, open requests
   are answered `cancelled`, waits close, agents stop, `runner` is cleared; a
   session becomes `stopped` (or `failed` if it never had an ACP session).
@@ -1883,7 +1889,7 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
 |---|---|
 | list | `ListSessions`: each of the caller's sessions (`list`) |
 | read | `GetSession` (`get`), `ReadEvents` (`events`, `stream`): `session` |
-| write | `StartSession`: `session/<the call's principal>/-` (creates, `start`); `Prompt`, `Answer` (`answer`, and `answer_access` for an owner's rejection), `Cancel`, `Resume`, `CloseSession`: `session`; `AddFile` (the `add_file` upload, on `transfer.open`): `session`; `ReadFile` (`read_file`, in process only): `session`; `AskUser` (`ask`, in process only): `session`; `TakeOver` (`take_over`, `give_back`, `attach_terminal`): `session` |
+| write | `StartSession`: `session/<the call's principal>/-` (creates, `start`); `Prompt`, `Answer` (`answer`, and `answer_access` for an owner's rejection), `Cancel` (`cancel`, `stop`), `Resume`, `CloseSession`: `session`; `AddFile` (the `add_file` upload, on `transfer.open`): `session`; `ReadFile` (`read_file`, in process only): `session`; `AskUser` (`ask`, in process only): `session`; `TakeOver` (`take_over`, `give_back`, `attach_terminal`): `session` |
 | admin | `ListAllSessions`: each session (`list_all`), read only |
 | list | `ListMachines`: each of the caller's machines (`list_machines`); and `direct_mode` (whether the workspace's organisation allows direct mode; the service also asks the workspace's offer) |
 | read | `GetMachine` (`get_machine`): `machine` |
@@ -1976,7 +1982,8 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
   `AgentSessionTerminalWriterChanged` (tab ids and reasons: never a terminal
   byte). A platform admin reads a taken-over session and its lease
   (`ListAllSessions`, `GetSession`), and gets no terminal.
-  `AgentSessionCancelled` is emitted only when a turn was cancelled.
+  `AgentSessionCancelled` is emitted only when a turn was cancelled, by a
+  `cancel` or a `stop`.
 - More audit events, one for each write and admin action (catalog version
   12): `AgentSessionResumed` (`Resume`); `AgentSessionQuestionAsked` and
   `AgentSessionQuestionWithdrawn` (`AskUser`: the request id and the number
@@ -2996,6 +3003,11 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   `TURN_RUNNING`, `CAPACITY`, an agent that never asks, a turn with no event
   for more than 600 s (fake clock), the stream with lost live messages,
   truncation, waits.
+- `agent_session_stop_test.py`: a stop while idle, during a turn, during a
+  request, during the start and during a resume; an agent that does not hear
+  the cancel; an idle stop at the same time; a terminal that its owner holds;
+  the place free at the return, and the same ACP session loaded again; a start
+  with no place, or that fails, leaves no session and no place held.
 - `agent_session_files_test.py`: `add_file` writes a file that the fake
   agent reads from its link (`files`: the sha256), streamed in pieces, and an
   image named by its time; a prompt of links only; a link of another session,

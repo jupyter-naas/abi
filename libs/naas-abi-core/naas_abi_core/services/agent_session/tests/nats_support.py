@@ -27,6 +27,7 @@ OPERATIONS = frozenset(
         "prompt",
         "answer",
         "cancel",
+        "stop",
         "resume",
         "close",
         "list",

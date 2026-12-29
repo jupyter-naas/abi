@@ -292,6 +292,7 @@ def test_another_user_gets_not_found_and_the_owner_acts(world):
             lambda: service.prompt(session.id, "text"),
             lambda: service.answer(session.id, "r", Answer(option_id="allow")),
             lambda: service.cancel(session.id),
+            lambda: service.stop(session.id),
             lambda: service.resume(session.id),
             lambda: service.close(session.id),
             lambda: service.take_over(session.id),
@@ -328,6 +329,7 @@ def test_a_platform_admin_lists_every_session_and_reads_it_only(world):
         for call in (
             lambda: service.prompt(session.id, "text"),
             lambda: service.cancel(session.id),
+            lambda: service.stop(session.id),
             lambda: service.resume(session.id),
             lambda: service.close(session.id),
             lambda: service.answer(session.id, "r", Answer(option_id="allow")),
@@ -420,6 +422,7 @@ def test_over_nats_another_user_gets_not_found_and_the_owner_acts(remote_world):
             lambda: client.prompt(session.id, "text"),
             lambda: client.answer(session.id, "r", Answer(option_id="allow")),
             lambda: client.cancel(session.id),
+            lambda: client.stop(session.id),
             lambda: client.resume(session.id),
             lambda: client.close(session.id),
             lambda: client.take_over(session.id),

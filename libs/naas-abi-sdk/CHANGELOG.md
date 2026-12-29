@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## Next release: an agent stopped, a run that waits for a place
+
+- **agent_session**: `stop(session_id)`: the agent stops and its place among the
+  engine's live agents is free on return. The session is `stopped`: a prompt or a
+  resume loads it again.
+- **work**: a run has the status `waiting` while its agent waits for a free place,
+  and `TaskRun.ahead`: how many starts are ahead of it.
+
 ## Next release: the waits another service takes
 
 - **agent_session**: `RequestRef.taken`: the work service took the wait of that
