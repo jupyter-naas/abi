@@ -35,6 +35,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.in_memory_run_workflows
 from naas_abi_core.services.work.runs.adapters.secondary.sources import BoardTasks
 from naas_abi_core.services.work.runs.domain.landing import LandingService
 from naas_abi_core.services.work.runs.domain.models import (
+    NO_REPOSITORY,
     LandingStatus,
     LandResult,
     ProjectInfo,
@@ -118,9 +119,11 @@ class TestLandingArchiveRules(ArchiveRulesContract):
                 return
             await runs.save(build(task_id, shared=landing == "shared"))
             if landing not in ("shared", "unlanded"):
+                nothing = NO_REPOSITORY if landing == "no_repository" else None
+                status = LandingStatus.LANDED if nothing else LandingStatus(landing)
                 await landings.save(
                     TaskLanding(
-                        task_id, 1, LandingStatus(landing), f"work/{task_id}-t", T0
+                        task_id, 1, status, f"work/{task_id}-t", T0, nothing=nothing
                     )
                 )
 

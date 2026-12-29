@@ -9,6 +9,7 @@ import {
   landingIsOn,
   landingWords,
   mergeableWords,
+  nothingToLand,
   safeLink,
 } from './landing';
 import { FAKE_DEFINITION } from './work.testkit';
@@ -180,6 +181,24 @@ describe('landingIsOn', () => {
       ]),
     ).toBe(false);
     expect(landingIsOn(state({ landing: landing('failed') }), [{ kind: 'moved', at: '2026-12-01T10:00:00Z' }])).toBe(true);
+  });
+});
+
+describe('a task that finished with nothing to land', () => {
+  const finished = state({ landing: landing('landed', { nothing: 'no_repository' }) });
+  const inDone = { allowed: LAND, task: { stage: 'done', archived_at: null }, definition: DEFINITION, history: [] };
+
+  it('is not called landed, and an older API that gives no reason is read as before', () => {
+    expect(landingWords('landed', 'no_repository')).toEqual({ label: 'Nothing to land', tone: 'warning' });
+    expect(landingWords('landed', null).label).toBe('Landed');
+    expect(landingWords('failed', 'no_repository').label).toBe('Did not land');
+    expect(nothingToLand(landing('landed'))).toBe(false);
+    expect(nothingToLand(null)).toBe(false);
+  });
+
+  it('gives no Land and no Retry, with its landing on or off', () => {
+    expect(landingButtons({ ...inDone, state: { ...finished, lands: true } })).toEqual(NO_BUTTONS);
+    expect(landingButtons({ ...inDone, state: { ...finished, lands: false } })).toEqual(NO_BUTTONS);
   });
 });
 

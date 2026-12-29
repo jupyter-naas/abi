@@ -44,6 +44,7 @@ from naas_abi_core.services.work.runs.domain.briefs import (
     subtask_context,
 )
 from naas_abi_core.services.work.runs.domain.models import (
+    NO_REPOSITORY,
     CheckState,
     CommentInfo,
     FileInfo,
@@ -3719,3 +3720,29 @@ def test_the_briefs_of_a_family_with_clones_name_the_remote_s_branches():
     unknown = dataclasses.replace(cloned, lands_on=None, cut_from=None)
     for text in (final_again(unknown), parent_context(unknown)):
         assert "git diff origin/HEAD...HEAD" in text and "<that branch>" not in text
+
+
+def test_a_family_of_a_project_with_no_repository_is_never_told_of_a_branch_with_its_work():
+    done = dataclasses.replace(
+        JOB.subtasks[0], onto=None, commit=None, nothing=NO_REPOSITORY
+    )
+    waits = Member(33, "Conductor", "In progress", "work/33-conductor", after=(32,))
+    family = dataclasses.replace(ON_FAMILY, subtasks=(done, waits))
+    only = "only in its own sandbox and files"
+
+    for text in (
+        parent_context(family),
+        parent_context(family, building=True),
+        final_again(family),
+    ):
+        assert only in text and "project named no repository" in text
+        assert "git diff" not in text and "git log" not in text
+        assert FAMILY not in text and "landed on" not in text
+    assert only in subtask_context(family, 33)
+
+
+def test_a_subtask_whose_branch_had_no_commits_still_only_says_that_nothing_landed():
+    empty = dataclasses.replace(JOB.subtasks[0], onto=ONTO, commit=ONTO)
+    family = dataclasses.replace(ON_FAMILY, subtasks=(empty,))
+
+    assert "named no repository" not in parent_context(family)

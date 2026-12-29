@@ -703,6 +703,7 @@ class Landing:
     waiting: str | None = None
     branch_note: str | None = None
     version: int = 0
+    nothing: str | None = None
 
 
 @dataclass

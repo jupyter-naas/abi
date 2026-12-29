@@ -100,7 +100,7 @@ export function PullRequestCard({ panel, landing }: { panel: PanelState; landing
   const pull = state.pull_request;
   const link = safeLink(pull?.url);
   const result = state.landing;
-  const words = result ? landingWords(result.status) : null;
+  const words = result ? landingWords(result.status, result.nothing) : null;
   const any = anyButton(buttons);
   const nothingYet = !pull && !result && !state.opening && !state.starting;
 

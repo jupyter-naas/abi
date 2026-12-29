@@ -25,7 +25,13 @@ function said<T extends { label: Message }>(words: T | undefined): (Omit<T, 'lab
   return words && { ...words, label: translate(words.label) };
 }
 
-export function landingWords(status: string): { label: string; tone: CardTone } {
+/** Whether the task finished with nothing to land: its project names no repository, and its work is on no branch. */
+export function nothingToLand(landing: Pick<Landing, 'status' | 'nothing'> | null | undefined): boolean {
+  return landing?.status === 'landed' && landing.nothing === 'no_repository';
+}
+
+export function landingWords(status: string, nothing: string | null = null): { label: string; tone: CardTone } {
+  if (nothingToLand({ status, nothing })) return { label: translate(msg('work.landing.status.nothing')), tone: 'warning' };
   return said(LANDING_WORDS[status]) ?? { label: status.replace(/_/g, ' '), tone: 'neutral' };
 }
 

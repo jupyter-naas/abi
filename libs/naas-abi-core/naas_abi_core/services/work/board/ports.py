@@ -328,7 +328,13 @@ class ArchiveRules(Protocol):
         ...
 
     async def auto_archivable(self, task_id: int) -> bool:
-        """Whether the work service may archive the task by itself: it landed, or had nothing to land."""
+        """Whether the work service may archive the task by itself: it is `finished`, and its sandbox and files are not
+        the only copy of its work (it finished in a project with no repository): a person archives that one."""
+        ...
+
+    async def finished(self, task_id: int) -> bool:
+        """Whether nothing of the task's work waits: it landed, had nothing to land, or its work was discarded. Such a
+        subtask leaves with its parent when a person archives that one."""
         ...
 
 

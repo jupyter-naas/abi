@@ -141,6 +141,10 @@ log = logging.getLogger(__name__)
 ARCHIVED = "This task is archived: unarchive it first."
 UPDATE_ATTEMPTS = 10  # CAS attempts of a change to one run
 NOT_RECORDED = "The work service could not record this start, so it started no agent: start it again."
+BUILT_ANEW = (
+    "The project names a repository now. The last build has no clone of it, so a new one starts from the repository. What "
+    "the last one made is only in its sandbox and in the task's files."
+)
 # How long a round's head is read on the forge before the builder is told without it.
 ROUND_HEAD_SECONDS = 20.0
 # How long an agent leaving its column may end its turn (a helper's wind-down included) before it is cancelled.
@@ -878,6 +882,11 @@ class RunService:
             instructions=instructions_text(project.instructions),
             branch=branch,
             base=base,
+            cut_from=tuple(
+                point for point in await self._cut_on_forge(task, project) if point
+            )
+            if branch and clone and run.role is not Role.BUILDS
+            else (),
             setup=project.setup if branch else "",
         )
 
@@ -919,8 +928,10 @@ class RunService:
                     asked_at=asked,
                     base=cut,
                     base_remote=cut_remote,
-                    # Refused before an agent ran: nothing was given. One that cut a branch had a sandbox.
+                    # Refused before an agent ran: nothing was given, nothing cloned. One that cut a branch had a
+                    # sandbox.
                     secret_keys=r.secret_keys if made_a_sandbox else (),
+                    cloned=made_a_sandbox,
                 ),
             )
             return False
@@ -981,6 +992,7 @@ class RunService:
                     secret_keys=started.secret_keys
                     if started.secret_keys is not None
                     else r.secret_keys,
+                    cloned=started.cloned,
                 ),
             )
             await self._went_live(live, asked, in_column)
@@ -992,16 +1004,20 @@ class RunService:
     async def _record_recipient(
         self, run: Run, spec: SessionStart, asked: datetime
     ) -> bool:
-        """Records on the run whom its session starts for and the secrets it could give them, just before the start
-        call: record first, then start, so a start whose result is never known (a timeout, a restart) keeps the keys
-        its session may have got, and a right or a profile changed later takes none from the scan. Whether it is
-        recorded: if not, no start call is made and the run fails."""
+        """Records on the run whom its session starts for, the secrets it could give them and whether it would clone a
+        repository, just before the start call: record first, then start, so a start whose result is never known (a
+        timeout, a restart) keeps the keys its session may have got and the clone it may have made, and a right, a
+        profile or a repository changed later takes none from the landing. Whether it is recorded: if not, no start
+        call is made and the run fails."""
         try:
             to = await self._sessions.recipient(spec)
             await self._update(
                 run.id,
                 lambda r: dataclasses.replace(
-                    r, person=to.person, secret_keys=to.secret_keys
+                    r,
+                    person=to.person,
+                    secret_keys=to.secret_keys,
+                    cloned=to.clones,
                 ),
             )
             return True
@@ -2204,8 +2220,9 @@ class RunService:
         self, task_id: int, agent_id: str, note: Callable[[Run], Awaitable[str]]
     ) -> None:
         """Resumes the agent's latest session the work service started, if what it runs is still what its recipe
-        resolves to, telling it `note`; or starts a new one. Nothing while the task is held, or while an agent you
-        linked or a session of that agent is live."""
+        resolves to, telling it `note`; or starts a new one, also when its sandbox has no clone of the repository that
+        the project names since (a session gets one only when it starts, and could push nothing). Nothing while the task
+        is held, or while an agent you linked or a session of that agent is live."""
         try:
             task = await self._tasks.task(task_id)
         except LookupError:
@@ -2243,8 +2260,10 @@ class RunService:
             ),
             None,
         )
+        no_clone = latest is not None and await self._lacks_its_clone(latest, task)
         if (
             latest is not None
+            and not no_clone
             and same_agent(latest.preset, recipe.preset, self._profiles)
             and (agent.helps or _reads_the_latest_build(latest, sessions, task))
         ):
@@ -2265,7 +2284,25 @@ class RunService:
             else:
                 if await self._relaunch(run, told, ended, column.id):
                     return
+        if no_clone and agent.role is Role.BUILDS:
+            await self._say_built_anew(task_id)
         await self._start_or_record(task_id, agent, column.id, recipe)
+
+    async def _lacks_its_clone(self, run: Run, task: TaskInfo) -> bool:
+        """Whether the run's session works on a branch with no clone, and the project names a repository now."""
+        if run.branch is None or run.cloned is not False:
+            return False
+        return _clones(await self._projects.project(task.project_id))
+
+    async def _say_built_anew(self, task_id: int) -> None:
+        """Said once, before the new build starts: its brief has the note. Advisory: the build starts without it."""
+        try:
+            if all(
+                note.body != BUILT_ANEW for note in await self._tasks.notes(task_id)
+            ):
+                await self._tasks.add_note(task_id, BUILT_ANEW)
+        except Exception:
+            log.exception("could not note that #%s is built anew", task_id)
 
     async def _end_sessions(self, task_id: int, reason: str) -> None:
         """The task left the board, deleted or archived."""

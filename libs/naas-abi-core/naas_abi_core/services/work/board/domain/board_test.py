@@ -1729,6 +1729,16 @@ async def test_work_service_archives_done_tasks_that_landed_or_had_nothing_to_la
     assert tasks["landed"].id in {t.id for t in await board.archived()}
 
 
+async def test_work_service_never_archives_the_only_copy_of_a_task_s_work_and_you_do(
+    board, rules
+):
+    task = await board.create(1, "t", stage="done")
+    rules.set(task.id, "no_repository")
+
+    assert await board.archive_stale(T0 + 365 * DAY) == []
+    assert (await board.archive(task.id)).archived
+
+
 async def test_with_auto_archive_off_work_service_archives_nothing(
     board, rules, clock, settings
 ):
@@ -7100,6 +7110,34 @@ async def test_once_its_parent_is_archived_a_subtask_left_on_the_board_follows_t
 
     assert [t.id for t in await family_board.archive_stale(T0 + 40 * DAY)] == [b.id]
     assert (await family_board.task(b.id)).archived_by == "work"
+
+
+async def test_subtasks_that_hold_the_only_copy_of_their_work_leave_with_a_parent_you_archive(
+    family_board, rules
+):
+    parent, subtasks = await landed_subtasks(family_board, rules)
+    await family_board.move(parent.id, "done")
+    for task in (parent, *subtasks):
+        rules.set(task.id, "no_repository")
+    assert await family_board.archive_stale(T0 + 365 * DAY) == []
+
+    archived = await family_board.archive_with_subtasks(parent.id)
+
+    assert [t.id for t in archived.with_it] == [t.id for t in subtasks]
+    assert archived.stayed == {}
+
+
+async def test_such_a_subtask_stays_when_work_service_archives_its_parent(
+    family_board, rules
+):
+    parent, (a, b, c) = await landed_subtasks(family_board, rules)
+    await family_board.move(parent.id, "done")
+    rules.set(b.id, "no_repository")
+
+    archived = await family_board.archive_stale(T0 + 7 * DAY)
+
+    assert [t.id for t in archived] == [parent.id, a.id, c.id]
+    assert (await family_board.task(b.id)).archived_at is None
 
 
 async def test_a_parent_that_is_gone_does_not_hold_its_subtask(family_board, rules):

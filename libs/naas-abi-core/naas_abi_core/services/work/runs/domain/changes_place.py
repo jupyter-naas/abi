@@ -3,6 +3,7 @@ places as `Changes` tells a reviewer, and the QA helper's place: a build's branc
 
 from naas_abi_core.services.work.runs.domain.builds import parent_family_branch
 from naas_abi_core.services.work.runs.domain.models import (
+    NO_REPOSITORY,
     ChangesPlace,
     LandingStatus,
     NoChanges,
@@ -20,6 +21,11 @@ def changes_place(
 ) -> ChangesPlace:
     """`build` is the task's latest build on a branch, `opened` the latest session on a parent's family branch. Raises
     NoChanges."""
+    if landing is not None and landing.nothing == NO_REPOSITORY:
+        raise NoChanges(
+            "Nothing to land: the project named no repository when it finished. Its work is only in its sandbox and files.",
+            NO_REPOSITORY,
+        )
     if task.landed:
         raise NoChanges(
             "It has landed: its work is on the branch it landed on.",

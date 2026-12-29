@@ -847,6 +847,8 @@ def _landing(work: TaskWork) -> dict[str, Any] | None:
         "pull_number": work.pull_number,
         "waiting": work.waiting,
         "error": work.landing_error,
+        # "no_repository": its project names none, so its work is on no branch, only in its sandbox and files.
+        "nothing": work.nothing,
     }
 
 
@@ -868,6 +870,7 @@ def _member(task: Task, work: TaskWork) -> dict[str, Any]:
         "after": list(task.after),
         "branch": work.branch,
         "landed": work.landed,
+        "nothing": work.nothing,
         "onto": work.onto,
         "commit": work.commit,
     }

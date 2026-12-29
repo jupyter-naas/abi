@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import { WorkApiError, type WorkApi } from '@/lib/work/api';
-import { FAKE_DEFINITION, fakeDetail, fakeTask } from '@/lib/work/work.testkit';
+import { FAKE_DEFINITION, fakeDetail, fakeLanding, fakeTask } from '@/lib/work/work.testkit';
 import type { TaskLandingState, WorkflowDefinition } from '@/lib/work/types';
 import type { PanelState } from './panel-state';
 import type { Read } from './use-changes';
@@ -67,5 +67,20 @@ describe('PullRequestCard: a refused Discard', () => {
     expect(notice?.textContent).toContain('Its work was not discarded');
     expect(notice?.textContent).toContain(NOTHING);
     expect(report).toHaveBeenCalledWith(refused, 'Its work was not discarded');
+  });
+});
+
+describe('PullRequestCard: a task with nothing to land', () => {
+  it('says so, not Landed, with no Land and no Retry', async () => {
+    const { panel, landing } = setUp(vi.fn());
+    const value: TaskLandingState = {
+      ...landing.value!,
+      lands: true,
+      landing: fakeLanding(7, { status: 'landed', nothing: 'no_repository' }),
+    };
+    mounted = await mount(PullRequestCard, { panel, landing: { ...landing, value } });
+
+    expect(mounted.host.querySelector('[data-testid="work-landing-status"]')?.textContent).toBe('Nothing to land');
+    expect(mounted.host.querySelectorAll('button')).toHaveLength(0);
   });
 });

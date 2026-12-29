@@ -59,10 +59,11 @@ class LandingStatusHarness(Protocol):
         pull_number: int | None = None,
         waiting: str | None = None,
         error: str | None = None,
+        nothing: str | None = None,
     ) -> None:
         """Its latest landing: landing, landed, failed or conflict; where it was pushed, and for a new branch, its
         pull request link or what became of it; landing through its pull request, its number,
-        what it waits for and why it failed."""
+        what it waits for and why it failed; why it landed with nothing on a branch."""
 
     async def pulled(
         self,
@@ -255,6 +256,23 @@ class LandingStatusContract:
             ONTO,
             COMMIT,
         )
+
+    async def test_a_task_that_finished_with_no_repository_says_why_nothing_landed(
+        self, harness: LandingStatusHarness
+    ):
+        await harness.built(1, "work/1-a")
+        await harness.landing(1, "landed", at=T0, nothing="no_repository")
+        await harness.built(2, "work/2-a")
+        await harness.landing(2, "landed", ONTO, COMMIT, T0)
+
+        work = await harness.status.of(
+            tasks := [task(1, "done"), task(2, "done")], in_done(*tasks)
+        )
+
+        assert [(w.landed, w.nothing) for w in work.values()] == [
+            (True, "no_repository"),
+            (True, None),
+        ]
 
     async def test_a_task_in_done_with_nothing_to_land_has_landed_when_it_entered_done(
         self, harness: LandingStatusHarness

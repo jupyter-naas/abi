@@ -473,16 +473,21 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   `source_control` repository id; `WorkService.agent_sessions` binds it to `Project.repository`), a run on a branch starts its session with the repository cloned into its sandbox on
   `SessionStart.branch`: checked out when the remote has it, else cut from the first branch of `cut_points(spec)` that
   the remote has (the `family` branch, then `new_from` when `new_branch`, else `base`); none of them fails the start.
-  It reports the base it asked for (`SessionStarted.base`, or `family_base` for a subtask, and `made_from`), as
-  `InMemoryRuns` does, and a repeat of the start gives the same report. The agent commits and pushes the branch from
+  It reports the base it asked for (`SessionStarted.base` and `made_from`), as `InMemoryRuns` does (both pass
+  `StartContract`). A subtask's base is its family branch, where it lands, also while the forge has none;
+  `family_base` is where that branch is cut from, and the board records it on the parent. `cloned` says that a
+  repository was cloned: the run keeps it (`Run.cloned`), from just before the start call (`Recipient.clones`), so a
+  start whose result is not known counts as one that cloned. A repeat of the start gives the same report. The agent commits and pushes the branch from
   its sandbox, with the git credential of the repository's forge (`coding_environment/AGENTS.md`, "Git on each
   forge"). Each session has a sandbox and a clone of its own, so the next agents see only what was pushed: a build's
   brief, and what a build is told when its task comes back, ask for the push before the move (`briefs.PUSH_ASK`). A
   reviewer or a helper that resumes first brings its clone to the pushed branch (`Changes.fetched`), and the briefs
   compare with the branch of `origin` the work was cut from (`builds.cut_from`, in the order of `cut_points`), since a
   clone has most branches only so: for a subtask the family branch, else, while the forge has none (no subtask landed
-  yet), where that one is cut from, both named in the text; for a new branch the one it is made from, as the forge
-  gets the new branch only in QA, at the task's own head. `Stay.clone`, `Changes.clone` and
+  yet: the first one that lands makes it), where that one is cut from, both named in the text; for a new branch the one it is made from, as the forge
+  gets the new branch only in QA, at the task's own head. The sandbox of each agent that reads the branch (a reviewer, a
+  helper, the landing agent) has the same cut points (`SessionStart.cut_from`): it starts also when the build pushed
+  nothing. `Stay.clone`, `Changes.clone` and
   `Family.clone` say that the project has a repository. A project with no repository, or a run with no branch, starts
   with no clone, and its briefs ask for no push. A brief alone is not enough: the agent's own move checks it (see
   "The call for agents"). `SessionStart.setup` is not
@@ -690,7 +695,7 @@ composed (the host tests that need none).
 
 | Port | Now | Later |
 |---|---|---|
-| `board.ArchiveRules` | `InMemoryArchiveRules` on an engine with no `source_control` (nothing lands, so a final task archives); `LandingArchiveRules` with it (see "Landing in the host") | - |
+| `board.ArchiveRules` | `InMemoryArchiveRules` on an engine with no `source_control` (nothing lands, so a final task archives); `LandingArchiveRules` with it (see "Landing in the host"): `auto_archivable` for the work service's own sweep, `finished` for a subtask that leaves with its parent | - |
 | `board.Landings` (the agents' landing tools), `runs.TaskIssues` | None | The agents' task tools; the issue sources |
 | `runs.OfferedModels` | Composed for the coordinators' and Masters' recipes only (`OfferCoordinatorModels`, `OfferMasterModels` on `ProfileOfferedModels`) | The stage recipes' model catalog |
 | `runs.RecipeSource` (`StageRecipes`, `runs.RecipeRepository`) | None: each agent runs its workflow recipe, with the task's choice | The routes of a project's own recipes and a task's choices; `ModelCatalog` on `ProfileOfferedModels` |
@@ -811,6 +816,53 @@ from `runs.Acting`, bound by `CallActing` to the call's user). After a restart, 
 its pull request goes on as the engine acting for that person (`on_behalf_of`): their rights decide, and a person who
 is no longer active is refused. One with no person fails, for a Retry. A move into Done of a task that landed already
 lands nothing, and needs no `LandTask`.
+
+**A project with no repository.** A task that enters the column that lands finishes with nothing to land when its
+project names no repository now, no review started, and no build of it cloned one (`builds.cloned`; for a parent, none
+of its subtasks' builds either). Its landing is `landed`, so its links lift and its parent goes on, with
+`TaskLanding.nothing = "no_repository"`, and one note says it. `nothing` is None for any other landing and for one
+stored before the field. The only copy of the work is in the task's sandbox and files: whatever removes a sandbox must
+keep that of such a task. It is decided after the task's agents stopped, on a new read of the project
+(`LandingService._land_at`); a read that fails finishes nothing, and a Retry tries again.
+
+| The task | Its landing |
+|---|---|
+| No repository now, and no build cloned one | `landed`, `nothing` = `no_repository` |
+| No repository now, and a build cloned one | `failed`: the work may be on a branch there |
+| No repository now, and a review started | `failed`: only the head that was reviewed lands |
+| A repository, and the branch is not on it | `failed`: the agent did not push its branch |
+| Its landing is off | `not_landed`: the work is kept |
+
+The board is not told that such a task landed (`Task.landed` stays False: that mark says that the work is on a branch
+for good, and a move into Done of a task that has it asks for no right to land). When the project names a repository
+later, the task can land there, with the rights of a first landing.
+
+**Decision: how long such a finish lasts.**
+- While the task stays in the column, it stays finished: what came after it goes on, also when the project names a
+  repository later, so that naming one does not take back each task that finished before. But it is no longer done for
+  good (`builds.landed_for_good`, the one rule of the landing service): with its landing turned off its work is kept
+  and can be discarded. A Retry is refused, with what to do, and the finish stays: no build has a clone, so the landing
+  would only fail, and what waits for the task would no longer go on. When a build of it cloned the repository since,
+  the Retry (`LandTask`) lands it. A read of the project that fails changes nothing.
+- When it leaves the column, it is no longer finished: its landing record goes (`_left_done`, or `adopt` after a stop),
+  so no reader says "nothing to land" of a task that is worked on. It goes also while the note of the finish is still
+  written: the task is not `_at_work` once the finish is saved. The column that lands decides anew.
+- A repository named while a landing waits for the task's agents fails that landing (`NAMED_MEANWHILE`): its move asked
+  for no right to land, and the Retry does. With no clone behind the task, the reason says to have it built again.
+- A session gets its clone only when it starts. So once the project names a repository, an agent whose last session has
+  no clone starts a new one, not a resume (`RunService._lacks_its_clone`), and a new build says it in a note
+  (`BUILT_ANEW`): the old sandbox keeps what the last build made. A task that goes to the column that lands with no new
+  build fails, and the reason says to have it built again (`builds.has_no_clone`). It names the column where the
+  workflow builds, not the one of the run it lands: a parent with no build of its own lands its family branch, which a
+  reviewer or a helper opened, or no session.
+- `TaskLanding.nothing` alone does not tell if a sandbox may go: a landing that failed, or that was turned off, after
+  the project named a repository has none, and the old sandbox still holds the only copy. A build with `Run.cloned`
+  False says it.
+
+**Decision: who archives the only copy.** `ArchiveRules.auto_archivable` says no for such a task: the work service
+never archives it by itself, alone or with its parent. A person can. `ArchiveRules.finished` is the other question,
+whether a subtask leaves with a parent that a person archives: it does, also when it holds the only copy of its work.
+The pages say it before the person confirms.
 
 **Decision: a task that lands once its links lift.** A task moved into Done while a `lands` link holds it lands when
 the link lifts, for the person whose move put it into Done (`TaskSource.moved_in`: the newest move into its column in
@@ -1251,7 +1303,7 @@ source_control_branch_lister.py`, `runs/adapters/secondary/secret_service_scan.p
 | Port | Adapter | What it does |
 |---|---|---|
 | `runs.Forges` | `SourceControlForges` | `detect`: the project's repository, or "no repository" with the reason. `open_or_update`: the open proposal for the same head and target, else `create_proposal`; `update_proposal` when the title or the body changed. `pull_request`: `get_proposal` (its `head_sha`) and `list_checks`, as the forges' adapters map check states (a success whose conclusion is `skipped` or `neutral` is SKIPPED). `mergeable` is True when the forge says it merges, else None, never False: `source_control`'s False is a conflict or much else (a pipeline running, approvals missing, a draft, a forge still checking), so the refresh never sends a task back for a conflict it can't tell; Done's merge does (`MergeConflictError`). `merge`: a failing check is named first, then `merge(head_sha=...)`: `ProposalHeadChangedError` is `PullHeadChanged`, `MergeConflictError` is `PullConflict`, `MergeBlockedError` is the forge's reason. `close` (its comment first, best effort), `reopen`, `set_base`: `update_proposal` |
-| `runs.Lands` | `SourceControlLands` | `push`: the head of the task's branch (`list_branches`); none is `unpushed` ("the agent did not push its branch"); nothing ahead of the target (`get_diff`) is `nothing`; a value of a secret is `secrets_found`. A new-branch task's work goes to its new branch: made at the task's head when the forge lacks it, else, while it is where the work service put it (`lease`), the task's branch merges into it through a proposal pinned to the head (with `pin`, only while the task's branch is at that head: else `HeadNotReviewed`, and nothing is put there); `branch_commit` is the head of the task's branch it read; the new branch is never deleted, as it is the head of the task's pull request, which GitHub and Forgejo close when its head branch goes. A conflict there is git's refusal (merge the new branch into the task's branch, push again), and the proposal that tried it is closed. `land` (Done with pull requests off, a subtask onto its family branch, a new-branch task onto its new branch): a base the forge lacks is made from `create_from` (`create_branch`), then a proposal is opened and merged at once with `head_sha`; with `pin`, a task's branch at another head, or gone, lands nothing (`HeadNotReviewed`, before "nothing to land" and before a branch the agent did not push is git's refusal), and a push between the read and the merge is `HeadNotReviewed` too; a conflict is `conflict`; the task's branch is deleted after. `merged`: deletes the task's branch (gone already is fine), unless it holds more than what merged or someone pushed to it since. After a merge (and when there is nothing to land), a branch the forge does not delete (protected, a delete the caller may not make, no answer) is a note on the landing, never a failure: the work landed, and a Retry would fail the same way. `discard`: deletes the task's branch, and a new branch that holds nothing its origin lacks; the landing service closes the pull request |
+| `runs.Lands` | `SourceControlLands` | `push`: the head of the task's branch (`list_branches`); none is `unpushed` ("the agent did not push its branch"); nothing ahead of the target (`get_diff`) is `nothing`; a value of a secret is `secrets_found`. A new-branch task's work goes to its new branch: made at the task's head when the forge lacks it, else, while it is where the work service put it (`lease`), the task's branch merges into it through a proposal pinned to the head (with `pin`, only while the task's branch is at that head: else `HeadNotReviewed`, and nothing is put there); `branch_commit` is the head of the task's branch it read; the new branch is never deleted, as it is the head of the task's pull request, which GitHub and Forgejo close when its head branch goes. A conflict there is git's refusal (merge the new branch into the task's branch, push again), and the proposal that tried it is closed. `land` (Done with pull requests off, a subtask onto its family branch, a new-branch task onto its new branch): a base the forge lacks is made from `create_from` (`create_branch`; for a family branch, what the parent's work is cut from, `builds.whole_cut_from`: a parent's new branch is not on the forge before the parent's own review), then a proposal is opened and merged at once with `head_sha`; with `pin`, a task's branch at another head, or gone, lands nothing (`HeadNotReviewed`, before "nothing to land" and before a branch the agent did not push is git's refusal), and a push between the read and the merge is `HeadNotReviewed` too; a conflict is `conflict`; the task's branch is deleted after. `merged`: deletes the task's branch (gone already is fine), unless it holds more than what merged or someone pushed to it since. After a merge (and when there is nothing to land), a branch the forge does not delete (protected, a delete the caller may not make, no answer) is a note on the landing, never a failure: the work landed, and a Retry would fail the same way. `discard`: deletes the task's branch, and a new branch that holds nothing its origin lacks; the landing service closes the pull request |
 | `runs.Retargeting` | `SourceControlRetargeting` | The new target must be a branch of the repository (`list_branches`), or, for a new branch, is made from the old one. An `origin/` before either name is dropped: the forge has branches, not remotes. The runs and the landings record it; `PullRequestService.rebase` moves an open pull request onto it (`set_base`), and one the forge does not move keeps why on its record until the next push moves it |
 | `runs.SecretScan` | `SecretServiceScan` | The secret service's scan (`Secret.scan`) of the texts, with the keys of the secrets given to the project's agents |
 | `projects.BranchLister` | `SourceControlBranchLister` | The repository's branches (`list_branches`); `fetch` reads nothing more |
@@ -1355,7 +1407,7 @@ forge cut its own list); `MAX_FILE_PATCH` (256 KiB) of one file's patch and `MAX
 UTF-8 bytes: a file past a limit has no patch and `too_large`. A binary file (git's "Binary files … differ" or "GIT
 binary patch" line, no hunk) has no patch and `binary`. GitHub's compare gives no patch at all for a binary file: there
 it has neither a patch nor `binary`, as a file whose patch GitHub left out. Nothing to show gives `nothing` with its reason: `NoChanges`'
-kinds (`nothing`, `landed` with its commit, `gone`), `no_repository` (the project names none) and `unpushed` (the
+kinds (`nothing`, `landed` with its commit, `gone`, `no_repository` for a task that finished with nothing to land), `no_repository` (the project names none) and `unpushed` (the
 forge has no such branch). A repository the caller may not read, a missing base, a round with no head or one the
 branch no longer holds (a rebase, or a branch made again) are `WorkInvalid`; a forge that does not answer is `WorkUnavailable`; a refused
 `GetDiff` is IAM's `PermissionDeniedError`.
@@ -1841,6 +1893,20 @@ make test-work-core-parallel WORK_TESTS=tests      # tests/ only; `others`: all 
     head and opens its pull request into main. A push after QA: Done merges nothing onto the new branch and fails
     with "The task's branch moved after the review at …"; a Retry refuses again. Back to QA (the new branch takes the
     new head, pinned to it), then Done lands it, with the pull request left open for others.
+  - `a_split_task_lands_through_its_family_branch`: two subtasks, the second after the first, then the parent (a
+    person moves it), on `main` or on a new branch. The first subtask makes the family branch from `main`, the second
+    is cut from it, and the parent lands both files. On a new branch, that one is not made before the parent's QA, and
+    its pull request stays open. The family branch is deleted.
+  - `with_no_repository_tasks_finish_with_nothing_to_land`: a task alone, and a parent with two subtasks, the second
+    after the first: each finishes with the reason and one note.
+  - `a_first_subtask_is_reviewed_before_its_branch_is_pushed`: the reviewer's sandbox starts with neither the branch
+    nor the family branch on the forge. The sandbox double fails, as the real clone, when the forge has none of the
+    branches it is given.
+  - `a_parent_whose_project_names_a_repository_later_is_built_again`: a family finishes with nothing to land, its
+    project names a repository, and Done fails with the column where the parent is built. A new build starts there, and
+    its work lands.
+  - `a_repository_named_later_takes_the_work_of_a_new_build`: a task that finished with nothing to land goes back to
+    In progress once its project names a repository. A new build clones it, and its work lands.
   - `a_review_compares_with_what_its_build_was_cut_from`: a subtask before any sibling landed, and a task that lands
     on a new branch: the Review agent is told to compare with what the build's sandbox was asked to cut from, in the
     same order.
@@ -1850,8 +1916,8 @@ make test-work-core-parallel WORK_TESTS=tests      # tests/ only; `others`: all 
     refused while the forge lacks the branch, then while it lacks the clone's last commit; then it goes on.
 
   `host/landing_end_to_end_test.py` runs them on the in-memory forges (the default one and `github`), on SQLite and
-  PostgreSQL, in CI. `host/landing_live_test.py` runs those that land a task (not the push check, the hidden branch
-  and the compare branch) on live scratch repositories: Forgejo as the default forge,
+  PostgreSQL, in CI. `host/landing_live_test.py` runs those that land a task on a forge (not the push check, the hidden branch,
+  the compare branch and the one with no repository) on live scratch repositories: Forgejo as the default forge,
   GitHub as the named forge `github` and gitlab.com as the named forge `gitlab`, each beside an in-memory default
   forge. Each runs only when the variables of its adapter's own live test are set (see the file), and skips
   otherwise. Each run writes its own file on a branch of its own, and closes its pull request and deletes its branch

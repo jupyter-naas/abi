@@ -20,6 +20,12 @@ class TestInMemoryRuns(RunsContract):
     def runs(self):
         return InMemoryRuns()
 
+    @pytest.fixture
+    def without_repository(self):
+        runs = InMemoryRuns()
+        runs.repository = False
+        return runs
+
 
 async def test_a_session_waiting_for_an_answer_takes_no_prompt():
     runs = InMemoryRuns()

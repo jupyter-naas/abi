@@ -54,6 +54,7 @@ from naas_abi_core.services.work.tests.landing_world import (
     a_new_branch_task_with_a_push_after_the_review_merges_nothing,
     a_push_after_the_read_merges_nothing,
     a_push_after_the_review_merges_nothing,
+    a_split_task_lands_through_its_family_branch,
     landing_world,
     lands_after_a_review_round,
     lands_once_the_qa_helper_stopped,
@@ -174,3 +175,10 @@ def test_live_a_new_branch_task_with_a_push_after_the_review_merges_nothing_unti
     world: World, live
 ):
     a_new_branch_task_with_a_push_after_the_review_merges_nothing(world, live[0])
+
+
+@pytest.mark.parametrize("new_branch", [False, True], ids=["on main", "on a new one"])
+def test_live_a_split_task_lands_through_its_family_branch(
+    world: World, live, new_branch: bool
+):
+    a_split_task_lands_through_its_family_branch(world, live[0], new_branch)

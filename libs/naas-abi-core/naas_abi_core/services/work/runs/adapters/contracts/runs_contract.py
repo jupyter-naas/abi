@@ -1,5 +1,7 @@
 """Generic tests every `Runs` adapter must pass: the agent sessions the stage engine starts. Subclass and provide a
-`runs` fixture: the adapter, on a service where sessions start and take prompts."""
+`runs` fixture: the adapter, on a service where sessions start and take prompts, and whose projects name a repository.
+`StartContract` is what a start reports of the clone; its `without_repository` fixture is an adapter whose projects name
+none."""
 
 import dataclasses
 from typing import Any
@@ -32,7 +34,71 @@ def spec(run_id: str = "r1", **changes: Any) -> SessionStart:
     return dataclasses.replace(base, **changes)
 
 
-class RunsContract:
+FAMILY = "work/7-big-job"
+
+
+class StartContract:
+    """What a start reports of the branch it cut: what the landing of a task reads (`Run.base`, `Run.cloned`)."""
+
+    async def test_a_build_records_the_base_it_was_cut_from(self, runs):
+        started = await runs.start(spec(base_remote="origin/main"))
+
+        assert started.cloned
+        assert (started.base, started.base_remote, started.family_base) == (
+            "main",
+            "origin/main",
+            None,
+        )
+
+    async def test_a_subtask_s_build_records_its_family_branch_as_its_base(self, runs):
+        """Where it lands. The family branch has no remote branch that it is behind of: the forge makes it."""
+        started = await runs.start(spec(family=FAMILY, base_remote="origin/main"))
+
+        assert started.cloned
+        assert (started.base, started.base_remote, started.family_base) == (
+            FAMILY,
+            None,
+            "main",
+        )
+
+    async def test_a_subtask_s_build_with_no_base_records_its_family_branch(self, runs):
+        started = await runs.start(spec(family=FAMILY, base=None))
+
+        assert (started.cloned, started.base, started.family_base) == (
+            True,
+            FAMILY,
+            None,
+        )
+
+    async def test_a_build_on_a_new_branch_records_what_it_is_made_from(self, runs):
+        started = await runs.start(
+            spec(base="12-new", new_branch=True, new_from="develop")
+        )
+
+        assert (started.base, started.made_from) == ("12-new", "develop")
+
+    async def test_with_no_repository_a_build_records_no_base_and_no_clone(
+        self, without_repository
+    ):
+        for asked in (spec("r1"), spec("r2", family=FAMILY)):
+            started = await without_repository.start(asked)
+
+            assert not started.cloned
+            assert (started.base, started.base_remote, started.family_base) == (
+                None,
+                None,
+                None,
+            )
+
+    async def test_whether_a_start_would_clone_is_told_before_it(
+        self, runs, without_repository
+    ):
+        assert (await runs.recipient(spec())).clones
+        assert not (await runs.recipient(spec(branch=None, base=None))).clones
+        assert not (await without_repository.recipient(spec())).clones
+
+
+class RunsContract(StartContract):
     async def test_a_started_session_runs_its_brief(self, runs):
         started = await runs.start(spec())
 

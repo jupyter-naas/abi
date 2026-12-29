@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from dataclasses import replace as _replaced
 
 from naas_abi_core.services.work.runs.domain.models import (
+    NO_REPOSITORY,
     By,
     CheckState,
     CommentInfo,
@@ -686,6 +687,9 @@ class Member:
     onto: str | None = None  # what its landing landed onto
     commit: str | None = None  # what it landed as
     summary: Summary | None = None  # what its builder says it did
+    nothing: str | None = (
+        None  # why it landed with nothing on a branch (`TaskLanding.nothing`)
+    )
 
     @property
     def range(self) -> str | None:
@@ -718,6 +722,12 @@ class Family:
     # With `clone`: the branch of the repository the family branch is cut from (`builds.whole_cut_from`): what the
     # whole job is compared with. None: its default branch.
     cut_from: str | None = None
+
+    @property
+    def no_branch(self) -> bool:
+        """No subtask's work is on the family branch: each finished in a project that named no repository."""
+        landed = [m for m in self.subtasks if m.landed]
+        return bool(landed) and all(m.nothing == NO_REPOSITORY for m in landed)
 
 
 def links_context(linked: Sequence[LinkInfo], before: Sequence[LinkInfo]) -> str:
@@ -791,6 +801,8 @@ def _member(member: Member, current: int | None = None) -> str:
             parts.append(f"landed as {member.range}")
         elif member.commit:
             parts.append(f"landed with {member.commit[:SHORT]}")
+        elif member.nothing == NO_REPOSITORY:
+            parts.append("nothing to land (the project named no repository)")
         else:
             parts.append("nothing to land")
     elif member.branch:
@@ -801,12 +813,25 @@ def _member(member: Member, current: int | None = None) -> str:
     return f"- #{member.id} {member.title}{this}: {', '.join(parts)}"
 
 
+ONLY_THERE = (
+    "as the project named no repository: its work is only in its own sandbox and files"
+)
+# What the agents of a parent are told in place of a branch and of ranges of commits (`Family.no_branch`).
+NO_BRANCH = (
+    "The project named no repository when they finished, so nothing of them is on a branch and this sandbox does not "
+    "have their work: each one's is only in its own sandbox and files. `task.show <id>` prints a subtask with its "
+    "description, summary and notes."
+)
+
+
 def _landed_work(member: Member) -> str:
     """'- #<id> Board model: `0f1e..1a2b`', for the agents that read every subtask's work."""
     if member.range:
         return f"- #{member.id} {member.title}: `{member.range}`"
     if member.landed and member.commit:
         return f"- #{member.id} {member.title}: landed with `{member.commit[:SHORT]}` (read it with `git show`, and the commits before it)"
+    if member.landed and member.nothing == NO_REPOSITORY:
+        return f"- #{member.id} {member.title}: nothing landed, {ONLY_THERE}"
     if member.landed:
         return f"- #{member.id} {member.title}: nothing landed"
     return f"- #{member.id} {member.title}: {member.stage}, not landed"
@@ -829,6 +854,10 @@ def _predecessor(member: Member) -> str:
     if member.landed and member.commit:
         commit = member.commit[:SHORT]
         return f"- #{member.id} {member.title} landed with {commit}: `git show {commit}`, and the commits before it. {show}"
+    if member.landed and member.nothing == NO_REPOSITORY:
+        return (
+            f"- #{member.id} {member.title} had nothing to land, {ONLY_THERE}. {show}"
+        )
     if member.landed:
         return f"- #{member.id} {member.title} had nothing to land. {show}"
     where = f": its work is on branch {member.branch}" if member.branch else ""
@@ -905,6 +934,11 @@ def parent_context(family: Family, building: bool = False) -> str:
         if building
         else ""
     )
+    if family.no_branch:
+        return (
+            f"#{family.parent_id} was split into subtasks, each built, reviewed and finished by itself. {NO_BRANCH}\n"
+            f"{work}{yourself}"
+        )
     if family.branch:
         ref = (
             _origin(family.cut_from)
@@ -935,6 +969,8 @@ def _whole_job_from(family: Family) -> tuple[str, str]:
 
 def _ranges(family: Family) -> str:
     work = "\n".join(_summarized_work(m) for m in family.subtasks)
+    if family.no_branch:
+        return f"{NO_BRANCH}\n{work}"
     if family.branch:
         # The whole job on its family branch, in the parent's own checkout, or in the reviewer's clone.
         job, ref = _whole_job_from(family)
@@ -962,6 +998,8 @@ def final_again(family: Family) -> str:
     """What a parent's final reviewer, resumed, is told to read: every subtask's landed work, as it stands now, with
     what its builder says it did, and on a family branch, the whole job."""
     work = "\n".join(_summarized_work(m) for m in family.subtasks)
+    if family.no_branch:
+        return f"Read every subtask's work again. {NO_BRANCH}\n{work}"
     if family.branch:
         ref = _whole_job_from(family)[1]
         named = (

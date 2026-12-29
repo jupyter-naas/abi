@@ -19,7 +19,6 @@ import { Archive, Columns3, Kanban, List, Plus } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { Header } from '@/components/shell/header';
 import { Button } from '@/components/ui/button';
-import { ConfirmDialog } from '@/components/ui/dialogs';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Select } from '@/components/ui/input';
 import { Notice } from '@/components/ui/notice';
@@ -34,6 +33,7 @@ import { useShortcuts } from '@/components/work/work-shortcuts';
 import { BoardSidePanel } from '@/components/work/task-panel/board-side-panel';
 import { rememberBoardOrder } from '@/lib/work/board-order';
 import { workspaceTasks } from '@/lib/work/task-panel';
+import { ArchiveDialog } from '@/components/work/board/archive-dialog';
 import { ColumnsView } from '@/components/work/board/columns-view';
 import { ListView } from '@/components/work/board/list-view';
 import { MoveDialog } from '@/components/work/board/move-dialog';
@@ -544,16 +544,7 @@ export default function WorkBoardRoute() {
           }}
         />
       )}
-      <ConfirmDialog
-        open={archiveTask !== null}
-        title={archiveTask ? t('archiveTitle', { id: archiveTask.id }) : tCommon('archive')}
-        description={archiveTask ? t('archiveDetail', { title: archiveTask.title }) : undefined}
-        confirmLabel={tCommon('archive')}
-        destructive={false}
-        busy={archiving}
-        onConfirm={() => void archive()}
-        onCancel={() => setArchiveFor(null)}
-      />
+      <ArchiveDialog api={api} task={archiveTask} busy={archiving} onConfirm={() => void archive()} onCancel={() => setArchiveFor(null)} />
     </div>
   );
 }
