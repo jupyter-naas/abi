@@ -26,9 +26,11 @@ import { WorkShortcutsProvider, useShortcuts } from '@/components/work/work-shor
 import { WorkspaceWorkProvider } from '@/components/work/workspace-work';
 import { WorkApiError, type WorkApi } from '@/lib/work/api';
 import type { AgentSessionsApi } from '@/lib/agent-sessions/api';
+import { followChanges } from '@/lib/work/changes';
 import type { Project, Task, TaskDetail, TaskLandingState } from '@/lib/work/types';
 import { fakeDetail, fakeEvent, fakeLanding, fakeRun, fakeTask, fakeWorkflow } from '@/lib/work/work.testkit';
 import { MAX_FILE_BYTES } from '@/lib/work/task-panel';
+import { CHANGES_READ_DELAY_MS } from './use-changes';
 import { TaskPanel, type TaskPanelProps } from './task-panel';
 
 const PROJECT: Project = {
@@ -439,7 +441,7 @@ describe('TaskPanel: delete', () => {
 });
 
 describe('TaskPanel: a task with nothing to land', () => {
-  const NOTICE = "Nothing to land: the project names no repository. The work is only in the task's sandbox and files.";
+  const NOTICE = "Nothing to land: the project named no repository when this task finished. The work is only in the task's sandbox and files.";
   const dialog = () => document.querySelector('[role="dialog"]');
   const inDialog = (label: string) => Array.from(dialog()?.querySelectorAll('button') ?? []).find((b) => b.textContent === label) ?? null;
 
@@ -475,6 +477,21 @@ describe('TaskPanel: a task with nothing to land', () => {
     await mounted!.flush();
     expect($('work-tab-task')?.hasAttribute('hidden')).toBe(true);
     expect($('work-nothing-to-land')?.closest('[hidden]')).toBeNull();
+  });
+
+  it('says nothing more once the task is worked on again: its landing is gone', async () => {
+    const api = await open([7]);
+    expect($('work-nothing-to-land')).not.toBeNull();
+    api.landing.mockImplementation(async (id: number) => landingState(id));
+    const [{ onChange }] = vi.mocked(followChanges).mock.lastCall!;
+    await act(async () => {
+      onChange({ workspace: 'ws', project: 1, documents: [{ collection: 'task_landings', id: '7', deleted: true }] });
+      await new Promise((resolve) => setTimeout(resolve, CHANGES_READ_DELAY_MS + 50));
+    });
+    await mounted!.flush();
+    expect($('work-nothing-to-land')).toBeNull();
+    await askDelete();
+    expect(dialog()?.textContent).not.toContain('only copy');
   });
 
   it('says nothing for a task that landed, or whose landing was not read', async () => {

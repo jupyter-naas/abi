@@ -1,10 +1,7 @@
 """Where a task's changes are: the branch its reviewers read in the task's sandbox, from the runs' records. The same
 places as `Changes` tells a reviewer, and the QA helper's place: a build's branch, a parent's family branch."""
 
-from naas_abi_core.services.work.runs.domain.builds import (
-    lands_again,
-    parent_family_branch,
-)
+from naas_abi_core.services.work.runs.domain.builds import parent_family_branch
 from naas_abi_core.services.work.runs.domain.models import (
     NO_REPOSITORY,
     ChangesPlace,
@@ -24,13 +21,9 @@ def changes_place(
 ) -> ChangesPlace:
     """`build` is the task's latest build on a branch, `opened` the latest session on a parent's family branch. Raises
     NoChanges."""
-    if (
-        landing is not None
-        and landing.nothing == NO_REPOSITORY
-        and not lands_again(task, landing, build)
-    ):
+    if landing is not None and landing.nothing == NO_REPOSITORY:
         raise NoChanges(
-            "Nothing to land: the project names no repository. Its work is only in its sandbox and files.",
+            "Nothing to land: the project named no repository when it finished. Its work is only in its sandbox and files.",
             NO_REPOSITORY,
         )
     if task.landed:

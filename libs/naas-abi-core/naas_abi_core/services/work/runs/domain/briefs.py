@@ -802,7 +802,7 @@ def _member(member: Member, current: int | None = None) -> str:
         elif member.commit:
             parts.append(f"landed with {member.commit[:SHORT]}")
         elif member.nothing == NO_REPOSITORY:
-            parts.append("nothing to land (the project names no repository)")
+            parts.append("nothing to land (the project named no repository)")
         else:
             parts.append("nothing to land")
     elif member.branch:
@@ -814,7 +814,7 @@ def _member(member: Member, current: int | None = None) -> str:
 
 
 ONLY_THERE = (
-    "as the project names no repository: its work is only in its own sandbox and files"
+    "as the project named no repository: its work is only in its own sandbox and files"
 )
 # What the agents of a parent are told in place of a branch and of ranges of commits (`Family.no_branch`).
 NO_BRANCH = (

@@ -11,6 +11,7 @@ from typing import Any
 from naas_abi_core.services.work.runs.domain.builds import (
     build_to_land,
     lands_on_new_branch,
+    no_clone,
     parent_family_branch,
 )
 from naas_abi_core.services.work.runs.domain.landing import (
@@ -552,7 +553,10 @@ class PullRequestService:
         if why is None and build is not None and _base_of(task, build) is None:
             # A new branch whose origin the work service doesn't know: no pull request, so no review either (before
             # the entry's save, which would wait for a head no read can give).
-            why = f"The work service doesn't know which branch {task.target} was made from: no pull request."
+            why = (
+                no_clone(task, build)
+                or f"The work service doesn't know which branch {task.target} was made from: no pull request."
+            )
         if why is not None:
             if review and record is not None and not _follows(record):
                 record = _unreviewed(record, self._clock())
@@ -687,7 +691,9 @@ class PullRequestService:
                     f"{pushed.unpushed} The branch wasn't pushed, so PR #{record.number} would merge an older commit: "
                     "fix that, then Retry.",
                 )
-            return await self._none(task, record, pushed.unpushed)
+            # No branch there (`commit` None), and no agent that can push it.
+            anew = no_clone(task, build) if pushed.commit is None else None
+            return await self._none(task, record, anew or pushed.unpushed)
         if (
             not landing
             and not new_branch  # the push checked it, against `pin`, before it put anything on the new branch

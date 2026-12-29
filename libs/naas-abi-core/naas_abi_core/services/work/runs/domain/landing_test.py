@@ -19,6 +19,7 @@ from naas_abi_core.services.work.runs.domain.landing import (
     DISCARD_BROKE,
     LAND_BROKE,
     LINKED_AFTER_MOVE,
+    NAMED_MEANWHILE,
     NO_PERSON_LIFTED,
     NOTHING_LANDED,
     SAVED_ELSEWHERE,
@@ -40,6 +41,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     LandSpec,
     MovedIn,
     NoteInfo,
+    NotPushed,
     Origin,
     Phase,
     ProjectInfo,
@@ -2572,18 +2574,36 @@ async def test_an_older_build_that_cloned_keeps_the_task_from_finishing_too():
 
 
 async def test_a_project_that_names_a_repository_never_has_nothing_to_land():
-    """A build from before the project named it cloned nothing: the forge says that its branch was not pushed."""
-    w = await setup(
-        UNCLONED, projects=OnAForge(), lander=Lander(fail="did not push its branch")
-    )
+    """A build from before the project named it cloned nothing: only a new build can land, and the landing says so."""
+    w = await setup(UNCLONED, projects=OnAForge())
 
     failed = await entered_done(w)
 
-    assert failed.status is LandingStatus.FAILED
-    assert [spec.repository for spec in w.lander.lands] == ["acme/web"]
+    assert (failed.status, failed.git_refused) == (LandingStatus.FAILED, False)
+    assert "no clone of the repository" in failed.error
+    assert "Move the task to In progress: a new build starts there" in failed.error
+    assert w.lander.lands == []
 
 
-async def test_a_repository_named_while_the_landing_waited_is_read_again():
+async def test_a_subtask_with_no_clone_is_not_counted_as_git_s_refusal():
+    """It has a base, its family branch, so the forge is asked: no agent could push the branch that it lacks."""
+    w = await setup(
+        UNCLONED,
+        projects=OnAForge(),
+        lander=Lander(fail=NotPushed("The agent did not push its branch")),
+    )
+    a_subtask_of_31(w)
+
+    failed = await entered_done(w)
+
+    assert (failed.status, failed.git_refused) == (LandingStatus.FAILED, False)
+    assert "no clone of the repository" in failed.error
+    assert w.tasks.refusals == 0
+
+
+async def test_a_repository_named_while_the_landing_waited_lands_only_with_a_retry():
+    """The move asked for no right to land in a repository, as there was none: the Retry asks for it."""
+
     class NamedMeanwhile(Projects):
         reads = 0
 
@@ -2593,9 +2613,20 @@ async def test_a_repository_named_while_the_landing_waited_is_read_again():
 
     w = await setup(UNCLONED, projects=NamedMeanwhile())
 
-    await entered_done(w)
+    failed = await entered_done(w)
 
-    assert [spec.repository for spec in w.lander.lands] == ["acme/web"]
+    assert (failed.status, failed.error, failed.nothing) == (
+        LandingStatus.FAILED,
+        NAMED_MEANWHILE,
+        None,
+    )
+    assert w.lander.lands == [] and w.heard.landed == [] and w.tasks.written == []
+
+    # The person's Retry, which asked for the right, goes on: this build has no clone to land from.
+    await w.service.land(12)
+    await w.service.settled()
+
+    assert "no clone of the repository" in (await w.landings.get(12)).error
 
 
 @pytest.mark.parametrize("read", ["project", "runs"])
@@ -2678,6 +2709,82 @@ async def test_a_restart_does_not_mark_a_task_with_nothing_to_land_as_landed():
     await w.service.adopt()
 
     assert w.tasks.landed == []
+
+
+async def finished_with_nothing(w):
+    landed = await entered_done(w)
+    assert landed.nothing == NO_REPOSITORY
+    return landed
+
+
+async def test_a_task_that_goes_back_to_work_is_no_longer_finished():
+    w = await setup(UNCLONED)
+    await finished_with_nothing(w)
+
+    w.tasks.move("in_progress")
+    w.service.task_moved(12, "in_progress", "done")
+    await w.service.settled()
+
+    assert await w.landings.get(12) is None
+
+
+async def test_a_restart_forgets_the_finish_of_a_task_that_went_back_to_work_as_the_service_stopped():
+    w = await setup(UNCLONED)
+    finished = await finished_with_nothing(w)
+
+    await w.service.adopt()
+    assert await w.landings.get(12) == finished
+
+    w.tasks.move("in_progress")
+    await w.service.adopt()
+    assert await w.landings.get(12) is None
+
+
+async def test_a_finished_task_whose_project_names_a_repository_since_can_be_landed_by_hand():
+    """While it stays where it finished, it stays finished: only a person's Retry or their landing switch ends that."""
+    w = await setup(UNCLONED)
+    finished = await finished_with_nothing(w)
+    with pytest.raises(RunRefused, match="landed already"):
+        await w.service.land(12)
+
+    w.service._projects = OnAForge()
+    await w.service.adopt()
+    assert await w.landings.get(12) == finished
+
+    await w.service.land(12)
+    await w.service.settled()
+    failed = await w.landings.get(12)
+    assert (failed.status, failed.nothing) == (LandingStatus.FAILED, None)
+    assert "no clone of the repository" in failed.error
+
+
+async def test_a_finished_task_whose_landing_is_turned_off_is_kept_once_its_project_names_a_repository():
+    w = await setup(UNCLONED)
+    finished = await finished_with_nothing(w)
+    w.tasks.task_info = dataclasses.replace(w.tasks.task_info, lands=False)
+
+    async def turned_off():
+        w.service.landing_chosen(12, False)
+        await w.service.settled()
+        return await w.landings.get(12)
+
+    assert await turned_off() == finished
+    with pytest.raises(RunRefused, match="landed already"):
+        await w.service.discard(12)
+
+    class Broken(Projects):
+        async def project(self, project_id):
+            raise ConnectionError("the store did not answer")
+
+    w.service._projects = Broken()
+    assert await turned_off() == finished  # not read: nothing changes
+
+    w.service._projects = OnAForge()
+    kept = await turned_off()
+    assert (kept.status, kept.nothing) == (LandingStatus.NOT_LANDED, None)
+    await w.service.discard(12)
+    await w.service.settled()
+    assert (await w.landings.get(12)).status is LandingStatus.DISCARDED
 
 
 @pytest.mark.parametrize(

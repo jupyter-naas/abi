@@ -32,15 +32,27 @@ def cloned(run: Run) -> bool:
     return run.cloned if run.cloned is not None else run.base is not None
 
 
-def lands_again(task: TaskInfo, landing: TaskLanding | None, build: Run | None) -> bool:
-    """Whether a task that finished with nothing to land (`TaskLanding.nothing`) has work that can land since: its project
-    names a repository now, and its build cloned it, or for a parent a subtask's build did, which recorded the base of
-    its family branch. Any other task that landed never lands again."""
-    if landing is None or landing.nothing is None:
-        return False
-    if task.parent_id is None and task.base is not None:
-        return True
-    return build is not None and cloned(build)
+def landed_for_good(landing: TaskLanding | None, names_repository: bool) -> bool:
+    """Whether a landing is done with: nothing lands the task again, keeps its work or discards it. One that finished
+    with nothing on a branch (`TaskLanding.nothing`) is only while its project names no repository: once it names one,
+    the work has a place to land."""
+    return (
+        landing is not None
+        and landing.status is LandingStatus.LANDED
+        and (landing.nothing is None or not names_repository)
+    )
+
+
+def no_clone(task: TaskInfo, build: Run) -> str | None:
+    """What a person does about a build that can never push, as its session started when the project named no
+    repository and a session gets its clone only when it starts. None: it cloned one, or nobody recorded it."""
+    if build.cloned is not False:
+        return None
+    return (
+        f"The last build of #{task.id} has no clone of the repository, as the project named none when it started, so its "
+        f"work is not on the forge. Move the task to {task.workflow.label(build.column)}: a new build starts there, with "
+        "a clone. What the last one made is only in its sandbox and in the task's files: keep what you need of it."
+    )
 
 
 def has_landed(

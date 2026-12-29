@@ -135,17 +135,6 @@ def test_a_task_with_nothing_to_land_says_that_its_work_is_on_no_branch():
     assert (none.value.kind, none.value.commit) == (NO_REPOSITORY, None)
 
 
-def test_a_task_built_on_a_repository_since_it_finished_with_nothing_to_land_shows_its_changes():
-    finished = TaskLanding(
-        12, 1, LandingStatus.LANDED, "work/12-fix-login", T1, nothing=NO_REPOSITORY
-    )
-    failed = replace(finished, status=LandingStatus.FAILED, nothing=None)
-
-    for landing in (finished, failed):
-        shown = place(build=replace(BUILD, cloned=True), landing=landing)
-        assert shown == ChangesPlace("work/12-fix-login", "main")
-
-
 def test_work_that_was_discarded_after_the_build_has_no_branch_left():
     landing = TaskLanding(12, 1, LandingStatus.DISCARDED, "work/12-fix-login", T1)
 

@@ -392,7 +392,10 @@ def _filled(keys: Iterable[str | None]) -> tuple[str, ...]:
 def cut_points(spec: SessionStart) -> tuple[str, ...]:
     """Where the sandbox cuts a run's branch from when the remote does not have it: a subtask's family branch first
     (itself cut from where the parent lands), then the branch the task is made from (`new_from`) or cut from (`base`).
-    None: the remote's default branch."""
+    An agent that reads a branch built before says itself where it was cut from (`cut_from`). None: the remote's default
+    branch."""
+    if spec.cut_from:
+        return spec.cut_from
     points = [spec.family] if spec.family else []
     start = spec.new_from if spec.new_branch else spec.base
     if start:

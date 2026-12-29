@@ -3735,7 +3735,7 @@ def test_a_family_of_a_project_with_no_repository_is_never_told_of_a_branch_with
         parent_context(family, building=True),
         final_again(family),
     ):
-        assert only in text and "project names no repository" in text
+        assert only in text and "project named no repository" in text
         assert "git diff" not in text and "git log" not in text
         assert FAMILY not in text and "landed on" not in text
     assert only in subtask_context(family, 33)
@@ -3745,4 +3745,4 @@ def test_a_subtask_whose_branch_had_no_commits_still_only_says_that_nothing_land
     empty = dataclasses.replace(JOB.subtasks[0], onto=ONTO, commit=ONTO)
     family = dataclasses.replace(ON_FAMILY, subtasks=(empty,))
 
-    assert "names no repository" not in parent_context(family)
+    assert "named no repository" not in parent_context(family)

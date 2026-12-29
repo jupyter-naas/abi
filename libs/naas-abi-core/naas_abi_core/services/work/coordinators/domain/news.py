@@ -45,7 +45,7 @@ from naas_abi_core.services.work.coordinators.ports import (
 log = logging.getLogger(__name__)
 
 LANDED = "landed"
-NOTHING_LANDED = "It finished with nothing to land: its project names no repository, and its work is only in its sandbox and files."
+NOTHING_LANDED = "It finished with nothing to land: its project named no repository, and its work is only in its sandbox and files."
 FAILED = ("failed", "conflict")
 # What each kind of change is, and the kinds of wait that tell it too: a held task in a final column waits as its landing.
 MOVED, LANDS, LANDING_FAILED, HELD = "moved", "landed", "landing", "held"

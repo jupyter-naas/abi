@@ -13,8 +13,9 @@ from naas_abi_core.services.work.runs.domain.builds import (
     build_to_land,
     cloned,
     cut,
-    lands_again,
+    landed_for_good,
     lands_on_new_branch,
+    no_clone,
     parent_family_branch,
     whole_cut_from,
 )
@@ -30,6 +31,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     LandingStatus,
     LandSpec,
     MovedIn,
+    NotPushed,
     Origin,
     ProjectInfo,
     PullOutcome,
@@ -387,7 +389,7 @@ class LandingService:
             landing = await self._landings.get(task_id)
             if landing is not None and landing.status in BUSY:
                 raise RunRefused(BUSY[landing.status])
-            if landing is not None and landing.status is LandingStatus.LANDED:
+            if await self._for_good(landing):
                 raise RunRefused("It has landed already.")
             if discarded(landing, build):
                 raise RunRefused("Its work is discarded already.")
@@ -424,18 +426,20 @@ class LandingService:
     async def adopt(self) -> None:
         """At start, project by project: a landing cut short by a stop never finished: it can be retried, as can a
         discard. A landing waiting for the checks of its pull request goes on. A task whose landing is saved as landed
-        but the board never heard it learns it did."""
+        but the board never heard it learns it did. One that finished with nothing to land and left its column since is
+        no longer finished (`_left_done`)."""
         for project_id in await self._tasks.project_ids():
-            unaware = {
-                task.id
-                for task in [
-                    *await self._tasks.tasks_in(project_id),
-                    *await self._tasks.archived_in(project_id),
-                ]
-                if not task.landed
-            }
+            tasks = [
+                *await self._tasks.tasks_in(project_id),
+                *await self._tasks.archived_in(project_id),
+            ]
+            unaware = {task.id for task in tasks if not task.landed}
+            left = {task.id for task in tasks if not task.workflow.lands_in(task.stage)}
             for landing in await self._landings.of_project(project_id):
-                await self._adopt(landing, unaware)
+                if landing.nothing is not None and landing.task_id in left:
+                    await self._forget(landing.task_id)
+                else:
+                    await self._adopt(landing, unaware)
 
     async def _adopt(self, landing: TaskLanding, unaware: set[int]) -> None:
         if (
@@ -530,8 +534,7 @@ class LandingService:
             landed = await self._landings.get(task_id)
             if (
                 found is None
-                or landed is not None
-                and landed.status is LandingStatus.LANDED
+                or await self._for_good(landed)
                 or discarded(landed, found)
             ):
                 return None  # nothing to land, or done already
@@ -546,13 +549,17 @@ class LandingService:
         return landing, build, project
 
     async def _left_done(self, task_id: int, here: str) -> None:
-        """A landing or discard still waiting for the task's agents ends: a new build may use its checkout."""
+        """A landing or discard still waiting for the task's agents ends: a new build may use its checkout. A task that
+        finished with nothing to land is no longer finished: its landing goes, so nothing says that it is while it is
+        worked on again, and the column that lands decides anew."""
         async with self._lock(task_id):
             if task_id in self._at_work:
                 return  # git is at it: it finishes
             landing = await self._landings.get(task_id)
             if landing is not None and landing.status in BUSY:
                 await self._left(landing, here)
+            elif landing is not None and landing.nothing is not None:
+                await self._forget(task_id)
 
     async def _off_the_board(self, task_id: int) -> bool:
         try:
@@ -580,9 +587,9 @@ class LandingService:
         landing = await self._landings.get(task_id)
         if build is None or discarded(landing, build):
             return
-        if landing is not None and (
-            landing.status in BUSY or landing.status is LandingStatus.LANDED
-        ):
+        if landing is not None and landing.status in BUSY:
+            return
+        if await self._for_good(landing):
             return
         now = self._clock()
         await self._save(
@@ -635,16 +642,19 @@ class LandingService:
         landing = await self._landings.get(task_id)
         if landing is not None and landing.status in BUSY and not again:
             raise RunRefused(BUSY[landing.status])
-        if (
-            landing is not None
-            and landing.status is LandingStatus.LANDED
-            and not lands_again(task, landing, build)
-        ):
+        if await self._for_good(landing):
             raise RunRefused("It has landed already.")
         if discarded(landing, build):
             raise RunRefused("Its work was discarded: there is nothing left to land.")
         project = await self._projects.project(task.project_id)
         return build, project
+
+    async def _for_good(self, landing: TaskLanding | None) -> bool:
+        """`landed_for_good`, by the project as it is now. A read of it that fails is raised: it changes nothing."""
+        if landing is None or landing.nothing is None:
+            return landed_for_good(landing, False)
+        project = await self._projects.project(landing.project_id)
+        return landed_for_good(landing, project.forge is not None)
 
     async def _parent_checkout(self, task: TaskInfo) -> int | None:
         """A subtask's parent, when its agents opened its checkout on the family branch, where the subtask lands."""
@@ -755,8 +765,16 @@ class LandingService:
         reviewed, nothing merges and the landing fails, saying so; a Retry refuses again. With no repository, and no
         review started, a task whose builds cloned none has nothing to land."""
         if project.forge is None:
-            # As it is now: it may name one since the landing started to wait for the task's agents.
+            # As it is now: it may name one since the landing started to wait for the task's agents. The move that
+            # started it asked for no right to land there (`host.landing_rules.landable`): a Retry does.
             project = await self._projects.project(task.project_id)
+            if project.forge is not None:
+                await self._end(landing, LandingStatus.FAILED, error=NAMED_MEANWHILE)
+                return
+        elif build.base is None and (why := no_clone(task, build)):
+            # It was cut from no branch of the repository, so it lands on none: only a new build does.
+            await self._end(landing, LandingStatus.FAILED, error=why)
+            return
         if self._pull_landing is not None and await self._pull_landing.takes(
             task, project, build
         ):
@@ -812,6 +830,10 @@ class LandingService:
             await self._end(landing, LandingStatus.FAILED, error=error)
             return
         except GitRefused as refusal:
+            if isinstance(refusal, NotPushed) and (why := no_clone(task, build)):
+                # No agent can push it, so no landing agent clears the way: a person has it built again.
+                await self._end(landing, LandingStatus.FAILED, error=why)
+                return
             await self._count_refusal(landing.task_id)
             await self._end(
                 landing, LandingStatus.FAILED, error=str(refusal), git_refused=True
@@ -912,8 +934,8 @@ class LandingService:
         """The task finishes with nothing on a branch: landed, so all that waits for it goes on, with the reason on its
         landing and in a note. One that left the column that lands while this was decided finishes nothing. The board
         is not told that it landed (`Task.landed`): that says that its work is on a branch for good, and nothing asks
-        for the right to land it again (`host.landing_rules.landable`). Built on a repository later, this one lands
-        (`lands_again`)."""
+        for the right to land it again (`host.landing_rules.landable`). This one can land later: once the project names
+        a repository (`landed_for_good`), or built again (`_left_done`)."""
         async with self._lock(landing.task_id):
             try:
                 task = await self._tasks.task(landing.task_id)
@@ -930,7 +952,9 @@ class LandingService:
         if landed is None:
             return  # saved elsewhere meanwhile: what is stored stands, and the next event reads it
         try:
-            await self._tasks.add_note(landing.task_id, NOTHING_LANDED)
+            notes = await self._tasks.notes(landing.task_id)
+            if all(note.body != NOTHING_LANDED for note in notes):  # finished so before
+                await self._tasks.add_note(landing.task_id, NOTHING_LANDED)
         except LookupError:
             pass  # deleted or archived meanwhile: its landing says so
         except Exception:
@@ -1383,6 +1407,10 @@ class LandingService:
         return saved
 
 
+NAMED_MEANWHILE = (
+    "The project named a repository while the landing waited for the task's agents, so nothing landed: Retry to land it "
+    "there."
+)
 NOTHING_LANDED = (
     "Nothing to land: the project names no repository, so nothing landed. The work is only in the task's sandbox and "
     "files."

@@ -485,7 +485,9 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   compare with the branch of `origin` the work was cut from (`builds.cut_from`, in the order of `cut_points`), since a
   clone has most branches only so: for a subtask the family branch, else, while the forge has none (no subtask landed
   yet: the first one that lands makes it), where that one is cut from, both named in the text; for a new branch the one it is made from, as the forge
-  gets the new branch only in QA, at the task's own head. `Stay.clone`, `Changes.clone` and
+  gets the new branch only in QA, at the task's own head. The sandbox of each agent that reads the branch (a reviewer, a
+  helper, the landing agent) has the same cut points (`SessionStart.cut_from`): it starts also when the build pushed
+  nothing. `Stay.clone`, `Changes.clone` and
   `Family.clone` say that the project has a repository. A project with no repository, or a run with no branch, starts
   with no clone, and its briefs ask for no push. A brief alone is not enough: the agent's own move checks it (see
   "The call for agents"). `SessionStart.setup` is not
@@ -833,7 +835,21 @@ keep that of such a task. It is decided after the task's agents stopped, on a ne
 
 The board is not told that such a task landed (`Task.landed` stays False: that mark says that the work is on a branch
 for good, and a move into Done of a task that has it asks for no right to land). When the project names a repository
-later and the task is built again there, it lands (`builds.lands_again`), with the rights of a first landing.
+later, the task can land there, with the rights of a first landing.
+
+**Decision: how long such a finish lasts.**
+- While the task stays in the column, it stays finished: what came after it goes on, also when the project names a
+  repository later, so that naming one does not take back each task that finished before. But it is no longer done for
+  good (`builds.landed_for_good`, the one rule of the landing service): a Retry (`LandTask`) lands it, and with its
+  landing turned off its work is kept and can be discarded. A read of the project that fails changes nothing.
+- When it leaves the column, it is no longer finished: its landing record goes (`_left_done`, or `adopt` after a stop),
+  so no reader says "nothing to land" of a task that is worked on. The column that lands decides anew.
+- A repository named while a landing waits for the task's agents fails that landing (`NAMED_MEANWHILE`): its move asked
+  for no right to land, and the Retry does.
+- A session gets its clone only when it starts. So once the project names a repository, an agent whose last session has
+  no clone starts a new one, not a resume (`RunService._lacks_its_clone`), and a new build says it in a note
+  (`BUILT_ANEW`): the old sandbox keeps what the last build made. A task that goes to the column that lands with no new
+  build fails, and the reason says to have it built again (`builds.no_clone`).
 
 **Decision: who archives the only copy.** `ArchiveRules.auto_archivable` says no for such a task: the work service
 never archives it by itself, alone or with its parent. A person can. `ArchiveRules.finished` is the other question,
@@ -1857,6 +1873,11 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
     its pull request stays open. The family branch is deleted.
   - `with_no_repository_tasks_finish_with_nothing_to_land`: a task alone, and a parent with two subtasks, the second
     after the first: each finishes with the reason and one note.
+  - `a_first_subtask_is_reviewed_before_its_branch_is_pushed`: the reviewer's sandbox starts with neither the branch
+    nor the family branch on the forge. The sandbox double fails, as the real clone, when the forge has none of the
+    branches it is given.
+  - `a_repository_named_later_takes_the_work_of_a_new_build`: a task that finished with nothing to land goes back to
+    In progress once its project names a repository. A new build clones it, and its work lands.
   - `a_review_compares_with_what_its_build_was_cut_from`: a subtask before any sibling landed, and a task that lands
     on a new branch: the Review agent is told to compare with what the build's sandbox was asked to cut from, in the
     same order.

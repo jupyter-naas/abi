@@ -565,6 +565,69 @@ async def test_a_branch_whose_file_list_the_forge_cut_gets_no_pull_request_and_d
     assert w.forge.head(repository, "main") == start
 
 
+async def finished_then_named(w, repository, pull_requests: bool = False):
+    """A task that finished with nothing to land, in a project that names a repository since."""
+    task = await w.board.create(1, "Fix login", stage="qa")
+    await w.runs.save(dataclasses.replace(build(task.id), base=None, cloned=False))
+    await move(w, task.id, "done")
+    assert (await w.landings.get(task.id)).nothing == NO_REPOSITORY
+    w.forge.repository(repository, [])
+    w.projects.info = dataclasses.replace(
+        w.projects.info, forge=ForgeInfo(repository), pull_requests=pull_requests
+    )
+    return task
+
+
+@pytest.mark.parametrize("pull_requests", [False, True])
+async def test_a_repository_named_later_does_not_have_the_work_of_a_build_with_no_clone(
+    repository, pull_requests
+):
+    w = await world(None, pull_requests=False)
+    task = await finished_then_named(w, repository, pull_requests)
+
+    await move(w, task.id, "in_progress")
+    assert await w.landings.get(task.id) is None
+    if pull_requests:
+        await move(w, task.id, "qa")
+        reason = (await w.pulls.get(task.id)).reason
+        assert "no clone of the repository" in reason and "push it" not in reason
+    await move(w, task.id, "done")
+
+    landing = await w.landings.get(task.id)
+    assert (landing.status, landing.nothing) == (LandingStatus.FAILED, None)
+    assert "no clone of the repository" in landing.error
+    assert "Move the task to In progress: a new build starts there" in landing.error
+    # No landing agent can push it.
+    assert not landing.git_refused
+    await w.service.land(task.id)  # refused no more as landed: a Retry says the same
+    await w.service.settled()
+    assert (await w.landings.get(task.id)).status is LandingStatus.FAILED
+
+
+async def test_work_built_on_a_repository_named_later_is_kept_with_landing_off(
+    repository,
+):
+    w = await world(None, pull_requests=False)
+    task = await finished_then_named(w, repository)
+    await move(w, task.id, "in_progress")
+    await w.runs.save(
+        dataclasses.replace(
+            build(task.id), id="again", cloned=True, started_at=T0 + timedelta(hours=1)
+        )
+    )
+    w.forge.push(repository, branch(task.id), {"login.py": "fixed = True\n"})
+    await w.board.choose_landing(task.id, False)
+
+    await move(w, task.id, "done")
+
+    landing = await w.landings.get(task.id)
+    assert (landing.status, landing.nothing) == (LandingStatus.NOT_LANDED, None)
+    await w.service.discard(task.id)
+    await w.service.settled()
+    assert (await w.landings.get(task.id)).status is LandingStatus.DISCARDED
+    assert w.forge.head(repository, branch(task.id)) is None
+
+
 async def test_with_pull_requests_off_a_cut_file_list_lands_nothing(repository):
     w = await world(repository, pull_requests=False)
     w.forge.cut(repository, 1)

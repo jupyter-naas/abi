@@ -422,6 +422,9 @@ class SessionStart:
     new_from: str | None = None
     family: str | None = None
     parent_id: int | None = None
+    # An agent that reads a branch built before (a reviewer, a helper, the landing agent): the branches its sandbox cuts
+    # it from when the remote lacks it, the first one the remote has, as its build's did.
+    cut_from: tuple[str, ...] = ()
     setup: str = ""  # the project's setup, run once in a new checkout
     organisation_id: str | None = None  # an organisation coordinator's scope
     on_behalf_of: str | None = None  # the principal id a Master runs for
@@ -1534,6 +1537,10 @@ class GitRefused(LandingFailed):
     way, the base checked out in another checkout or not a fast-forward, a push the remote rejected. The landing agent
     can clear the way. Anything else that stops a landing (a checkout gone, its sandbox failing) is a plain
     LandingFailed."""
+
+
+class NotPushed(GitRefused):
+    """The forge has no such branch: the task's agent did not push it."""
 
 
 class NotLanded(GitRefused):
