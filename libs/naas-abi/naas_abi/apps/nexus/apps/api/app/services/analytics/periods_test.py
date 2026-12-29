@@ -25,6 +25,13 @@ def test_usage_calendar_contains_the_whole_selected_leap_year() -> None:
     assert calendar.slots[-1].label == "2024-12-31"
 
 
+def test_the_last_year_is_not_empty_on_new_years_day() -> None:
+    now = datetime(2027, 1, 1, 9, tzinfo=UTC)
+    selected, calendar = resolve_usage_windows("last_year", "Europe/Paris", now)
+    assert selected == calendar
+    assert calendar.slots[0].label == "2026-01-02"
+
+
 def test_the_four_periods_are_the_only_ones() -> None:
     assert PERIODS == ("today", "yesterday", "this_week", "this_month")
     with pytest.raises(ValueError):

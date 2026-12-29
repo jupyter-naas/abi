@@ -109,7 +109,8 @@ def resolve_period(period: str, timezone: str | None, now: datetime | None = Non
 def resolve_usage_windows(
     period: UsagePeriod, timezone: str, now: datetime
 ) -> tuple[PeriodWindow, PeriodWindow]:
-    """The account's selected calendar period and its rolling one-year calendar."""
+    """The account's selected calendar period and its rolling one-year calendar, which
+    ``last_year`` selects as well."""
     tz = zone(timezone)
     current = now.astimezone(tz)
     today = _local_midnight(current, tz)
@@ -140,4 +141,5 @@ def resolve_usage_windows(
         if (today.month, today.day) == (2, 29)
         else today.replace(year=today.year - 1)
     )
-    return window(period, start), window("last_year", anniversary + timedelta(days=1))
+    calendar = window("last_year", anniversary + timedelta(days=1))
+    return calendar if period == "last_year" else window(period, start), calendar

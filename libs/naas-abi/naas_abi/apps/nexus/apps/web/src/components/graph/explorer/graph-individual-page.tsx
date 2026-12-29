@@ -70,7 +70,7 @@ import { authFetch } from '@/stores/auth';
 import type { InstanceDetail } from '../instance-detail-editor';
 import type { ApiDiscoveryInstance } from '../individuals-table';
 import { GraphExploreMode } from './graph-explore-mode';
-import { NetworkBar, type NetworkBarSlots } from './graph-network-bar';
+import { exploreBar } from './graph-network-bar';
 import './graph-explorer.css';
 import '@/components/ontology/ontology-context.css';
 import '../instance-browser.css';
@@ -145,7 +145,7 @@ function InstanceExplore({
     <Card flush title={t('exploreTitle')} description={t('exploreDescription')}>
       <div className="graph-network-workspace graph-individual-explore" data-mode="explore" data-instance-explore>
         <GraphExploreMode
-          bar={(slots: NetworkBarSlots = {}) => <NetworkBar mode="explore" onMode={() => undefined} modes={false} {...slots} />}
+          bar={exploreBar}
           target={{ scope: 'workspace', workspaceId }}
           graphUri={graphUri}
           graphLabel={graphLabel}

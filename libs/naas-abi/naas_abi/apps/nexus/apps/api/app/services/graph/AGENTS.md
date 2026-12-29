@@ -85,10 +85,16 @@ rule of its own.
   in lists and are left out of the network until someone expands a role, a service or a feature
   (`explorer.network`).
 - The graph about a person (`graph/platform/user/<id>`, #2236, ADR `20261227_user_graphs`) is
-  in every workspace's view, for that person (`graph_iam.own_graph`), and in no other list: IAM
+  in every workspace's view, for that person (`graph_iam.own_graphs`), and in no other list: IAM
   seals its reads to them, so a platform administrator is refused it on every route. It says
   where they belong, what IAM allows them there, on everything or on some things only, from which
   policies and groups, and what they can use of what each workspace offers (#2347).
+- **Account › My graphs reads the Explorer over the caller's own graphs** (#2347).
+  `/me/explorer/...` are the same routes (`_explorer_routes`), for anyone signed in: the scope is
+  `person_scope`, the graphs of `graph_iam.own_graphs` read only. A new graph about a person joins
+  the view by being added to that list. `POST /me/explorer/opening` (`opening.py`) is what the
+  page opens on: the person and two steps around them, 50 cards at most, one card per IRI
+  whatever the graphs, none apart. A view as someone is refused them (`READS_BY_POST`).
 - Dropping or clearing a graph shared for writing is the owning workspace's alone.
 - Strings that reach SPARQL are escaped (`query/sparql_safe.py`): Nexus reads every
   graph as itself when it consults its application graph.

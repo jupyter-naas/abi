@@ -1273,6 +1273,7 @@
       "appearance": "Appearance",
       "apiKeys": "API Keys",
       "usage": "Usage",
+      "myGraphs": "My graphs",
       "backToSettings": "Back to settings"
     },
     "accountMenu": {
@@ -1581,6 +1582,15 @@
         "saveFailed": "Could not save your language to your account",
         "notSet": "Not set"
       }
+    },
+    "myGraphs": {
+      "title": "My graphs",
+      "subtitle": "What you may do on the platform and where it comes from, around you. Only you can see it.",
+      "loading": "Loading your graphs…",
+      "empty": "Your graph is being prepared. Come back in a few minutes.",
+      "recentActivity": "Recent activity",
+      "allActivity": "See all in Usage",
+      "noActivity": "No activity in the last twelve months"
     },
     "usage": {
       "title": "Usage",
@@ -3610,6 +3620,7 @@
       }
     },
     "exploration": {
+      "opening": "Only the closest cards are drawn: open one to see everything it leads to.",
       "modes": {
         "explore": {
           "label": "Explore",
@@ -3671,6 +3682,7 @@
       "errors": {
         "network": "Could not load the network.",
         "neighbours": "Could not load the neighbours.",
+        "path": "Could not find how this instance is linked to you.",
         "category": "Could not load the category."
       },
       "allHidden": "Every instance is hidden or filtered out.",
@@ -11728,7 +11740,8 @@
           "profile": "Your name, photo and contact details",
           "appearance": "Light or dark theme",
           "api-keys": "Your keys to call the API",
-          "usage": "Your activity across organizations and workspaces"
+          "usage": "Your activity across organizations and workspaces",
+          "my-graphs": "What you may do here, in one network around you"
         },
         "scope": {
           "workspaceOrganization": "The organization of the workspace below. Another one opens its first workspace",

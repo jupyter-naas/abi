@@ -85,6 +85,9 @@ export function NetworkBar({
   );
 }
 
+/** Explore alone, without the tabs of the other modes (an instance's page, My graphs). */
+export const exploreBar = (slots: NetworkBarSlots = {}) => <NetworkBar mode="explore" onMode={() => undefined} modes={false} {...slots} />;
+
 /** A tab that leads elsewhere (never the active one where it is drawn). */
 export function BarTabButton({ tab, first = false }: { tab: BarTab; first?: boolean }) {
   const Icon = tab.icon;
@@ -109,4 +112,4 @@ export function BarTabButton({ tab, first = false }: { tab: BarTab; first?: bool
 
 /** The bar's search box, as the database views' one. */
 export const NETWORK_SEARCH_INPUT =
-  'h-8 w-48 border bg-background ps-7 pe-2 text-xs focus:outline-none focus:w-72 focus:ring-0 focus-visible:ring-0 sm:w-64 sm:focus:w-[22rem]';
+  'h-8 w-48 border bg-background ps-7 pe-2 text-xs focus:outline-none focus:w-52 focus:ring-0 focus-visible:ring-0 sm:w-64 sm:focus:w-[22rem]';

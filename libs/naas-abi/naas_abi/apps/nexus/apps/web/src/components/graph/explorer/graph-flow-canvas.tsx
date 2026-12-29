@@ -110,6 +110,7 @@ const DiscNode = memo(function DiscNode({ data }: NodeProps<Node<CardData>>) {
 });
 
 const nodeTypes = { card: CardNode, disc: DiscNode };
+const NO_WAY: string[] = [];
 const CARD_W = 180;
 /** A small graph is framed at its real size, not blown up to fill the canvas. */
 const FIT_MAX_ZOOM = 1;
@@ -123,6 +124,7 @@ export function GraphFlowCanvas({
   showEdgeLabels,
   fitKey,
   frameSelection = false,
+  way = NO_WAY,
   onSelect,
   onOpen,
   ariaLabel,
@@ -143,6 +145,8 @@ export function GraphFlowCanvas({
   fitKey: string;
   /** A selected node is framed with its neighbours only, not left far in the whole graph. */
   frameSelection?: boolean;
+  /** Individuals that stay in sight with the selected one: the way that leads to it. */
+  way?: string[];
   onSelect: (id: string | null) => void;
   /** Double click: expand an individual, drill into a cluster. */
   onOpen?: (id: string) => void;
@@ -152,13 +156,13 @@ export function GraphFlowCanvas({
   const flow = useRef<ReactFlowInstance<Node<CardData>, Edge> | null>(null);
   const linked = useMemo(() => {
     if (!selectedId) return null;
-    const ids = new Set([selectedId]);
+    const ids = new Set([selectedId, ...way]);
     for (const edge of edges) {
       if (edge.source === selectedId) ids.add(edge.target);
       if (edge.target === selectedId) ids.add(edge.source);
     }
     return ids;
-  }, [edges, selectedId]);
+  }, [edges, selectedId, way]);
   const flowNodes = useMemo<Node<CardData>[]>(
     () =>
       nodes.map((node) => {
@@ -180,7 +184,7 @@ export function GraphFlowCanvas({
   const flowEdges = useMemo<Edge[]>(
     () =>
       edges.map((edge) => {
-        const active = !!selectedId && (edge.source === selectedId || edge.target === selectedId);
+        const active = !!selectedId && (edge.source === selectedId || edge.target === selectedId || (way.includes(edge.source) && way.includes(edge.target)));
         const dimmed = !!selectedId && !active;
         return {
           id: edge.id,
@@ -202,7 +206,7 @@ export function GraphFlowCanvas({
           focusable: false,
         };
       }),
-    [edges, selectedId, showEdgeLabels, frameSelection],
+    [edges, selectedId, way, showEdgeLabels, frameSelection],
   );
 
   useEffect(() => {

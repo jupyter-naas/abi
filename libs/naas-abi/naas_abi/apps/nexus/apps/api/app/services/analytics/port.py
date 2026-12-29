@@ -235,7 +235,7 @@ class EventsResponse(BaseModel):
     events: list[AnalyticsEvent]
 
 
-UsagePeriod = Literal["this_week", "this_month", "this_year"]
+UsagePeriod = Literal["this_week", "this_month", "this_year", "last_year"]
 
 
 class UsageDay(BaseModel):
