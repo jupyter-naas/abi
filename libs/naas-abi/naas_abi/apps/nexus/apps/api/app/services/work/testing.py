@@ -315,10 +315,12 @@ def build_app(
     hub: Any = None,
     users: Directory | None = None,
     workspace_names: dict[str, str] | None = None,
+    by_nexus_id: bool = False,
 ) -> FastAPI:
     """The work routes for ``service``; ``hub``: the process's ``ChangeHub``; ``users``:
     Nexus's users (``directory()`` when not given); ``workspace_names``: Nexus's names of
-    workspaces, by id (none when not given: a label keeps the id)."""
+    workspaces, by id (none when not given: a label keeps the id); ``by_nexus_id``: the
+    calls name each person by their Nexus id, as Nexus does (``AsHeaderUser``)."""
     app = FastAPI()
     if hub is not None:
         app.state.work_changes = hub
@@ -326,7 +328,7 @@ def build_app(
     app.include_router(schedule_routes.router, prefix=PREFIX)
     app.include_router(review_routes.router, prefix=PREFIX)
     app.include_router(coordinator_routes.router, prefix=PREFIX)
-    app.add_middleware(AsHeaderUser, nexus=nexus)
+    app.add_middleware(AsHeaderUser, nexus=nexus, by_nexus_id=by_nexus_id)
 
     def signed_in(request: Request) -> User:
         name = request.headers.get("x-test-user", "ada")
