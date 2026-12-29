@@ -190,7 +190,7 @@ def test_a_portal_sign_in_for_an_app_is_refused_in_a_view(app) -> None:
 
 def test_a_persons_graphs_are_not_shown_in_a_view(app) -> None:
     """Account › My graphs is theirs alone (#2347): no read of it answers whoever views as them."""
-    for read in ("opening", "catalog", "neighbors", "instances", "paths"):
+    for read in ("opening", "catalog", "neighbors", "instances", "paths", "timeline"):
         refusal = _judge(app, f"/api/graph/me/explorer/{read}", b'{"workspace_id": "alpha"}')
         assert refusal is not None and refusal.status == 403, read
 

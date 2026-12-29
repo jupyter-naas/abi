@@ -46,6 +46,7 @@ ACCOUNT_ROUTES: dict[tuple[str, str], str] = {
         ("POST", f"/api/graph/me/explorer/{read}"): "the signed-in user's own graphs, read only"
         for read in (
             "catalog",
+            "timeline",
             "overview",
             "recount",
             "instances",

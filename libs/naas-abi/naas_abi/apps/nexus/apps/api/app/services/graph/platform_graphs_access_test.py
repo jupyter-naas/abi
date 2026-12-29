@@ -562,7 +562,6 @@ async def test_my_graphs_is_the_callers_own_and_opens_on_them(world) -> None:
         assert found["items"][0]["label"] == user.title()
         assert found["graph_uris"] == [world.graph_of(user)]
         assert _apart(found) == set() and len(found["items"]) <= 50
-    # Bob and the stranger belong to no workspace: their account at least.
     erin = {c["label"] for c in (await world.post("erin", f"{MINE}/opening", {})).json()["items"]}
     assert {"erin@example.org", "Acme", "Acme workspace"} < erin
 
@@ -575,6 +574,7 @@ async def test_no_one_reads_another_persons_graph_through_my_graphs(world) -> No
         "catalog": {},
         "overview": {},
         "instances": {},
+        "timeline": {},
         "network": {"instance_uris": [me]},
         "neighbors": {"instance_uri": me},
         "paths": {"source_uri": me, "target_uri": str(user_account_iri("dora"))},

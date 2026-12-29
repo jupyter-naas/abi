@@ -1585,7 +1585,7 @@
     },
     "myGraphs": {
       "title": "Mes graphes",
-      "subtitle": "Ce que vous pouvez faire sur la plateforme et d’où cela vient, autour de vous. Vous seul pouvez le voir.",
+      "subtitle": "Ce que vous pouvez faire sur la plateforme et d’où cela vient, autour de vous. Personne d’autre ne peut le voir.",
       "loading": "Chargement de vos graphes…",
       "empty": "Votre graphe est en préparation. Revenez dans quelques minutes.",
       "recentActivity": "Activité récente",
