@@ -246,7 +246,7 @@ def test_an_agent_that_was_stopped_is_told_so(world: World, project):
     with world.as_("mia"):
         world.work.stop_run(task_id, run.id)
     wait_for(lambda: world.run_of(task_id).status == "stopped", what="the stop")
-    wait_for(lambda: world.state(sid(run)) == "idle", what="the turn's end")
+    wait_for(lambda: world.state(sid(run)) == "stopped", what="its agent's stop")
     _answers(world, sid(run))
     world.work.host.run_settled()
 

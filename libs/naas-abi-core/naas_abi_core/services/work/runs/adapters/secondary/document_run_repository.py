@@ -20,12 +20,16 @@ from naas_abi_core.services.document.DocumentPort import (
 )
 from naas_abi_core.services.work.runs.domain.models import (
     Origin,
+    PlaceWait,
     Role,
     Run,
     RunChanged,
+    RunEnd,
     RunStatus,
     StopDue,
     StopKind,
+    Tell,
+    TellKind,
 )
 from naas_abi_core.services.work.runs.domain.providers import AgentPreset
 from naas_abi_core.services.work.store.documents import (
@@ -77,7 +81,52 @@ def run_data(run: Run) -> dict[str, Value]:
         "op": run.op,
         "task_version": run.task_version,
         "real": run.real,
+        "wait": _wait_data(run.wait),
     }
+
+
+def _wait_data(wait: PlaceWait | None) -> Value:
+    if wait is None:
+        return None
+    tell, end = wait.tell, wait.end
+    return {
+        "since": wait.since,
+        "stage": wait.stage,
+        "entry": wait.entry,
+        "ahead": wait.ahead,
+        "calling": wait.calling,
+        "tell": {
+            "kind": tell.kind.value,
+            "stage": tell.stage,
+            "previous": tell.previous,
+            "since": tell.since,
+        }
+        if tell is not None
+        else None,
+        "end": {**dataclasses.asdict(end), "status": end.status.value}
+        if end is not None
+        else None,
+    }
+
+
+def _wait(data: dict[str, Any] | None) -> PlaceWait | None:
+    """None also in a run stored before the field."""
+    if data is None:
+        return None
+    tell, end = data["tell"], data["end"]
+    return PlaceWait(
+        data["since"],
+        data["stage"],
+        data["entry"],
+        data["ahead"],
+        data["calling"],
+        Tell(TellKind(tell["kind"]), tell["stage"], tell["previous"], tell["since"])
+        if tell is not None
+        else None,
+        RunEnd(**{**end, "status": RunStatus(end["status"])})
+        if end is not None
+        else None,
+    )
 
 
 def run_of(stored: Stored) -> Run:
@@ -110,6 +159,7 @@ def run_of(stored: Stored) -> Run:
         op=data["op"],
         task_version=data["task_version"],
         real=data["real"],
+        wait=_wait(data.get("wait")),
         version=stored.version,
     )
 

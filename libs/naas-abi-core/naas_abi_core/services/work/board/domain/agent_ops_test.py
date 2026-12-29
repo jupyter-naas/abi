@@ -150,6 +150,7 @@ async def test_show_tells_the_agent_about_its_task(setup):
         "from_task": None,
         "after": [],
         "subtasks": [],
+        "agents": [],
         "branch": None,
         "landing": None,
         "pull_request": None,

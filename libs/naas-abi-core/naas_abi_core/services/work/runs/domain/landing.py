@@ -1155,7 +1155,7 @@ class LandingService:
 
     async def _live(self, task_id: int) -> list[Run]:
         """The task's live agent sessions, by the rule for readers: a run of a stage change counts once its card names
-        it."""
+        it. One that waits for a free place runs no agent in the sandbox."""
         try:
             stage_ops = (await self._tasks.task(task_id)).stage_ops
         except LookupError:
@@ -1163,7 +1163,9 @@ class LandingService:
         return [
             r
             for r in await self._runs.of_task(task_id)
-            if r.live and is_real_run(r, stage_ops)
+            if r.live
+            and r.status is not RunStatus.WAITING
+            and is_real_run(r, stage_ops)
         ]
 
     async def _left(self, landing: TaskLanding, here: str) -> None:

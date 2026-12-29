@@ -5,6 +5,7 @@ import itertools
 from dataclasses import dataclass, field
 
 from naas_abi_core.services.work.runs.domain.models import (
+    NoPlace,
     Recipient,
     SessionBlocked,
     SessionFailed,
@@ -45,6 +46,8 @@ class InMemoryRuns:
         # Why a session failed, as the agent session service says it (`fail_session`).
         self.reasons: dict[str, SessionFailure] = {}
         self.waiting = False
+        # How many live agents run at the same time (None: no limit): a start or a resume over it finds no place.
+        self.places: int | None = None
         # The state a new session reports first, when not RUNNING (or WAITING with `waiting`): STARTING, as the
         # service reports an agent still coming up.
         self.start_state: SessionState | None = None
@@ -72,6 +75,14 @@ class InMemoryRuns:
             SessionFailed(error) if isinstance(error, str) else error
         )
 
+    @property
+    def live(self) -> list[str]:
+        return [s.id for s in self.sessions.values() if not s.state.ended]
+
+    def _take_place(self) -> None:
+        if self.places is not None and len(self.live) >= self.places:
+            raise NoPlace("No free agent slot.")
+
     def _raise(self, operation: str) -> None:
         if (error := self.failures.pop(operation, None)) is not None:
             raise error
@@ -85,6 +96,7 @@ class InMemoryRuns:
         if (known := self._by_run.get(spec.run_id)) is not None:
             return self._started(self.sessions[known], spec)
         self._raise("start")
+        self._take_place()
         session_id = f"session-{next(self._ids)}"
         state = SessionState.WAITING if self.waiting else SessionState.RUNNING
         if self.start_state is not None:
@@ -129,6 +141,8 @@ class InMemoryRuns:
         if session.state is SessionState.FAILED:
             # As the service says it: a failed session never runs again.
             raise SessionGone(f"Session {session_id} is failed")
+        if session.state.ended:
+            self._take_place()
         session.state = (
             SessionState.WAITING
             if self.waiting

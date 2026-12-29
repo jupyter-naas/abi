@@ -31,6 +31,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
 )
 from naas_abi_core.services.iam.roles import WORK_ACCOUNT
 from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
+    FAILURE_EVENTS,
     AgentSessionRuns,
     _as_account,
     _as_caller,
@@ -66,7 +67,6 @@ UNCLEAR = "The answer names none of the request's options: {options}."
 REQUESTS = (EventKind.PERMISSION, EventKind.QUESTION)
 # The events of a run session that `session` reads at most, newest last.
 MAX_EVENTS = 200
-FAILURE_EVENTS = 20  # the last events of a failed session, where its error is
 
 
 class AgentSessionAgents(AgentSessionRuns):
@@ -183,12 +183,12 @@ class AgentSessionAgents(AgentSessionRuns):
         await _as_caller(lambda: self._sessions.cancel(session_id))
 
     async def stop(self, session_id: str) -> None:
-        """Its turn cancelled: the session stays open until the `agent_session` service stops its idle agent, and a
-        start resumes it. One ended already is nothing to stop; one that is gone too."""
+        """Its agent ends and gives its place back at once: the session keeps its sandbox, and a start resumes it. One
+        ended already is nothing to stop; one that is gone too."""
         state = await self.state(session_id)
         if state is None or state.ended:
             return
-        await self.cancel(session_id)
+        await _as_caller(lambda: self._sessions.stop(session_id))
 
     async def close(self, session_id: str) -> bool:
         """Its agent stops, its waits close and its sandbox is removed (`AgentSessions.close`): it never resumes.

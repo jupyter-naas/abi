@@ -34,15 +34,19 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionNotFoundError,
     SessionState,
 )
+from naas_abi_core.services.iam.roles import WORK_ACCOUNT
 from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
     AgentSessionRunEvents,
     AgentSessionRuns,
     cut_points,
 )
 from naas_abi_core.services.work.runs.domain.models import (
+    NoPlace,
+    NotAsked,
     Phase,
     Recipient,
     SessionFailed,
+    SessionFailure,
     SessionGone,
     SessionStart,
     SessionStarted,
@@ -139,6 +143,21 @@ def test_the_events_that_report_a_change_of_a_session(kind, reported):
     bus.handler(encode_event(SessionEvent("s1", 3, NOW, kind, {"request_id": "r1"})))
 
     assert heard == (["s1"] if reported else [])
+
+
+@pytest.mark.parametrize("state", list(SessionState))
+def test_a_session_that_runs_no_agent_any_more_frees_its_place(state):
+    bus = Bus()
+    freed: list[bool] = []
+    AgentSessionRunEvents(bus).follow(lambda _: None, lambda: freed.append(True))
+
+    bus.handler(
+        encode_event(SessionEvent("s1", 3, NOW, EventKind.STATUS, {"state": state}))
+    )
+    bus.handler(encode_event(SessionEvent("s1", 4, NOW, EventKind.PERMISSION, {})))
+
+    ended = (SessionState.STOPPED, SessionState.CLOSED, SessionState.FAILED)
+    assert freed == ([True] if state in ended else [])
 
 
 class StartedSessions:
@@ -453,3 +472,105 @@ def test_only_a_refusal_of_the_service_says_that_no_agent_was_started():
         with pytest.raises(Exception) as raised:
             _start(_runs(Failing()), _spec())
         assert isinstance(raised.value, SessionFailed) is refused, error
+
+
+@pytest.mark.anyio
+async def test_a_full_engine_is_no_place_for_a_start_and_for_a_resume():
+    class Full(Refusing):
+        def start(self, **asked: Any) -> Any:
+            raise self.error
+
+    full = _runs(Full(CapacityError("4 live agents already")))
+    with use_call_context(CallContext(principal=user("u-1"))):
+        with pytest.raises(NoPlace, match="4 live agents already"):
+            await full.start(_spec())
+        with pytest.raises(NoPlace):
+            await full.resume("s1", "")
+
+
+@pytest.mark.parametrize("reads", ["repository", "container"])
+def test_a_project_that_can_t_be_read_asks_for_no_start(reads):
+    def fails(workspace: str, project: int) -> str:
+        raise ConnectionError("no store")
+
+    sessions = StartedSessions()
+    runs = AgentSessionRuns(
+        sessions,
+        fails if reads == "container" else lambda w, p: "c",
+        repository_of=fails if reads == "repository" else lambda w, p: None,
+    )
+
+    with pytest.raises(NotAsked, match="no store"):
+        _start(runs, _spec())
+    assert sessions.starts == []
+
+
+class Ended(Sessions):
+    """A session with the events `kinds` gives, oldest first."""
+
+    def __init__(self, *events: tuple[EventKind, dict[str, Any]]) -> None:
+        super().__init__(a_session(last_seq=len(events)))
+        self._events = [
+            SessionEvent("s1", seq, NOW, kind, data)
+            for seq, (kind, data) in enumerate(events, start=1)
+        ]
+
+    def events(self, session_id: str, *, after_seq: int, limit: int) -> Any:
+        return [e for e in self._events if e.seq > after_seq][:limit]
+
+
+def _error(message: str, code: str | None = None) -> tuple[EventKind, dict[str, Any]]:
+    return EventKind.ERROR, {"message": message, "code": code}
+
+
+def _status(state: SessionState) -> tuple[EventKind, dict[str, Any]]:
+    return EventKind.STATUS, {"state": state.value}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("events", "failure"),
+    [
+        (
+            [_status(SessionState.STARTING), _error("No sandbox.", "start_failed")],
+            SessionFailure("No sandbox.", "start_failed"),
+        ),
+        ([_error("Old."), _error("New.")], SessionFailure("New.", None)),
+        (
+            [_error("No sandbox."), _status(SessionState.FAILED)],
+            SessionFailure("No sandbox.", None),
+        ),
+        # Its agent ran after the error: something else ended it.
+        ([_error("Old."), _status(SessionState.IDLE)], None),
+        ([_status(SessionState.FAILED)], None),
+        ([_error("Too old."), *[(EventKind.TEXT, {})] * 30], None),
+    ],
+)
+async def test_why_a_session_failed_is_its_last_error(events, failure):
+    adapter = AgentSessionRuns(Ended(*events), lambda w, p: "c")
+
+    assert await adapter.failure("s1") == failure
+
+
+@pytest.mark.anyio
+async def test_a_failure_that_can_t_be_read_is_not_known():
+    assert await runs().failure("s1") is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("state", list(SessionState))
+async def test_a_stop_ends_the_agent_and_is_not_asked_for_one_that_ended(state):
+    class Stopping(Sessions):
+        stops: list[tuple[str, str]] = []
+
+        def stop(self, session_id: str) -> Session:
+            self.stops.append((session_id, current_call_context().principal.id))
+            return self.get(session_id)
+
+    sessions = Stopping(replace(a_session(), state=state))
+    sessions.stops = []
+
+    await AgentSessionRuns(sessions, lambda w, p: "c").stop("s1")
+
+    ended = (SessionState.STOPPED, SessionState.CLOSED, SessionState.FAILED)
+    assert sessions.stops == ([] if state in ended else [("s1", WORK_ACCOUNT)])

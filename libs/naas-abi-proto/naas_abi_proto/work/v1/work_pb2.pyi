@@ -295,7 +295,7 @@ class TaskEvent(_message.Message):
     def __init__(self, id: _Optional[str] = ..., task_id: _Optional[int] = ..., kind: _Optional[str] = ..., author: _Optional[str] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., by_id: _Optional[str] = ..., by_name: _Optional[str] = ..., source: _Optional[str] = ..., target: _Optional[str] = ..., field: _Optional[str] = ...) -> None: ...
 
 class TaskRun(_message.Message):
-    __slots__ = ("id", "task_id", "agent", "column", "status", "started_at", "session_id", "ended_at", "error", "asked_at")
+    __slots__ = ("id", "task_id", "agent", "column", "status", "started_at", "session_id", "ended_at", "error", "asked_at", "ahead")
     ID_FIELD_NUMBER: _ClassVar[int]
     TASK_ID_FIELD_NUMBER: _ClassVar[int]
     AGENT_FIELD_NUMBER: _ClassVar[int]
@@ -306,6 +306,7 @@ class TaskRun(_message.Message):
     ENDED_AT_FIELD_NUMBER: _ClassVar[int]
     ERROR_FIELD_NUMBER: _ClassVar[int]
     ASKED_AT_FIELD_NUMBER: _ClassVar[int]
+    AHEAD_FIELD_NUMBER: _ClassVar[int]
     id: str
     task_id: int
     agent: str
@@ -316,7 +317,8 @@ class TaskRun(_message.Message):
     ended_at: _timestamp_pb2.Timestamp
     error: str
     asked_at: _timestamp_pb2.Timestamp
-    def __init__(self, id: _Optional[str] = ..., task_id: _Optional[int] = ..., agent: _Optional[str] = ..., column: _Optional[str] = ..., status: _Optional[str] = ..., started_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., session_id: _Optional[str] = ..., ended_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., error: _Optional[str] = ..., asked_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ...) -> None: ...
+    ahead: int
+    def __init__(self, id: _Optional[str] = ..., task_id: _Optional[int] = ..., agent: _Optional[str] = ..., column: _Optional[str] = ..., status: _Optional[str] = ..., started_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., session_id: _Optional[str] = ..., ended_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., error: _Optional[str] = ..., asked_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., ahead: _Optional[int] = ...) -> None: ...
 
 class TaskState(_message.Message):
     __slots__ = ("task_id", "held", "after", "after_hold", "runs")

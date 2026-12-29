@@ -89,7 +89,7 @@ def run_fact(run: Run) -> RunFact:
         run.agent,
         run.column,
         run.role.value,
-        run.status.value,
+        run.shown.value,
         run.started_at,
         run.session_id,
         run.ended_at,

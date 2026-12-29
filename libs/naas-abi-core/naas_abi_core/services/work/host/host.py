@@ -84,16 +84,19 @@ from naas_abi_core.services.work.host.organisation_adapters import (
 from naas_abi_core.services.work.projects.adapters.secondary.document_project_repository import (
     PROJECTS,
 )
+from naas_abi_core.services.work.runs.adapters.secondary.call_acting import CallActing
 from naas_abi_core.services.work.runs.adapters.secondary.refusing_runs import (
     RefusingRuns,
 )
 from naas_abi_core.services.work.runs.domain.models import (
     Recipient,
+    SessionFailure,
     SessionStart,
     SessionStarted,
     SessionState,
     SessionUnavailable,
 )
+from naas_abi_core.services.work.runs.domain.places import EVERY_SECONDS, StartQueue
 from naas_abi_core.services.work.runs.ports import BranchHeads, Runs
 from naas_abi_core.services.work.schedules.adapters.secondary.document_schedule_jobs import (
     SCHEDULE_JOBS,
@@ -212,8 +215,10 @@ class WorkHost:
         organisations: OrganisationBinding | None = None,
         landing: LandingBinding | None = None,
         heads: BranchHeads | None = None,
+        places_every: float = EVERY_SECONDS,
     ) -> None:
-        """`landing`: how tasks land (`source_control`); None: no task lands.
+        """`places_every`: how often the starts that wait for a free place are tried with no report of one.
+        `landing`: how tasks land (`source_control`); None: no task lands.
         `sessions`: the agent sessions of runs (`RefusingRuns` by default). `heads`: the branches of projects'
         repositories on the forge (`SourceControlBranchHeads`), read for the head of each review round (None: rounds
         record no head). `organisation_of`: a workspace's
@@ -228,6 +233,7 @@ class WorkHost:
         self._binding = organisations
         self.landing = landing
         self._heads = heads
+        self._places_every = places_every
         self._store = store
         self._objects = objects
         self._sessions = sessions or RefusingRuns()
@@ -253,6 +259,8 @@ class WorkHost:
     def _reset(self) -> None:
         """The state of one life of the loop; on the loop's thread only, once it runs."""
         self._workspaces: dict[str, WorkspaceWork] = {}
+        # The starts of every workspace that wait for a free place, in their order (made again at each adoption).
+        self._places = StartQueue(every=self._places_every, opened=False)
         self._composing: asyncio.Lock | None = None
         self._ready = False
         self._closing = False
@@ -450,6 +458,8 @@ class WorkHost:
                     else self._owners,
                     landing=self.landing,
                     heads=self._heads,
+                    places=self._places,
+                    acting=CallActing(),
                 )
                 work.runs.on_back(partial(self._came_back, workspace))
                 await work.adopt()
@@ -1051,6 +1061,15 @@ class WorkHost:
         with as_service_account("engine"):
             loop.call_soon_threadsafe(self._report, session_id)
 
+    def place_free(self) -> None:
+        """An agent of any session gave its place back: the starts that wait for one are tried. From any thread."""
+        loop = self._loop
+        if loop is not None and self.serving:
+            loop.call_soon_threadsafe(self._place_free)
+
+    def _place_free(self) -> None:
+        self._places.poke()
+
     def logins_changed(self, person: str) -> None:
         """The person's logins may run more than before (one added, a token replaced, room again): from any thread.
         Their coordinators, threads' agents and coordinators' Masters refused for want of a login may start again."""
@@ -1205,6 +1224,7 @@ class WorkHost:
                 await self._waits.settled()
             for org in list(self._organisations.values()):
                 await org.settled()
+            await self._places.settled()
             if not self._side:
                 return
 
@@ -1296,6 +1316,7 @@ class WorkHost:
         if busy or self._calls:
             log.warning("work host %s: %s; it stops serving", self.owner, reason)
         self._ready = False
+        self._places.drop()
         self._workspaces = {}
         self._following = {}
         self._fresh = set()
@@ -1342,7 +1363,10 @@ class WorkHost:
 
     async def _adopt(self, term: int) -> None:
         """Composes and adopts each workspace with projects, then serves. It ends early when the lease is lost. A
-        workspace whose adoption fails is adopted again at its first call."""
+        workspace whose adoption fails is adopted again at its first call. The starts that wait for a free place are
+        tried once each workspace put its own back in the queue."""
+        self._places.drop()
+        self._places = StartQueue(every=self._places_every, opened=False)
         self._workspaces = {}
         self._following = {}
         self._fresh = set()
@@ -1362,6 +1386,7 @@ class WorkHost:
             await self._adopt_organisations(term)
         if self._holds(term):
             self._ready = True
+            self._places.open()
             log.info("work host %s serves the work service", self.owner)
             # Serving: the calls do not wait for it. A call meanwhile is safe: the tick puts right an entry that a
             # stale read here left (it fires what the stored schedule says, and drops the entry of one gone or paused).
@@ -1462,6 +1487,7 @@ class WorkHost:
         self._ready = False  # no new call
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout
+        self._places.drop()  # no new start; the one in progress ends (`settled`)
         for work in list(self._workspaces.values()):
             await work.stop_refresh()
         ongoing = [*self._calls, *([self._job] if self._job is not None else [])]
@@ -1634,6 +1660,9 @@ class _Followed:
 
     async def taken(self, session_id: str) -> bool:
         return await self._sessions.taken(session_id)
+
+    async def failure(self, session_id: str) -> SessionFailure | None:
+        return await self._sessions.failure(session_id)
 
 
 class _HostLabels:

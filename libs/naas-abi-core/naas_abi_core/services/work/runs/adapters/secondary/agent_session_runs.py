@@ -11,14 +11,18 @@ states (`AgentSessionRunEvents`, the `RunEvents` port's binding).
   session's owner resumes or prompts it: anyone else's call fails (`SessionFailed`).
 - A cancel, a stop, a read of the state and a read of the events (`events`) are the work service's account's (`work`, `builtin.work`): it holds
   `GetSession`, `ReadEvents` and `Cancel` on the sessions under a `work:project`, and no other `agent_session` action.
-  A stop cancels the turn in progress: the session stays open until the `agent_session` service stops its idle agent,
-  and it can be resumed. A stop in a process that runs no agent fails with `SessionUnavailable`: nothing was done. So
+  A stop ends the session's agent (`AgentSessions.stop`): its place is free at once, its sandbox stays, and it can be
+  resumed. A terminal its owner holds goes on. A stop in a process that runs no agent fails with `SessionUnavailable`: nothing was done. So
   does a read of the state that does not reach the service: it is never "nothing to stop". An agent session is never
   deleted, so a stop that the account may not read the session for (a refusal, or "no such session", which is what
   IAM gives a caller that may not see it) fails with `SessionFailed`: it is never "ended already" either. A read of
   the state that is refused is `SessionUnavailable` (no telling); only "no such session" reads None.
 - A refusal to a person who does not own the session says so (`NOT_THE_OWNER`) for the caller's own calls. A call as
   the account, and each refusal over NATS (a plain `PermissionDeniedError`), gives the service's own text.
+
+**A full engine.** The `agent_session` service refuses a start or a resume over its limit of live agents: `NoPlace`,
+and nothing was made. The stage engine then has the run wait. A read of the work service's own that fails before the
+call is `NotAsked`: the call was not made.
 
 **The clone.** With `repository_of` (the project's `source_control` repository id, `<owner>/<name>` or
 `<forge>:<owner>/<name>`), a run on a branch starts its session with that repository cloned into its sandbox, on the
@@ -67,6 +71,7 @@ from naas_abi_core.services.agent_session.adapters.secondary.LivePublisherAdapte
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     AgentSessionError,
+    CapacityError,
     EventKind,
     NotOwnerError,
     ServiceNotRunningError,
@@ -81,9 +86,12 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
 from naas_abi_core.services.iam.IAMPorts import IAMError, PermissionDeniedError
 from naas_abi_core.services.iam.roles import WORK_ACCOUNT
 from naas_abi_core.services.work.runs.domain.models import (
+    NoPlace,
+    NotAsked,
     Recipient,
     SessionBlocked,
     SessionFailed,
+    SessionFailure,
     SessionGone,
     SessionStart,
     SessionStarted,
@@ -98,6 +106,9 @@ NOT_THE_OWNER = (
     "Only the person this run's agent session belongs to resumes it or prompts it."
 )
 NO_TASK = "Only the agent sessions of tasks start here."
+NOT_ASKED = "The work service could not read the task's project: {reason}"
+# The last events of a session, where the error that ended it is.
+FAILURE_EVENTS = 20
 NOT_READ = "The work service cannot read this agent session, so it was not stopped."
 # The starts a repeat is answered for: a repeat comes soon after its start (a retry).
 REMEMBERED_STARTS = 1024
@@ -114,6 +125,22 @@ _STATES: dict[AgentState, SessionState] = {
     AgentState.CLOSED: SessionState.CLOSED,
     AgentState.FAILED: SessionState.FAILED,
 }
+
+
+# The states of a session whose agent came up.
+RAN = frozenset(
+    state.value
+    for state in (
+        AgentState.IDLE,
+        AgentState.RUNNING,
+        AgentState.WAITING,
+        AgentState.TAKEN_OVER,
+    )
+)
+# The states of a session that runs no agent: its place is free.
+FREED = frozenset(
+    state.value for state in (AgentState.STOPPED, AgentState.CLOSED, AgentState.FAILED)
+)
 
 
 def run_state(state: AgentState) -> SessionState:
@@ -162,11 +189,15 @@ class AgentSessionRuns:
         profile = self.profile_of(spec.preset.provider)
 
         def start() -> tuple[Any, bool, tuple[str, ...] | None]:
-            repository = (
-                self._repository_of(workspace_id, project_id)
-                if self._repository_of is not None and spec.branch
-                else None
-            )
+            try:
+                repository = (
+                    self._repository_of(workspace_id, project_id)
+                    if self._repository_of is not None and spec.branch
+                    else None
+                )
+                container = self._project_container(workspace_id, project_id)
+            except Exception as error:
+                raise NotAsked(NOT_ASKED.format(reason=error)) from error
             clone: dict[str, Any] = (
                 {
                     "repository": repository,
@@ -178,7 +209,6 @@ class AgentSessionRuns:
             )
             if repository:
                 self._ensure_forge_user(repository)
-            container = self._project_container(workspace_id, project_id)
             with inside(container):
                 session = self._sessions.start(
                     workspace_id=workspace_id,
@@ -316,7 +346,7 @@ class AgentSessionRuns:
             raise
         if run_state(session.state).ended:
             return  # ended already: nothing to stop
-        await self.cancel(session_id)
+        await _as_account(lambda: self._sessions.stop(session_id))
 
     async def state(self, session_id: str) -> SessionState | None:
         try:
@@ -342,6 +372,13 @@ class AgentSessionRuns:
         open_ids = set(session.open_request_ids)
         return bool(open_ids) and open_ids <= set(session.taken_requests)
 
+    async def failure(self, session_id: str) -> SessionFailure | None:
+        try:
+            return await _as_account(lambda: _last_failure(self._sessions, session_id))
+        except Exception:  # noqa: BLE001 - the run then says that its agent did not start
+            log.warning("Why agent session %s ended was not read", session_id)
+            return None
+
     def events(self, session_id: str, after_seq: int = 0) -> SessionEventStream:
         """The session's events after `after_seq`, stored then live, opened as the work service's account (a
         blocking stream: read it in a thread of its own). `SessionFailed` for a session it may not read or that is
@@ -353,6 +390,25 @@ class AgentSessionRuns:
                 return self._sessions.stream(session_id, after_seq=after_seq)
 
         return _failing(opened)
+
+
+def _last_failure(sessions: Any, session_id: str) -> SessionFailure | None:
+    """The session's last error, unless its agent ran after it: what ended the session is then not that error."""
+    session = sessions.get(session_id)
+    events = sessions.events(
+        session_id,
+        after_seq=max(0, session.last_seq - FAILURE_EVENTS),
+        limit=FAILURE_EVENTS,
+    )
+    for event in reversed(list(events)):
+        if event.kind is EventKind.ERROR:
+            return SessionFailure(
+                str(event.data.get("message") or "").strip() or None,
+                str(event.data.get("code") or "") or None,
+            )
+        if event.kind is EventKind.STATUS and event.data.get("state") in RAN:
+            return None
+    return None
 
 
 def _filled(keys: Iterable[str | None]) -> tuple[str, ...]:
@@ -427,6 +483,8 @@ def _failing(call: Callable[[], Any], not_the_owner: str | None = None) -> Any:
         return call()
     except ServiceNotRunningError as exc:
         raise SessionUnavailable(str(exc)) from exc
+    except CapacityError as exc:
+        raise NoPlace(str(exc)) from exc
     except SessionNotFoundError as exc:
         raise SessionFailed("There is no such agent session.") from exc
     except NotOwnerError as exc:
@@ -459,12 +517,16 @@ class AgentSessionRunEvents:
     def __init__(self, bus: Any) -> None:
         self._bus = bus
         self._callback: Callable[[str], None] | None = None
+        self._freed: Callable[[], None] | None = None
 
-    def follow(self, callback: Callable[[str], None]) -> None:
-        """Gives `callback` the session id of each `REPORTED` event, from the bus's thread. Once per process: a bus
-        subscription has no end; a later call only replaces the callback."""
+    def follow(
+        self, callback: Callable[[str], None], freed: Callable[[], None] | None = None
+    ) -> None:
+        """Gives `callback` the session id of each `REPORTED` event, from the bus's thread, and calls `freed` when any
+        session, also one of no run, runs no agent any more: its place is free. Once per process: a bus subscription
+        has no end; a later call only replaces the callbacks."""
         first = self._callback is None
-        self._callback = callback
+        self._callback, self._freed = callback, freed
         if first:
             self._bus.subscribe(TOPIC, "#", self._on_message)
 
@@ -480,3 +542,12 @@ class AgentSessionRunEvents:
                 callback(event.session_id)
             except Exception:
                 log.exception("work: an agent session report failed")
+        if (
+            event.kind is EventKind.STATUS
+            and event.data.get("state") in FREED
+            and self._freed is not None
+        ):
+            try:
+                self._freed()
+            except Exception:
+                log.exception("work: a free place was not told")

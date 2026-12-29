@@ -425,7 +425,9 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 AgentSessionRunEvents,
             )
 
-            AgentSessionRunEvents(services.bus).follow(host.session_reported)
+            AgentSessionRunEvents(services.bus).follow(
+                host.session_reported, freed=host.place_free
+            )
         return host
 
     def organisation_binding(
@@ -3642,12 +3644,13 @@ def _run(run: run_models.Run) -> Run:
         run.task_id,
         run.agent,
         run.column,
-        str(run.status),
+        str(run.shown),
         run.started_at,
         run.session_id,
         run.ended_at,
         run.error,
         run.asked_at,
+        run.ahead,
     )
 
 

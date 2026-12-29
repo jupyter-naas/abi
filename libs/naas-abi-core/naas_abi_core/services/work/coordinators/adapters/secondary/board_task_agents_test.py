@@ -43,6 +43,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.in_memory_runs import (
 from naas_abi_core.services.work.runs.domain.models import (
     LandingStatus,
     Phase,
+    PlaceWait,
     PullState,
     PullStatus,
     Role,
@@ -559,3 +560,20 @@ async def test_a_repeated_create_keeps_one_note():
     assert [n.body for n in await world.board.notes(first.task_id)] == [
         "Added by the organisation coordinator."
     ]
+
+
+async def test_an_agent_that_waits_for_a_free_place_is_live_and_takes_no_message():
+    world = World()
+    task_id = await world.task_44()
+    world.sessions[task_id] = [
+        run(
+            "s7",
+            task_id,
+            status=RunStatus.WAITING,
+            wait=PlaceWait(T0, "in_progress", entry=True, ahead=1),
+        )
+    ]
+
+    [session] = (await world.agents.task(task_id)).sessions
+
+    assert (session.status, session.live) == ("waiting", True)

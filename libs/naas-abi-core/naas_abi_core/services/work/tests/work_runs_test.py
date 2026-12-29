@@ -593,10 +593,10 @@ def _sweep(world: World) -> None:
     host.run_settled()  # what it started in the background (a stop tried again)
 
 
-def test_a_task_sent_back_resumes_its_agent_that_stopped_when_idle(
+def test_a_task_sent_back_resumes_its_agent_that_stopped_as_the_task_left(
     world: World, project
 ):
-    """The build's agent stopped when idle (`stopped`), and a sweep forgot its ended run. The task comes back to In
+    """The build's agent stopped with its run (`stopped`), and a sweep forgot that ended run. The task comes back to In
     progress: the session is brought up again, slowly, and the run stays live meanwhile; the host follows it again,
     so a request reaches the run with no sweep."""
     task_id, started = _started_task(world, project)
@@ -606,10 +606,7 @@ def test_a_task_sent_back_resumes_its_agent_that_stopped_when_idle(
     wait_for(
         lambda: world.run_of(task_id).status == "stopped", what="the build to stop"
     )
-    wait_for(lambda: world.state(session_id) == "idle", what="the build's turn end")
-    world.clock.advance(61)
-    world.agent.runner.check_idle()
-    wait_for(lambda: world.state(session_id) == "stopped", what="the idle stop")
+    wait_for(lambda: world.state(session_id) == "stopped", what="its agent's stop")
     world.work.host.run_settled()
     _sweep(world)
     assert session_id not in world.work.host._following
@@ -1097,29 +1094,29 @@ def test_each_agent_session_state_has_a_run_state():
     assert set(_STATES) == set(AgentState)
 
 
-def test_a_taken_over_session_is_busy_and_a_stop_cancels_no_turn():
-    """The owner of a task's agent session may take it over: the run reads it
-    as running (not ended), and a stop cancels nothing (no turn runs)."""
+def test_a_taken_over_session_is_busy_and_its_stop_is_the_service_s():
+    """The owner of a task's agent session may take it over: the run reads it as running (not ended), and a stop is
+    asked of the `agent_session` service, which leaves the owner's terminal as it is."""
 
     class Sessions:
         def __init__(self) -> None:
-            self.cancels: list[str] = []
+            self.stops: list[str] = []
 
         def get(self, session_id: str) -> Any:
             return dataclasses.replace(
                 _session_of(session_id), state=AgentState.TAKEN_OVER
             )
 
-        def cancel(self, session_id: str) -> bool:
-            self.cancels.append(session_id)
-            return False
+        def stop(self, session_id: str) -> Any:
+            self.stops.append(session_id)
+            return self.get(session_id)
 
     sessions = Sessions()
     runs = AgentSessionRuns(sessions, lambda workspace, project: "c")
     state = asyncio.run(runs.state("s1"))
     assert state == RunSessionState.RUNNING and not state.ended
     asyncio.run(runs.stop("s1"))
-    assert sessions.cancels == ["s1"]
+    assert sessions.stops == ["s1"]
 
 
 def _session_of(session_id: str) -> Session:

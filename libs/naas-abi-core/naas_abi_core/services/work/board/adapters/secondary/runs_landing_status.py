@@ -2,7 +2,12 @@
 
 from collections.abc import Mapping, Sequence
 
-from naas_abi_core.services.work.board.domain.models import PullWork, Task, TaskWork
+from naas_abi_core.services.work.board.domain.models import (
+    AgentAtWork,
+    PullWork,
+    Task,
+    TaskWork,
+)
 from naas_abi_core.services.work.runs.domain.builds import build_to_land, has_landed
 from naas_abi_core.services.work.runs.domain.models import (
     PullRequestRecord,
@@ -70,7 +75,14 @@ class RunsLandingStatus:
                 landed_at=(landing.ended_at if landing else task.stage_since)
                 if landed
                 else None,
-                sessions=sum(r.status is not RunStatus.FAILED for r in runs),
+                sessions=sum(
+                    r.status is not RunStatus.FAILED and not r.not_begun for r in runs
+                ),
+                agents=tuple(
+                    AgentAtWork(r.agent, r.column, r.shown.value, r.ahead)
+                    for r in runs
+                    if r.live
+                ),
                 pushed_to=landing.pushed_to if landing else None,
                 pull_request=landing.pull_request if landing else None,
                 branch_note=landing.branch_note if landing else None,

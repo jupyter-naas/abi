@@ -44,6 +44,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     RunStatus,
     SecretInfo,
     SessionFailed,
+    SessionFailure,
     SessionState,
     SessionUnavailable,
     StageAgent,
@@ -341,10 +342,13 @@ async def setup(
     profiles=None,
     rounds=None,
     heads=None,
+    sessions=None,
+    places=None,
+    acting=None,
 ):
     """`waiting`: started and resumed sessions stop at a request before they take their prompt. `profiles`: the
     engine's map from agent providers to profiles."""
-    sessions = InMemoryRuns()
+    sessions = sessions or InMemoryRuns()
     sessions.waiting = waiting
     tasks = tasks or (task(),)
     if workflow is not None:
@@ -371,6 +375,8 @@ async def setup(
         profiles=profiles,
         rounds=rounds,
         heads=heads,
+        places=places,
+        acting=acting,
     )
     # Wired as the API's composition does with the board.
     source.on_link = service.agent_linked
@@ -1736,13 +1742,63 @@ async def test_a_session_whose_agent_session_ended_exits_and_is_unlinked():
     assert w.tasks.agents() == ()
 
 
-async def test_a_session_that_failed_exits_and_says_so():
+@pytest.mark.parametrize(
+    ("reason", "said"),
+    [
+        ("No login of yours can run it.", "No login of yours can run it."),
+        (None, "Its agent did not start."),
+    ],
+    ids=["its last error", "not read"],
+)
+async def test_a_session_whose_agent_never_started_fails_its_run_with_the_reason(
+    reason, said
+):
     w = await setup()
     run = await started(w, "scoping")
+    w.sessions.fail_session(run.session_id, reason, "no_credential")
 
-    await w.service.session_changed(12, run.session_id, SessionState.FAILED)
+    await w.service.report(12, run.session_id)
 
-    assert (await session(w, run.id)).end_reason == "its agent session failed"
+    failed = await session(w, run.id)
+    assert (failed.status, failed.error) == (RunStatus.FAILED, said)
+    assert (failed.ended_at, w.tasks.agents()) == (T0, ())
+    assert w.service.away == {}
+
+
+async def test_a_resume_that_fails_in_its_session_says_so_and_can_be_made_again():
+    w = await setup()
+    run = await started(w, "scoping")
+    await w.service.stop(run.id)
+    await w.service.resume(run.id)
+    await w.service.settled()
+    w.sessions.set_state(run.session_id, SessionState.CLOSED)
+    w.sessions.reasons[run.session_id] = SessionFailure(
+        "The gateway did not answer.", "resume_failed"
+    )
+
+    await w.service.report(12, run.session_id)
+
+    ended = await session(w, run.id)
+    assert ended.status is RunStatus.EXITED
+    assert ended.error == "Couldn't resume it: the gateway did not answer."
+    del w.sessions.reasons[run.session_id]
+    await w.service.resume(run.id)
+    await w.service.settled()
+    again = await session(w, run.id)
+    assert (again.status, again.error) == (RunStatus.RUNNING, None)
+
+
+async def test_an_agent_that_ended_after_it_ran_says_no_old_error():
+    w = await setup()
+    run = await started(w, "scoping")
+    w.sessions.set_state(run.session_id, SessionState.CLOSED)
+    w.sessions.reasons[run.session_id] = SessionFailure("A tool failed.", "tool")
+
+    await w.service.report(12, run.session_id)
+
+    ended = await session(w, run.id)
+    assert (ended.status, ended.error) == (RunStatus.EXITED, None)
+    assert ended.end_reason == "its agent session ended"
 
 
 async def test_a_session_that_needed_you_runs_once_its_request_is_answered():

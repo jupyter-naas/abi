@@ -27,6 +27,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.in_memory_run_repositor
 from naas_abi_core.services.work.runs.domain.models import (
     LandingStatus,
     Origin,
+    PlaceWait,
     Role,
     Run,
     RunStatus,
@@ -146,6 +147,18 @@ async def test_a_build_still_cutting_does_not_hide_the_branch_an_earlier_one_wor
     await runs.save(built(12, "own"))
     await runs.save(built(12, "uncut", T0.replace(minute=5), status=RunStatus.STARTING))
 
+    assert await RunsTargetRules(runs).built(12) == Built("work/12-t")
+
+
+async def test_a_build_that_waits_for_a_place_built_nothing_and_a_waiting_resume_did():
+    runs = InMemoryRunRepository()
+    wait = PlaceWait(T0, "in_progress", entry=True, ahead=0)
+    waiting = await runs.save(
+        built(12, "uncut", status=RunStatus.WAITING, branch=None, wait=wait)
+    )
+    assert await RunsTargetRules(runs).built(12) is None
+
+    await runs.save(dataclasses.replace(waiting, branch="work/12-t", session_id="s"))
     assert await RunsTargetRules(runs).built(12) == Built("work/12-t")
 
 

@@ -216,6 +216,8 @@ message TaskRun {
   google.protobuf.Timestamp ended_at = 8;  // unset: not ended
   optional string error = 9;
   google.protobuf.Timestamp asked_at = 10;  // its last start or resume: its current stay began then
+  // Status "waiting" (no place for its agent now; it starts by itself): how many starts are ahead of it.
+  optional int32 ahead = 11;
 }
 
 // What a board card shows of a task beyond the task itself: read with the board only.

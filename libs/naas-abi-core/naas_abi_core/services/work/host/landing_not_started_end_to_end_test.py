@@ -5,7 +5,7 @@ end, on `tests/landing_world.py` with a secret service, so with the scan as the 
 The agents' profile names the organisation's key. `grace`, an admin of the workspace, may use it; `ada`, an admin too,
 may not, and she moves the tasks. A start has no session when:
 
-- it was refused (the engine runs all the agents it may): no agent ran, so no key was given, and the task lands with the
+- it was refused (its profile is gone, say): no agent ran, so no key was given, and the task lands with the
   keys of the runs that did start;
 - its result is not known (its answer was lost, or the work service restarted meanwhile): its agent may run with the
   key, so the branch is scanned for it, also once `grace` lost the right and the profile no longer names it.
@@ -14,13 +14,13 @@ may not, and she moves the tasks. A start has no session when:
 from __future__ import annotations
 
 import contextlib
-import dataclasses
 import threading
 from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
 
+from naas_abi_core.services.agent_session.AgentSessionPorts import AgentSessionError
 from naas_abi_core.services.agent_session.tests.support import FAKE, catalog
 from naas_abi_core.services.iam.tests.iam_harness import statement
 from naas_abi_core.services.work.runs.adapters.secondary.in_memory_source_control import (
@@ -90,13 +90,11 @@ def not_started(world: World, task_id: int, error: str) -> None:
 
 
 def refused(world: World, task_id: int) -> None:
-    runner = world.agent.runner
-    settings = runner.settings
-    runner.settings = dataclasses.replace(settings, max_live_agents=0)
-    try:
-        not_started(world, task_id, "live agents already")
-    finally:
-        runner.settings = settings
+    def no_profile(**asked: Any) -> Any:
+        raise AgentSessionError("This profile is gone")
+
+    with replaced(world, no_profile):
+        not_started(world, task_id, "This profile is gone")
 
 
 def unanswered(world: World, task_id: int) -> None:

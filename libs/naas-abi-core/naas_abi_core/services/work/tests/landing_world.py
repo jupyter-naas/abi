@@ -502,10 +502,14 @@ def landing_world(
     title: str = "Fix login",
     path: str = "login.py",
     given: Mapping[str, str] | None = None,
+    settings: RunnerSettings = RunnerSettings(
+        idle_check_seconds=0, idle_stop_seconds=600
+    ),
 ) -> Iterator[World]:
     """The world on `sc` (its forges unbound to IAM yet), with `forge` beside it. `given`: the secrets (name to value)
     that the agents' profile names, in a secret service on the same IAM: each agent gets those its person may `Use`,
-    and the landing scans as `WorkService.landing_binding` binds it. None: no secret, and a scan that finds none."""
+    and the landing scans as `WorkService.landing_binding` binds it. None: no secret, and a scan that finds none.
+    `settings`: the agents' runner's, with how many may be live."""
     iam = IAMService(IAMStoreMemory())
     iam.bootstrap()
     for catalog in (
@@ -550,7 +554,7 @@ def landing_world(
         profiles=(profile,),
         credentials=credentials,
         clock=FakeClock(datetime.now(UTC)),
-        settings=RunnerSettings(idle_check_seconds=0, idle_stop_seconds=600),
+        settings=settings,
     )
     agent.set_services(IEngine.Services(iam=iam, **services))
     agent.start_runner("engine-1")
@@ -598,7 +602,7 @@ def landing_world(
     work.set_services(
         IEngine.Services(iam=iam, source_control=sc, agent_session=agent, **services)
     )
-    AgentSessionRunEvents(bus).follow(host.session_reported)
+    AgentSessionRunEvents(bus).follow(host.session_reported, freed=host.place_free)
     host.start()
     wait_for(lambda: host.serving, what="the work lease")
     try:

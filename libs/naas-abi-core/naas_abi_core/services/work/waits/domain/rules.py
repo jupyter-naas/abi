@@ -154,9 +154,13 @@ def _workplace(
 def _finished(
     task: TaskFact, run: RunFact | None, agent: AgentFact, facts: Facts
 ) -> bool:
-    """Done for now while its task waits for you: not still starting, not in a final column, not linked without a run
+    """Done for now while its task waits for you: not still starting or waiting for a free place, not in a final column, not linked without a run
     (the work service never saw it work there)."""
-    if run is None or run.status == "starting" or task.workflow.is_final(task.stage):
+    if (
+        run is None
+        or run.status in ("waiting", "starting")
+        or task.workflow.is_final(task.stage)
+    ):
         return False
     return _finished_agent_needs_human(agent, facts)
 

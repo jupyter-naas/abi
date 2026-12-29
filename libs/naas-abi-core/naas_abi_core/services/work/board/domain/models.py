@@ -563,6 +563,17 @@ class PullWork:
 
 
 @dataclass(frozen=True)
+class AgentAtWork:
+    """A live run of a task: its agent, its column, its status, and how many starts are `ahead` of it while it waits for
+    a free place."""
+
+    agent: str
+    column: str
+    status: str
+    ahead: int | None = None
+
+
+@dataclass(frozen=True)
 class TaskWork:
     """Where a task's work stands, as the runs domain records it: its build's branch, and its landing."""
 
@@ -587,6 +598,7 @@ class TaskWork:
     pull_number: int | None = None
     waiting: str | None = None
     landing_error: str | None = None
+    agents: tuple[AgentAtWork, ...] = ()  # its live runs, newest first
 
 
 @dataclass(frozen=True)

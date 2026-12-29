@@ -325,7 +325,9 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   `MoveTask` (and `ApproveStage` where it approves): a person who may move tasks but not start sessions there moves
   the task, and the run of that column's agent is `failed` with the `agent_session` service's refusal. The move is
   the person's to make; the run says why its agent did not start.
-- **A stop** cancels the turn in progress (the session stays open, and can be resumed). In a process that does not run
+- **A stop** is the `agent_session` service's `stop`: the turn is cancelled, the agent ends and its place among the
+  live agents is free at once. The session is `stopped`: its sandbox and its conversation stay, and a resume loads it
+  again. A terminal that the session's owner holds goes on. In a process that does not run
   the agent (no runner) the `agent_session` service refuses the cancel: the stop is `WorkUnavailable` (`SessionUnavailable`)
   and the run is unchanged, so the user sees the true result. So is a stop where the session's state cannot be read
   (a service that does not answer): `state` raises `SessionUnavailable`, never "nothing to stop". An agent session is
@@ -351,6 +353,31 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   cannot be read is not taken to have its note: its wait goes on. Leaving a column, the helper's wind-down and the
   stop of each session share one deadline, `stop_wait` after the move (`_stop_on_leaving`): an agent that keeps its
   turn is cancelled then, not after a wind-down and a stop that each wait `stop_wait`.
+- **A start with no free place waits** (`runs/domain/places.py`, `StartQueue`: one per host, for every workspace). The
+  engine runs `max_live_agents` agents at most. A start or a resume that the `agent_session` service refuses for that
+  (`CapacityError`, `NoPlace` here) leaves its run `waiting`, and the run starts by itself later: the oldest first
+  (`PlaceWait.since`), whatever its project or workspace. No agent is stopped for it, an idle one neither. While one
+  waits, a new start goes behind it with no try of its own. A place is looked for after a stop, when an agent's
+  process ends (`AgentSessionRunEvents.follow(freed=)`, `WorkHost.place_free`), and every `places_every` seconds
+  (30), as such a report can be lost. The pass tries the oldest; `NO_PLACE` or an `agent_session` service that does
+  not serve ends the pass and keeps the order.
+  - *Only a full engine makes a start wait.* With a place, a start that fails (the gateway does not answer) is
+    `failed` with its reason, also from the queue: the next one is then tried. An error of a read before the start
+    call (`NotAsked`) decides nothing: the run keeps its position for the next pass.
+  - *For whom.* The person of the start, kept on the run (`CallActing.acting_for`): their rights are checked at each
+    try, and a right they lost makes the run `failed` with the reason. Such a start is not in person, so their own
+    login is not used for it (`SessionCredentials.in_person`), as for a start that follows an agent's move.
+  - *The end of a wait.* The task leaves the column, is held, archived or deleted, gets an open link or subtask
+    that holds it, or you stop the run. A first start then leaves no run; a resume is the ended run that it was
+    (`RunEnd`), with its keys. The brief, the branch and the notes are read at the start, not before the wait.
+  - *What it shows.* `Run.ahead` is how many starts are before it (0: it is the next), saved on the run, so each
+    change reaches the boards. A waiting resume keeps its `session_id` and its `ended_at`: read the status.
+  - *A restart.* The adoption puts the waiting runs back in their order, and the queue opens once every workspace is
+    adopted. A run whose start call was in flight (`PlaceWait.calling`) follows the rule of a start cut short.
+  - A chat that a person starts, a coordinator and a Master do not wait here: they get the refusal.
+- **A session that fails before it works.** `Runs.failure` reads the session's last `error` event: the run is
+  `failed` with it. For a resume (`resume_failed`) the run goes back to its end, with "Couldn't resume it: ...", and
+  can be resumed again.
 - **Profiles.** `services.work.profiles` (`EngineConfiguration_WorkService.py`) gives the `agent_session` profile of
   each agent provider; a provider it does not name is a profile id itself. The configuration always maps `claude` to
   `claude-code`, Claude Code's built-in profile, unless it names `claude` itself (`DEFAULT_PROFILES`,
@@ -532,8 +559,8 @@ composed (the host tests that need none).
   thread's account and a Master's are opened (made, or made active again, with their reach) at their start only:
   their other calls mint a delegation and never change the account. No delegation (`NotActing`, or IAM refusing it:
   the person suspended or deleted, a place gone): a start is refused with the reason, a prompt not delivered. A stop
-  the account can no longer make is the work service's account's (it cancels the turns of sessions under a
-  `work:project`). A stop of an agent cancels its turn; the `agent_session` service stops its idle agent later. A person's switch is
+  the account can no longer make is the work service's account's (it stops the agents of sessions under a
+  `work:project`). A stop gives the agent's place back at once and keeps its session, for a resume. A person's switch is
   `OrganisationWork.switch` (in their own call: the account made with its reach, the consent stored); the operations
   of `Work` that call it come with the routes.
 - **Their tools.** A coordinator, a thread's agent and a Master call their operations as MCP tools on ABI's MCP route
@@ -852,7 +879,7 @@ container); keys it cannot read are None. If that record is not saved, the start
 - The start works: the keys its session got, as above.
 So an adapter of `Runs` raises `SessionFailed` for a start only when it knows that no agent was launched. A start that
 waits (in a queue, for a free place) keeps `()` while it waits: it records its person and their keys immediately before
-its start call, in the context of the same person. A run stored before the person was recorded keeps the rule of a
+its start call, in the context of the same person. A resume that waits keeps the keys its session got. A run stored before the person was recorded keeps the rule of a
 starter not known.
 
 What stops the scan says who can go on, by reason (`Unopened`, `scan.unscannable`): the secret service cannot scan a key
@@ -1108,7 +1135,7 @@ Runs are read by task or by project: no read takes every run of the platform.
 
 | Collection | Id | What |
 |---|---|---|
-| `runs` | `<run>`, or `<task>:<version>:<op>:run` | One agent session of one agent on a task, for one column. A run that starts with a move of its task holds the move's `op` and the card's `task_version`, and is `real` once the card is saved |
+| `runs` | `<task>:<run>`, or `<task>:<version>:<op>:run` (`<run>` alone for the older ones) | One agent session of one agent on a task, for one column. A run that starts with a move of its task holds the move's `op` and the card's `task_version`, and is `real` once the card is saved |
 | `run_briefs` | `<task>:<session>` | The join brief of an agent session you linked by hand, saved by CAS |
 | `project_recipes` | `<project>` | What a project's tasks run for each agent of its workflow, instead of its recipe: one document per project, saved by CAS |
 | `task_landings` | `<task>` | The task's latest landing, or what became of its work with landing off: one document per task, saved by CAS |
@@ -1130,7 +1157,7 @@ Runs are read by task or by project: no read takes every run of the platform.
 - **Entries that leave `stage_ops`.** Before a card drops its oldest entry, the board marks real its events and, through
   `TaskBoard.on_stage_ops_leaving` (bound to `RunService.mark_real`), its runs.
 - **Adoption at start** (`RunService.adopt`), project by project: a STARTING run becomes FAILED (a start) or STOPPED (a
-  resume); a run of a move its card names is marked real; every other run of a move is deleted, whatever the card's
+  resume), but one that waits for a place goes back in the queue; a run of a move its card names is marked real; every other run of a move is deleted, whatever the card's
   version: at start nothing is in flight, as one engine writes the runs of a board.
 - **One engine per board.** A task's starts and resumes are decided one at a time within one process (`_task_lock`);
   runs are saved by CAS. Two processes that run the engine for the same board could both start the same agent: the

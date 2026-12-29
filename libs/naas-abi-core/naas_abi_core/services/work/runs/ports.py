@@ -66,7 +66,8 @@ class Runs(Protocol):
     async def start(self, spec: SessionStart) -> SessionStarted:
         """Starts an agent session for the run, in its task's sandbox, and gives it its brief as its first prompt. A
         repeat with the same `run_id` gives the same session. Raises SessionFailed only when no agent was launched (or
-        with the branch its sandbox cut): any other exception says nothing of the result."""
+        with the branch its sandbox cut): any other exception says nothing of the result. `NoPlace`: the engine runs as
+        many live agents as it may, and no session was made. `NotAsked`: what the start needs could not be read."""
         ...
 
     async def recipient(self, spec: SessionStart) -> Recipient:
@@ -80,7 +81,7 @@ class Runs(Protocol):
     ) -> SessionStarted:
         """Starts the ended session's agent again with its conversation, then prompts it with `prompt` (none when
         empty). `task_id`: the task of the run it resumes, so that its reports are followed again. Raises
-        SessionFailed."""
+        SessionFailed; `NoPlace` when the engine runs as many live agents as it may: the session is as it was."""
         ...
 
     async def prompt(self, session_id: str, text: str) -> None:
@@ -93,8 +94,9 @@ class Runs(Protocol):
         ...
 
     async def stop(self, session_id: str) -> None:
-        """Stops the session's agent for good: its history stays. Stopping a session that ended does nothing. Raises
-        SessionFailed."""
+        """Ends the session's agent, and its turn in progress: its place is free once this returns. The session keeps
+        its history and its sandbox, and a resume starts its agent again. Stopping a session that ended does nothing.
+        Raises SessionFailed."""
         ...
 
     async def state(self, session_id: str) -> SessionState | None:
@@ -106,6 +108,11 @@ class Runs(Protocol):
         """Whether the work service took the wait of every open request of the session as it opened: the agent session
         service recorded it with each request, and opened no "Needs you" item for any (`Session.taken_requests`).
         False with no open request, or for a session it doesn't know. Raises SessionUnavailable as `state` does."""
+        ...
+
+    async def failure(self, session_id: str) -> SessionFailure | None:
+        """Why the session's agent did not start, or did not go on: its last error, with its code. None when it gave
+        none since its agent last ran, or when it can't be read."""
         ...
 
 

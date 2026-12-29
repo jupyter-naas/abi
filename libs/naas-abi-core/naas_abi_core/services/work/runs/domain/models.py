@@ -262,6 +262,7 @@ NO_WORKFLOW = Workflow(0, "", ())
 
 
 class RunStatus(StrEnum):
+    WAITING = "waiting"  # it waits for a free place, then starts or resumes by itself
     STARTING = "starting"  # being started or resumed
     RUNNING = "running"
     NEEDS_YOU = "needs_you"  # stopped at a prompt before getting its brief
@@ -271,7 +272,12 @@ class RunStatus(StrEnum):
 
     @property
     def live(self) -> bool:
-        return self in (RunStatus.STARTING, RunStatus.RUNNING, RunStatus.NEEDS_YOU)
+        return self in (
+            RunStatus.WAITING,
+            RunStatus.STARTING,
+            RunStatus.RUNNING,
+            RunStatus.NEEDS_YOU,
+        )
 
 
 class Origin(StrEnum):
@@ -295,6 +301,58 @@ class StopDue:
     kind: StopKind
     reason: str
     stamp: str = ""
+
+
+class TellKind(StrEnum):
+    """What a resumed session is told."""
+
+    BACK = "back"  # its task entered its column: the notes since then, and what to do again
+    WORKFLOW = "workflow"  # its task follows another workflow
+    LANDING = "landing"  # why the task's landing failed
+    MISSED = "missed"  # what happened since it stopped
+
+
+@dataclass(frozen=True)
+class Tell:
+    """What a resumed session is told, as data: its text is made at each try of the resume, so that it holds the notes
+    written while the resume waited. For `BACK`: the column the task entered (`stage`), the one it came from (`previous`),
+    and when it entered that one (`since`)."""
+
+    kind: TellKind
+    stage: str = ""
+    previous: str = ""
+    since: datetime | None = None
+
+
+@dataclass(frozen=True)
+class RunEnd:
+    """How a run had ended before its resume: what it goes back to when the resume does not take place."""
+
+    status: RunStatus
+    ended_at: datetime | None = None
+    end_reason: str | None = None
+    reminded_at: datetime | None = None
+    error: str | None = None
+    asked_at: datetime | None = None
+    person: str | None = None
+
+
+@dataclass(frozen=True)
+class PlaceWait:
+    """The wait of a start or a resume for a free place (`places.StartQueue`). The run has it until it starts, fails or
+    ends: also during a try, when its status is `STARTING`."""
+
+    since: datetime  # when it was asked for: its position in the queue
+    stage: str  # the task's column then: the wait is over once the task leaves it
+    # The work service started it by itself for the task's stay in the column: no person asked for it.
+    entry: bool = False
+    # How many starts are ahead of it.
+    ahead: int = 0
+    # Its start call is made, and its result is not recorded yet.
+    calling: bool = False
+    # For a resume: what its session is told, and how the run had ended.
+    tell: Tell | None = None
+    end: RunEnd | None = None
 
 
 @dataclass(frozen=True)
@@ -355,6 +413,8 @@ class Run:
     # The principal id of the person it starts for, recorded with `secret_keys` just before the start call. None: no
     # start call was made, or a run stored before the field.
     person: str | None = None
+    # Its wait for a free place, while it waits (and `person` is then whom it will start for).
+    wait: PlaceWait | None = None
     version: int = field(
         default=0, compare=False
     )  # the stored version it was read at; 0: never saved
@@ -362,6 +422,21 @@ class Run:
     @property
     def live(self) -> bool:
         return self.status.live
+
+    @property
+    def shown(self) -> RunStatus:
+        """Its status as people and agents see it: a run that waits for a place still waits while a try is made."""
+        return RunStatus.WAITING if self.wait is not None else self.status
+
+    @property
+    def ahead(self) -> int | None:
+        """How many starts are ahead of it, while it waits for a free place."""
+        return self.wait.ahead if self.wait is not None else None
+
+    @property
+    def not_begun(self) -> bool:
+        """A first start that waits for a place: it has no session and no branch."""
+        return self.wait is not None and self.session_id is None
 
     @property
     def phase(self) -> Phase:
@@ -1376,6 +1451,16 @@ class SessionFailed(RunError):
         self.made_from = made_from
 
 
+class NoPlace(SessionFailed):
+    """The engine runs as many live agents as it may: nothing was started or resumed. The same call works once an agent
+    gives its place back."""
+
+
+class NotAsked(SessionFailed):
+    """The work service could not read what the call needs, so it did not make it: nothing was done, and this says
+    nothing about the session."""
+
+
 class SessionBlocked(SessionFailed):
     """The agent session waits for an answer to a request: it takes no prompt until someone answers it."""
 
@@ -1390,6 +1475,10 @@ class SessionGone(SessionFailed):
 # `login_not_in_person`: it says who made the call (a recovery not made in person), not what the person has, and the
 # next start may be made for them: it waits as any other failure, longer each time.
 LASTING_FAILURES = frozenset({"no_credential", "login_not_offered", "login_not_usable"})
+
+
+# The code of a session whose resume failed: it stays stopped, and can be resumed again.
+RESUME_FAILED = "resume_failed"
 
 
 @dataclass(frozen=True)
