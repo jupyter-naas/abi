@@ -145,6 +145,21 @@ async def test_each_level_reaches_its_own_people_and_nobody_else(service) -> Non
     assert await titles(service, "viewer", workspace_id="unknown") == ["platform"]
 
 
+@pytest.mark.parametrize("kind", ["info", "warning", "critical"])
+async def test_every_role_of_a_place_reads_what_an_administrator_published(service, kind) -> None:
+    for base, title in ((PLATFORM, "platform"), (ORG, "org"), (WS, "ws")):
+        await announce(service, base, title=title, type=kind)
+    here = {"workspace_id": "ws-1"}
+    for user in ("root", "orgadmin", "owner", "admin", "member", "viewer", "guest"):
+        assert set(await titles(service, user, **here)) == {"platform", "org", "ws"}, user
+
+
+async def test_announcements_add_up_with_no_limit(service) -> None:
+    for number in range(30):
+        await announce(service, PLATFORM, title=f"Announcement {number}")
+    assert len(await titles(service, "viewer")) == 30
+
+
 async def test_closed_it_stays_closed_until_it_reads_differently(service) -> None:
     found = await announce(service, WS)
     [shown] = (
