@@ -1780,10 +1780,11 @@ make test-work-core
 DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
 make test-work-core-parallel                       # the same tests, with 3 workers
 make test-work-core-parallel WORK_TEST_WORKERS=2   # 1 to 4; a larger number gives 4
+make test-work-core-parallel WORK_TESTS=tests      # tests/ only; `others`: all that is not in it
 ```
 
-- `make test-work-core-parallel` runs the tests in two parts: with workers (`pytest-xdist`), then those marked `alone`
-  with none. Both parts always run, and it fails when one of them does. The workers share the PostgreSQL database: each
+- `make test-work-core-parallel` runs the tests in two steps: with workers (`pytest-xdist`), then those marked `alone`
+  with none. Both steps always run, and it fails when one of them does. The workers share the PostgreSQL database: each
   test has a schema of its own.
 - Mark a test `alone` (`@pytest.mark.alone`, or `pytestmark` for a file) when other tests at the same time can change
   its result: a host's lease shorter than 5 s, or an upper time limit of 5 s or less.
@@ -1797,13 +1798,15 @@ make test-work-core-parallel WORK_TEST_WORKERS=2   # 1 to 4; a larger number giv
   `work_store` in another.
 - Domain tests use the in-memory adapters.
 - PR CI runs `make test-work-core-parallel` with 4 workers on Python 3.11 and 3.12 with a PostgreSQL 17 service (the
-  `work-tests` job of `pull_request.yml`). It has no `nats-server`: the tests that need one skip there. The job "Work
-  service over real NATS" of `standalone_sdk.yml` runs `tests/` and `WorkScheduleJobs_test.py` with one, with no
-  workers, and fails a skip.
-- The host also reads a session on its own, not only on a report: its first sweep follows its start by a renewal of the
-  lease, and a request whose wait it took is read again 0.25 s later (`_see_taken`). `run_settled` waits for neither. A
-  test that loses the reports (`drop_from_now`) and then checks that nothing read the session waits for them first
-  (`first_sweep_ended` in `tests/work_runs_test.py`, `_own_reads_ended` in `tests/work_needs_you_test.py`).
+  `work-tests` jobs of `pull_request.yml`, one for `tests/` and one for the others). They have no `nats-server`: the
+  tests that need one skip there. The job "Work service over real NATS" of `standalone_sdk.yml` runs `tests/` and
+  `WorkScheduleJobs_test.py` with one, with no workers, and fails a skip.
+- The host also reads a session on its own, not only on a report, and `run_settled` does not wait for these reads:
+  - Its first sweep comes about a second after its start. A test world with real runs starts its host with
+    `start_unswept` (`tests/unswept_host.py`), so that no sweep comes at a random point of the test.
+  - It reads a session whose request wait it took again, 0.25 s later (`_see_taken`). A test that loses the reports
+    (`drop_from_now`) and checks that nothing read the session waits for these reads first (`_taken_reads_ended` in
+    `tests/work_needs_you_test.py`).
 - A test with one work host gives it a lease of 10 s. Each renewal goes through the store's threads: on a loaded
   runner, a 1 s lease runs out before its renewal, and the host stops serving (`WorkUnknown`). Only the tests of a
   handover between hosts, and those of the host's own tick loop (`host/schedules_tick_test.py`), keep short leases.

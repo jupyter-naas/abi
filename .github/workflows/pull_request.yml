@@ -126,13 +126,15 @@ jobs:
             --rootdir libs/naas-abi/naas_abi/apps/nexus/apps/api \
             libs/naas-abi/naas_abi/apps/nexus/apps/api/app/core/released_session_test.py
 
-  # The work service's own tests: the longest of the pull request, in a job of their own.
+  # The work service's own tests, the longest of the pull request, in two halves: its `tests` folder, and
+  # all the others. Each has a PostgreSQL of its own.
   work-tests:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         python-version: ['3.11', '3.12']
+        part: [tests, others]
         round: [1, 2, 3, 4, 5]  # temporary: ten repeats at the same time
     services:
       postgres:
@@ -162,7 +164,7 @@ jobs:
         env:
           UV_PYTHON: ${{ matrix.python-version }}
           DOCUMENT_TEST_POSTGRES_DSN: postgresql://document_test:document_test@localhost:5432/document_test
-        run: make test-work-core-parallel WORK_TEST_WORKERS=4
+        run: make test-work-core-parallel WORK_TEST_WORKERS=4 WORK_TESTS=${{ matrix.part }}
 
   # The Nexus routes of the work service and of the agent sessions. No workers: their times are
   # sensitive to the load of the machine.

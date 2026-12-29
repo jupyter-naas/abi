@@ -406,19 +406,28 @@ test-work-core:
 
 .PHONY: test-work-core
 
-# The same tests in two parts: with workers (pytest-xdist), then the tests marked `alone`, which measure short
-# times, with none. Both parts always run, and it fails when one of them does. Each PostgreSQL test has a schema of
-# its own, so the workers share the database.
+# The same tests in two steps: with workers (pytest-xdist), then the tests marked `alone`, which measure short
+# times, with none. Both steps always run, and it fails when one of them does. Each PostgreSQL test has a schema of
+# its own, so the workers share the database. WORK_TESTS: `all`, or one half of them, which CI runs as two jobs:
+# `tests` (services/work/tests) or `others` (all that is not in it).
 WORK_TEST_WORKERS ?= 3
+WORK_TESTS ?= all
 test-work-core-parallel:
-	@ case '$(WORK_TEST_WORKERS)' in \
+	@ work=libs/naas-abi-core/naas_abi_core/services/work; \
+	case '$(WORK_TEST_WORKERS)' in \
 		[1-4]) workers='$(WORK_TEST_WORKERS)' ;; \
 		''|0*|*[!0-9]*) echo "WORK_TEST_WORKERS must be a number from 1 to 4, not '$(WORK_TEST_WORKERS)'" >&2; exit 2 ;; \
 		*) workers=4; echo "WORK_TEST_WORKERS=$(WORK_TEST_WORKERS): 4 workers, the most" ;; \
 	esac; \
+	case '$(WORK_TESTS)' in \
+		all) set -- "$$work" ;; \
+		tests) set -- "$$work/tests" ;; \
+		others) set -- "$$work" "--ignore=$$work/tests" ;; \
+		*) echo "WORK_TESTS must be all, tests or others, not '$(WORK_TESTS)'" >&2; exit 2 ;; \
+	esac; \
 	failed=0; \
-	uv run --project libs/naas-abi-core --all-extras python -m pytest -c libs/naas-abi-core/pyproject.toml libs/naas-abi-core/naas_abi_core/services/work -q -m "not alone" -n "$$workers" --dist worksteal || failed=1; \
-	uv run --project libs/naas-abi-core --all-extras python -m pytest -c libs/naas-abi-core/pyproject.toml libs/naas-abi-core/naas_abi_core/services/work -q -m alone || failed=1; \
+	uv run --project libs/naas-abi-core --all-extras python -m pytest -c libs/naas-abi-core/pyproject.toml "$$@" -q -m "not alone" -n "$$workers" --dist worksteal || failed=1; \
+	uv run --project libs/naas-abi-core --all-extras python -m pytest -c libs/naas-abi-core/pyproject.toml "$$@" -q -m alone || failed=1; \
 	exit $$failed
 
 .PHONY: test-work-core-parallel
