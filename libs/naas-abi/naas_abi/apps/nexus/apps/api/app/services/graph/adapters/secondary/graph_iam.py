@@ -54,7 +54,8 @@ def allowed(action: str, iris: Iterable[str], *, user: Any) -> set[str]:
 def own_graphs(user: Any) -> list[str]:
     """The graphs of the user, which "My graphs" reads as one (#2347): the one about what they
     may do (#2236). Another joins the view by being added here, sealed to them as this one is,
-    and naming the person, the workspaces... by the same IRIs. None with no user."""
+    and naming the person, the workspaces... by the same IRIs. The workspaces' Graph pages list
+    them too, for that person (``build_scope``). None with no user."""
     user_id = AUTHZ.user_id(user)
     return [user_graph(user_id)] if user_id is not None else []
 

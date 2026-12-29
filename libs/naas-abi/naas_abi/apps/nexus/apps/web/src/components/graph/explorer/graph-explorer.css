@@ -477,6 +477,7 @@
 @media (max-width: 767px) {
   .graph-workspace-body:is([data-mode='explore'], [data-mode='paths'], [data-mode='timeline']) .graph-workspace-left { width: 100%; max-height: none; border-inline-end: 0; border-bottom: 1px solid var(--border-hex); }
   .graph-workspace-body:is([data-mode='explore'], [data-mode='paths'], [data-mode='timeline']) .graph-workspace-centre { flex-basis: 100%; height: 420px; }
+  .graph-workspace-search .graph-workspace-hits { inset-inline: 0 auto; width: calc(100vw - 64px); }
   /* It would hide half of the network. */
   .graph-workspace-body[data-mode='explore'] .react-flow__minimap { display: none; }
   /* Explore keeps its panels beside the canvas down to here. */

@@ -38,6 +38,7 @@ import {
   toggleIn,
   togglePinned,
   visibleExploration,
+  wayBetween,
   type ExplorationOpening,
   type ExplorationState,
   type ExploreLayout,
@@ -333,13 +334,15 @@ export function GraphExploreMode({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- laid out again when the drawn set changes
   }, [state.layout, ids.join('|'), links.map((link) => link.id).join('|'), state.layout === 'radial' ? centre : null]);
 
+  // Around the person, "Alice — admin of Sales" is "admin of Sales": cut short, their roles would all read the same.
+  const ownPrefix = anchor && state.nodes[anchor] ? `${state.nodes[anchor].label} — ` : '\n';
   const canvasNodes = useMemo<CanvasNode[]>(
     () =>
       visible.nodes.map((node) => {
         const bucket = bucketOf(node.classUri);
         return {
           id: node.id,
-          label: node.label,
+          label: node.label.startsWith(ownPrefix) ? node.label.slice(ownPrefix.length) : node.label,
           detail: node.classLabel,
           image: node.image,
           color: bucket.color,
@@ -348,9 +351,11 @@ export function GraphExploreMode({
           expanded: node.expanded,
         };
       }),
-    [visible.nodes, bucketOf, state.pinned],
+    [visible.nodes, bucketOf, state.pinned, ownPrefix],
   );
   const canvasEdges = useMemo<CanvasEdge[]>(() => visible.edges.map((edge) => ({ id: edge.id, source: edge.source, target: edge.target, label: edge.label })), [visible.edges]);
+  // The way from the individual selected to the person stays in sight.
+  const way = useMemo(() => (anchor && state.selected ? wayBetween(anchor, state.selected, visible.edges) : []), [anchor, state.selected, visible.edges]);
   const showLabels = state.showPredicates && !visible.dense;
 
   const select = (id: string | null) => {
@@ -396,6 +401,7 @@ export function GraphExploreMode({
         positions={positions}
         selectedId={state.selected}
         frameSelection
+        way={way}
         focusId={state.layout === 'radial' ? centre : null}
         showEdgeLabels={showLabels}
         fitKey={`${state.layout}:${fitKey}:${state.layout === 'radial' ? centre : ''}:${state.hiddenBuckets.join(',')}:${(state.hiddenClasses ?? []).join(',')}`}
@@ -600,9 +606,11 @@ export function GraphExploreMode({
           </section>
           <section className="graph-workspace-section">
             <h4>{t('display')}</h4>
-            <label className="graph-check">
-              <input type="checkbox" checked={state.showRelations} onChange={() => setState((current) => ({ ...current, showRelations: !current.showRelations }))} /> {t('relations')}
-            </label>
+            {opening ? null : (
+              <label className="graph-check">
+                <input type="checkbox" checked={state.showRelations} onChange={() => setState((current) => ({ ...current, showRelations: !current.showRelations }))} /> {t('relations')}
+              </label>
+            )}
             <label className="graph-check" title={visible.dense ? t('predicatesLeftOut', { count: EXPLORE_BUDGET.labelledEdges }) : undefined}>
               <input type="checkbox" checked={state.showPredicates} onChange={() => setState((current) => ({ ...current, showPredicates: !current.showPredicates }))} /> {t('predicateLabels')}
             </label>

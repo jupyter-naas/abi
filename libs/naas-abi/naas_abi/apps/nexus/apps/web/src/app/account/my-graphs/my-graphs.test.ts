@@ -61,12 +61,12 @@ vi.mock('@/hooks/use-graph-request', () => ({
   },
 }));
 vi.mock('@/components/graph/instance-inspector', () => ({ InstanceInspector: () => null }));
-type CanvasProps = { nodes: { id: string; label: string }[]; edges: unknown[]; focusId: string | null; onSelect: (id: string) => void };
+type CanvasProps = { nodes: { id: string; label: string }[]; edges: unknown[]; focusId: string | null; way?: string[]; onSelect: (id: string) => void };
 vi.mock('@/components/graph/explorer/graph-flow-canvas', () => ({
-  GraphFlowCanvas: ({ nodes, edges, focusId, onSelect }: CanvasProps) =>
+  GraphFlowCanvas: ({ nodes, edges, focusId, way = [], onSelect }: CanvasProps) =>
     createElement(
       'div',
-      { 'data-canvas': '', 'data-focus': focusId ?? '', 'data-edges': edges.length },
+      { 'data-canvas': '', 'data-focus': focusId ?? '', 'data-edges': edges.length, 'data-way': way.join(' ') },
       nodes.map((node) => createElement('button', { key: node.id, 'data-card': node.id, onClick: () => onSelect(node.id) }, node.label)),
     ),
 }));
@@ -93,7 +93,8 @@ describe('Account › My graphs', () => {
   it('opens on the person in the middle of what surrounds them', async () => {
     await show();
     expect(mounted!.host.querySelector('h2')?.textContent).toBe('My graphs');
-    expect(cards()).toEqual(['Alice', 'Alice — member of Sales', 'Sales']);
+    // Their role without their name, which every role would start with.
+    expect(cards()).toEqual(['Alice', 'member of Sales', 'Sales']);
     expect(mounted!.host.querySelector('[data-canvas]')?.getAttribute('data-focus')).toBe(ME);
     expect(world.reads.every((read) => read.endpoint.startsWith('me/explorer/'))).toBe(true);
     // Nothing of what they did is read before they are selected.
@@ -124,6 +125,7 @@ describe('Account › My graphs', () => {
     await page.click(page.host.querySelector('[role="option"]'));
     await page.waitFor(() => expect(cards()).toContain('Read a file'));
     expect(mounted!.host.querySelector('[data-canvas]')?.getAttribute('data-edges')).toBe('3');
+    expect(mounted!.host.querySelector('[data-canvas]')?.getAttribute('data-way')).toBe([PERMISSION, ROLE, ME].join(' '));
     const asked = world.reads.find((read) => read.endpoint === 'me/explorer/paths')?.body;
     expect(asked).toMatchObject({ source_uri: ME, target_uri: PERMISSION, hub_limit: 0, graph_uris: OPENING.graph_uris });
   });

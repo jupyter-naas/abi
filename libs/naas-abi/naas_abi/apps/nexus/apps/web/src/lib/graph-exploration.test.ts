@@ -21,7 +21,7 @@ import {
   toggleClassFilter,
   universeFrame,
   universeModel,
-  visibleExploration, declutterLabels, packComponents } from './graph-exploration';
+  visibleExploration, wayBetween, declutterLabels, packComponents } from './graph-exploration';
 import type { ExplorerClass } from './graph-explorer';
 import { testText } from '@/i18n/testing';
 
@@ -80,8 +80,11 @@ describe('exploration state', () => {
     // Without the mandate, the firm would stand alone.
     expect(drawn({ hiddenClasses: ['urn:Mandate'] })).toEqual(['urn:p1', 'urn:p2']);
     expect(drawn({ hiddenPredicates: ['urn:at'] })).toEqual(['urn:p1', 'urn:p2', 'urn:m1']);
-    // Links left undrawn still hold the cards together.
-    expect(drawn({ showRelations: false })).toHaveLength(4);
+    // The person and the links stay, whatever is asked: the cards would stand alone.
+    expect(drawn({ hiddenClasses: ['urn:Person'] })).toEqual(['urn:p1', 'urn:f1', 'urn:m1']);
+    expect(visibleExploration({ ...state, showRelations: false }, bucketOf, 'urn:p1').edges).toHaveLength(3);
+    expect(wayBetween('urn:p1', 'urn:f1', relations)).toEqual(['urn:f1', 'urn:m1', 'urn:p1']);
+    expect(wayBetween('urn:p1', 'urn:apart', relations)).toEqual([]);
   });
 
   it('seeds again from scratch', () => {

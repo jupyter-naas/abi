@@ -316,24 +316,33 @@ export function toggleIn(values: string[], value: string): string[] {
   return values.includes(value) ? values.filter((item) => item !== value) : [...values, value];
 }
 
-/** The individuals the links lead to from `start`, itself included. */
-export function reachedFrom(start: string, links: Array<{ source: string; target: string }>): Set<string> {
+/** The individuals the links lead to from `start`, itself included, each with the one before it
+ *  on a shortest way from there. */
+export function reachedFrom(start: string, links: Array<{ source: string; target: string }>): Map<string, string | null> {
   const next = new Map<string, string[]>();
   const add = (from: string, to: string) => next.set(from, [...(next.get(from) ?? []), to]);
   for (const { source, target } of links) {
     add(source, target);
     add(target, source);
   }
-  const reached = new Set([start]);
-  for (const id of reached) for (const other of next.get(id) ?? []) reached.add(other);
+  const reached = new Map<string, string | null>([[start, null]]);
+  for (const id of reached.keys()) for (const other of next.get(id) ?? []) if (!reached.has(other)) reached.set(other, id);
   return reached;
+}
+
+/** A shortest way between two individuals, both included; empty when the links do not join them. */
+export function wayBetween(from: string, to: string, links: Array<{ source: string; target: string }>): string[] {
+  const reached = reachedFrom(from, links);
+  const way: string[] = [];
+  for (let id: string | null | undefined = reached.has(to) ? to : null; id; id = reached.get(id)) way.push(id);
+  return way;
 }
 
 /**
  * What the canvas draws: the individuals not hidden whose BFO category is shown, and the
  * relations between them whose predicate is shown (none when relations are off). With an
- * `anchor` (the person of "My graphs"), no individual stands alone: one that a filter cuts
- * from the anchor goes with what is left out.
+ * `anchor` (the person of "My graphs"), no individual stands alone: the anchor and the relations
+ * are always drawn, and an individual that a filter cuts from it goes with what is left out.
  */
 export function visibleExploration(
   state: ExplorationState,
@@ -344,17 +353,18 @@ export function visibleExploration(
   const buckets = new Set(state.hiddenBuckets);
   const classes = new Set(state.hiddenClasses ?? []);
   let nodes = Object.values(state.nodes).filter(
-    (node) => !hidden.has(node.id) && !buckets.has(bucketOf(node.classUri).type) && !classes.has(node.classUri),
+    (node) =>
+      node.id === anchor || (!hidden.has(node.id) && !buckets.has(bucketOf(node.classUri).type) && !classes.has(node.classUri)),
   );
-  let shown = new Set(nodes.map((node) => node.id));
+  const shown = new Set(nodes.map((node) => node.id));
   const predicates = new Set(state.hiddenPredicates);
   let linked = Object.values(state.edges).filter((edge) => shown.has(edge.source) && shown.has(edge.target) && !predicates.has(edge.predicate));
   if (anchor && shown.has(anchor)) {
-    shown = reachedFrom(anchor, linked);
-    nodes = nodes.filter((node) => shown.has(node.id));
-    linked = linked.filter((edge) => shown.has(edge.source));
+    const reached = reachedFrom(anchor, linked);
+    nodes = nodes.filter((node) => reached.has(node.id));
+    linked = linked.filter((edge) => reached.has(edge.source));
   }
-  const edges = state.showRelations ? linked : [];
+  const edges = anchor || state.showRelations ? linked : [];
   return { nodes, edges, dense: edges.length > EXPLORE_BUDGET.labelledEdges };
 }
 

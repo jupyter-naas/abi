@@ -19,6 +19,7 @@ import { explorerRequest, type ExplorerClass, type ExplorerTarget } from '@/lib/
 import { emptyExploration, type ExplorationOpening, type ExplorationState } from '@/lib/graph-exploration';
 import { AccountPageHeader } from '../components/account-page-header';
 import { RecentActivity } from './recent-activity';
+import '@/components/ontology/ontology-page.css';
 import '@/components/graph/explorer/graph-explorer.css';
 
 const TARGET: ExplorerTarget = { scope: 'me' };

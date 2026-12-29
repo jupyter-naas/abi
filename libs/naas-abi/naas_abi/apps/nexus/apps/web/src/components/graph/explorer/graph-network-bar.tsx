@@ -109,4 +109,4 @@ export function BarTabButton({ tab, first = false }: { tab: BarTab; first?: bool
 
 /** The bar's search box, as the database views' one. */
 export const NETWORK_SEARCH_INPUT =
-  'h-8 w-48 border bg-background ps-7 pe-2 text-xs focus:outline-none focus:w-72 focus:ring-0 focus-visible:ring-0 sm:w-64 sm:focus:w-[22rem]';
+  'h-8 w-48 border bg-background ps-7 pe-2 text-xs focus:outline-none focus:w-52 focus:ring-0 focus-visible:ring-0 sm:w-64 sm:focus:w-[22rem]';
