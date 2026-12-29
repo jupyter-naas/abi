@@ -133,6 +133,7 @@ from naas_abi_core.services.work.schedules.adapters.secondary.iam_owner_access i
 from naas_abi_core.services.work.schedules.domain import models as schedule_models
 from naas_abi_core.services.work.WorkCoordinatorsService import (
     CoordinatorOperations,
+    person_record,
 )
 from naas_abi_core.services.work.WorkCoordinatorsService import (
     _coordinator_name as coordinator_name,  # the coordinator's IAM name, as its operations check it
@@ -333,7 +334,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
             return ""
         try:
             with as_service_account("engine"):
-                record = iam.get_principal(person)
+                record = person_record(iam, person)
         except Exception:
             log.warning("No name read for %s", person, exc_info=True)
             return ""
@@ -441,6 +442,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
         coordinators; and the Masters' git, in the sandboxes of the agent sessions (`SandboxMasterGit`, its processes
         on the engine's `coding_environment` service). It also binds the waits of run sessions on `agent_sessions` (`take_waits_with`): one that a
         coordinator of their owner holds is the work service's to put in the owner's inbox."""
+        from naas_abi_core.services.iam.IAMService import IAMService
         from naas_abi_core.services.iam.roles import SERVICE_ACCOUNTS
         from naas_abi_core.services.work.coordinators.adapters.secondary.allow_every_secret_right import (
             AllowEverySecretRight,
@@ -664,10 +666,17 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 ]
 
             def members(containers: Sequence[str]) -> set[str]:
+                """The members, each by the id calls name them by (`IAMService.user_name`), as requests, waits and the
+                people's inboxes do: IAM lists a user of the old Nexus login by their principal id. A read error
+                raises."""
                 found: set[str] = set()
                 for container in containers:
                     found.update(iam.list_container_members(container))
-                return found
+                records = iam.get_principals(sorted(found))
+                return {
+                    IAMService.user_name(records[one]) if one in records else one
+                    for one in found
+                }
 
             return IamRequestApprovers(
                 authorizer,
@@ -1142,7 +1151,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
         existing one is never renamed here. None for a principal that is not a user."""
         services = self.services
         with as_service_account("engine"):
-            record = iam.get_principal(person)
+            record = person_record(iam, person)
         if record.kind != "user":
             return None
         context = dataclasses.replace(

@@ -136,20 +136,26 @@ def live_world(
 ) -> Iterator[Live]:
     """The served work service, the outbox relay on an in-memory bus, a live hub and
     the routes on uvicorn. ``organisations``: with the organisations' coordinators and
-    Masters; ``grouped``: ``ws-1`` as Nexus makes it (``grouped_iam``)."""
+    Masters; ``grouped``: ``ws-1`` as Nexus makes it (``grouped_iam``), and calls that name
+    each person as Nexus does, by their Nexus id."""
     hub = hub or changes.ChangeHub()
     bus = Bus()
     with contextlib.ExitStack() as stack:
         nexus = (
             stack.enter_context(grouped_iam()).nexus if grouped else stack.enter_context(work_iam())
         )
-        with _live(tmp_path, hub, bus, nexus, organisations) as live:
+        with _live(tmp_path, hub, bus, nexus, organisations, by_nexus_id=grouped) as live:
             yield live
 
 
 @contextmanager
 def _live(
-    tmp_path: Any, hub: changes.ChangeHub, bus: Bus, nexus: NexusIam, organisations: bool
+    tmp_path: Any,
+    hub: changes.ChangeHub,
+    bus: Bus,
+    nexus: NexusIam,
+    organisations: bool,
+    by_nexus_id: bool = False,
 ) -> Iterator[Live]:
     with (
         document_root(tmp_path) as root,
@@ -162,7 +168,7 @@ def _live(
         hub.start(bus)
         readers: list[ChangeReader] = []
         try:
-            with Served(build_app(nexus, service, hub)) as served:
+            with Served(build_app(nexus, service, hub, by_nexus_id=by_nexus_id)) as served:
                 try:
                     yield Live(nexus, service, hub, bus, served, readers)
                 finally:
@@ -553,12 +559,12 @@ def test_the_coordinators_and_masters_documents_of_a_workspace_are_not_sent(live
 
 
 def _ask_land(live: Live, person: str, project: int, task: int) -> int:
-    """``person``'s coordinator of the project asks them to land the task (a step that
-    takes an admin's right)."""
+    """The coordinator of ``person`` (the id of their calls) of the project asks them to
+    land the task (a step that takes an admin's right)."""
 
     async def ask() -> int:
         organisation = await live.service.host.organisation("org-1")
-        key = project_key(project, live.nexus.principal(person))
+        key = project_key(project, person)
         place = await organisation.coordinators._places.place(key)
         request, _ = await organisation.requests.ask(place, task, ["land"], "It is done.")
         return request.id
