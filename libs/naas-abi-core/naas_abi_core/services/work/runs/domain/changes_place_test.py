@@ -4,7 +4,11 @@ from datetime import UTC, datetime
 import pytest
 
 from naas_abi_core.services.work.runs.adapters.secondary.workflow_view import seeded
-from naas_abi_core.services.work.runs.domain.changes_place import changes_place
+from naas_abi_core.services.work.runs.domain.builds import cut_from
+from naas_abi_core.services.work.runs.domain.changes_place import (
+    changes_place,
+    remote_for,
+)
 from naas_abi_core.services.work.runs.domain.models import (
     NO_REPOSITORY,
     ChangesPlace,
@@ -38,26 +42,56 @@ BUILD = Run(
 )
 
 
-def place(task=TASK, build=BUILD, opened=None, landing=None):
-    return changes_place(task, build, opened, landing)
+FAMILY = "work/11-job"
+PARENT = replace(TASK, id=11, subtasks=(12, 13), family_branch=FAMILY, base="main")
+ON_FAMILY = replace(BUILD, task_id=11, branch=FAMILY)
 
 
-def test_a_build_is_its_branch_against_the_base_it_was_cut_from():
-    assert place() == ChangesPlace("work/12-fix-login", "main")
+def place(
+    task=TASK, build=BUILD, opened=None, landing=None, parent=None, default="main"
+):
+    return changes_place(task, build, opened, landing, cut_from(task, parent, default))
 
 
-def test_a_subtask_is_compared_with_its_family_branch_as_its_build_recorded_it():
-    family = "work/11-job"
-    subtask = replace(TASK, parent_id=11, base=family, family_branch=family)
+def on_new_branch(task):
+    """`task`, which lands on the new branch `big`, made from `develop`."""
+    return replace(task, base="big", target="big", new_branch=True, new_from="develop")
 
-    assert place(subtask, replace(BUILD, base=family)).base == family
+
+def test_a_build_is_its_branch_against_the_branch_it_was_cut_from():
+    assert place() == ChangesPlace("work/12-fix-login", ("main",))
+    assert place(replace(TASK, base="release")).cut_from == ("release",)
+
+
+def test_a_subtask_is_compared_with_its_family_branch_else_with_where_that_is_cut():
+    subtask = replace(TASK, parent_id=11, base=FAMILY, family_branch=FAMILY)
+    build = replace(BUILD, base=FAMILY)
+
+    develop = replace(PARENT, base="develop")
+    assert place(subtask, build, parent=develop).cut_from == (FAMILY, "develop")
+    # The whole job lands on a new branch: the family branch is cut from the one that is made from.
+    new = on_new_branch(PARENT)
+    assert place(subtask, build, parent=new).cut_from == (FAMILY, "develop")
+
+
+def test_a_task_on_a_new_branch_is_compared_with_the_branch_that_one_is_made_from():
+    """Its build recorded the new branch as its base: the repository has it only in QA, at the task's own head."""
+    found = place(on_new_branch(TASK), replace(BUILD, base="big"))
+
+    assert found == ChangesPlace("work/12-fix-login", ("develop",))
+
+
+def test_the_repository_s_own_default_branch_has_no_name_to_compare_with():
+    assert place(default=None).cut_from == ()
+    subtask = replace(TASK, parent_id=11, base=FAMILY, family_branch=FAMILY)
+    parent = replace(PARENT, base=None)
+    assert place(subtask, parent=parent, default=None).cut_from == (FAMILY,)
 
 
 def test_a_build_that_recorded_no_base_falls_back_on_the_base_the_board_resolved():
-    assert (
-        place(replace(TASK, base="release"), replace(BUILD, base=None)).base
-        == "release"
-    )
+    found = place(replace(TASK, base="release"), replace(BUILD, base=None))
+
+    assert found.cut_from == ("release",)
 
 
 def test_a_build_with_no_base_anywhere_has_nothing_to_compare():
@@ -66,39 +100,34 @@ def test_a_build_with_no_base_anywhere_has_nothing_to_compare():
     assert none.value.kind == "nothing"
 
 
-def test_a_parent_in_final_review_is_its_family_branch_against_its_base():
-    family = "work/11-job"
-    parent = replace(TASK, id=11, subtasks=(12, 13), family_branch=family, base="main")
-    opened = replace(BUILD, task_id=11, branch=family, base=None)
+def test_a_parent_in_final_review_is_its_family_branch_against_where_that_was_cut():
+    opened = replace(ON_FAMILY, base=None)
 
-    assert place(parent, None, opened) == ChangesPlace(family, "main")
+    assert place(PARENT, None, opened) == ChangesPlace(FAMILY, ("main",))
+    # One built again works on the family branch.
+    assert place(PARENT, ON_FAMILY) == ChangesPlace(FAMILY, ("main",))
 
 
-def test_a_build_cut_from_its_base_s_remote_branch_is_compared_with_that():
+def test_a_parent_on_a_new_branch_is_compared_with_the_branch_that_one_is_made_from():
+    opened = replace(ON_FAMILY, base="big")
+
+    found = place(on_new_branch(PARENT), None, opened)
+
+    assert found == ChangesPlace(FAMILY, ("develop",))
+
+
+def test_a_session_s_remote_branch_is_the_one_it_recorded_with_the_base_else_the_task_s():
     """The local main may be behind origin/main."""
-    assert place(build=replace(BUILD, base_remote="origin/main")).base == "origin/main"
-    # A build that recorded no base reads the task's, with the remote branch the task recorded with it.
     task = replace(TASK, base="main", base_remote="origin/main")
-    assert place(task, replace(BUILD, base=None)).base == "origin/main"
-    # One that recorded the base with no remote branch was cut from the local branch: the sandbox says so.
-    assert place(task).base == "main"
-
-
-def test_a_parent_s_family_branch_cut_from_its_base_s_remote_branch_is_compared_with_that():
-    family = "work/11-job"
-    parent = replace(
-        TASK,
-        id=11,
-        subtasks=(12, 13),
-        family_branch=family,
-        base="main",
-        base_remote="origin/main",
+    assert remote_for("main", replace(BUILD, base_remote="origin/main"), TASK) == (
+        "origin/main"
     )
-    opened = replace(BUILD, task_id=11, branch=family, base=None)
-
-    assert place(parent, None, opened).base == "origin/main"
-    # Not the one the task recorded.
-    assert place(parent, None, replace(opened, base="develop")).base == "develop"
+    # One that recorded no base reads the task's.
+    assert remote_for("main", replace(BUILD, base=None), task) == "origin/main"
+    # One that recorded the base with no remote branch was cut from the local branch: the sandbox says so.
+    assert remote_for("main", BUILD, task) is None
+    # Another base than the task's.
+    assert remote_for("develop", replace(BUILD, base=None), task) is None
 
 
 def test_a_task_nothing_was_built_for_has_no_branch_yet():

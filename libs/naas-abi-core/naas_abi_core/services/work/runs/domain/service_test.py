@@ -453,7 +453,7 @@ async def test_a_tasks_changes_are_its_builds_branch_and_whether_it_came_back_to
 
     place = await w.service.changes_place(12)
 
-    assert (place.branch, place.base) == (BRANCH, "main")
+    assert (place.branch, place.cut_from) == (BRANCH, ("main",))
     # The move asked about is judged, not the column the task is in by now (it is in Review here).
     moves = [
         ("review", "in_progress"),
