@@ -160,7 +160,7 @@ async def test_project_recipes_are_checked_and_need_a_known_project(recipes):
         await recipes.save_override(
             10,
             "review",
-            StageOverride(OverrideMode.CUSTOM, StageRecipe("codex", effort="max")),
+            StageOverride(OverrideMode.CUSTOM, StageRecipe("codex", effort="minimal")),
         )
     with pytest.raises(LookupError):
         await recipes.save_override(

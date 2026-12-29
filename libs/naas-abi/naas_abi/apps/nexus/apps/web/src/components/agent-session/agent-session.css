@@ -71,6 +71,25 @@
   outline-offset: -2px;
 }
 
+.agent-session-list-row-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.agent-session-list-row-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* It wraps: its last word (the effort) is never cut. */
+.agent-session-list-row-text .agent-session-settings {
+  font-size: 11px;
+  font-weight: var(--font-weight-normal);
+}
+
 .agent-session-list-row-title {
   flex: 1;
   min-width: 0;
@@ -202,6 +221,17 @@
 }
 
 /* What its agent runs on, and a wait for a usage limit (amber). */
+/* What the agent works with: inherits the size of the row that it is in. */
+.agent-session-settings {
+  overflow-wrap: anywhere;
+  color: var(--muted-foreground-hex);
+}
+
+.agent-session-settings.is-header {
+  display: block;
+  font-size: var(--font-size-xs);
+}
+
 .agent-session-credential {
   font-size: var(--font-size-xs);
   color: var(--muted-foreground-hex);

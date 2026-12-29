@@ -76,11 +76,15 @@ class Runs(Protocol):
         ...
 
     async def resume(
-        self, session_id: str, prompt: str, task_id: int | None = None
+        self,
+        session_id: str,
+        prompt: str,
+        task_id: int | None = None,
+        effort: str | None = None,
     ) -> SessionStarted:
         """Starts the ended session's agent again with its conversation, then prompts it with `prompt` (none when
-        empty). `task_id`: the task of the run it resumes, so that its reports are followed again. Raises
-        SessionFailed."""
+        empty). `task_id`: the task of the run it resumes, so that its reports are followed again. `effort`: the
+        session's from now on (empty: its profile's own, as at a start with none; None: the one it has). Raises SessionFailed."""
         ...
 
     async def prompt(self, session_id: str, text: str) -> None:

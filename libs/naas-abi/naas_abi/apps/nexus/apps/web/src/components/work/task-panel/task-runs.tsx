@@ -7,12 +7,14 @@
  * Stop (`StopRun`) says the true result: a stop that this server cannot do is refused, and
  * the refusal shows. Start (`StartRun`) starts an agent of the task's column that starts by hand.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
 import { ChevronDown, ChevronRight, ExternalLink, Play, Square } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { dateTime, formatter } from '@/i18n/format';
 import { AgentSessionView } from '@/components/agent-session/agent-session-view';
+import { AgentSettingsLine } from '@/components/agent-session/agent-settings-line';
+import { useReadSessions } from '@/components/agent-session/use-read-sessions';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/dialogs';
@@ -35,46 +37,16 @@ export function agentSessionPath(workspaceId: string, sessionId: string): string
   return `/workspace/${workspaceId}/agent-sessions/${encodeURIComponent(sessionId)}`;
 }
 
-/**
- * Which of these sessions the signed-in person owns: each is read once as the caller (only its
- * owner, or a platform admin, may read it); a refusal reads as not theirs.
- */
-export function useOwnedSessions(api: AgentSessionsApi, sessionIds: readonly string[], me: string | null): ReadonlySet<string> {
-  const [owned, setOwned] = useState<ReadonlyMap<string, boolean>>(new Map());
-  const key = [...new Set(sessionIds)].sort().join('\n');
-  useEffect(() => {
-    if (!me) return;
-    const controller = new AbortController();
-    const ids = key ? key.split('\n') : [];
-    for (const id of ids) {
-      if (owned.has(id)) continue;
-      api.get(id, controller.signal).then(
-        (session) => {
-          if (!controller.signal.aborted) setOwned((map) => new Map(map).set(id, session.owner === me));
-        },
-        () => {
-          if (!controller.signal.aborted) setOwned((map) => new Map(map).set(id, false));
-        },
-      );
-    }
-    return () => controller.abort();
-    // `owned` is read to skip the ones known: not a reason to read again.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, key, me]);
-  return useMemo(() => new Set([...owned].filter(([, mine]) => mine).map(([id]) => id)), [owned]);
-}
-
 export function TaskRuns({ panel, sessionsApi }: { panel: PanelState; sessionsApi: AgentSessionsApi }) {
   const t = useTranslations('work.runs');
   const { api, task, detail, definition, allowed, workspaceId } = panel;
   // An agent session's owner is the caller's IAM principal, not the Nexus user id.
   const me = detail.you ?? null;
   const groups = groupRuns(detail.runs, definition);
-  const owned = useOwnedSessions(
-    sessionsApi,
-    detail.runs.flatMap((run) => (run.session_id ? [run.session_id] : [])),
-    me,
-  );
+  // Each run's session, read as the caller: its owner (or a platform admin) may, another person
+  // sees what its agent works with once they open the run.
+  const sessionsOf = (runs: readonly Run[]) => runs.flatMap((run) => (run.session_id ? [run.session_id] : []));
+  const sessions = useReadSessions(sessionsApi, sessionsOf(detail.runs), sessionsOf(detail.runs.filter(isLiveRun)));
   const [open, setOpen] = useState<string | null>(null);
   const [stopping, setStopping] = useState<Run | null>(null);
   const [busy, setBusy] = useState(false);
@@ -151,6 +123,7 @@ export function TaskRuns({ panel, sessionsApi }: { panel: PanelState; sessionsAp
                 const live = isLiveRun(run);
                 const expanded = open === run.id && run.session_id !== null;
                 const agent = agentLabel(definition, run.agent);
+                const session = run.session_id ? (sessions.get(run.session_id) ?? null) : null;
                 return (
                   <li key={run.id} className="work-panel-run" data-testid="work-run" data-run-id={run.id}>
                     <div className="work-panel-run-line">
@@ -170,7 +143,7 @@ export function TaskRuns({ panel, sessionsApi }: { panel: PanelState; sessionsAp
                         {timeAgo(run.started_at)}
                       </time>
                       <span className="work-panel-run-actions">
-                        {run.session_id && owned.has(run.session_id) && (
+                        {run.session_id && me !== null && session?.owner === me && (
                           <Link
                             href={agentSessionPath(workspaceId, run.session_id)}
                             className="work-panel-link-button"
@@ -193,6 +166,7 @@ export function TaskRuns({ panel, sessionsApi }: { panel: PanelState; sessionsAp
                         )}
                       </span>
                     </div>
+                    {session && !expanded && <AgentSettingsLine className="work-panel-run-settings" settings={session.settings ?? null} />}
                     {run.error && <p className="work-panel-run-error">{run.error}</p>}
                     {expanded && run.session_id && (
                       <div className="work-panel-run-session" data-testid="work-run-session">

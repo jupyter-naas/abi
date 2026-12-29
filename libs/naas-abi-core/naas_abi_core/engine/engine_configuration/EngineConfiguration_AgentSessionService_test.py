@@ -55,7 +55,14 @@ def test_a_configured_service_and_its_adapters(tmp_path):
                 "config": {"root": str(tmp_path), "single_user_development": True},
             },
             "programs": [FAKE_PROGRAM],
-            "profiles": [{"id": "fake", "program": "fake", "model": "fake-model"}],
+            "profiles": [
+                {
+                    "id": "fake",
+                    "program": "fake",
+                    "model": "fake-model",
+                    "effort": "low",
+                }
+            ],
             "max_live_agents": 3,
             "text_merge_ms": 100,
         }
@@ -69,6 +76,7 @@ def test_a_configured_service_and_its_adapters(tmp_path):
     assert service.runner.settings.text_merge_seconds == pytest.approx(0.1)
     resolved = service.profiles.resolve("fake", "ws-1")
     assert resolved.mode == "default"
+    assert resolved.effort == "low"
     assert resolved.env["FAKE_MODEL"] == "fake-own-model"
     assert service.offers is None and service.offer_check  # refused until registered
     # Waits go to the inbox when the engine has a notification service.

@@ -529,6 +529,12 @@
   margin-inline-start: auto;
 }
 
+.work-panel-run-settings {
+  display: block;
+  padding: 0 var(--space-3) var(--space-2);
+  font-size: var(--font-size-xs);
+}
+
 .work-panel-run-error {
   margin: 0;
   padding: 0 var(--space-3) var(--space-2);

@@ -19,6 +19,8 @@ from naas_abi_core.services.agent_session.access_requests.AccessRequestPorts imp
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     AgentInfo,
+    AgentSettings,
+    AgentValue,
     Answer,
     EventKind,
     Session,
@@ -111,6 +113,11 @@ def session_to_pb(session: Session) -> pb.AgentSession:
     if session.usage_wait is not None:
         # Only its time goes over the wire: what it sends then stays in the store.
         message.usage_wait_until.FromDatetime(session.usage_wait.until)
+    settings = session.agent_settings
+    if settings is not None:
+        message.settings.program = settings.program
+        value_to_pb(settings.model, message.settings.model)
+        value_to_pb(settings.effort, message.settings.effort)
     if session.agent is not None:
         message.agent.CopyFrom(
             pb.AgentInfo(
@@ -121,6 +128,23 @@ def session_to_pb(session: Session) -> pb.AgentSession:
             )
         )
     return message
+
+
+def value_to_pb(value: AgentValue, message: pb.AgentValue) -> None:
+    for name in ("asked", "used", "option"):
+        given = getattr(value, name)
+        if given is not None:
+            setattr(message, name, given)
+    message.refused = value.refused
+
+
+def pb_to_value(message: pb.AgentValue) -> AgentValue:
+    return AgentValue(
+        asked=_optional(message, "asked"),
+        used=_optional(message, "used"),
+        option=_optional(message, "option"),
+        refused=message.refused,
+    )
 
 
 def _optional(message: Any, name: str) -> Any:
@@ -175,6 +199,13 @@ def pb_to_session(message: pb.AgentSession) -> Session:
         credential=_optional(message, "credential"),
         usage_wait=UsageWait(until=message.usage_wait_until.ToDatetime(tzinfo=UTC))
         if message.HasField("usage_wait_until")
+        else None,
+        settings=AgentSettings(
+            program=message.settings.program,
+            model=pb_to_value(message.settings.model),
+            effort=pb_to_value(message.settings.effort),
+        )
+        if message.HasField("settings")
         else None,
     )
 
@@ -343,6 +374,8 @@ def spec_to_pb(spec: ProfileSpec) -> pb.ProfileSpec:
     )
     if spec.mode is not None:
         message.mode = spec.mode
+    if spec.effort is not None:
+        message.effort = spec.effort
     message.secrets.update(spec.secrets)
     message.env.update(spec.env)
     return message
@@ -361,6 +394,7 @@ def pb_to_spec_input(message: pb.ProfileSpec) -> dict[str, Any]:
         "runs": message.runs or "sandbox",
         "secrets": dict(message.secrets),
         "env": dict(message.env),
+        "effort": _optional(message, "effort"),
     }
 
 
@@ -377,6 +411,7 @@ def pb_to_spec(message: pb.ProfileSpec) -> ProfileSpec:
         runs=data["runs"],
         secrets=data["secrets"],
         env=data["env"],
+        effort=data["effort"],
     )
 
 

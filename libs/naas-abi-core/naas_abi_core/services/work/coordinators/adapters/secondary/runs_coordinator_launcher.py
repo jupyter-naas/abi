@@ -77,7 +77,10 @@ class RunsCoordinatorLauncher:
         nothing: its conversation has them."""
         try:
             if launch.resume is not None:
-                started = await self._runs.resume(launch.resume, "")
+                # Its recipe's effort may have changed since: it is given again.
+                started = await self._runs.resume(
+                    launch.resume, "", effort=launch.effort or ""
+                )
             else:
                 named, person = await asyncio.to_thread(self._named, launch)
                 started = await self._runs.start(_start(launch, person, named))
