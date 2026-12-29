@@ -453,9 +453,8 @@ def test_the_service_document_and_the_metadata_say_what_there_is(orders):
     metadata = orders("/$metadata")
     assert metadata.headers["content-type"].startswith("application/xml")
     edm = "{http://docs.oasis-open.org/odata/ns/edm}"
-    found = {
-        p.get("Name"): p.get("Type") for p in ET.fromstring(metadata.text).iter(f"{edm}Property")
-    }
+    document = ET.fromstring(metadata.text)  # nosec B314 - the feed's own answer
+    found = {p.get("Name"): p.get("Type") for p in document.iter(f"{edm}Property")}
     assert found == {
         "id": "Edm.Int32",
         "big": "Edm.Int64",
