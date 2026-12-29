@@ -556,7 +556,7 @@ def test_an_organisation_coordinator_whose_start_a_restart_cut_starts_again_at_a
 
     world.on_loop(cut)
     world.host.stop()
-    world.host.start()
+    start_unswept(world.host)
     wait_for(lambda: world.host.serving, what="the work lease again")
 
     # Adopted: asked again, in the home project, as Mia's organisation coordinator.

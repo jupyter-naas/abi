@@ -24,10 +24,11 @@ from naas_abi_core.services.work.WorkPorts import (
 )
 from naas_abi_core.services.work.WorkService import WorkService
 
-# A lease of 1 s: other tests at the same time can make its renewal late.
+# A lease of 2 s: other tests at the same time can make its renewal late.
 pytestmark = pytest.mark.alone
 
-LEASE = 1.0
+# Of 1 s, a slow disk of a CI machine ended it before its renewal.
+LEASE = 2.0
 
 
 def wait_for(condition, seconds: float = 20.0) -> None:

@@ -10,5 +10,6 @@ def start_unswept(host: WorkHost) -> None:
     lease, about a second after the start and at any point of the test: it reads a session whose report the test lost,
     and a run whose start writes its session while the sweep reads the runs is no longer followed until the next one.
     A test of a sweep asks for it (`_follow_up`, `follow_up`)."""
-    host._next_sweep = time.monotonic() + SWEEP_SECONDS
     host.start()
+    # After the start, which sets it to 0. The first tick only adopts: a sweep waits for the next renewal.
+    host._next_sweep = time.monotonic() + SWEEP_SECONDS

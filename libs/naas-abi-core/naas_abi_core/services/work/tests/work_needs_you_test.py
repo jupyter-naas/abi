@@ -39,6 +39,7 @@ from naas_abi_core.services.work.coordinators.domain.models import (
 from naas_abi_core.services.work.host.host import WorkHost
 from naas_abi_core.services.work.runs.domain.models import SessionState
 from naas_abi_core.services.work.tests import work_coordinators_test as coordinators
+from naas_abi_core.services.work.tests.unswept_host import start_unswept
 from naas_abi_core.services.work.tests.work_coordinators_test import (
     ORG,
     WS,
@@ -367,7 +368,7 @@ def test_a_wait_the_work_service_did_not_take_is_never_a_second_item_after_a_res
     _no_work_item(world)
 
     world.host.stop()
-    world.host.start()
+    start_unswept(world.host)
     wait_for(lambda: world.host.serving, what="the work lease again")
     _no_work_item(world)
     assert [i.key for i in _items(world, "mia")] == [item.key]
