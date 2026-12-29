@@ -130,6 +130,27 @@ async def test_the_most_severe_comes_first_then_the_most_recent(world) -> None:
     ]
 
 
+async def test_the_widest_place_comes_first_within_a_type_only(world) -> None:
+    for title, place, kind in (
+        ("platform info", PLATFORM, Kind.INFO),
+        ("old platform warning", PLATFORM, Kind.WARNING),
+        ("new platform warning", PLATFORM, Kind.WARNING),
+        ("organization warning", ORG, Kind.WARNING),
+        ("workspace warning", WS, Kind.WARNING),
+        ("workspace critical", WS, Kind.CRITICAL),
+    ):
+        await world.live(title, place, kind=kind)
+        world.now += timedelta(minutes=1)
+    assert await world.titles(workspace_id="ws-1") == [
+        "workspace critical",
+        "new platform warning",
+        "old platform warning",
+        "organization warning",
+        "workspace warning",
+        "platform info",
+    ]
+
+
 # -- who sees what -------------------------------------------------------------
 
 
@@ -139,9 +160,9 @@ async def test_each_level_reaches_its_own_people_on_its_own_pages(world) -> None
         world.now += timedelta(minutes=1)
     platform, org, ws = "platform None", "organization org-1", "workspace ws-1"
     assert await world.titles(ALICE) == [platform]
-    assert await world.titles(ALICE, workspace_id="ws-1") == [ws, org, platform]
-    assert await world.titles(ALICE, organization_id="org-1") == [org, platform]
-    assert await world.titles(OLIVE, workspace_id="ws-1") == [org, platform]
+    assert await world.titles(ALICE, workspace_id="ws-1") == [platform, org, ws]
+    assert await world.titles(ALICE, organization_id="org-1") == [platform, org]
+    assert await world.titles(OLIVE, workspace_id="ws-1") == [platform, org]
     assert await world.titles(STRANGER, workspace_id="ws-1", organization_id="org-1") == [platform]
     assert await world.titles(ALICE, organization_id="org-2") == [platform]
 

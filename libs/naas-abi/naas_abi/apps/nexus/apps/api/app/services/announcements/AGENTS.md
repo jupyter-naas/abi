@@ -22,7 +22,7 @@ links), an optional start and a required end.
 
 | Route | Who |
 |---|---|
-| `GET /api/announcements/current?workspace_id=&organization_id=` | Anyone signed in: what is on for that page, of the places they belong to, without those they closed. The most severe first, then the most recent |
+| `GET /api/announcements/current?workspace_id=&organization_id=` | Anyone signed in: what is on for that page, of the places they belong to, without those they closed. The most severe first, then the platform's, the organization's and the workspace's, then the most recent |
 | `POST /api/announcements/{id}/close` (`{revision}`) | Whoever sees it, for themselves; a critical one: 422 |
 | `/api/platform/announcements` | `ManagePlatformAnnouncements` (no role's: the platform admin) |
 | `/api/organizations/{organization_id}/announcements` | `ManageOrganizationAnnouncements` (admin) |

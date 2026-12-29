@@ -27,8 +27,9 @@ from naas_abi.apps.nexus.apps.api.app.services.announcements.port import (
 
 MAX_TITLE = 120
 MAX_MESSAGE = 1000
-# The most severe first.
-_ORDER = {Kind.CRITICAL: 0, Kind.WARNING: 1, Kind.INFO: 2}
+# The most severe first; within a type, the widest place first.
+_KINDS = (Kind.CRITICAL, Kind.WARNING, Kind.INFO)
+_LEVELS = (Level.PLATFORM, Level.ORGANIZATION, Level.WORKSPACE)
 
 
 def _checked(content: Content) -> Content:
@@ -162,7 +163,8 @@ class AnnouncementsService:
         organization_id: str | None = None,
     ) -> list[Announcement]:
         """What the banner goes through on a page of the workspace, or of the organization: the
-        most severe first, then the most recent, without those the person closed."""
+        most severe first, then the platform's, the organization's and the workspace's, then the
+        most recent; without those the person closed."""
         now = self.now()
         places = await self._places(workspace_id, organization_id)
         live = [a for a in await self.store.published(places, now) if a.phase(now) is Phase.LIVE]
@@ -178,7 +180,9 @@ class AnnouncementsService:
         }
         shown = [a for a in open_ if theirs[a.place]]
         shown.sort(key=lambda a: a.shown_from or a.created_at, reverse=True)
-        return sorted(shown, key=lambda a: _ORDER[a.content.kind])
+        return sorted(
+            shown, key=lambda a: (_KINDS.index(a.content.kind), _LEVELS.index(a.place.level))
+        )
 
     async def close(self, user: Any, announcement_id: str, revision: int) -> None:
         """Hide it from this person, on every device, while it reads the same.
