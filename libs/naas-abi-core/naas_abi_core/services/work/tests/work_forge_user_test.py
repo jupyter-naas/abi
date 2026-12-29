@@ -22,6 +22,7 @@ from naas_abi_core.engine.call_context import (
 from naas_abi_core.engine.call_context_types import user
 from naas_abi_core.engine.IEngine import IEngine
 from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStoreMemory
+from naas_abi_core.services.iam.IAMPorts import IAMNotFoundError
 from naas_abi_core.services.iam.IAMService import IAMService
 from naas_abi_core.services.iam.tests.authorization_contract import contract_iam, wire
 from naas_abi_core.services.iam.tests.iam_harness import IAMHarness, statement
@@ -165,6 +166,35 @@ def test_a_new_person_s_forge_user_gets_the_access_iam_gives_them_on_the_reposit
     assert _collaborators(forge) == {"noa-fresh": "write", "max-read": "read"}
 
 
+NEXUS_ID = "user-0123456789ab"
+UNKNOWN = ("user-ffffffffffff", "usr_01ARZ3NDEKTSV4RRFFQ69G5FAV")
+
+
+def _refuses_unknown_people(work: WorkService, forge: InMemoryAdapter) -> None:
+    for unknown in UNKNOWN:
+        with pytest.raises(IAMNotFoundError):
+            work._ensure_forge_user(unknown, REPO)
+        assert forge.find_user(external_id=unknown) is None
+
+
+def test_a_person_of_the_old_login_has_a_forge_user_bound_to_their_nexus_id():
+    """Calls name a user of the old Nexus login by their Nexus id, as the web app does when it makes their forge user:
+    it is made, read again and granted for that id, never for IAM's own. An id IAM does not know is refused, and a
+    principal that is not a user has no forge user."""
+    work, h, forge = _real_forge()
+    sue = h.nexus_user(NEXUS_ID, email="sue@example.com", display_name="Sue Ward")
+    h.grant(sue.id, statement("Allow", ["source_control:UpsertFile"], [REPO_NAME]))
+
+    work._ensure_forge_user(NEXUS_ID, REPO)
+    work._ensure_forge_user(NEXUS_ID, REPO)
+
+    assert _collaborators(forge) == {"sue-ward": "write"}
+    assert forge.find_user(external_id=NEXUS_ID) == "sue-ward"
+    assert forge.find_user(external_id=sue.id) is None
+    _refuses_unknown_people(work, forge)
+    assert work._forge_user_of(h.service_account("robot").id, h.iam) is None
+
+
 def test_a_person_iam_lets_not_read_the_repository_gets_no_access_and_the_start_says_why():
     work, h, forge = _real_forge()
     stranger = h.user("ola", email="ola@example.com", display_name="Ola Out")
@@ -271,12 +301,22 @@ def test_over_nats_a_new_person_s_clone_makes_reads_and_grants_their_forge_user(
             max_.id, statement("Allow", ["source_control:ListContents"], [REPO_NAME])
         )
 
+        sue = h.nexus_user(NEXUS_ID, email="sue@example.com", display_name="Sue Ward")
+        h.grant(sue.id, statement("Allow", ["source_control:UpsertFile"], [REPO_NAME]))
+
         work._ensure_forge_user(noa.id, REPO)  # made, then read again over the wire
         work._ensure_forge_user(noa.id, REPO)  # bound already: read, not made again
         work._ensure_forge_user(max_.id, REPO)
 
         assert _collaborators(forge) == {"noa-fresh": "write", "max-read": "read"}
         assert forge.find_user(external_id=noa.id) == "noa-fresh"
+
+        # A person of the old login: their forge user is their Nexus id's.
+        work._ensure_forge_user(NEXUS_ID, REPO)
+        work._ensure_forge_user(NEXUS_ID, REPO)
+        assert _collaborators(forge)["sue-ward"] == "write"
+        assert forge.find_user(external_id=NEXUS_ID) == "sue-ward"
+        _refuses_unknown_people(work, forge)
     finally:
         client.close()
         server.stop()
