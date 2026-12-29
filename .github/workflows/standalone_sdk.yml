@@ -17,6 +17,12 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# A git fetch that stands still ends after a minute, and the checkout tries it again. Without this, one held a
+# job for 21 minutes.
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'  # bytes per second
+  GIT_HTTP_LOW_SPEED_TIME: '60'  # seconds
+
 jobs:
   packages:
     runs-on: ubuntu-latest
