@@ -1357,6 +1357,7 @@ def a_repository_named_later_takes_the_work_of_a_new_build(
     worked_on(world, task, None, (), "")
     assert to_done(world, task, "security", "qa").nothing == "no_repository"
     first = world.run_of(task)
+    assert first is not None
 
     project_on(world, repository)  # places it in the workspace
     with world.as_ada():
