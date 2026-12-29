@@ -15,11 +15,17 @@ from naas_abi_sdk.module import ModuleDependencies, ServicesProxy
 from naas_abi_sdk.services.agent_session import TerminalEnded, TerminalStatus
 
 from naas_abi_core.engine.nats_test_tokens import TEST_TOKENS
+from naas_abi_core.services.agent_session.AgentSessionPorts import Profile
+from naas_abi_core.services.agent_session.ProfileService import ProfileCatalog
 from naas_abi_core.services.agent_session.tests.nats_support import (
     Served,
     workspace_container,
 )
-from naas_abi_core.services.agent_session.tests.support import build
+from naas_abi_core.services.agent_session.tests.support import (
+    build,
+    program_of,
+    spec_of,
+)
 from naas_abi_core.services.iam.tests.authorization_contract import nats_server
 
 MODULE = "sessions-module"
@@ -105,6 +111,68 @@ def test_a_module_starts_prompts_answers_and_follows_through_the_sdk(tmp_path):
         served = Served(service, url)
         try:
             asyncio.run(_drive(url))
+        finally:
+            served.stop()
+            service.stop_runner()
+
+
+async def _efforts(url: str) -> None:
+    client = ABIClient(url, TEST_TOKENS.token(MODULE))
+    sessions = ServicesProxy(
+        client, ModuleDependencies(services=("agent_session",)), MODULE
+    ).agent_session
+    try:
+        with inside(workspace_container("ws-1")):
+            session = await sessions.start(
+                workspace_id="ws-1", profile_id="fake", effort="high"
+            )
+
+        async def settled(effort: str):
+            for _ in range(300):
+                read = await sessions.get(session.id)
+                assert read.settings is not None and read.settings.effort is not None
+                if read.state == "idle" and read.settings.effort.asked == effort:
+                    return read.settings
+                await asyncio.sleep(0.05)
+            raise AssertionError(f"The effort is not {effort}")
+
+        settings = await settled("high")
+        assert settings.program == "Fake"
+        assert settings.model.asked == settings.model.option == "fake-model"
+        assert settings.model.used is None and settings.model.refused is False
+        assert settings.effort.option == "high" and not settings.effort.refused
+        await sessions.resume(session.id, effort="ultra")
+        settings = await settled("ultra")
+        assert settings.effort.option == "high" and settings.effort.refused
+        await sessions.resume(session.id, effort="")
+        assert (await settled("low")).effort.option == "low"  # the profile's own
+        with inside(workspace_container("ws-1")):
+            views = await sessions.list_profiles(workspace_id="ws-1")
+        specs = [v.profile.spec for v in views if v.profile]
+        assert [s.effort for s in specs if s] == ["low"]
+    finally:
+        await client.close()
+
+
+def test_a_module_chooses_the_effort_and_reads_what_the_agent_works_with(tmp_path):
+    profile = Profile(
+        id="fake",
+        command="fake-acp-agent",
+        name="Fake",
+        env={"FAKE_ACP_AS": "codex"},
+    )
+    with nats_server() as url:
+        service = build(
+            tmp_path,
+            profiles=ProfileCatalog(
+                programs=[program_of(profile)],
+                builtins=[("fake", spec_of(profile, effort="low"))],
+            ),
+        )
+        service.start_runner("engine-1")
+        served = Served(service, url)
+        try:
+            asyncio.run(_efforts(url))
         finally:
             served.stop()
             service.stop_runner()

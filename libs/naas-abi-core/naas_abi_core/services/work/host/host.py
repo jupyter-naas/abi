@@ -1633,11 +1633,17 @@ class _Followed:
         return await self._sessions.recipient(spec)
 
     async def resume(
-        self, session_id: str, prompt: str, task_id: int | None = None
+        self,
+        session_id: str,
+        prompt: str,
+        task_id: int | None = None,
+        effort: str | None = None,
     ) -> SessionStarted:
         done = self._soon() if task_id is not None else (lambda: None)
         try:
-            resumed = await self._sessions.resume(session_id, prompt, task_id=task_id)
+            resumed = await self._sessions.resume(
+                session_id, prompt, task_id=task_id, effort=effort
+            )
             if task_id is not None:
                 # A sweep forgets a session once its run ended: the resumed run is followed again.
                 self._following[resumed.session_id] = (self._workspace, task_id)

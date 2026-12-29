@@ -71,6 +71,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     TerminalStream,
     WaitNotifier,
     WaitTaker,
+    effort_ok,
 )
 from naas_abi_core.services.agent_session.AgentSessionRunner import (
     AcpRunner,
@@ -1043,6 +1044,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
         branch: str | None = None,
         credential: str | None = None,
         cut_from: Sequence[str] = (),
+        effort: str | None = None,
     ) -> Session:
         """Write the session (``starting``) and return at once; the agent starts
         in the background, then takes the first prompt if given.
@@ -1059,6 +1061,9 @@ class AgentSessionService(ServiceBase, AgentSessions):
         agent's start fails; empty: the default branch). They need sandboxes
         and no ``machine_id``; a branch needs a repository, and ``cut_from``
         a branch.
+
+        ``effort``: the level to set at each start of the agent, in place of
+        the profile's (a program that refuses it starts all the same).
 
         ``machine_id``: run the agent on that enrolled machine of the caller,
         jailed (in the machine's sandbox) unless ``direct`` is asked and both
@@ -1102,7 +1107,10 @@ class AgentSessionService(ServiceBase, AgentSessions):
         self._check_clone(repository, branch, machine_id, cut_from)
         self._require_use(container)
         self.profile_ops.require("UseProfile", container, profile_id)
+        effort = self._effort(effort)
         profile = self.profiles.resolve(profile_id, workspace)  # PROFILE_NOT_FOUND
+        if effort:
+            profile = replace(profile, effort=effort)
         credential = self.session_credentials.checked(credential)
         self.session_credentials.check_choice(
             credential,
@@ -1178,6 +1186,16 @@ class AgentSessionService(ServiceBase, AgentSessions):
         if machine is not None and direct:
             self._audit_direct_start(principal, session, machine)
         return session
+
+    @staticmethod
+    def _effort(effort: str | None) -> str | None:
+        """An effort as a call gives it: a level's name, "" or None."""
+        if effort and not effort_ok(effort):
+            raise InvalidContentError(
+                "An effort is a level of the program (low, high...): leave it out "
+                "for the program's own default"
+            )
+        return effort
 
     def _check_clone(
         self,
@@ -1563,11 +1581,20 @@ class AgentSessionService(ServiceBase, AgentSessions):
             )
         return stopped
 
-    def resume(self, session_id: str, *, credential: str | None = None) -> SessionState:
+    def resume(
+        self,
+        session_id: str,
+        *,
+        credential: str | None = None,
+        effort: str | None = None,
+    ) -> SessionState:
         """On ``stopped``: start the agent and load its session again.
         ``credential``: as at a start (checked before anything is done); None:
-        the session's own, else the owner's order."""
+        the session's own, else the owner's order. ``effort``: the session's
+        from now on (a live agent gets it too); empty: its profile's own, as
+        at a start with none; None: no change."""
         session, principal = self._act("Resume", session_id)
+        effort = self._effort(effort)
         self._require_use(session.container)
         credential = self.session_credentials.checked(credential)
         if credential is not None:
@@ -1585,7 +1612,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
         direct_on = None
         if session.state not in FINAL_STATES:
             direct_on = self._machine_ready(session)
-        state = self.runner.resume(session, credential)
+        state = self.runner.resume(session, credential, effort)
         self._emit(
             AgentSessionResumed(
                 user=principal,

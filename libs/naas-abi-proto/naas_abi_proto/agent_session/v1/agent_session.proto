@@ -146,6 +146,30 @@ message AgentSession {
   // A usage limit: no login of its owner had room, so the session waits and
   // continues by itself at this time. None: it does not wait.
   optional google.protobuf.Timestamp usage_wait_until = 26;
+  // What its agent works with. None: not known (an old session).
+  optional AgentSettings settings = 27;
+}
+
+// What a session's agent works with: as its program reports it, else as it was
+// asked for.
+message AgentSettings {
+  // The program's name.
+  string program = 1;
+  AgentValue model = 2;
+  AgentValue effort = 3;
+}
+
+// A model or an effort. The real one is used, else option; with neither, the
+// program reports nothing, and asked is only what was asked for.
+message AgentValue {
+  // What the start or the profile asks for.
+  optional string asked = 1;
+  // What the program says that it works with (the provider's answer).
+  optional string used = 2;
+  // What the program's own option says.
+  optional string option = 3;
+  // The program did not take the value asked for.
+  bool refused = 4;
 }
 
 // The lease of a terminal takeover: tab ids and times, never a terminal byte.
@@ -165,7 +189,8 @@ message AgentSessionEvent {
   int64 seq = 2;
   google.protobuf.Timestamp at = 3;
   // status, user_message, text, tool_call, diff, plan, permission,
-  // permission_answer, question, question_answer, usage, mode, turn_start,
+  // permission_answer, question, question_answer, usage, mode,
+  // agent_settings, turn_start,
   // turn_end, error, access_request, access_answer.
   string kind = 4;
   // One JSON object (UTF-8): the event's data. JSON keeps integers exact.
@@ -210,6 +235,8 @@ message StartRequest {
   // Where a new branch is cut from: the first of these branches that the
   // remote has (none of them: the start fails); empty: the default branch.
   repeated string cut_from = 11;
+  // The effort to set at each start of the agent, in place of the profile's.
+  optional string effort = 12;
 }
 
 message StartResponse {
@@ -272,6 +299,9 @@ message ResumeRequest {
   string session_id = 2;
   // As StartRequest.credential. None: the session's own, else the owner's order.
   optional string credential = 3;
+  // The session's effort from now on; empty: its profile's own, as at a start
+  // with none. None: no change.
+  optional string effort = 4;
 }
 
 message ResumeResponse {
@@ -500,6 +530,8 @@ message ProfileSpec {
   map<string, string> secrets = 9;
   // Settings the program allows a profile to set (no secret, no endpoint).
   map<string, string> env = 10;
+  // The effort of its agents; none: the program's own default.
+  optional string effort = 11;
 }
 
 message AgentProfile {

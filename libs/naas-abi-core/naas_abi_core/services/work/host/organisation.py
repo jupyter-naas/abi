@@ -1035,6 +1035,7 @@ def compose_organisation(
     coordinators.on_change(routing.coordinators_changed)
     coordinators.on_change(quiet.coordinators_changed)
     coordinators.on_switch(quiet.switched)
+    coordinators.on_lost(conversations.lost)
     threads.on_change(routing.threads_changed)
 
     owner = binding.task_sessions.owner

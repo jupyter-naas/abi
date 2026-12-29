@@ -12917,6 +12917,14 @@
     }
   },
   "agentSessions": {
+    "settings": {
+      "title": "What the agent works with: {words}",
+      "askedFor": "asked for {asked}",
+      "valueAsked": "{value} (asked for {asked})",
+      "valueRefused": "{value} ({asked} was refused)",
+      "modelNotReported": "model not reported",
+      "effortNotReported": "effort not reported"
+    },
     "view": {
       "contextTitle": "Context: {used, number} of {size, number} tokens ({percent}%)",
       "contextUsed": "Context used",
@@ -13033,6 +13041,8 @@
       },
       "takenOver": "{cancelled, select, true {Taken over in the terminal (the running turn was cancelled)} other {Taken over in the terminal}}",
       "mode": "Mode: {mode}",
+      "model": "Model: {model}",
+      "effort": "Effort: {effort}",
       "planStatus": "{status, select, completed {done} in_progress {in progress} other {pending}}",
       "givenBack": "Given back to the agent",
       "givenBackReason": "Given back to the agent: {reason}",
@@ -13328,7 +13338,8 @@
         "stopped": "Stopped"
       },
       "author": {
-        "coordinator": "Coordinator"
+        "coordinator": "Coordinator",
+        "lost": "Conversation lost"
       },
       "settings": {
         "wholeNumber": "A whole number from {min} to {max}",
@@ -13400,7 +13411,8 @@
         "firstMessage": "First message",
         "threadOf": "Thread of {title}",
         "wrappedUp": "Wrapped up",
-        "closed": "Closed"
+        "closed": "Closed",
+        "oldSession": "Open the old session"
       },
       "master": {
         "loading": "Loading your Master…",
@@ -13432,7 +13444,8 @@
         "anotherPerson": "another person",
         "needs": "needs {what}",
         "answered": "answered {status}",
-        "requestState": "{state, select, pending {pending} approved {approved} denied {denied} other {{state}}}"
+        "requestState": "{state, select, pending {pending} approved {approved} denied {denied} other {{state}}}",
+        "oldSession": "Open the old session"
       },
       "list": {
         "consent": "Your coordinator acts for you, with its own account, only on your tasks. It reads your tasks and your agents’ waits, and it can answer, tell, resume and restart your own agent sessions. It asks you before it does more. Switch it off at any time: that takes your consent back and stops it.",

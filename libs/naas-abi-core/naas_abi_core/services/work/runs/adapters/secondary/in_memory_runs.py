@@ -34,6 +34,7 @@ class InMemoryRuns:
         self.taken_sessions: set[str] = set()
         self.started: list[SessionStart] = []
         self.resumed: list[tuple[str, str]] = []
+        self.resumed_efforts: list[str | None] = []  # of each resume, in order
         self.prompted: list[tuple[str, str]] = []
         self.cancelled: list[str] = []
         self.stopped: list[str] = []
@@ -43,7 +44,7 @@ class InMemoryRuns:
         # What the next calls do instead: an error raised, by operation ("start", "resume", "prompt", "stop",
         # "cancel"), once each. A start or resume that stops at a request first (`waiting`).
         self.failures: dict[str, Exception] = {}
-        # Why a session failed, as the agent session service says it (`fail_session`).
+        # Why a session failed or stopped, as the agent session service says it (`fail_session`, `stop_session`).
         self.reasons: dict[str, SessionFailure] = {}
         self.waiting = False
         # How many live agents run at the same time (None: no limit): a start or a resume over it finds no place.
@@ -69,6 +70,20 @@ class InMemoryRuns:
         self.sessions[session_id].state = SessionState.FAILED
         if reason is not None or code is not None:
             self.reasons[session_id] = SessionFailure(reason, code)
+
+    def stop_session(
+        self,
+        session_id: str,
+        reason: str | None = None,
+        code: str | None = None,
+        sandbox: str | None = None,
+    ) -> None:
+        """The service stopped the session's agent, on an error (`code`) or not (an idle stop)."""
+        self.sessions[session_id].state = SessionState.CLOSED
+        self.still_open.add(session_id)
+        self.reasons.pop(session_id, None)
+        if code is not None:
+            self.reasons[session_id] = SessionFailure(reason, code, sandbox)
 
     def fail(self, operation: str, error: Exception | str) -> None:
         self.failures[operation] = (
@@ -134,7 +149,11 @@ class InMemoryRuns:
         )
 
     async def resume(
-        self, session_id: str, prompt: str, task_id: int | None = None
+        self,
+        session_id: str,
+        prompt: str,
+        task_id: int | None = None,
+        effort: str | None = None,
     ) -> SessionStarted:
         session = self._session(session_id)
         self._raise("resume")
@@ -151,6 +170,7 @@ class InMemoryRuns:
         if prompt:
             session.prompts.append(prompt)
         self.resumed.append((session_id, prompt))
+        self.resumed_efforts.append(effort)
         return SessionStarted(session_id, session.state is SessionState.WAITING)
 
     async def prompt(self, session_id: str, text: str) -> None:
@@ -199,4 +219,5 @@ class InMemoryRuns:
         return session_id in self.taken_sessions
 
     async def failure(self, session_id: str) -> SessionFailure | None:
+        self._raise("failure")
         return self.reasons.get(session_id)

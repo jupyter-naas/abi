@@ -1047,7 +1047,7 @@ async def test_a_session_that_ended_with_reasons_waiting_starts_again_and_takes_
     assert (await coordinators.state(WEB)).queued == 0
 
 
-async def test_a_start_again_that_fails_is_not_tried_again(parts):
+async def test_a_start_again_that_fails_is_tried_again_after_its_wait(parts):
     coordinators = parts.coordinators()
     await woken(coordinators, "first")
     parts.launcher.failure = "no sandbox is free"
@@ -1058,7 +1058,18 @@ async def test_a_start_again_that_fails_is_not_tried_again(parts):
 
     assert len(parts.launcher.launches) == 2
     state = await coordinators.state(WEB)
-    assert (state.live, state.error, state.queued) == (False, "no sandbox is free", 1)
+    assert (state.live, state.error, state.queued) == (
+        False,
+        "It couldn't start: no sandbox is free. It tries again in 30 seconds, or when you write to it or wake it.",
+        1,
+    )
+    assert state.failed_to_start
+
+    parts.clock.now += 30
+    await coordinators.tick()
+    await coordinators.settled()
+    state = await coordinators.state(WEB)
+    assert (state.live, state.error, state.queued) == (True, None, 0)
 
 
 # Refusals

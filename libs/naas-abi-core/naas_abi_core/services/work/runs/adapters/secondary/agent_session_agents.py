@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from typing import Any
 
@@ -29,13 +30,16 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     EventKind,
     SessionNotFoundError,
 )
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    SessionState as AgentState,
+)
 from naas_abi_core.services.iam.roles import WORK_ACCOUNT
 from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
-    FAILURE_EVENTS,
     AgentSessionRuns,
     _as_account,
     _as_caller,
     _failing,
+    _last_failure,
     _not_found,
     run_state,
 )
@@ -67,6 +71,9 @@ UNCLEAR = "The answer names none of the request's options: {options}."
 REQUESTS = (EventKind.PERMISSION, EventKind.QUESTION)
 # The events of a run session that `session` reads at most, newest last.
 MAX_EVENTS = 200
+# How long a session that was just resumed may still show as stopped, with nothing new written: the service answers a
+# resume before it writes that the agent starts.
+RESUME_GRACE = 60.0
 
 
 class AgentSessionAgents(AgentSessionRuns):
@@ -106,6 +113,8 @@ class AgentSessionAgents(AgentSessionRuns):
             Phase.COORDINATOR: coordinator_profile,
             Phase.MASTER: master_profile,
         }
+        # The sessions resumed here: their newest event at that time, and when.
+        self._resumed: dict[str, tuple[int, float]] = {}
 
     async def start(self, spec: SessionStart) -> SessionStarted:
         if (known := self._by_run.get(spec.run_id)) is not None:
@@ -138,6 +147,7 @@ class AgentSessionAgents(AgentSessionRuns):
                     profile_id=profile,
                     title=spec.label,
                     prompt=_first_prompt(spec),
+                    effort=spec.preset.effort or None,
                     **clone,
                 )
 
@@ -145,6 +155,39 @@ class AgentSessionAgents(AgentSessionRuns):
         started = SessionStarted(session.id)
         self._remember(spec.run_id, started)
         return started
+
+    async def resume(
+        self,
+        session_id: str,
+        prompt: str,
+        task_id: int | None = None,
+        effort: str | None = None,
+    ) -> SessionStarted:
+        try:
+            before = await self._session(session_id)
+        except SessionUnavailable:
+            before = None  # no telling: the resume says it itself
+        if before is not None and before.state == AgentState.STOPPED:
+            self._resumed[session_id] = (before.last_seq, time.monotonic())
+        try:
+            return await super().resume(session_id, prompt, task_id, effort)
+        except SessionFailed:
+            self._resumed.pop(session_id, None)
+            raise
+
+    def _starting(self, session: Any) -> bool:
+        """A stopped session just resumed here, whose start is not written yet: its last error is the one before."""
+        if (resumed := self._resumed.get(session.id)) is None:
+            return False
+        seq, at = resumed
+        if (
+            session.state == AgentState.STOPPED
+            and session.last_seq <= seq
+            and time.monotonic() - at < RESUME_GRACE
+        ):
+            return True
+        del self._resumed[session.id]
+        return False
 
     async def _gone(self, session_id: str) -> bool:
         """A work agent's session may be in a workspace's container (a workspace coordinator's), which the work
@@ -214,32 +257,27 @@ class AgentSessionAgents(AgentSessionRuns):
 
     async def state(self, session_id: str) -> SessionState | None:
         session = await self._session(session_id)
-        return None if session is None else run_state(session.state)
+        if session is None:
+            return None
+        if self._starting(session):
+            return SessionState.STARTING
+        return run_state(session.state)
 
     async def failure(self, session_id: str) -> SessionFailure | None:
-        """Why the session failed: the message and the code of its last `error` event (a start refused for want of a
-        login says why), read as the caller. None when it has none, or when it can't be read."""
-
-        def read() -> SessionFailure | None:
-            session = self._sessions.get(session_id)
-            events = self._sessions.events(
-                session_id,
-                after_seq=max(0, session.last_seq - FAILURE_EVENTS),
-                limit=FAILURE_EVENTS,
-            )
-            for event in reversed(list(events)):
-                if event.kind is EventKind.ERROR:
-                    return SessionFailure(
-                        str(event.data.get("message") or "").strip() or None,
-                        str(event.data.get("code") or "") or None,
-                    )
-            return None
+        """Why the session failed or stopped: the message and the code of its last `error` event after its agent was
+        last up (a start refused for want of a login says why), read as the caller. None for a session that runs, one
+        closed, and one that stopped with no error since (an idle stop, a restart). What its last stop says decides
+        first (`CLEAN_STOPS`): a prompt that the offer refuses writes an error with no status, its agent stays up, and
+        the idle stop that comes later is no stop on that error. Raises SessionUnavailable when it can't be read."""
 
         try:
-            return await _as_caller(read)
-        except (SessionFailed, SessionUnavailable):
-            log.warning("Why agent session %s failed was not read", session_id)
-            return None
+            return await _as_caller(lambda: _last_failure(self._sessions, session_id))
+        except SessionUnavailable:
+            raise
+        except SessionFailed as failed:
+            raise SessionUnavailable(
+                f"Why agent session {session_id} ended was not read: {failed}"
+            ) from failed
 
 
 def _first_prompt(spec: SessionStart) -> str:

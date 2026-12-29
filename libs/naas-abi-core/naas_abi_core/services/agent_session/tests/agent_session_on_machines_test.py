@@ -288,11 +288,24 @@ def session_turn(rig: Rig, session_id: str) -> str:
     return events[0].data["turn_id"]
 
 
+def _in_a_turn(rig: Rig) -> tuple[Any, str]:
+    """A session whose agent works on its first turn. Its state says
+    ``running`` before the prompt goes to the agent, and a node lost between
+    the two gives an agent exit: what the agent says shows that it has the
+    prompt."""
+    session = rig.start(prompt="text hold")
+    turn = session_turn(rig, session.id)
+    wait_for(
+        lambda: of_kind(rig.service, session.id, EventKind.TEXT),
+        what="the agent at work",
+    )
+    wait_state(rig.service, session.id, "running")
+    return session, turn
+
+
 def test_a_lost_node_interrupts_the_turn_and_the_session_resumes_there(rig):
     alice = rig.world.alice
-    session = rig.start(prompt="hold")
-    turn = session_turn(rig, session.id)
-    wait_state(rig.service, session.id, "running")
+    session, turn = _in_a_turn(rig)
     folder = rig.node.folder(session.id)
 
     rig.lose_node()
@@ -354,9 +367,7 @@ def test_a_node_that_stops_interrupts_the_turn_at_once(rig):
     offline) at once, while the node's last heartbeat is still fresh: within
     5 s, and with the machine still online at the turn's end (not from the
     stale heartbeat, 30 s later)."""
-    session = rig.start(prompt="hold")
-    turn = session_turn(rig, session.id)
-    wait_state(rig.service, session.id, "running")
+    session, turn = _in_a_turn(rig)
 
     assert rig.node is not None
     stopped_at = time.monotonic()
@@ -383,9 +394,7 @@ def test_a_killed_node_interrupts_the_turn_when_its_heartbeat_is_stale(
     monkeypatch.setattr(app_frames, "KEEPALIVE_SECONDS", 0.3)
     monkeypatch.setattr(app_frames, "PULL_TIMEOUT_SECONDS", 1.0)
     monkeypatch.setattr(app_frames, "NO_RESPONDERS_SECONDS", 0.5)
-    session = rig.start(prompt="hold")
-    turn = session_turn(rig, session.id)
-    wait_state(rig.service, session.id, "running")
+    session, turn = _in_a_turn(rig)
 
     assert rig.node is not None
     rig.node.crash()

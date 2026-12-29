@@ -85,8 +85,13 @@ def test_start_returns_at_once_then_the_agent_starts_in_its_mode(service):
     assert stored.acp_session_id and stored.mode == "default"
     assert stored.agent is not None and stored.agent.name == "fake-acp-agent"
     assert stored.agent.load_session is True
-    assert kinds(service, session.id) == ["status", "mode", "status"]
-    assert [e.turn_id for e in events(service, session.id)] == [None, None, None]
+    assert kinds(service, session.id) == [
+        "status",
+        "mode",
+        "agent_settings",
+        "status",
+    ]
+    assert {e.turn_id for e in events(service, session.id)} == {None}
 
 
 def test_a_turn_gives_each_event_kind(service):
@@ -142,7 +147,9 @@ def test_a_turn_gives_each_event_kind(service):
         "content": [{"type": "text", "text": "text tool diff plan usage"}]
     }
     turn_events = [
-        e for e in events(service, session.id) if e.kind not in ("status", "mode")
+        e
+        for e in events(service, session.id)
+        if e.kind not in ("status", "mode", "agent_settings")
     ]
     assert {e.turn_id for e in turn_events} == {turn}
     wait_state(service, session.id, "idle")

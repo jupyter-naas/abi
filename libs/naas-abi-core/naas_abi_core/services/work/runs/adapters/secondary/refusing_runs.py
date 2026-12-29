@@ -22,7 +22,11 @@ class RefusingRuns:
         return Recipient(None, ())
 
     async def resume(
-        self, session_id: str, prompt: str, task_id: int | None = None
+        self,
+        session_id: str,
+        prompt: str,
+        task_id: int | None = None,
+        effort: str | None = None,
     ) -> SessionStarted:
         raise SessionFailed(NOT_AVAILABLE)
 

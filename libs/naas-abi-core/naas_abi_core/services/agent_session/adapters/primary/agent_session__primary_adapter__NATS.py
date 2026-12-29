@@ -741,6 +741,7 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
             branch=req.branch if req.HasField("branch") else None,
             credential=req.credential if req.HasField("credential") else None,
             cut_from=tuple(req.cut_from),
+            effort=req.effort if req.HasField("effort") else None,
         )
         return pb.StartResponse(session=session_to_pb(session))
 
@@ -766,7 +767,11 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
 
     def _resume(self, req: pb.ResumeRequest) -> pb.ResumeResponse:
         credential = req.credential if req.HasField("credential") else None
-        state = self._sessions.resume(req.session_id, credential=credential)
+        state = self._sessions.resume(
+            req.session_id,
+            credential=credential,
+            effort=req.effort if req.HasField("effort") else None,
+        )
         return pb.ResumeResponse(state=state.value)
 
     def _close(self, req: pb.CloseRequest) -> pb.CloseResponse:

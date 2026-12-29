@@ -25,6 +25,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     Phase,
     ProjectInfo,
     SessionState,
+    SessionUnavailable,
 )
 
 pytestmark = pytest.mark.anyio
@@ -113,9 +114,14 @@ async def test_a_resumed_master_picks_its_conversation_up_without_a_brief():
     first = await launcher.launch(FRESH)
     await launcher.stop(first.session_id)
 
-    await launcher.launch(MasterLaunch("r2", 4, "claude", resume=first.session_id))
+    for effort in (None, "low"):
+        await launcher.launch(
+            MasterLaunch("r2", 4, "claude", effort=effort, resume=first.session_id)
+        )
 
-    assert runs.resumed == [(first.session_id, "")] and len(runs.started) == 1
+    assert runs.resumed == [(first.session_id, "")] * 2 and len(runs.started) == 1
+    # Its settings' effort now: none (its profile's own), then another one.
+    assert runs.resumed_efforts == ["", "low"]
 
 
 async def test_a_coordinator_s_master_is_told_whom_it_works_for_and_why():
@@ -206,6 +212,41 @@ async def test_a_conversation_that_never_runs_again_gives_way_to_a_fresh_one():
     assert launched.session_id != first.session_id
     assert runs.resumed == [] and len(runs.started) == 2
     assert "web" in runs.started[-1].brief
+
+
+@pytest.mark.parametrize("sandbox", ["replaced", "kept"])
+async def test_a_stopped_session_is_seen_with_why_it_stopped(sandbox):
+    runs = InMemoryRuns()
+    launcher = RunsAgentLauncher(runs, Projects())
+    launched = await launcher.launch(FRESH)
+
+    runs.stop_session(launched.session_id)  # idle: no reason
+    seen = await launcher.seen(launched.session_id)
+    assert seen is not None and seen.ended and not seen.failed
+    assert (seen.error, seen.lost) == (None, False)
+
+    runs.stop_session(launched.session_id, "No gateway", "resume_failed")
+    seen = await launcher.seen(launched.session_id)
+    assert seen is not None and seen.error == "No gateway"
+    assert (seen.lost, seen.replaced, seen.lasting) == (False, False, False)
+
+    runs.stop_session(launched.session_id, "Not found", "conversation_lost", sandbox)
+    seen = await launcher.seen(launched.session_id)
+    assert seen is not None and seen.lost
+    assert seen.replaced is (sandbox == "replaced")
+
+
+async def test_a_reason_that_is_not_read_is_raised_and_not_taken_for_none():
+    runs = InMemoryRuns()
+    launcher = RunsAgentLauncher(runs, Projects())
+    launched = await launcher.launch(FRESH)
+    runs.stop_session(launched.session_id, "Not found", "conversation_lost", "replaced")
+    runs.fail("failure", SessionUnavailable("no answer"))
+
+    with pytest.raises(SessionUnavailable):
+        await launcher.seen(launched.session_id)
+    seen = await launcher.seen(launched.session_id)
+    assert seen is not None and seen.lost
 
 
 async def test_a_failed_session_is_seen_with_why_it_failed():

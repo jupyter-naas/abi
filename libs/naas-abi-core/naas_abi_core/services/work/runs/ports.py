@@ -77,10 +77,15 @@ class Runs(Protocol):
         ...
 
     async def resume(
-        self, session_id: str, prompt: str, task_id: int | None = None
+        self,
+        session_id: str,
+        prompt: str,
+        task_id: int | None = None,
+        effort: str | None = None,
     ) -> SessionStarted:
         """Starts the ended session's agent again with its conversation, then prompts it with `prompt` (none when
-        empty). `task_id`: the task of the run it resumes, so that its reports are followed again. Raises
+        empty). `task_id`: the task of the run it resumes, so that its reports are followed again. `effort`: the
+        session's from now on (empty: its profile's own, as at a start with none; None: the one it has). Raises
         SessionFailed; `NoPlace` when the engine runs as many live agents as it may: the session is as it was."""
         ...
 
@@ -131,12 +136,13 @@ class SessionCloser(Protocol):
 
 @runtime_checkable
 class SessionFailures(Protocol):
-    """Why an agent session failed (`SessionState.FAILED`: its agent never started, for example no login of its person
-    can run it), as the agent session service said it. The work agents' launchers read it, so a coordinator or a Master
-    that cannot start shows why."""
+    """Why an agent session ended: it failed (its agent never started, for example no login of its person can run it),
+    or it stopped on an error (a resume that failed, an agent that exited), as the agent session service said it. The
+    work agents' launchers read it, so a coordinator or a Master that cannot go on shows why."""
 
     async def failure(self, session_id: str) -> SessionFailure | None:
-        """Its last error, with its code; None when it gave none, or when it can't be read."""
+        """Its last error since its agent was last up; None when there is none: an idle stop, a close, a session that
+        runs. Raises SessionUnavailable when it can't be read, which decides nothing: the next look reads again."""
         ...
 
 

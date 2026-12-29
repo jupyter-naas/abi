@@ -6,6 +6,7 @@ of `work_runs_test.py` (the fake agent, a clock the test moves, and a bus that c
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 from collections.abc import Callable
 from typing import Any
@@ -13,12 +14,26 @@ from typing import Any
 import pytest
 
 from naas_abi_core.engine.call_context import as_service_account
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    AgentValue,
+    EventKind,
+    SessionState,
+)
+from naas_abi_core.services.agent_session.ProfileService import ProfileCatalog
 from naas_abi_core.services.agent_session.tests.nats_support import (
     Served as ServedSessions,
+)
+from naas_abi_core.services.agent_session.tests.support import (
+    FAKE,
+    Sandboxes,
+    build,
+    program_of,
+    spec_of,
 )
 from naas_abi_core.services.iam.tests.authorization_contract import nats_server
 from naas_abi_core.services.iam.tests.iam_harness import statement
 from naas_abi_core.services.work.runs.domain.models import SessionUnavailable
+from naas_abi_core.services.work.tests import work_runs_test
 from naas_abi_core.services.work.tests.landing_world import FEATURES
 from naas_abi_core.services.work.tests.work_runs_test import (  # noqa: F401 - the fixtures
     WS,
@@ -37,9 +52,30 @@ from naas_abi_core.services.work.WorkPorts import (
 )
 from naas_abi_core.services.work.WorkService import NO_LINKED_TASK
 
+TASK_TOOLS = {"claudeCode": {"options": {"allowedTools": ["mcp__abi__task_show"]}}}
+
+
+@pytest.fixture
+def program(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With a parameter: the world's fake agent reports its model and its effort as that program does, and the program
+    allows a tool of its task."""
+    name = getattr(request, "param", None)
+    if name is None:
+        return
+    fake = dataclasses.replace(FAKE, env={"FAKE_ACP_AS": name})
+    catalog = ProfileCatalog(
+        programs=[program_of(fake, task_tools_meta=TASK_TOOLS)],
+        builtins=[(fake.id, spec_of(fake))],
+    )
+    monkeypatch.setattr(
+        work_runs_test,
+        "build",
+        lambda path, **options: build(path, **{**options, "profiles": catalog}),
+    )
+
 
 @pytest.fixture(autouse=True)
-def feature(world: World) -> None:
+def feature(program: None, world: World) -> None:
     """Mia may use Work in the workspace, as its tools ask."""
     world.h.iam._register_catalog(FEATURES)
     world.h.grant(
@@ -126,6 +162,110 @@ def test_an_agent_answered_after_its_idle_stop_goes_on_with_its_task(
 
     # Followed again: its move ended its run as any other's.
     wait_for(lambda: world.run_of(task_id).status == "stopped", what="the stop")
+
+
+def _chosen_effort(world: World, effort: str) -> None:
+    """The build agent's recipe asks for `effort`."""
+    with as_service_account("engine"):
+        workflow = next(w for w in world.work.list_workflows(WS) if w.default)
+        definition = copy.deepcopy(dict(workflow.definition))
+        for column in definition["columns"]:
+            for agent in column.get("agents", []):
+                if agent["id"] == "build":
+                    agent["recipe"]["effort"] = effort
+        world.work.update_workflow(WS, workflow.id, definition, workflow.version)
+
+
+@pytest.mark.parametrize("program", ["claude-code"], indirect=True)
+def test_an_agent_answered_after_its_idle_stop_keeps_its_effort_and_its_tools(
+    world: World,
+    project,
+):
+    """Its recipe's effort is set again in the agent that comes back, and its program still allows the task's tools."""
+    _chosen_effort(world, "max")
+    task_id, session_id = _away(world, project)
+    stopped = world.agent.store.get_session(session_id)
+    assert stopped.agent_settings is not None and stopped.profile is not None
+    assert stopped.agent_settings.effort == AgentValue("max", used="max", option="max")
+    assert stopped.profile.task_meta == TASK_TOOLS
+    # Changed meanwhile: the run that comes back keeps what it started with.
+    _chosen_effort(world, "low")
+
+    _answers(world, session_id, "meta")
+
+    wait_for(lambda: world.run_of(task_id).status == "running", what="the run's return")
+    wait_for(lambda: len(world.turn_ends(session_id)) == 2, what="the answer")
+    world.work.host.run_settled()
+    _goes_on(world, task_id, session_id)
+    back = world.agent.store.get_session(session_id)
+    assert back.agent_settings is not None
+    # The new agent worked with it: with no effort asked for, it works with `high`.
+    assert back.agent_settings.effort == AgentValue("max", used="max", option="max")
+    said = "".join(
+        str(e.data.get("text"))
+        for e in world.agent.store.read_events(session_id, limit=1000)
+        if e.kind is EventKind.TEXT
+    )
+    assert "mcp__abi__task_show" in said and "abi-effort" in said
+
+
+@pytest.mark.parametrize("lost", ["replaced", "kept"])
+def test_an_agent_answered_after_its_conversation_was_lost_leaves_its_run_ended(
+    world: World, project, tmp_path, lost
+):
+    """Its run has no agent, as before the answer, and nothing starts one by itself or closes the old session: its
+    person reads the loss there, and starts an agent on the task."""
+    sandboxes = Sandboxes()
+    world.agent.sandboxes = world.agent.runner.sandboxes = sandboxes
+    task_id, session_id = _away(world, project)
+    ended = world.run_of(task_id)
+    record = world.agent.store.get_session(session_id)
+    if lost == "replaced":
+        sandboxes.lose(record, "2026-12-28T11:00:00+00:00")
+    folder = tmp_path / "agents" / record.owner / session_id / "sessions"
+    (folder / f"{record.acp_session_id}.jsonl").unlink()
+
+    def losses() -> list[Any]:
+        return [
+            (e.data["code"], e.data["sandbox"])
+            for e in world.agent.store.read_events(session_id, limit=1000)
+            if e.kind is EventKind.ERROR
+        ]
+
+    def lost_times(times: int) -> Callable[[], bool]:
+        return lambda: len(losses()) == times
+
+    for answers in (1, 2):  # a second answer changes nothing more
+        _answers(world, session_id)
+        wait_for(lost_times(answers), what="the loss")
+        wait_for(lambda: world.state(session_id) == "stopped", what="its end")
+        world.work.host.run_settled()
+        _sweep(world)
+        wait_for(lambda: world.run_of(task_id).status == "exited", what="the run's end")
+        world.work.host.run_settled()
+
+        assert losses() == [("conversation_lost", lost)] * answers
+        run = world.run_of(task_id)
+        assert (run.id, run.session_id) == (ended.id, session_id)
+        assert _linked(world, task_id) == ()
+    assert world.agent.store.get_session(session_id).state is SessionState.STOPPED
+    assert sandboxes.deleted == []
+
+    with world.as_("mia"):
+        world.work.start_run(task_id, "build")
+    new = wait_for(
+        lambda: next(
+            (
+                r
+                for r in [world.run_of(task_id)]
+                if r.session_id not in (None, session_id) and r.status == "running"
+            ),
+            None,
+        ),
+        what="the new agent",
+    )
+    world.work.host.run_settled()
+    assert _linked(world, task_id) == (new.session_id,)
 
 
 def test_a_request_after_the_return_reaches_the_run(

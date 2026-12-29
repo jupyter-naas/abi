@@ -1765,7 +1765,8 @@ async def test_a_session_whose_agent_never_started_fails_its_run_with_the_reason
     assert w.service.away == {}
 
 
-async def test_a_resume_that_fails_in_its_session_says_so_and_can_be_made_again():
+@pytest.mark.parametrize("code", ["resume_failed", "conversation_lost"])
+async def test_a_resume_that_fails_in_its_session_says_so_and_can_be_made_again(code):
     w = await setup()
     run = await started(w, "scoping")
     await w.service.stop(run.id)
@@ -1773,7 +1774,7 @@ async def test_a_resume_that_fails_in_its_session_says_so_and_can_be_made_again(
     await w.service.settled()
     w.sessions.set_state(run.session_id, SessionState.CLOSED)
     w.sessions.reasons[run.session_id] = SessionFailure(
-        "The gateway did not answer.", "resume_failed"
+        "The gateway did not answer.", code
     )
 
     await w.service.report(12, run.session_id)

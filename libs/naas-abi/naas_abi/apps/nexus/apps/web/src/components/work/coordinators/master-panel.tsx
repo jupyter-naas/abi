@@ -10,7 +10,7 @@
  * A person with no Master here (no role in this Business workspace or at its organisation) sees why, not
  * an error, and still the write requests of their coordinators' Masters and those they may approve.
  */
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Check, Play, RotateCcw, Square, X } from 'lucide-react';
 import { useTranslations } from 'next-intl';
@@ -19,15 +19,19 @@ import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { Loading } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
+import { useReadSessions } from '@/components/agent-session/use-read-sessions';
+import type { AgentSessionsApi } from '@/lib/agent-sessions/api';
 import { errorMessage } from '@/lib/work/api';
 import { masterAction, masterState, type CoordinatorsApi, type MasterRequest, type MasterState } from '@/lib/work/coordinators';
 import type { RecipeOption } from '@/lib/work/types';
-import { StateBadge, recipeWords } from './coordinator-list';
+import { AgentRecipe } from './agent-recipe';
+import { StateBadge } from './coordinator-list';
 import { ReasonDialog } from './reason-dialog';
 
 export function MasterPanel({
   workspaceId,
   api,
+  sessionsApi,
   master,
   error,
   requests,
@@ -40,6 +44,8 @@ export function MasterPanel({
 }: {
   workspaceId: string;
   api: CoordinatorsApi;
+  /** Reads the Master's session, for what its agent works with. */
+  sessionsApi: AgentSessionsApi;
   master: MasterState | 'none' | null;
   error: string | null;
   requests: readonly MasterRequest[] | null;
@@ -59,6 +65,9 @@ export function MasterPanel({
   useEffect(() => {
     focused.current?.scrollIntoView?.({ block: 'nearest' });
   }, [focus, requests?.length]);
+
+  const session = master !== null && master !== 'none' && master.session_id ? [master.session_id] : [];
+  const read = useReadSessions(sessionsApi, session, master !== null && master !== 'none' && master.live ? session : []);
 
   if (error) return <Notice tone="error">{error}</Notice>;
   if (master === null) return <Loading label={t('loading')} />;
@@ -113,9 +122,17 @@ export function MasterPanel({
           <div className="min-w-0 flex-1">
             <span className="work-coordinators-title">{t('title')}</span>
             <span className="work-coordinators-meta">
-              {master.provider
-                ? recipeWords({ provider: master.provider, model: master.model, effort: master.effort }, profiles, false, providers)
-                : t('defaultProfile')}
+              {master.provider ? (
+                <AgentRecipe
+                  sessionId={master.session_id}
+                  sessions={read}
+                  recipe={{ provider: master.provider, model: master.model, effort: master.effort }}
+                  profiles={profiles}
+                  providers={providers}
+                />
+              ) : (
+                t('defaultProfile')
+              )}
               {master.project_id !== null
                 ? ` · ${t('runsIn', { project: projectNames.get(master.project_id) ?? t('projectNumber', { id: master.project_id }) })}`
                 : ''}
@@ -128,6 +145,21 @@ export function MasterPanel({
           </div>
           <StateBadge view={view} />
         </div>
+        {master.notice && (
+          <Notice>
+            <span data-testid="master-notice">{master.notice}</span>{' '}
+            {(master.kept_session_ids ?? []).map((id, index, all) => (
+              <Fragment key={id}>
+                <Link
+                  className="work-coordinators-link"
+                  href={`/workspace/${encodeURIComponent(workspaceId)}/agent-sessions/${encodeURIComponent(id)}`}
+                >
+                  {all.length > 1 ? `${t('oldSession')} (${index + 1})` : t('oldSession')}
+                </Link>{' '}
+              </Fragment>
+            ))}
+          </Notice>
+        )}
         <div className="work-coordinators-row-actions">
           {!master.live && !master.starting && (
             <Button size="sm" onClick={() => void life('start')} disabled={busy !== null} data-testid="master-start">

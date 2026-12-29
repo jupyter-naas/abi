@@ -70,6 +70,7 @@ from naas_abi_core.services.agent_session.adapters.secondary.LivePublisherAdapte
     decode_event,
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    CLEAN_STOPS,
     AgentSessionError,
     CapacityError,
     EventKind,
@@ -107,8 +108,9 @@ NOT_THE_OWNER = (
 )
 NO_TASK = "Only the agent sessions of tasks start here."
 NOT_ASKED = "The work service could not read the task's project: {reason}"
-# The last events of a session, where the error that ended it is.
-FAILURE_EVENTS = 20
+# The last events of a session that ended, where the error it ended on is: an error that ends an agent is followed only
+# by the end of its turn, its closed requests and its last status.
+FAILURE_EVENTS = 50
 NOT_READ = "The work service cannot read this agent session, so it was not stopped."
 # The starts a repeat is answered for: a repeat comes soon after its start (a retry).
 REMEMBERED_STARTS = 1024
@@ -127,8 +129,8 @@ _STATES: dict[AgentState, SessionState] = {
 }
 
 
-# The states of a session whose agent came up.
-RAN = frozenset(
+# The states of a `status` event that say the agent is up: an error before it is over.
+UP_STATES = frozenset(
     state.value
     for state in (
         AgentState.IDLE,
@@ -215,6 +217,7 @@ class AgentSessionRuns:
                     profile_id=profile,
                     title=spec.label,
                     prompt=_first_prompt(spec),
+                    effort=spec.preset.effort or None,
                     **clone,
                 )
                 keys = self._secret_keys(session, profile, workspace_id)
@@ -289,14 +292,24 @@ class AgentSessionRuns:
         return _filled(view.profile.spec.secrets.values())
 
     async def resume(
-        self, session_id: str, prompt: str, task_id: int | None = None
+        self,
+        session_id: str,
+        prompt: str,
+        task_id: int | None = None,
+        effort: str | None = None,
     ) -> SessionStarted:
         try:
-            if prompt:
+            chosen = {} if effort is None else {"effort": effort}
+            if prompt and not chosen:
                 # A prompt starts a stopped session's agent again first.
                 await self.prompt(session_id, prompt)
                 return SessionStarted(session_id)
-            state = await _as_caller(lambda: self._sessions.resume(session_id))
+            state = await _as_caller(
+                lambda: self._sessions.resume(session_id, **chosen)
+            )
+            if prompt:
+                await self.prompt(session_id, prompt)
+                return SessionStarted(session_id)
         except SessionFailed as failed:
             # Closed or failed: the service answered, and this session never runs again.
             if isinstance(failed.__cause__, SessionClosedError):
@@ -393,21 +406,30 @@ class AgentSessionRuns:
 
 
 def _last_failure(sessions: Any, session_id: str) -> SessionFailure | None:
-    """The session's last error, unless its agent ran after it: what ended the session is then not that error."""
+    """Why the session failed or stopped: its last `error` event after its agent was last up. None for a session that
+    runs, one closed, and one that stopped with no error since (an idle stop, a restart). What its last stop says
+    decides first (`CLEAN_STOPS`): a prompt that the offer refuses writes an error with no status, its agent stays up,
+    and the stop that comes later is no stop on that error."""
     session = sessions.get(session_id)
+    if session.state not in (AgentState.STOPPED, AgentState.FAILED):
+        return None
     events = sessions.events(
         session_id,
         after_seq=max(0, session.last_seq - FAILURE_EVENTS),
         limit=FAILURE_EVENTS,
     )
     for event in reversed(list(events)):
+        if event.kind is EventKind.STATUS and (
+            event.data.get("state") in UP_STATES
+            or event.data.get("detail") in CLEAN_STOPS
+        ):
+            return None
         if event.kind is EventKind.ERROR:
             return SessionFailure(
                 str(event.data.get("message") or "").strip() or None,
                 str(event.data.get("code") or "") or None,
+                str(event.data.get("sandbox") or "") or None,
             )
-        if event.kind is EventKind.STATUS and event.data.get("state") in RAN:
-            return None
     return None
 
 

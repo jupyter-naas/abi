@@ -12917,6 +12917,14 @@
     }
   },
   "agentSessions": {
+    "settings": {
+      "title": "Ce que l’agent utilise : {words}",
+      "askedFor": "{asked} demandé",
+      "valueAsked": "{value} ({asked} demandé)",
+      "valueRefused": "{value} ({asked} refusé)",
+      "modelNotReported": "modèle non communiqué",
+      "effortNotReported": "effort non communiqué"
+    },
     "view": {
       "contextTitle": "Contexte : {used, number} sur {size, number} jetons ({percent} %)",
       "contextUsed": "Contexte utilisé",
@@ -13033,6 +13041,8 @@
       },
       "takenOver": "{cancelled, select, true {Main prise dans le terminal (le tour en cours a été annulé)} other {Main prise dans le terminal}}",
       "mode": "Mode : {mode}",
+      "model": "Modèle : {model}",
+      "effort": "Effort : {effort}",
       "planStatus": "{status, select, completed {terminé} in_progress {en cours} other {en attente}}",
       "givenBack": "Main rendue à l’agent",
       "givenBackReason": "Main rendue à l’agent : {reason}",
@@ -13328,7 +13338,8 @@
         "stopped": "Arrêté"
       },
       "author": {
-        "coordinator": "Coordinateur"
+        "coordinator": "Coordinateur",
+        "lost": "Conversation perdue"
       },
       "settings": {
         "wholeNumber": "Un nombre entier de {min} à {max}",
@@ -13400,7 +13411,8 @@
         "firstMessage": "Premier message",
         "threadOf": "Fil de {title}",
         "wrappedUp": "Conclu",
-        "closed": "Fermé"
+        "closed": "Fermé",
+        "oldSession": "Ouvrir l’ancienne session"
       },
       "master": {
         "loading": "Chargement de votre Master…",
@@ -13432,7 +13444,8 @@
         "anotherPerson": "une autre personne",
         "needs": "requiert {what}",
         "answered": "réponse {status}",
-        "requestState": "{state, select, pending {en attente} approved {approuvée} denied {refusée} other {{state}}}"
+        "requestState": "{state, select, pending {en attente} approved {approuvée} denied {refusée} other {{state}}}",
+        "oldSession": "Ouvrir l’ancienne session"
       },
       "list": {
         "consent": "Votre coordinateur agit pour vous, avec son propre compte, uniquement sur vos tâches. Il lit vos tâches et les attentes de vos agents, et il peut répondre à vos propres sessions d’agents, leur écrire, les reprendre et les redémarrer. Il vous demande avant d’en faire plus. Désactivez-le à tout moment : cela retire votre consentement et l’arrête.",

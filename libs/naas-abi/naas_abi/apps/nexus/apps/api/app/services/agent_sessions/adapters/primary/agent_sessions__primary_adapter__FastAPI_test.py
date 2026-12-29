@@ -788,3 +788,31 @@ def test_a_coordinator_s_session_title_names_its_workspace_by_its_name(tmp_path)
             assert one.json()["title"] == "Coordinator · Design Team/web"
         finally:
             service.stop_runner()
+
+
+def test_a_start_takes_an_effort_and_a_session_says_what_its_agent_works_with(world, served):
+    alice = served.client("alice")
+    body = {"workspace_id": "ws-1", "profile_id": "fake"}
+    started = alice.post(PREFIX, json={**body, "effort": "high"})
+    assert started.status_code == 201, started.text
+    # At once: what was asked for.
+    asked = started.json()["settings"]
+    assert asked["effort"] == {
+        "asked": "high",
+        "value": None,
+        "source": "asked",
+        "refused": False,
+    }
+    assert asked["program"] and asked["model"]["source"] == "asked"
+    sid = started.json()["id"]
+    wait_for(lambda: _state(alice, sid) == "idle", what="idle")
+    # The fake agent has no effort to set: it refused, and the session works.
+    session = alice.get(f"{PREFIX}/{sid}").json()
+    assert session["settings"]["effort"]["refused"] is True
+    events = alice.get(f"{PREFIX}/{sid}/events").json()
+    items = events["items"] if isinstance(events, dict) else events
+    told = [e["data"] for e in items if e["kind"] == "agent_settings"]
+    assert told == [session["settings"]]
+    for effort in ("default", "Very High"):
+        refused = alice.post(PREFIX, json={**body, "effort": effort})
+        assert refused.status_code == 422, refused.text

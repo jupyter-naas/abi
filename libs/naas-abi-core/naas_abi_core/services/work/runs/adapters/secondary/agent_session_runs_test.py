@@ -10,7 +10,7 @@ import dataclasses
 from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -25,6 +25,7 @@ from naas_abi_core.services.agent_session.adapters.secondary.LivePublisherAdapte
     encode_event,
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    ASKED_STOP,
     CapacityError,
     EventKind,
     ServiceNotRunningError,
@@ -278,6 +279,30 @@ def test_a_repeated_start_gives_the_same_report_and_starts_nothing():
     assert len(sessions.starts) == 1
 
 
+def test_a_run_starts_with_its_recipe_s_effort():
+    sessions = StartedSessions()
+    _start(_runs(sessions), _spec(preset=AgentPreset("claude", effort="high")))
+    _start(_runs(sessions), _spec(run_id="r2", preset=AgentPreset("claude")))
+
+    assert [s["effort"] for s in sessions.starts] == ["high", None]
+
+
+@pytest.mark.anyio
+async def test_a_resume_gives_the_effort_only_when_it_names_one():
+    class Resuming:
+        given: ClassVar[list[dict[str, Any]]] = []
+
+        def resume(self, session_id: str, **options: Any) -> SessionState:
+            self.given.append(options)
+            return SessionState.STARTING
+
+    adapter = AgentSessionRuns(Resuming(), lambda w, p: f"{w}/{p}")
+    with use_call_context(CallContext(principal=user("usr_mia"))):
+        for effort in (None, "", "low"):
+            await adapter.resume("s1", "", effort=effort)
+    assert Resuming.given == [{}, {"effort": ""}, {"effort": "low"}]
+
+
 class Refusing:
     """An agent session service whose `resume` refuses as it is told; a read (the account's) gives `read`, or raises
     it when it is an error."""
@@ -287,7 +312,7 @@ class Refusing:
         self.read = read
         self.reads: list[str] = []
 
-    def resume(self, session_id: str) -> None:
+    def resume(self, session_id: str, *, effort: str | None = None) -> None:
         raise self.error
 
     def get(self, session_id: str) -> Any:
@@ -509,7 +534,8 @@ class Ended(Sessions):
     """A session with the events `kinds` gives, oldest first."""
 
     def __init__(self, *events: tuple[EventKind, dict[str, Any]]) -> None:
-        super().__init__(a_session(last_seq=len(events)))
+        session = a_session(last_seq=len(events))
+        super().__init__(replace(session, state=SessionState.FAILED))
         self._events = [
             SessionEvent("s1", seq, NOW, kind, data)
             for seq, (kind, data) in enumerate(events, start=1)
@@ -543,7 +569,15 @@ def _status(state: SessionState) -> tuple[EventKind, dict[str, Any]]:
         # Its agent ran after the error: something else ended it.
         ([_error("Old."), _status(SessionState.IDLE)], None),
         ([_status(SessionState.FAILED)], None),
-        ([_error("Too old."), *[(EventKind.TEXT, {})] * 30], None),
+        ([_error("Too old."), *[(EventKind.TEXT, {})] * 60], None),
+        # A stop on request, after an error that did not end its agent.
+        (
+            [
+                _error("Refused."),
+                (EventKind.STATUS, {"state": "stopped", "detail": ASKED_STOP}),
+            ],
+            None,
+        ),
     ],
 )
 async def test_why_a_session_failed_is_its_last_error(events, failure):

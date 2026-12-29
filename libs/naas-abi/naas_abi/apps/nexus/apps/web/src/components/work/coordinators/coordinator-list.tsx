@@ -3,7 +3,7 @@
 /**
  * "My coordinators": the signed-in person's coordinator of the organisation, of this
  * Business workspace and of each of its projects. Each row says its state (off, live,
- * starting, asleep, refused with the reason), its profile, and what waits in its chat; it
+ * starting, asleep, refused with the reason), what its agent works with, and what waits in its chat; it
  * switches on (after the person's consent), off, and opens its chat.
  *
  * A switch-on is the person's consent that the coordinator acts for them, with its own
@@ -20,18 +20,20 @@ import { Dialog } from '@/components/ui/dialog';
 import { Field } from '@/components/ui/field';
 import { Select } from '@/components/ui/input';
 import { toast } from '@/components/ui/toast';
+import { useReadSessions } from '@/components/agent-session/use-read-sessions';
+import type { AgentSessionsApi } from '@/lib/agent-sessions/api';
 import { errorMessage } from '@/lib/work/api';
 import {
   coordinatorState,
   coordinatorTitle,
   kindLabel,
-  profileOf,
   type Coordinator,
   type CoordinatorRecipe,
   type CoordinatorsApi,
   type CoordinatorStateView,
 } from '@/lib/work/coordinators';
 import type { RecipeOption } from '@/lib/work/types';
+import { AgentRecipe } from './agent-recipe';
 
 export const CONSENT_TEXT =
   msg('work.coordinators.list.consent');
@@ -52,23 +54,10 @@ export function StateBadge({ view }: { view: CoordinatorStateView }) {
   );
 }
 
-/** A recipe in words: "Profile A · model-a · high", or "Default" when it inherits. */
-export function recipeWords(
-  recipe: CoordinatorRecipe | null,
-  profiles: readonly RecipeOption[],
-  inherits = false,
-  providers?: Readonly<Record<string, string>>,
-): string {
-  if (!recipe) return translate(msg('work.coordinators.list.default'));
-  const id = profileOf(recipe.provider, providers);
-  const name = profiles.find((p) => p.id === id)?.name ?? id;
-  const words = [name, recipe.model, recipe.effort].filter(Boolean).join(' · ');
-  return inherits ? translate(msg('work.coordinators.list.inherited', { words })) : words;
-}
-
 export function CoordinatorList({
   workspaceId,
   api,
+  sessionsApi,
   coordinators,
   profiles,
   providers,
@@ -79,6 +68,8 @@ export function CoordinatorList({
 }: {
   workspaceId: string;
   api: CoordinatorsApi;
+  /** Reads each coordinator's session, for what its agent works with. */
+  sessionsApi: AgentSessionsApi;
   coordinators: readonly Coordinator[];
   profiles: readonly RecipeOption[];
   /** The profile each agent provider names (`workflow-options`). */
@@ -93,6 +84,9 @@ export function CoordinatorList({
   const [consent, setConsent] = useState<Coordinator | null>(null);
   const [profile, setProfile] = useState<Coordinator | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+
+  const idsOf = (list: readonly Coordinator[]) => list.flatMap((c) => (c.session_id ? [c.session_id] : []));
+  const read = useReadSessions(sessionsApi, idsOf(coordinators), idsOf(coordinators.filter((c) => c.live)));
 
   const configure = async (coordinator: Coordinator, enabled: boolean) => {
     setBusy(coordinator.key);
@@ -128,7 +122,15 @@ export function CoordinatorList({
                 <div className="min-w-0">
                   <span className="work-coordinators-title">{title}</span>
                   <span className="work-coordinators-meta">
-                    {kindLabel(coordinator.kind)} · {recipeWords(coordinator.recipe, profiles, coordinator.inherits, providers)}
+                    {kindLabel(coordinator.kind)} ·{' '}
+                    <AgentRecipe
+                      sessionId={coordinator.session_id}
+                      sessions={read}
+                      recipe={coordinator.recipe}
+                      inherits={coordinator.inherits}
+                      profiles={profiles}
+                      providers={providers}
+                    />
                   </span>
                   {view.reason && (
                     <span className="work-coordinators-reason" role="note">

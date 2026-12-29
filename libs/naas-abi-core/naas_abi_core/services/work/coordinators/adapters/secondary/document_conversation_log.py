@@ -30,6 +30,7 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     EntryKind,
     LogEntry,
     LogTally,
+    LostSession,
     MasterNews,
     NewEntry,
     ProposalOutcome,
@@ -117,6 +118,12 @@ def _event_data(event: ThreadEvent | None) -> Value:
     }
 
 
+def _lost_data(lost: LostSession | None) -> Value:
+    if lost is None:
+        return None
+    return {"session_id": lost.session_id, "replaced": lost.replaced}
+
+
 def _entry(stored: Stored, key: CoordinatorKey) -> LogEntry:
     data: dict[str, Any] = stored.data
     settled, request, master, event = (
@@ -125,6 +132,7 @@ def _entry(stored: Stored, key: CoordinatorKey) -> LogEntry:
         data["master"],
         data["event"],
     )
+    lost = data.get("lost")  # absent in an entry stored before lost sessions
     return LogEntry(
         data["number"],
         key,
@@ -166,6 +174,9 @@ def _entry(stored: Stored, key: CoordinatorKey) -> LogEntry:
             event["summary"],
             event["by_you"],
         ),
+        lost=None
+        if lost is None
+        else LostSession(lost["session_id"], lost["replaced"]),
     )
 
 
@@ -195,6 +206,7 @@ class DocumentConversationLog:
                 "request": _request_data(entry.request),
                 "master": _master_data(entry.master),
                 "event": _event_data(entry.thread),
+                "lost": _lost_data(entry.lost),
             },
         )
         return LogEntry(
@@ -211,6 +223,7 @@ class DocumentConversationLog:
             entry.master,
             entry.thread_id,
             entry.thread,
+            entry.lost,
         )
 
     async def page(

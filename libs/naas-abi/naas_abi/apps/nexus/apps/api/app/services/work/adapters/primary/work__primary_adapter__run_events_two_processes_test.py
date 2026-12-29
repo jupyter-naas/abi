@@ -140,7 +140,7 @@ def test_what_the_owner_does_with_the_session_after_the_run_is_not_given_on_the_
     stopped = two.b.client("max").post(f"{PREFIX}/tasks/{task_id}/runs/{run['id']}/stop")
     assert stopped.status_code == 200, stopped.text
     wait_for(lambda: two.a.turn_ends(session_id) == ["cancelled"], what="the cancel")
-    wait_for(lambda: two.a.state(session_id) == "idle", what="idle")
+    wait_for(lambda: two.a.state(session_id) == "stopped", what="its agent's stop")
     # Mia, its owner, uses her session (through A, which serves agent sessions).
     later = two.a.client("mia").post(f"{SESSIONS}/{session_id}/prompt", json={"content": "text"})
     assert later.status_code == 202, later.text

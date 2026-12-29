@@ -11,7 +11,8 @@
  */
 import { msg, translate } from '@/i18n/message';
 import { placementOf, type SessionPlacement } from './run-on';
-import type { SessionEvent, SessionState } from './types';
+import { NOTHING_SEEN, readSettings, settingsChange, type SeenSettings } from './settings';
+import type { AgentSettings, SessionEvent, SessionState } from './types';
 
 export type ToolStatus = 'pending' | 'in_progress' | 'completed' | 'failed' | string;
 
@@ -183,6 +184,8 @@ export type TimelineItem =
   | { type: 'takeover'; seq: number; by: string | null; turnCancelled: boolean }
   | { type: 'give_back'; seq: number; reason: string; by: string | null; import: GiveBackImport; count: number }
   | { type: 'mode'; seq: number; mode: string }
+  /** The agent's model, or its effort, changed (null: this one did not). */
+  | { type: 'settings'; seq: number; model: string | null; effort: string | null }
   | { type: 'status'; seq: number; state: string; detail: string | null }
   | { type: 'error'; seq: number; code: string; message: string; stderr: string | null; truncated: boolean }
   | { type: 'unknown'; seq: number; kind: string; data: Record<string, unknown> };
@@ -204,6 +207,9 @@ export interface SessionView {
   lastSeq: number;
   state: SessionState | null;
   mode: string | null;
+  /** What its agent works with, by its latest event (null: no event says it). */
+  settings: AgentSettings | null;
+  seenSettings: SeenSettings;
   usage: UsageView;
   turns: TurnView[];
   tools: Record<string, ToolStep>;
@@ -219,6 +225,8 @@ export function emptyView(state: SessionState | null = null): SessionView {
     lastSeq: 0,
     state,
     mode: null,
+    settings: null,
+    seenSettings: NOTHING_SEEN,
     usage: { context: null, cost: null },
     turns: [],
     tools: {},
@@ -635,6 +643,13 @@ function apply(view: SessionView, event: SessionEvent): SessionView {
         import: str(data.import, 'none'),
         count: num(data.count) ?? 0,
       });
+    case 'agent_settings': {
+      const settings = readSettings(data);
+      // As the mode: the first report is the session's own, a chip only when a value changes.
+      const { seen, model, effort } = settingsChange(view.seenSettings, settings);
+      const next = { ...view, settings, seenSettings: seen };
+      return model || effort ? addItem(next, event.turn_id, { type: 'settings', seq: event.seq, model, effort }) : next;
+    }
     case 'mode': {
       const mode = str(data.mode);
       if (!mode || mode === view.mode) return { ...view, mode: mode || view.mode };

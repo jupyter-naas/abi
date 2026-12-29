@@ -3,6 +3,7 @@ store adapters)."""
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any
 
@@ -15,6 +16,8 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SCHEMA,
     SESSION_SCHEMA,
     AgentInfo,
+    AgentSettings,
+    AgentValue,
     EventKind,
     ImportMark,
     McpKeyRef,
@@ -78,6 +81,8 @@ def session_to_data(session: Session) -> dict[str, Any]:
         # The key names its launches got (names, never a value); None: not recorded.
         "keys_given": None if session.keys_given is None else list(session.keys_given),
         "environment_id": session.environment_id,
+        # When that sandbox was made, at the last start that worked.
+        "sandbox_created_at": session.sandbox_created_at,
         "repository": session.repository,
         "branch": session.branch,
         "cut_from": list(session.cut_from),
@@ -100,7 +105,33 @@ def session_to_data(session: Session) -> dict[str, Any]:
         "wait_until": None
         if session.usage_wait is None
         else _utc(session.usage_wait.until),
+        # What its agent works with, as its program reported it.
+        "settings": _settings_to_data(session.settings),
     }
+
+
+def _settings_to_data(settings: AgentSettings | None) -> dict[str, Any] | None:
+    return None if settings is None else asdict(settings)
+
+
+def _settings_from_data(data: Any) -> AgentSettings | None:
+    if not data:
+        return None
+
+    def value(name: str) -> AgentValue:
+        given = data.get(name) or {}
+        return AgentValue(
+            asked=given.get("asked"),
+            used=given.get("used"),
+            option=given.get("option"),
+            refused=bool(given.get("refused")),
+        )
+
+    return AgentSettings(
+        program=str(data.get("program") or ""),
+        model=value("model"),
+        effort=value("effort"),
+    )
 
 
 def _wait_to_data(wait: UsageWait | None) -> dict[str, Any] | None:
@@ -215,6 +246,7 @@ def session_from_data(data: dict[str, Any], version: int) -> Session:
         else tuple(str(k) for k in data["keys_given"]),
         # Absent in a session stored before sandboxes: none.
         environment_id=data.get("environment_id"),
+        sandbox_created_at=data.get("sandbox_created_at"),
         repository=data.get("repository"),
         branch=data.get("branch"),
         # Absent in a session stored before branches were cut: the default.
@@ -229,6 +261,8 @@ def session_from_data(data: dict[str, Any], version: int) -> Session:
         credential=data.get("credential"),
         # Absent in a session stored before usage waits: none.
         usage_wait=_wait_from_data(data.get("usage_wait")),
+        # Absent in a session stored before they were recorded: as asked for.
+        settings=_settings_from_data(data.get("settings")),
         version=version,
     )
 

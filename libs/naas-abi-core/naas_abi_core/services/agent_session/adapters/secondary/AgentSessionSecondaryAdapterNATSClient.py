@@ -301,6 +301,7 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
         branch: str | None = None,
         credential: str | None = None,
         cut_from: Sequence[str] = (),
+        effort: str | None = None,
     ) -> Session:
         request = pb.StartRequest(
             workspace_id=workspace_id,
@@ -317,6 +318,8 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
             request.branch = branch
         if credential is not None:
             request.credential = credential
+        if effort is not None:
+            request.effort = effort
         if machine_id:
             request.machine_id = machine_id
         # A machine or a login the caller cannot see: MachineNotFoundError,
@@ -357,10 +360,18 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
         response = self._rpc.call("stop", request, pb.StopResponse, session_id)
         return pb_to_session(response.session)
 
-    def resume(self, session_id: str, *, credential: str | None = None) -> SessionState:
+    def resume(
+        self,
+        session_id: str,
+        *,
+        credential: str | None = None,
+        effort: str | None = None,
+    ) -> SessionState:
         request = pb.ResumeRequest(session_id=session_id)
         if credential is not None:
             request.credential = credential
+        if effort is not None:
+            request.effort = effort
         response = self._rpc.call(
             "resume",
             request,

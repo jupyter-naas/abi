@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 
 from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.master.domain.models import (
+    AfterLoss,
     MasterEnd,
     MasterKey,
     MasterKind,
@@ -83,6 +84,19 @@ class MasterSessionsContract:
             "r9",
             True,
         )
+
+    async def test_what_its_panel_says_of_a_lost_conversation_is_kept(self, sessions):
+        lost = replace(
+            MASTER,
+            session_id=None,
+            live=False,
+            notice="Your Master lost its conversation.",
+            kept_sessions=("session-9", "session-8"),
+            after_loss=AfterLoss.OWED,
+        )
+        await sessions.save(lost)
+
+        assert await sessions.get(OWNER) == lost
 
     async def test_the_admin_it_runs_for_is_kept(self, sessions):
         await sessions.save(

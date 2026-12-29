@@ -2774,7 +2774,9 @@ class RunService:
         failed = state is SessionState.FAILED
         why = await self._sessions.failure(run.session_id)
         reason = why.reason if why is not None else None
-        not_resumed = not failed and why is not None and why.code == RESUME_FAILED
+        not_resumed = (
+            not failed and why is not None and (why.lost or why.code == RESUME_FAILED)
+        )
 
         def ended(r: Run) -> Run:
             if not r.live or r.session_id != run.session_id:
