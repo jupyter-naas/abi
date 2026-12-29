@@ -42,7 +42,23 @@ def test_an_entry_names_its_coordinator_kind_and_time():
         "master": None,
         "thread_id": None,
         "thread": None,
+        "lost": None,
     }
+
+
+def test_a_lost_entry_names_the_session_and_whether_its_sandbox_is_gone():
+    from naas_abi_core.services.work.coordinators.domain.models import LostSession
+
+    entry = LogEntry(
+        9,
+        project_key(3, "ann"),
+        EntryKind.LOST,
+        "…",
+        datetime(2026, 11, 11, 9, 30, tzinfo=UTC),
+        lost=LostSession("session-5", replaced=False),
+    )
+
+    assert entry_json(entry)["lost"] == {"session_id": "session-5", "replaced": False}
 
 
 def test_a_proposal_entry_says_how_it_settled_the_proposal_as_fields():

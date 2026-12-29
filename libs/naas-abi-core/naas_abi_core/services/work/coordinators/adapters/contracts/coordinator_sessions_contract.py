@@ -34,6 +34,12 @@ class CoordinatorSessionsContract:
 
         assert await sessions.get(WEB) == LIVE
 
+    async def test_that_a_start_is_owed_is_kept(self, sessions):
+        owed = replace(LIVE, live=False, session_id=None, owed=True)
+        await sessions.save(owed)
+
+        assert await sessions.get(WEB) == owed
+
     async def test_there_is_one_session_per_coordinator(self, sessions):
         await sessions.save(LIVE)
         bare = CoordinatorSession(WEB, "codex")

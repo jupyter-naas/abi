@@ -241,7 +241,11 @@ class SessionSandboxesOpenShellAdapter(_CodingEnvironment, SessionSandboxes):
                     workspace_id=status.id,
                     timeout_seconds=self.ready_timeout_seconds,
                 )
-        return SessionSandbox(environment_id=status.id, workdir=self.workdir(session))
+        return SessionSandbox(
+            environment_id=status.id,
+            workdir=self.workdir(session),
+            created_at=status.created_at,
+        )
 
     def delete(self, session: Session) -> None:
         """The session's sandbox: by its recorded id, or, when the session has

@@ -34,6 +34,7 @@ from naas_abi_core.services.work.host.host import WorkHost
 from naas_abi_core.services.work.master.domain.models import (
     ApiAction,
     MasterRequest,
+    MasterSession,
     person_key,
 )
 from naas_abi_core.services.work.WorkPorts import (
@@ -304,6 +305,33 @@ class WorkCoordinatorsContract:
             with pytest.raises(WorkInvalid):
                 work.new_master(WS)
             assert work.stop_master(WS).live is False
+
+    def test_a_person_reads_what_their_master_lost(
+        self, work: WorkCoordinators, service: WorkService
+    ):
+        async def lost() -> None:
+            organisation = await service.host.organisation(WS)
+            await organisation.master_agent._sessions.save(
+                MasterSession(
+                    person_key(WS, MIA),
+                    1,
+                    "claude",
+                    notice="Your Master lost its conversation.",
+                    kept_sessions=("session-9", "session-8"),
+                )
+            )
+
+        with as_service_account("engine"):
+            service.host.run(lost)
+        with as_person(MIA):
+            state = work.get_master(WS)
+        assert (state.notice, state.kept_session_ids) == (
+            "Your Master lost its conversation.",
+            ("session-9", "session-8"),
+        )
+        with as_person(MAX):
+            state = work.get_master(WS)
+        assert (state.notice, state.kept_session_ids) == (None, ())
 
     def test_a_person_answers_their_own_master_s_requests(
         self, work: WorkCoordinators, service: WorkService, project: Project

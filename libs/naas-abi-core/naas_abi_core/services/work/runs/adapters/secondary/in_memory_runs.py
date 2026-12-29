@@ -43,7 +43,7 @@ class InMemoryRuns:
         # What the next calls do instead: an error raised, by operation ("start", "resume", "prompt", "stop",
         # "cancel"), once each. A start or resume that stops at a request first (`waiting`).
         self.failures: dict[str, Exception] = {}
-        # Why a session failed, as the agent session service says it (`fail_session`).
+        # Why a session failed or stopped, as the agent session service says it (`fail_session`, `stop_session`).
         self.reasons: dict[str, SessionFailure] = {}
         self.waiting = False
         # The state a new session reports first, when not RUNNING (or WAITING with `waiting`): STARTING, as the
@@ -67,6 +67,20 @@ class InMemoryRuns:
         self.sessions[session_id].state = SessionState.FAILED
         if reason is not None or code is not None:
             self.reasons[session_id] = SessionFailure(reason, code)
+
+    def stop_session(
+        self,
+        session_id: str,
+        reason: str | None = None,
+        code: str | None = None,
+        sandbox: str | None = None,
+    ) -> None:
+        """The service stopped the session's agent, on an error (`code`) or not (an idle stop)."""
+        self.sessions[session_id].state = SessionState.CLOSED
+        self.still_open.add(session_id)
+        self.reasons.pop(session_id, None)
+        if code is not None:
+            self.reasons[session_id] = SessionFailure(reason, code, sandbox)
 
     def fail(self, operation: str, error: Exception | str) -> None:
         self.failures[operation] = (
@@ -191,4 +205,5 @@ class InMemoryRuns:
         return session_id in self.taken_sessions
 
     async def failure(self, session_id: str) -> SessionFailure | None:
+        self._raise("failure")
         return self.reasons.get(session_id)

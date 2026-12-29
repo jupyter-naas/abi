@@ -128,12 +128,13 @@ class SessionCloser(Protocol):
 
 @runtime_checkable
 class SessionFailures(Protocol):
-    """Why an agent session failed (`SessionState.FAILED`: its agent never started, for example no login of its person
-    can run it), as the agent session service said it. The work agents' launchers read it, so a coordinator or a Master
-    that cannot start shows why."""
+    """Why an agent session ended: it failed (its agent never started, for example no login of its person can run it),
+    or it stopped on an error (a resume that failed, an agent that exited), as the agent session service said it. The
+    work agents' launchers read it, so a coordinator or a Master that cannot go on shows why."""
 
     async def failure(self, session_id: str) -> SessionFailure | None:
-        """Its last error, with its code; None when it gave none, or when it can't be read."""
+        """Its last error since its agent was last up; None when there is none: an idle stop, a close, a session that
+        runs. Raises SessionUnavailable when it can't be read, which decides nothing: the next look reads again."""
         ...
 
 

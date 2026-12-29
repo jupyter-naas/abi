@@ -7,6 +7,7 @@ import time
 from collections.abc import Callable
 
 from naas_abi_core.services.work.coordinators.domain.models import (
+    COULD_NOT_START,
     CoordinatorLaunch,
     Kind,
     Launched,
@@ -41,7 +42,8 @@ AGENT = "coordinator"
 class RunsCoordinatorLauncher:
     """The `Runs` port tells a session's state, not since when: this adapter keeps when it first saw each state, and a
     prompt starts a turn (RUNNING, now). `reported` takes a state the agent session service pushed, with the time it
-    came. A failed session is seen with why it failed (`failures`; by default `runs`, when it tells it)."""
+    came. A session that ended is seen with why (`failures`; by default `runs`, when it tells it): the error it failed
+    or stopped on, if any."""
 
     def __init__(
         self,
@@ -89,7 +91,7 @@ class RunsCoordinatorLauncher:
                 f"It couldn't resume its conversation: {gone}"
             ) from None
         except SessionFailed as failed:
-            raise StartRefused(f"It couldn't start: {failed}") from None
+            raise StartRefused(f"{COULD_NOT_START}{failed}") from None
         self.reported(
             started.session_id,
             SessionState.WAITING if started.waiting else SessionState.RUNNING,
@@ -176,11 +178,16 @@ class RunsCoordinatorLauncher:
             self._seen.pop(session_id, None)
             return None
         seen = self.reported(session_id, state)
-        if seen.failed and self._failures is not None:
+        if seen.ended and self._failures is not None:
+            # A read that fails raises: the caller's next look reads again.
             failure = await self._failures.failure(session_id)
             if failure is not None:
                 seen = dataclasses.replace(
-                    seen, error=failure.reason, lasting=failure.lasting
+                    seen,
+                    error=failure.reason if seen.failed else failure.said,
+                    lasting=failure.lasting,
+                    lost=failure.lost and not seen.failed,
+                    replaced=failure.replaced and not seen.failed,
                 )
         return seen
 

@@ -17,6 +17,7 @@ from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     AgentValue,
     EventKind,
+    SessionState,
 )
 from naas_abi_core.services.agent_session.ProfileService import ProfileCatalog
 from naas_abi_core.services.agent_session.tests.nats_support import (
@@ -24,6 +25,7 @@ from naas_abi_core.services.agent_session.tests.nats_support import (
 )
 from naas_abi_core.services.agent_session.tests.support import (
     FAKE,
+    Sandboxes,
     build,
     program_of,
     spec_of,
@@ -205,6 +207,65 @@ def test_an_agent_answered_after_its_idle_stop_keeps_its_effort_and_its_tools(
         if e.kind is EventKind.TEXT
     )
     assert "mcp__abi__task_show" in said and "abi-effort" in said
+
+
+@pytest.mark.parametrize("lost", ["replaced", "kept"])
+def test_an_agent_answered_after_its_conversation_was_lost_leaves_its_run_ended(
+    world: World, project, tmp_path, lost
+):
+    """Its run has no agent, as before the answer, and nothing starts one by itself or closes the old session: its
+    person reads the loss there, and starts an agent on the task."""
+    sandboxes = Sandboxes()
+    world.agent.sandboxes = world.agent.runner.sandboxes = sandboxes
+    task_id, session_id = _away(world, project)
+    ended = world.run_of(task_id)
+    record = world.agent.store.get_session(session_id)
+    if lost == "replaced":
+        sandboxes.lose(record, "2026-12-28T11:00:00+00:00")
+    folder = tmp_path / "agents" / record.owner / session_id / "sessions"
+    (folder / f"{record.acp_session_id}.jsonl").unlink()
+
+    def losses() -> list[Any]:
+        return [
+            (e.data["code"], e.data["sandbox"])
+            for e in world.agent.store.read_events(session_id, limit=1000)
+            if e.kind is EventKind.ERROR
+        ]
+
+    def lost_times(times: int) -> Callable[[], bool]:
+        return lambda: len(losses()) == times
+
+    for answers in (1, 2):  # a second answer changes nothing more
+        _answers(world, session_id)
+        wait_for(lost_times(answers), what="the loss")
+        wait_for(lambda: world.state(session_id) == "stopped", what="its end")
+        world.work.host.run_settled()
+        _sweep(world)
+        wait_for(lambda: world.run_of(task_id).status == "exited", what="the run's end")
+        world.work.host.run_settled()
+
+        assert losses() == [("conversation_lost", lost)] * answers
+        run = world.run_of(task_id)
+        assert (run.id, run.session_id) == (ended.id, session_id)
+        assert _linked(world, task_id) == ()
+    assert world.agent.store.get_session(session_id).state is SessionState.STOPPED
+    assert sandboxes.deleted == []
+
+    with world.as_("mia"):
+        world.work.start_run(task_id, "build")
+    new = wait_for(
+        lambda: next(
+            (
+                r
+                for r in [world.run_of(task_id)]
+                if r.session_id not in (None, session_id) and r.status == "running"
+            ),
+            None,
+        ),
+        what="the new agent",
+    )
+    world.work.host.run_settled()
+    assert _linked(world, task_id) == (new.session_id,)
 
 
 def test_a_request_after_the_return_reaches_the_run(
