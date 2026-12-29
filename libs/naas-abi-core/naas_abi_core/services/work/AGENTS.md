@@ -365,8 +365,13 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
     `failed` with its reason, also from the queue: the next one is then tried. An error of a read before the start
     call (`NotAsked`) decides nothing: the run keeps its position for the next pass.
   - *For whom.* The person of the start, kept on the run (`CallActing.acting_for`): their rights are checked at each
-    try, and a right they lost makes the run `failed` with the reason. Such a start is not in person, so their own
-    login is not used for it (`SessionCredentials.in_person`), as for a start that follows an agent's move.
+    try, and a right they lost makes the run `failed` with the reason.
+  - *On which login or key.* As the call with no wait would have started it. A start that joins the queue keeps who
+    asked for it (`Runs.asker`, `PlaceWait.asker`): the person themselves, with the kinds of login of their own that
+    could run it, or the account of their coordinator. None: another agent of the task, or the service. The call made
+    later gives it back (`SessionStart.asker`, then `SessionCredentials.asked_by`). A login that is gone since makes
+    the run `failed` with that reason, never a start on another key. Only an `agent_session` service in this process
+    can be told: with one in another process, such a start counts as an agent's.
   - *The end of a wait.* The task leaves the column, is held, archived or deleted, gets an open link or subtask
     that holds it, or you stop the run. A first start then leaves no run; a resume is the ended run that it was
     (`RunEnd`), with its keys. The brief, the branch and the notes are read at the start, not before the wait.

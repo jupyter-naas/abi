@@ -2656,6 +2656,16 @@ an `error` event with the rule's code):
   `offer_check` on, this cannot occur: logins are offered only on the engine
   where Nexus's offer check is registered, which serves Nexus in process. It
   can occur only with `offer_check: false` (single-user development);
+* or the owner asked for the start **in person, and it waited** (a run in the
+  `work` service's queue for a free place). `who_asks` reads who makes the
+  call as it is made, and the engine makes the start later inside
+  `asked_by(...)`: it counts as in person, and so do the restarts of its
+  agent. When the owner had a login of a kind that the profile takes, it is
+  never moved to the organisation's key: with no login left it is
+  `no_credential` (`LOGIN_GONE`), and with logins no longer offered
+  `login_not_offered`. A start that a work agent's account asked for keeps
+  that agent's rule (below), and records it (`started_by`). In process only:
+  no request, token or operation carries it, so no caller can claim it;
 * the session's workspace offers `agent_session_logins`
   (`login_not_offered`; checked at each prompt too: a prompt after the offer
   ended is refused with that `error` event, and the agent stops). In Nexus

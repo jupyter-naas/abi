@@ -12,6 +12,7 @@ from typing import Protocol, runtime_checkable
 
 from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.runs.domain.models import (
+    Asker,
     BaseFollow,
     BaseUpdate,
     BranchPush,
@@ -76,16 +77,24 @@ class Runs(Protocol):
         None, not an error."""
         ...
 
+    async def asker(self, workspace_id: str, project_id: int) -> Asker | None:
+        """Who makes this call, for a start in the project that has to wait: None when an agent of a task does, or no
+        one. The start or the resume made later gives it back, and runs on the login or the key that this call would
+        have run on: never on another key in place of a login that is gone."""
+        ...
+
     async def resume(
         self,
         session_id: str,
         prompt: str,
         task_id: int | None = None,
         effort: str | None = None,
+        asker: Asker | None = None,
     ) -> SessionStarted:
         """Starts the ended session's agent again with its conversation, then prompts it with `prompt` (none when
         empty). `task_id`: the task of the run it resumes, so that its reports are followed again. `effort`: the
-        session's from now on (empty: its profile's own, as at a start with none; None: the one it has). Raises
+        session's from now on (empty: its profile's own, as at a start with none; None: the one it has).
+        `asker`: who asked for it, when it waited. Raises
         SessionFailed; `NoPlace` when the engine runs as many live agents as it may: the session is as it was."""
         ...
 

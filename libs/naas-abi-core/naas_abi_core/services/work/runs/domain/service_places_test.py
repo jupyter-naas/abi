@@ -12,6 +12,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.in_memory_runs import (
     InMemoryRuns,
 )
 from naas_abi_core.services.work.runs.domain.models import (
+    Asker,
     NotAsked,
     Recipient,
     RunRefused,
@@ -76,8 +77,8 @@ class Sessions(InMemoryRuns):
         self.starts.append((_person.get(), spec.task_id, spec.agent))
         return dataclasses.replace(given, secret_keys=("KEY",))
 
-    async def resume(self, session_id, prompt, task_id=None):
-        given = await super().resume(session_id, prompt, task_id)
+    async def resume(self, session_id, prompt, task_id=None, asker=None):
+        given = await super().resume(session_id, prompt, task_id, asker=asker)
         self.starts.append((_person.get(), task_id, "resumed"))
         return given
 
@@ -263,6 +264,37 @@ async def test_a_second_round_with_no_free_place_waits_then_hears_the_notes_of_i
     assert session_id == before.session_id
     assert "Look at the redirect too." in told
     assert len(started_for(w, "review")) == 1
+
+
+MINE, COORDINATOR = Asker(("a_kind",)), Asker((), "sa_1", "coordinator")
+
+
+@pytest.mark.parametrize("asker", [MINE, COORDINATOR, None])
+async def test_a_start_that_waited_says_who_asked_for_it(asker):
+    w = await full(task())
+    w.sessions.asks = asker
+    run = await started(w, "scoping")
+    await rest(w)
+    assert (await session(w, run.id)).wait.asker == asker
+    w.sessions.asks = Asker(("another",))  # only the first ask counts
+
+    await frees(w, w.holder)
+
+    assert (await session(w, run.id)).status is RunStatus.RUNNING
+    assert w.sessions.started[-1].asker == asker
+    assert w.sessions.started[0].asker is None  # it found a place at once
+
+
+async def test_a_resume_that_waited_says_who_asked_for_it():
+    sessions = Sessions()
+    sessions.asks = MINE
+    w, before = await reviewed_once(sessions=sessions)
+    assert (await session(w, before.id)).wait.asker == MINE
+
+    await frees(w, w.holder)
+
+    assert (await session(w, before.id)).status is RunStatus.RUNNING
+    assert w.sessions.resumed_for[-1] == MINE
 
 
 async def test_a_resume_that_waited_and_is_stopped_is_the_ended_run_it_was():

@@ -19,6 +19,7 @@ from naas_abi_core.services.document.DocumentPort import (
     VersionConflict,
 )
 from naas_abi_core.services.work.runs.domain.models import (
+    Asker,
     Origin,
     PlaceWait,
     Role,
@@ -106,6 +107,9 @@ def _wait_data(wait: PlaceWait | None) -> Value:
         "end": {**dataclasses.asdict(end), "status": end.status.value}
         if end is not None
         else None,
+        "asker": {**dataclasses.asdict(wait.asker), "logins": list(wait.asker.logins)}
+        if wait.asker is not None
+        else None,
     }
 
 
@@ -113,7 +117,7 @@ def _wait(data: dict[str, Any] | None) -> PlaceWait | None:
     """None also in a run stored before the field."""
     if data is None:
         return None
-    tell, end = data["tell"], data["end"]
+    tell, end, asker = data["tell"], data["end"], data["asker"]
     return PlaceWait(
         data["since"],
         data["stage"],
@@ -125,6 +129,9 @@ def _wait(data: dict[str, Any] | None) -> PlaceWait | None:
         else None,
         RunEnd(**{**end, "status": RunStatus(end["status"])})
         if end is not None
+        else None,
+        Asker(**{**asker, "logins": tuple(asker["logins"])})
+        if asker is not None
         else None,
     )
 

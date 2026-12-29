@@ -338,6 +338,16 @@ class RunEnd:
 
 
 @dataclass(frozen=True)
+class Asker:
+    """Who asked for a start that waits, as the agent session service tells them apart (`Runs.asker`): the run's person
+    themselves, with the kinds of login of their own that could run it then, or the `account` of their coordinator."""
+
+    logins: tuple[str, ...] = ()
+    account: str | None = None
+    account_name: str | None = None
+
+
+@dataclass(frozen=True)
 class PlaceWait:
     """The wait of a start or a resume for a free place (`places.StartQueue`). The run has it until it starts, fails or
     ends: also during a try, when its status is `STARTING`."""
@@ -353,6 +363,8 @@ class PlaceWait:
     # For a resume: what its session is told, and how the run had ended.
     tell: Tell | None = None
     end: RunEnd | None = None
+    # Who asked for it: it starts as that call would have started it. None: another agent of the task, or the service.
+    asker: Asker | None = None
 
 
 @dataclass(frozen=True)
@@ -496,6 +508,7 @@ class SessionStart:
     setup: str = ""  # the project's setup, run once in a new checkout
     organisation_id: str | None = None  # an organisation coordinator's scope
     on_behalf_of: str | None = None  # the principal id a Master runs for
+    asker: Asker | None = None  # of a start that waited (`PlaceWait.asker`)
 
 
 @dataclass(frozen=True)

@@ -154,7 +154,11 @@ from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts impo
 from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyService import (
     SandboxPolicyService,
 )
-from naas_abi_core.services.agent_session.SessionCredentials import SessionCredentials
+from naas_abi_core.services.agent_session.SessionCredentials import (
+    AskedBy,
+    SessionCredentials,
+    current_asked,
+)
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     MAX_CUT_FROM,
     branch_name_ok,
@@ -622,6 +626,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
             ),
             clock=self.clock,
             agent_account=self._is_agent_account,
+            account_name=lambda p: principal_name(p, self._guard.iam),
         )
         self.runner.session_credentials = self.session_credentials
         self.logins.on_token_end = self.runner.stop_on_login
@@ -752,6 +757,12 @@ class AgentSessionService(ServiceBase, AgentSessions):
                 f"agent_session: the logins' offer could not be read ({type(exc).__name__})"
             )
             return False
+
+    def who_asks(self, container: str | None) -> AskedBy | None:
+        """Who makes this call, for a start in ``container`` that waits and is
+        made for them later (``SessionCredentials.asked_by``): in process
+        only."""
+        return self.session_credentials.who_asks(container, current_call_context())
 
     # -- the offer --------------------------------------------------------------------
 
@@ -943,7 +954,10 @@ class AgentSessionService(ServiceBase, AgentSessions):
         """The service account that acts on behalf of the call's user, by id
         (a work agent's account, or any actor that is not first party); None
         when the user acts, or a first-party service (``api``, ``engine``) for
-        them. Recorded on a session it starts and in the audit events."""
+        them. The one that asked for it, for a start that waited. Recorded on a
+        session it starts and in the audit events."""
+        if (asked := current_asked()) is not None:
+            return asked.account
         context = current_call_context()
         principal = context.principal
         if (
@@ -960,6 +974,8 @@ class AgentSessionService(ServiceBase, AgentSessions):
         name."""
         if self._acting_account() is None:
             return None
+        if (asked := current_asked()) is not None:
+            return asked.account_name
         return principal_name(current_call_context().principal, self._guard.iam)
 
     def _emit(self, event: object) -> None:

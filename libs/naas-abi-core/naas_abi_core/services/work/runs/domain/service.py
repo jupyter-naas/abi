@@ -208,6 +208,7 @@ class _Resuming:
     note: str
     ended: Run
     wait: PlaceWait
+    workspace_id: str | None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -924,15 +925,16 @@ class RunService:
         free place, the one it has when this is a try from the queue (`Run.wait`). `asked`: the stay its agent works on
         began by then."""
         trying = run.wait is not None
-        spec = dataclasses.replace(spec, run_id=run.id)
+        spec = dataclasses.replace(spec, run_id=run.id, asker=wait.asker)
         if not trying and self._others_wait():
-            return await self._wait(run, wait)
+            return await self._wait(run, wait, spec.workspace_id)
         if not await self._record_recipient(run, spec, asked):
             return Tried.UNREAD if trying else Tried.FAILED
         try:
             started = await self._sessions.start(spec)
         except SessionFailed as error:
-            if (tried := await self._waits_again(run, wait, error)) is not None:
+            tried = await self._waits_again(run, wait, error, spec.workspace_id)
+            if tried is not None:
                 return tried
             reason = str(error)
             builds = bool(spec.branch) and run.role is Role.BUILDS
@@ -1188,13 +1190,17 @@ class RunService:
         )
 
     async def _waits_again(
-        self, run: Run, wait: PlaceWait, error: SessionFailed
+        self,
+        run: Run,
+        wait: PlaceWait,
+        error: SessionFailed,
+        workspace_id: str | None,
     ) -> Tried | None:
         """After a refused start or resume: the run waits when there is no free place. A try from the queue keeps its
         position too when the service does not serve now, or when the work service made no call. None: it failed."""
         trying = run.wait is not None
         if isinstance(error, NoPlace):
-            return await self._wait(run, wait)
+            return await self._wait(run, wait, workspace_id)
         if trying and isinstance(error, SessionUnavailable):
             await self._wait(run, wait)
             return Tried.UNAVAILABLE
@@ -1204,10 +1210,16 @@ class RunService:
             return Tried.UNREAD
         return None
 
-    async def _wait(self, run: Run, wait: PlaceWait) -> Tried:
+    async def _wait(
+        self, run: Run, wait: PlaceWait, workspace_id: str | None = None
+    ) -> Tried:
         """The run waits in the queue, at the position of `wait`: with no session, branch or secret for a first start,
-        which has none; with what its session got for a resume."""
+        which has none; with what its session got for a resume. One that joins the queue now is in the call of whom it
+        waits for: it keeps who asks (`workspace_id`: the task's)."""
         trying = run.wait is not None
+        if not trying and workspace_id is not None:
+            asker = await self._sessions.asker(workspace_id, run.project_id)
+            wait = dataclasses.replace(wait, asker=asker)
         person = (
             run.person
             if trying or self._acting is None
@@ -1399,7 +1411,9 @@ class RunService:
                     ]
                     if not self._goes_on(ended, agent, instead, others, task):
                         raise RunRefused("its agent or its work changed meanwhile.")
-                task, _, helper_note = await self._check_resume(ended, ignoring=run.id)
+                task, project, helper_note = await self._check_resume(
+                    ended, ignoring=run.id
+                )
             except RunRefused as refusal:
                 why = f"Couldn't resume it: {refusal}"
                 await self._update(
@@ -1421,7 +1435,9 @@ class RunService:
                     wait=dataclasses.replace(wait, ahead=r.ahead or 0, calling=True),
                 ),
             )
-        tried = await self._relaunch(_Resuming(resuming, note, ended, wait), asked)
+        tried = await self._relaunch(
+            _Resuming(resuming, note, ended, wait, project.workspace_id), asked
+        )
         if tried is Tried.FAILED and instead is not None:
             await self._start_instead(run, wait, instead)
         return tried
@@ -1444,7 +1460,13 @@ class RunService:
                 run.agent,
                 secret_keys=(),
                 person=run.person,
-                wait=PlaceWait(wait.since, wait.stage, wait.entry, max(ahead, 0)),
+                wait=PlaceWait(
+                    wait.since,
+                    wait.stage,
+                    wait.entry,
+                    max(ahead, 0),
+                    asker=wait.asker,
+                ),
             )
         )
         self._places.join(started.id, wait.since, self)
@@ -1845,7 +1867,7 @@ class RunService:
             ended = await self._get(run_id)
             if ended.live:
                 raise RunRefused("This session is live already.")
-            task, _, helper_note = await self._check_resume(ended)
+            task, project, helper_note = await self._check_resume(ended)
             if not lift_hold:
                 _check_not_held(task)
             if in_column is not None and task.stage != in_column:
@@ -1888,7 +1910,7 @@ class RunService:
             tell=tell,
             end=_end_of(ended),
         )
-        return _Resuming(resuming, note, ended, wait)
+        return _Resuming(resuming, note, ended, wait, project.workspace_id)
 
     async def _told(self, tell: Tell | None, ended: Run, task: TaskInfo) -> str:
         """The text of what a resumed session is told, as the task is now."""
@@ -1968,14 +1990,18 @@ class RunService:
         run, ended, wait = resuming.run, resuming.ended, resuming.wait
         assert run.session_id is not None
         if run.wait is None and self._others_wait() and self._its_own(ended):
-            return await self._wait(run, wait)
+            return await self._wait(run, wait, resuming.workspace_id)
         try:
             resumed = await self._sessions.resume(
-                run.session_id, resuming.note, task_id=run.task_id
+                run.session_id,
+                resuming.note,
+                task_id=run.task_id,
+                asker=wait.asker,
             )
         except Exception as error:
             if isinstance(error, SessionFailed):
-                if (tried := await self._waits_again(run, wait, error)) is not None:
+                tried = await self._waits_again(run, wait, error, resuming.workspace_id)
+                if tried is not None:
                     return tried
             else:
                 log.exception("could not resume the agent session of %s", run.id)

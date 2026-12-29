@@ -89,6 +89,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.refusing_runs import (
     RefusingRuns,
 )
 from naas_abi_core.services.work.runs.domain.models import (
+    Asker,
     Recipient,
     SessionFailure,
     SessionStart,
@@ -1632,17 +1633,25 @@ class _Followed:
     async def recipient(self, spec: SessionStart) -> Recipient:
         return await self._sessions.recipient(spec)
 
+    async def asker(self, workspace_id: str, project_id: int) -> Asker | None:
+        return await self._sessions.asker(workspace_id, project_id)
+
     async def resume(
         self,
         session_id: str,
         prompt: str,
         task_id: int | None = None,
         effort: str | None = None,
+        asker: Asker | None = None,
     ) -> SessionStarted:
         done = self._soon() if task_id is not None else (lambda: None)
         try:
             resumed = await self._sessions.resume(
-                session_id, prompt, task_id=task_id, effort=effort
+                session_id,
+                prompt,
+                task_id=task_id,
+                effort=effort,
+                asker=asker,
             )
             if task_id is not None:
                 # A sweep forgets a session once its run ended: the resumed run is followed again.

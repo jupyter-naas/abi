@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from naas_abi_core.services.work.runs.domain.models import (
+    Asker,
     Origin,
     PlaceWait,
     Role,
@@ -73,7 +74,14 @@ class RunRepositoryContract:
     async def test_a_run_that_waits_for_a_place_keeps_its_wait(self, repository):
         start = run("12:r1", 12, status=RunStatus.WAITING)
         start = dataclasses.replace(
-            start, wait=PlaceWait(T0, "in_progress", entry=True, ahead=2)
+            start,
+            wait=PlaceWait(
+                T0,
+                "in_progress",
+                entry=True,
+                ahead=2,
+                asker=Asker(("a", "b"), "sa_1", "coordinator"),
+            ),
         )
         resume = dataclasses.replace(
             ENDED,

@@ -44,6 +44,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs impo
     run_state,
 )
 from naas_abi_core.services.work.runs.domain.models import (
+    Asker,
     Phase,
     SessionFailed,
     SessionFailure,
@@ -162,6 +163,7 @@ class AgentSessionAgents(AgentSessionRuns):
         prompt: str,
         task_id: int | None = None,
         effort: str | None = None,
+        asker: Asker | None = None,
     ) -> SessionStarted:
         try:
             before = await self._session(session_id)
@@ -170,7 +172,7 @@ class AgentSessionAgents(AgentSessionRuns):
         if before is not None and before.state == AgentState.STOPPED:
             self._resumed[session_id] = (before.last_seq, time.monotonic())
         try:
-            return await super().resume(session_id, prompt, task_id, effort)
+            return await super().resume(session_id, prompt, task_id, effort, asker)
         except SessionFailed:
             self._resumed.pop(session_id, None)
             raise

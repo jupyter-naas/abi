@@ -49,6 +49,10 @@ from naas_abi_core.services.agent_session.AgentSessionService import (
 from naas_abi_core.services.agent_session.iam_catalog import (
     CATALOG as AGENT_SESSION_CATALOG,
 )
+from naas_abi_core.services.agent_session.tests.own_logins import (
+    login_catalog,
+    login_services,
+)
 from naas_abi_core.services.agent_session.tests.support import FAKE, build
 from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStoreMemory
 from naas_abi_core.services.iam.catalog import ActionSpec, ResourceType
@@ -505,11 +509,13 @@ def landing_world(
     settings: RunnerSettings = RunnerSettings(
         idle_check_seconds=0, idle_stop_seconds=600
     ),
+    logins: bool = False,
 ) -> Iterator[World]:
     """The world on `sc` (its forges unbound to IAM yet), with `forge` beside it. `given`: the secrets (name to value)
     that the agents' profile names, in a secret service on the same IAM: each agent gets those its person may `Use`,
     and the landing scans as `WorkService.landing_binding` binds it. None: no secret, and a scan that finds none.
-    `settings`: the agents' runner's, with how many may be live."""
+    `settings`: the agents' runner's, with how many may be live. `logins`: the agents run on the organisation's key, or on
+    a login of their person's own."""
     iam = IAMService(IAMStoreMemory())
     iam.bootstrap()
     for catalog in (
@@ -547,14 +553,17 @@ def landing_world(
 
     bus = LocalBus()
     sandboxes = Sandboxes(tmp_path / "sandboxes")
+    clock = FakeClock(datetime.now(UTC))
+    runs_on: dict[str, Any] = {"profiles": (profile,), "credentials": credentials}
+    if logins:
+        runs_on = {"profiles": login_catalog(profile), **login_services(clock.now)}
     agent = build(
         tmp_path,
         sandboxes=sandboxes,
         publisher=LivePublisherBusAdapter(bus),
-        profiles=(profile,),
-        credentials=credentials,
-        clock=FakeClock(datetime.now(UTC)),
+        clock=clock,
         settings=settings,
+        **runs_on,
     )
     agent.set_services(IEngine.Services(iam=iam, **services))
     agent.start_runner("engine-1")

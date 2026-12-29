@@ -5,6 +5,7 @@ import itertools
 from dataclasses import dataclass, field
 
 from naas_abi_core.services.work.runs.domain.models import (
+    Asker,
     NoPlace,
     Recipient,
     SessionBlocked,
@@ -58,6 +59,9 @@ class InMemoryRuns:
         self.starts_for = Recipient("ada", ())
         self._ids = itertools.count(1)
         self._by_run: dict[str, str] = {}
+        # Who asks (`asker`), and who asked for each resume, as it was told.
+        self.asks: Asker | None = None
+        self.resumed_for: list[Asker | None] = []
 
     def set_state(self, session_id: str, state: SessionState) -> None:
         """What the agent session service reports next: a turn ended (`IDLE`), a request opened (`WAITING`)…"""
@@ -125,6 +129,9 @@ class InMemoryRuns:
         self._raise("recipient")
         return self.starts_for
 
+    async def asker(self, workspace_id: str, project_id: int) -> Asker | None:
+        return self.asks
+
     def _started(self, session: Session, spec: SessionStart) -> SessionStarted:
         if self.cut is not None and spec.branch:
             return SessionStarted(
@@ -154,6 +161,7 @@ class InMemoryRuns:
         prompt: str,
         task_id: int | None = None,
         effort: str | None = None,
+        asker: Asker | None = None,
     ) -> SessionStarted:
         session = self._session(session_id)
         self._raise("resume")
@@ -171,6 +179,7 @@ class InMemoryRuns:
             session.prompts.append(prompt)
         self.resumed.append((session_id, prompt))
         self.resumed_efforts.append(effort)
+        self.resumed_for.append(asker)
         return SessionStarted(session_id, session.state is SessionState.WAITING)
 
     async def prompt(self, session_id: str, text: str) -> None:

@@ -9,9 +9,18 @@ from typing import Any
 
 import pytest
 
-from naas_abi_core.engine.call_context import inside
+from naas_abi_core.engine.call_context import (
+    CallContext,
+    inside,
+    service_account,
+    use_call_context,
+    user,
+)
 from naas_abi_core.services.agent_session.AgentSessionPorts import EventKind
 from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
+from naas_abi_core.services.agent_session.LoginPorts import ORGANISATION
+from naas_abi_core.services.agent_session.SessionCredentials import LOGIN_GONE
+from naas_abi_core.services.agent_session.tests.own_logins import add_login
 from naas_abi_core.services.agent_session.tests.support import FAKE
 from naas_abi_core.services.iam.tests.iam_harness import statement
 from naas_abi_core.services.work.runs.adapters.secondary.in_memory_source_control import (
@@ -35,7 +44,7 @@ def engine(work_store, object_storage, tmp_path):
     """`with engine(places) as world`: an engine that runs `places` agents at most, each idle one for 15 minutes."""
 
     @contextlib.contextmanager
-    def made(places: int) -> Iterator[World]:
+    def made(places: int, logins: bool = False) -> Iterator[World]:
         forges = SourceControlWorld()
         with landing_world(
             work_store,
@@ -44,6 +53,7 @@ def engine(work_store, object_storage, tmp_path):
             forges.source_control,
             InMemoryForge(forges),
             settings=RunnerSettings(max_live_agents=places, idle_stop_seconds=900),
+            logins=logins,
         ) as world:
             yield world
 
@@ -212,6 +222,7 @@ def test_a_second_round_that_finds_no_place_resumes_its_session_later(engine):
         world.move(task_id, "scoping")
         waiting = waits(world, task_id, "scoping", ahead=0)
         assert (waiting.id, waiting.session_id) == (before.id, before.session_id)
+        world.host.run_settled()  # no try is in progress: it hears what is written before its next one
         with world.as_ada():
             world.work.add_note(task_id, "Written while it waited.")
         prompts = world.told(before.session_id)
@@ -284,6 +295,78 @@ def test_a_restart_keeps_a_wait_and_its_person(engine):
         assert owner == world.people["ada"].id
 
 
+def failed(world: World, task_id: int, agent: str) -> Run:
+    def found() -> Run | None:
+        run = world.run_of(task_id, agent)
+        return run if run is not None and run.status == "failed" else None
+
+    return world.wait(found, f"the failed {agent} agent of #{task_id}")
+
+
+def credential_of(world: World, run: Run) -> str | None:
+    assert run.session_id is not None
+    return world.agent.store.get_session(run.session_id).credential
+
+
+def test_a_start_that_waited_runs_on_the_login_of_who_asked_for_it(engine):
+    with engine(1, logins=True) as world:
+        project_id = project_on(world, REPOSITORY)
+        with world.as_ada():
+            login = add_login(world.agent)
+        first, second = task(world, project_id, "One"), task(world, project_id, "Two")
+        world.move(first, "scoping")
+        holder = running(world, first, "scoping")
+        assert credential_of(world, holder) == login.id
+        world.move(second, "scoping")
+        waits(world, second, "scoping", ahead=0)
+
+        stops(world, holder)
+
+        assert credential_of(world, running(world, second, "scoping")) == login.id
+
+
+def test_a_start_that_waited_for_a_login_that_is_gone_fails_and_says_so(engine):
+    with engine(1, logins=True) as world:
+        project_id = project_on(world, REPOSITORY)
+        with world.as_ada():
+            login = add_login(world.agent)
+        first, second = task(world, project_id, "One"), task(world, project_id, "Two")
+        world.move(first, "scoping")
+        running(world, first, "scoping")
+        world.move(second, "scoping")
+        waits(world, second, "scoping", ahead=0)
+
+        with world.as_ada():  # its agent stops too: the place is free
+            world.agent.logins.remove_login(login.id)
+
+        run = failed(world, second, "scoping")
+        assert run.error == LOGIN_GONE
+        assert credential_of(world, run) is None  # on no other key
+
+
+def test_a_start_that_waited_after_an_agent_s_move_uses_no_login(engine):
+    """As one that found a place at once: an agent's move is not its person's own call."""
+    with engine(1, logins=True) as world:
+        project_id = project_on(world, REPOSITORY)
+        with world.as_ada():
+            add_login(world.agent)
+        first, second = task(world, project_id, "One"), task(world, project_id, "Two")
+        world.move(first, "scoping")
+        holder = running(world, first, "scoping")
+        for_ada = CallContext(
+            principal=service_account("engine"),
+            on_behalf_of=user(world.people["ada"].id),
+        )
+        with use_call_context(for_ada):
+            world.work.move_task(second, "scoping")
+        waits(world, second, "scoping", ahead=0)
+
+        stops(world, holder)
+
+        begun = running(world, second, "scoping")
+        assert credential_of(world, begun) == ORGANISATION
+
+
 def test_a_place_that_an_agent_of_no_task_gives_back_starts_the_next_one(engine):
     with engine(1) as world:
         project_id = project_on(world, REPOSITORY)
@@ -329,11 +412,7 @@ def test_an_agent_that_never_starts_fails_its_run_with_the_reason_of_its_session
         world.sandboxes.ensure = no_sandbox  # type: ignore[method-assign]
         world.move(task_id, "scoping")
 
-        def failed() -> Run | None:
-            run = world.run_of(task_id, "scoping")
-            return run if run is not None and run.status == "failed" else None
-
-        run = world.wait(failed, "the failed start")
+        run = failed(world, task_id, "scoping")
         said = [
             event.data["message"]
             for event in world.agent.store.read_events(run.session_id, limit=100)

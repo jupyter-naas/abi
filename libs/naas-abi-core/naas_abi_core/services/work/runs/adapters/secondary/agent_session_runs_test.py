@@ -35,6 +35,10 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionNotFoundError,
     SessionState,
 )
+from naas_abi_core.services.agent_session.SessionCredentials import (
+    AskedBy,
+    current_asked,
+)
 from naas_abi_core.services.iam.roles import WORK_ACCOUNT
 from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
     AgentSessionRunEvents,
@@ -42,6 +46,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs impo
     cut_points,
 )
 from naas_abi_core.services.work.runs.domain.models import (
+    Asker,
     NoPlace,
     NotAsked,
     Phase,
@@ -608,3 +613,78 @@ async def test_a_stop_ends_the_agent_and_is_not_asked_for_one_that_ended(state):
 
     ended = (SessionState.STOPPED, SessionState.CLOSED, SessionState.FAILED)
     assert sessions.stops == ([] if state in ended else [("s1", WORK_ACCOUNT)])
+
+
+class Asked:
+    """An agent session service that says who asks, and what each start and resume was told of who asked for it."""
+
+    def __init__(self) -> None:
+        self.told: list[Any] = []
+        self.containers: list[Any] = []
+
+    def who_asks(self, container: Any) -> AskedBy | None:
+        self.containers.append(container)
+        person = current_call_context().user
+        return AskedBy(person.id, ("a_kind",), "sa_1", "coord") if person else None
+
+    def resume(self, session_id: str, **options: Any) -> SessionState:
+        self.told.append(current_asked())
+        return SessionState.STARTING
+
+    def prompt(self, session_id: str, text: str) -> None:
+        self.told.append(current_asked())
+
+
+@pytest.mark.anyio
+async def test_a_resume_that_waited_says_who_asked_for_it_in_that_call_only():
+    sessions = Asked()
+    adapter = AgentSessionRuns(sessions, lambda w, p: f"{w}/{p}")
+    with use_call_context(CallContext(principal=user("usr_mia"))):
+        asker = await adapter.asker("w", 1)
+        assert asker == Asker(("a_kind",), "sa_1", "coord")
+        await adapter.resume("s1", "", asker=asker)
+        await adapter.resume("s1", "go on", asker=Asker())
+        await adapter.resume("s1", "")
+        await adapter.prompt("s1", "hello")
+    assert await adapter.asker("w", 1) is None  # no person
+
+    assert sessions.containers == ["w/1", "w/1"]
+    assert sessions.told == [
+        AskedBy("usr_mia", ("a_kind",), "sa_1", "coord"),
+        AskedBy("usr_mia"),
+        None,
+        None,
+    ]
+
+
+def test_a_start_that_waited_says_who_asked_for_it():
+    told: list[Any] = []
+
+    class Sessions(StartedSessions):
+        def start(self, **options: Any) -> Any:
+            told.append(current_asked())
+            return super().start(**options)
+
+    sessions = Sessions()
+    _start(_runs(sessions), _spec(asker=Asker(("a_kind",))))
+    _start(_runs(sessions), _spec(run_id="r2"))
+
+    assert told == [AskedBy("u-1", ("a_kind",)), None]
+
+
+@pytest.mark.anyio
+async def test_who_asks_is_known_when_the_project_is_not_read():
+    def unread(workspace: str, project: int) -> str:
+        raise RuntimeError("down")
+
+    sessions = Asked()
+    with use_call_context(CallContext(principal=user("usr_mia"))):
+        assert await AgentSessionRuns(sessions, unread).asker("w", 1) is not None
+    assert sessions.containers == [None]
+
+
+@pytest.mark.anyio
+async def test_a_service_in_another_process_is_not_told_who_asked():
+    adapter = AgentSessionRuns(object(), lambda w, p: f"{w}/{p}")
+    with use_call_context(CallContext(principal=user("usr_mia"))):
+        assert await adapter.asker("w", 1) is None

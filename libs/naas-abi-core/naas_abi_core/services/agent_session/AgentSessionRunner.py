@@ -185,8 +185,10 @@ from naas_abi_core.services.agent_session.paste_files import (
 from naas_abi_core.services.agent_session.ProfilePorts import CredentialDelivery
 from naas_abi_core.services.agent_session.sandbox_files import SessionFile, spool
 from naas_abi_core.services.agent_session.SessionCredentials import (
+    AskedBy,
     Credential,
     SessionCredentials,
+    current_asked,
 )
 from naas_abi_core.services.agent_session.terminal import (
     TerminalHub,
@@ -303,6 +305,8 @@ class _Live:
 
     session: Session
     context: CallContext
+    # Who asked for this start before, when it waited.
+    asked: AskedBy | None = None
     connection: AgentConnection | None = None
     client: ClientSideConnection | None = None
     ready: bool = False
@@ -975,7 +979,9 @@ class AcpRunner:
             self._held.discard(session.id)  # its start held this place
         elif held is None:
             self._check_room()
-        live = _Live(session=session, context=context, predecessor=held)
+        live = _Live(
+            session=session, context=context, asked=current_asked(), predecessor=held
+        )
         self._lives[session.id] = live
         return live
 
@@ -2326,6 +2332,7 @@ class AcpRunner:
                 live.credential_choice,
                 live.context,
                 moving=live.moving,
+                asked=live.asked,
             )
         )
         live.credential = credential
@@ -4015,7 +4022,12 @@ class AcpRunner:
         context is the engine's, not its owner's in person), stays on the
         login it runs on: the restart keeps ``moving`` and names that login,
         so it never goes to the organisation's key by itself."""
-        fresh = _Live(session=live.session, context=live.context, predecessor=live)
+        fresh = _Live(
+            session=live.session,
+            context=live.context,
+            asked=live.asked,
+            predecessor=live,
+        )
         if live.moving:
             fresh.moving = True
             credential = live.credential

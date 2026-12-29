@@ -2,6 +2,7 @@
 and the stage engine records it on the run. No session exists, so there is nothing to prompt, cancel or stop."""
 
 from naas_abi_core.services.work.runs.domain.models import (
+    Asker,
     Recipient,
     SessionFailed,
     SessionFailure,
@@ -21,12 +22,16 @@ class RefusingRuns:
         """No session starts, so none gets a secret."""
         return Recipient(None, ())
 
+    async def asker(self, workspace_id: str, project_id: int) -> Asker | None:
+        return None
+
     async def resume(
         self,
         session_id: str,
         prompt: str,
         task_id: int | None = None,
         effort: str | None = None,
+        asker: Asker | None = None,
     ) -> SessionStarted:
         raise SessionFailed(NOT_AVAILABLE)
 

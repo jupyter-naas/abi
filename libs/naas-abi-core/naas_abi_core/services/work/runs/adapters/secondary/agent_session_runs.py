@@ -57,6 +57,7 @@ import dataclasses
 import logging
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from typing import Any
 
 from naas_abi_core.engine.call_context import (
@@ -84,9 +85,14 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionState as AgentState,
 )
+from naas_abi_core.services.agent_session.SessionCredentials import (
+    AskedBy,
+    asked_by,
+)
 from naas_abi_core.services.iam.IAMPorts import IAMError, PermissionDeniedError
 from naas_abi_core.services.iam.roles import WORK_ACCOUNT
 from naas_abi_core.services.work.runs.domain.models import (
+    Asker,
     NoPlace,
     NotAsked,
     Recipient,
@@ -211,7 +217,7 @@ class AgentSessionRuns:
             )
             if repository:
                 self._ensure_forge_user(repository)
-            with inside(container):
+            with inside(container), _asked(spec.asker):
                 session = self._sessions.start(
                     workspace_id=workspace_id,
                     profile_id=profile,
@@ -256,6 +262,28 @@ class AgentSessionRuns:
             )
             return Recipient(owner, None)
 
+    async def asker(self, workspace_id: str, project_id: int) -> Asker | None:
+        """None too when the service runs in another process: a start that waited can't tell it who asked."""
+        read = getattr(self._sessions, "who_asks", None)
+        if read is None:
+            return None
+
+        def asks() -> Asker | None:
+            try:
+                container = self._project_container(workspace_id, project_id)
+            except Exception:
+                log.warning(
+                    "work: the project of a start that waits was not read",
+                    exc_info=True,
+                )
+                container = None
+            asked = read(container)
+            if asked is None:
+                return None
+            return Asker(asked.logins, asked.account, asked.account_name)
+
+        return await asyncio.to_thread(asks)
+
     def _ensure_forge_user(self, repository: str) -> None:
         """The caller's person's forge user and its access to `repository`, before their session clones it: its git
         token is that forge user's. Raises SessionFailed saying why it can't be made."""
@@ -297,6 +325,13 @@ class AgentSessionRuns:
         prompt: str,
         task_id: int | None = None,
         effort: str | None = None,
+        asker: Asker | None = None,
+    ) -> SessionStarted:
+        with _asked(asker):
+            return await self._resume(session_id, prompt, effort)
+
+    async def _resume(
+        self, session_id: str, prompt: str, effort: str | None
     ) -> SessionStarted:
         try:
             chosen = {} if effort is None else {"effort": effort}
@@ -431,6 +466,14 @@ def _last_failure(sessions: Any, session_id: str) -> SessionFailure | None:
                 str(event.data.get("sandbox") or "") or None,
             )
     return None
+
+
+def _asked(asker: Asker | None) -> AbstractContextManager[None]:
+    """The call is the start or the resume that `asker` asked for before, for the caller's person."""
+    person = current_call_context().user
+    if asker is None or person is None:
+        return nullcontext()
+    return asked_by(AskedBy(person.id, asker.logins, asker.account, asker.account_name))
 
 
 def _filled(keys: Iterable[str | None]) -> tuple[str, ...]:
