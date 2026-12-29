@@ -2205,6 +2205,7 @@ signing key. HS256 and `NATS_JWT_SECRET` are gone, with no dual mode.
   | `abi:delegated:preview` | App-project preview links | Only `/app-preview/…` for that project |
   | `abi:delegated:coding` | A coding environment's agent, for the user who owns the environment | Nexus's OpenAI gateway only, narrowed to the environment's workspace and repo |
   | `abi:delegated:api-key` | A personal API key | Nexus REST routes not marked session-only |
+  | `abi:delegated:connection` | A connection: the password a person pastes in Excel or Power BI (#2371) | Only Nexus's `/api/odata/` routes, for the table named in `abi_res` |
 
   Delegated tokens are never a session: session-only routes (account, IAM
   administration, API-key management, logout) require `abi:session` exactly.
@@ -2258,8 +2259,8 @@ add a permission.
   plus `groups` and `session_id`. Nexus names its users this way, because its
   sessions are not engine tokens. Service-account keys (`abi_sk_`) are not exchanged
   here: they use `abi.iam.v1.token`.
-- **Audiences.** `abi:session`, `abi:delegated:{agent,app,preview,coding,api-key}` and
-  `abi:delegated:relying-app` (`nats_auth.EXCHANGE_AUDIENCES`). A relying app's token
+- **Audiences.** `abi:session`, `abi:delegated:{agent,app,preview,coding,api-key}`,
+  `abi:delegated:connection` and `abi:delegated:relying-app` (`nats_auth.EXCHANGE_AUDIENCES`). A relying app's token
   (#2046) is made only from a first-party vouching (`…:session` subject, so only for
   `api` or `engine`), with a `resource` (the app's id), a non-empty `scope` (the app's)
   and no `groups` (`TokenExchanger._check_relying_app`); it is not in
@@ -2267,7 +2268,8 @@ add a permission.
   (`…:jwt` subject) is never exchanged into it. Nexus honours it on its gateway and file reads only. Never back to `abi:session` (an IdP's token
   only); never from one delegated audience to another; an `abi:session` token goes
   to every delegated one; a key goes to its own audience only (a personal key to
-  `api-key`, a coding-environment key to `coding`). Key exchange
+  `api-key`, a coding-environment key to `coding`, a connection to `connection`, which is
+  not in `DELEGATED_AUDIENCES` either: no session becomes one). Key exchange
   (`exchange_key`, `abi.iam.v1.token`) still issues `abi:nats` and host tokens
   only. A key may be exchanged with no audience (`audience=""`): the token is the one
   of the key's own audience; the requester then needs `iam:ExchangeToken` on every
@@ -2293,7 +2295,8 @@ add a permission.
 - **Personal keys** (`kind=personal`, user principals): `audience` `abi:delegated:api-key`
   (default; five active, a year at most, a year by default) or `abi:delegated:coding`
   with its environment as `resource` (fifty active; made for one environment, narrowed to
-  its workspace and repo, revoked with the environment). A personal key is a credential of the person who made it: it can never
+  its workspace and repo, revoked with the environment) or `abi:delegated:connection` with
+  the table it reads as `resource` and a `scope` (both required; fifty active). A personal key is a credential of the person who made it: it can never
   do more than they can, its own `scope` (full access, read only, or custom statements)
   narrows further, and it carries no IdP groups (a role held only through a mapped group
   claim does not reach the owner's keys until it is a stored membership). **Grants**
@@ -2309,7 +2312,8 @@ add a permission.
 - **Where a key may be used** (Nexus side in Nexus's AGENTS.md): a personal key is accepted on
   Nexus `/api/*` but not on the account (`/api/auth/`) or key management (`/api/iam/`)
   routes, so a key can neither make another key nor widen itself, and not on the WebSocket;
-  a coding key only at the OpenAI gateway. A link (`abi_gk_`) and its cookie open
+  a coding key only at the OpenAI gateway, a connection only as the password of its table's
+  feed (`/api/odata/`). A link (`abi_gk_`) and its cookie open
   the `/app-html/` path the link names, nothing else (not a module route the engine guards). A service key serves
   its account over NATS only. No credential is shared by all callers of a deployment: the
   engine serves no invocation routes and reads no shared key (`apps/api/AGENTS.md`,
@@ -2324,7 +2328,7 @@ add a permission.
     opening the app also needs `module:OpenApp`;
   - an engine process: its engine token.
 - **Revocation**: see "Tokens". A password change or `revoke_all_user_tokens` revokes
-  sessions, links and coding keys; API keys stay unless `include_keys`.
+  sessions, links and coding keys; API keys and connections stay unless `include_keys`.
 
 ## Service accounts, keys, tokens and manifests
 

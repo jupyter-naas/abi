@@ -15,6 +15,7 @@ from naas_abi_core.engine.nats_auth import (
     API_KEY_AUDIENCE,
     APP_AUDIENCE,
     CODING_AUDIENCE,
+    CONNECTION_AUDIENCE,
     PREVIEW_AUDIENCE,
     RELYING_APP_AUDIENCE,
     SESSION_AUDIENCE,
@@ -598,6 +599,44 @@ def test_keys_for_other_purposes_are_not_the_personal_keys_of_a_user(h, iam, bob
         _key(h, bob, audience=CODING_AUDIENCE, resource=f"env-{index + 2}")
     with pytest.raises(IAMConflictError):
         _key(h, bob)
+
+
+def test_a_connection_is_bound_to_its_table_and_counts_apart(h, iam, bob):
+    """The password of Excel or Power BI (#2371): a personal key that says what it
+    reads, buys the token of its own audience only, and takes no API key's place."""
+
+    def connect(table: str):
+        return _key(
+            h, bob, audience=CONNECTION_AUDIENCE, resource=table, scope=READ_ONE
+        )
+
+    created = connect("acme/orders")
+    claims = _verify(
+        iam,
+        _by_key(iam, created.value, CONNECTION_AUDIENCE).token,
+        CONNECTION_AUDIENCE,
+    )
+    assert (claims.subject, claims.resource) == (bob.id, "acme/orders")
+    assert claims.scope == READ_ONE
+    for audience in (API_KEY_AUDIENCE, CODING_AUDIENCE, SESSION_AUDIENCE):
+        with pytest.raises((PermissionDeniedError, KeyRefusedError)):
+            _by_key(iam, created.value, audience)
+    for missing in ({"scope": READ_ONE}, {"resource": "acme/orders"}):
+        with pytest.raises(ValueError, match="names the table"):
+            _key(h, bob, audience=CONNECTION_AUDIENCE, **missing)
+    # No session is exchanged into one: the key alone is.
+    with pytest.raises(PermissionDeniedError):
+        _exchange(
+            iam,
+            subject_token=_session_token(h, iam, bob),
+            subject_token_type=TOKEN_TYPE_JWT,
+            audience=CONNECTION_AUDIENCE,
+        )
+    for index in range(49):
+        connect(f"acme/t{index}")
+    with pytest.raises(IAMConflictError):
+        connect("acme/one-more")
+    assert _by_key(iam, _key(h, bob).value).token
 
 
 def test_a_link_grant_opens_one_audience_for_hours_and_is_revocable(h, iam, bob):
