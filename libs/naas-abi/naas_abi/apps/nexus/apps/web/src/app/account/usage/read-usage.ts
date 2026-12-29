@@ -8,7 +8,8 @@ import type { UsageDay } from './calendar';
 
 /** The periods, in order; their names are `account.usage.periods.<id>` in the catalog. */
 export const PERIODS = ['this_week', 'this_month', 'this_year'] as const;
-export type UsagePeriod = (typeof PERIODS)[number];
+/** `last_year` is the twelve months up to now, which the page's calendar shows. */
+export type UsagePeriod = (typeof PERIODS)[number] | 'last_year';
 
 export interface UsageResponse {
   timezone: string;

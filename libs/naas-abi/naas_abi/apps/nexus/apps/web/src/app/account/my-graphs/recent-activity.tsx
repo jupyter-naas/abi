@@ -22,7 +22,7 @@ export function RecentActivity() {
     const controller = new AbortController();
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
     setFailed(false);
-    readUsage(usageUrl('this_year', timeZone, DEFAULT_ACTIVITY_SELECTION, { limit: SHOWN }), controller.signal)
+    readUsage(usageUrl('last_year', timeZone, DEFAULT_ACTIVITY_SELECTION, { limit: SHOWN }), controller.signal)
       .then((data) => {
         if (!controller.signal.aborted) setUsage(data);
       })

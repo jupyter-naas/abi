@@ -75,14 +75,15 @@ describe('exploration state', () => {
     const state = openExploration(emptyExploration(G), 'opening:urn:p1', opening);
     expect([state.layout, state.focus, state.selected]).toEqual(['radial', 'urn:p1', null]);
     expect(text(state.notice!)).toMatch(/closest cards/);
-    const drawn = (change: object) => visibleExploration({ ...state, ...change }, bucketOf, 'urn:p1').nodes.map((node) => node.id);
+    const drawn = (change: object) => visibleExploration({ ...state, ...change }, bucketOf).nodes.map((node) => node.id);
     expect(drawn({})).toEqual(['urn:p1', 'urn:p2', 'urn:f1', 'urn:m1']);
     // Without the mandate, the firm would stand alone.
     expect(drawn({ hiddenClasses: ['urn:Mandate'] })).toEqual(['urn:p1', 'urn:p2']);
     expect(drawn({ hiddenPredicates: ['urn:at'] })).toEqual(['urn:p1', 'urn:p2', 'urn:m1']);
-    // The person and the links stay, whatever is asked: the cards would stand alone.
+    // The person stays, whatever is asked: the cards would stand alone.
     expect(drawn({ hiddenClasses: ['urn:Person'] })).toEqual(['urn:p1', 'urn:f1', 'urn:m1']);
-    expect(visibleExploration({ ...state, showRelations: false }, bucketOf, 'urn:p1').edges).toHaveLength(3);
+    expect(hideIndividual(state, 'urn:p1')).toBe(state);
+    expect(hideIndividual({ ...state, focus: 'urn:m1' }, 'urn:m1').focus).toBe('urn:p1');
     expect(wayBetween('urn:p1', 'urn:f1', relations)).toEqual(['urn:f1', 'urn:m1', 'urn:p1']);
     expect(wayBetween('urn:p1', 'urn:apart', relations)).toEqual([]);
   });

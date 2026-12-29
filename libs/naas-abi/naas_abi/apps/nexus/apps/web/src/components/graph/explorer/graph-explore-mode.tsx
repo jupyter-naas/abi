@@ -94,6 +94,9 @@ export function exploreSeed(query: string): string {
   return seedClass ? `class:${seedClass}` : seedBucket ? `bucket:${seedBucket}` : 'graph';
 }
 
+const NO_CLASSES = () => [];
+const WHOLE_LABEL = (label: string) => label;
+
 export function GraphExploreMode({
   bar,
   target,
@@ -103,8 +106,9 @@ export function GraphExploreMode({
   state,
   setState,
   seed,
-  bucketClasses,
+  bucketClasses = NO_CLASSES,
   graphBuckets = [],
+  cardLabel = WHOLE_LABEL,
   onOpenIndividual,
   filtersOpen = true,
   ctrlWheelZoom = false,
@@ -123,7 +127,9 @@ export function GraphExploreMode({
   /** The graph's BFO categories, by individuals: those not drawn are listed unticked. */
   graphBuckets?: { bucket: BfoBucketDef; count: number }[];
   /** The classes of the graph in a BFO category (a `bucket:` seed reads their individuals). */
-  bucketClasses: (bucketType: string) => string[];
+  bucketClasses?: (bucketType: string) => string[];
+  /** What a card reads of its individual's label. */
+  cardLabel?: (label: string) => string;
   bar: (slots?: NetworkBarSlots) => ReactNode;
   target: ExplorerTarget;
   graphUri: string;
@@ -153,7 +159,7 @@ export function GraphExploreMode({
   const root = useRef<HTMLDivElement | null>(null);
 
   const read = useExplorerRead(target, opening?.graph_uris ?? graphUri);
-  const anchor = opening?.uri;
+  const { anchor } = state;
 
   // Seed the canvas when the page asks for another seed, or when it is empty.
   const seeded = state.seed === seed && Object.keys(state.nodes).length > 0;
@@ -270,9 +276,9 @@ export function GraphExploreMode({
 
   /** Draws an individual the search found, with the way that leads to it from the anchor. */
   const drawFound = async (item: ReadIndividual) => {
-    const select = (current: ExplorationState) => ({ ...current, selected: item.uri, focus: anchor ?? item.uri });
-    if (!anchor || state.nodes[item.uri]) setState((current) => select(addToExploration(current, [item], [])));
-    else {
+    let items = [item];
+    let relations: ReadRelation[] = [];
+    if (anchor && !state.nodes[item.uri]) {
       setLoading('neighbours');
       setError(null);
       try {
@@ -283,7 +289,8 @@ export function GraphExploreMode({
           setError(msg('graph.exploreMode.errors.path'));
           return;
         }
-        setState((current) => select(addToExploration(current, individuals, paths[0].hops.flat())));
+        items = individuals;
+        relations = paths[0].hops.flat();
       } catch (reason) {
         setError(failureText(reason, msg('graph.exploreMode.errors.path')));
         return;
@@ -291,11 +298,12 @@ export function GraphExploreMode({
         setLoading(null);
       }
     }
+    setState((current) => ({ ...addToExploration(current, items, relations), selected: item.uri, focus: anchor ?? item.uri }));
     setRight(true);
     void expand(item.uri);
   };
 
-  const visible = useMemo(() => visibleExploration(state, bucketOf, anchor), [state, bucketOf, anchor]);
+  const visible = useMemo(() => visibleExploration(state, bucketOf), [state, bucketOf]);
   const facets = useMemo(() => explorationFacets(state, bucketOf), [state, bucketOf]);
   // Every category of the graph: those drawn, then those not drawn yet (unticked; ticking draws some).
   const bucketChoices = useMemo(() => {
@@ -334,15 +342,13 @@ export function GraphExploreMode({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- laid out again when the drawn set changes
   }, [state.layout, ids.join('|'), links.map((link) => link.id).join('|'), state.layout === 'radial' ? centre : null]);
 
-  // Around the person, "Alice — admin of Sales" is "admin of Sales": cut short, their roles would all read the same.
-  const ownPrefix = anchor && state.nodes[anchor] ? `${state.nodes[anchor].label} — ` : '\n';
   const canvasNodes = useMemo<CanvasNode[]>(
     () =>
       visible.nodes.map((node) => {
         const bucket = bucketOf(node.classUri);
         return {
           id: node.id,
-          label: node.label.startsWith(ownPrefix) ? node.label.slice(ownPrefix.length) : node.label,
+          label: cardLabel(node.label),
           detail: node.classLabel,
           image: node.image,
           color: bucket.color,
@@ -351,7 +357,7 @@ export function GraphExploreMode({
           expanded: node.expanded,
         };
       }),
-    [visible.nodes, bucketOf, state.pinned, ownPrefix],
+    [visible.nodes, bucketOf, state.pinned, cardLabel],
   );
   const canvasEdges = useMemo<CanvasEdge[]>(() => visible.edges.map((edge) => ({ id: edge.id, source: edge.source, target: edge.target, label: edge.label })), [visible.edges]);
   // The way from the individual selected to the person stays in sight.
@@ -382,7 +388,7 @@ export function GraphExploreMode({
         key={`zones:${ids.length}:${links.length}`}
         nodes={visible.nodes.map((node) => ({
           id: node.id,
-          label: node.label,
+          label: cardLabel(node.label),
           type: bucketOf(node.classUri).type,
           properties: { iri: node.id, detail: node.classLabel, class_uri: node.classUri, class_label: node.classLabel },
         }))}

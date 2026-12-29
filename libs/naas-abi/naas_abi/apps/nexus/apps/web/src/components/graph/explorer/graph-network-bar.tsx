@@ -85,6 +85,9 @@ export function NetworkBar({
   );
 }
 
+/** Explore alone, without the tabs of the other modes (an instance's page, My graphs). */
+export const exploreBar = (slots: NetworkBarSlots = {}) => <NetworkBar mode="explore" onMode={() => undefined} modes={false} {...slots} />;
+
 /** A tab that leads elsewhere (never the active one where it is drawn). */
 export function BarTabButton({ tab, first = false }: { tab: BarTab; first?: boolean }) {
   const Icon = tab.icon;

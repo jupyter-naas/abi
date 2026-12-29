@@ -1590,7 +1590,7 @@
       "empty": "Votre graphe est en préparation. Revenez dans quelques minutes.",
       "recentActivity": "Activité récente",
       "allActivity": "Tout voir dans Utilisation",
-      "noActivity": "Aucune activité cette année pour l’instant"
+      "noActivity": "Aucune activité ces douze derniers mois"
     },
     "usage": {
       "title": "Utilisation",

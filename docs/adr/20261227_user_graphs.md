@@ -122,7 +122,7 @@ on one resource, `grantable` for what one may give to others.
    - **No individual stands alone in the view either**: a card that a filter cuts from the person
      is not drawn, and one found by the search comes with its path to them.
    - Recent activity is read from the database when the person opens their own card: the last five
-     events of the year, by the read of the Usage page, with a link to it.
+     events of the last twelve months, by the read of the Usage page, with a link to it.
    *Not chosen:* an entry in the Graph pages, which exist per workspace and only where the feature
    is on; opening on everything, which grows with what the person makes.
 

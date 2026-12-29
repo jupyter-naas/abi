@@ -14,6 +14,8 @@ from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import (
     QueryStore,
+    _classes_of,
+    _with_class_labels,
     describe_resources,
     local_name,
     rows,
@@ -112,17 +114,20 @@ def _second_step(
     return far[:room], len(far) > room
 
 
-def _cards(store: QueryStore, graphs: list[str], uris: list[str]) -> list[dict[str, str]]:
-    """One card per IRI, described in the first graph that types it: another graph may only
-    name it, to link it to its own individuals."""
+def _cards(
+    store: QueryStore, graphs: list[str], uris: list[str]
+) -> dict[tuple[str, str], dict[str, str]]:
+    """One card per IRI, by its graph: the first that types it, since another may only name it,
+    to link it to its own individuals."""
     described = describe_resources(store, product(graphs, uris))
-    return [
+    keys = (
         next(
-            (card for graph in graphs if (card := described[(graph, uri)])["class_uri"]),
-            described[(graphs[0], uri)],
+            (key for graph in graphs if described[key := (graph, uri)]["class_uri"]),
+            (graphs[0], uri),
         )
         for uri in uris
-    ]
+    )
+    return {key: described[key] for key in keys}
 
 
 def opening(
@@ -146,13 +151,11 @@ def opening(
     }
     names = term_labels(
         store,
-        {p for _source, p, _target in links} | {c["class_uri"] for c in cards if c["class_uri"]},
+        {p for _source, p, _target in links} | _classes_of(cards),
         graphs,
         schema_uri,
     )
-    for card in cards:
-        card["class_label"] = names.get(card["class_uri"], card["class_label"])
-    result["items"] = cards
+    result["items"] = _with_class_labels(cards, names)
     result["relations"] = [
         {
             "graph_uri": graph,

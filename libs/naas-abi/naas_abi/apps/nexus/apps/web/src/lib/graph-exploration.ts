@@ -62,6 +62,8 @@ export interface ExplorationState {
   edges: Record<string, ExploreEdge>;
   selected: string | null;
   focus: string | null;
+  /** The individual everything drawn is linked to (the person of "My graphs"): it stays. */
+  anchor?: string;
   pinned: string[];
   hidden: string[];
   /** BFO category types left out of the drawing (a business filter). */
@@ -200,6 +202,7 @@ export function seedExploration(
     edges: {},
     selected: null,
     focus: null,
+    anchor: undefined,
     pinned: [],
     hidden: [],
     // A new seed shows what it asks for: the last seed's filters do not carry over.
@@ -228,6 +231,7 @@ export function openExploration(state: ExplorationState, seed: string, opening: 
     ...seedExploration(state, seed, opening.items, opening.relations),
     layout: 'radial',
     focus: opening.uri,
+    anchor: opening.uri,
     notice: opening.truncated ? msg('graph.exploration.opening') : null,
   };
 }
@@ -279,13 +283,13 @@ export function resetFilters(state: ExplorationState): ExplorationState {
 
 /** Leave an individual out of the drawing, with its relations (it stays in the state). */
 export function hideIndividual(state: ExplorationState, id: string): ExplorationState {
-  if (state.hidden.includes(id)) return state;
+  if (id === state.anchor || state.hidden.includes(id)) return state;
   return {
     ...state,
     hidden: [...state.hidden, id],
     pinned: state.pinned.filter((item) => item !== id),
     selected: state.selected === id ? null : state.selected,
-    focus: state.focus === id ? null : state.focus,
+    focus: state.focus === id ? (state.anchor ?? null) : state.focus,
   };
 }
 
@@ -298,7 +302,7 @@ export function collapseIndividual(state: ExplorationState, id: string): Explora
   const drop = new Set(
     linked(id).filter((other) => {
       const n = state.nodes[other];
-      if (!n || n.expanded || state.pinned.includes(other) || other === state.focus) return false;
+      if (!n || n.expanded || state.pinned.includes(other) || other === state.focus || other === state.anchor) return false;
       return linked(other).every((peer) => peer === id);
     }),
   );
@@ -318,15 +322,19 @@ export function toggleIn(values: string[], value: string): string[] {
 
 /** The individuals the links lead to from `start`, itself included, each with the one before it
  *  on a shortest way from there. */
-export function reachedFrom(start: string, links: Array<{ source: string; target: string }>): Map<string, string | null> {
+function reachedFrom(start: string, links: Array<{ source: string; target: string }>): Map<string, string | null> {
   const next = new Map<string, string[]>();
-  const add = (from: string, to: string) => next.set(from, [...(next.get(from) ?? []), to]);
+  const add = (from: string, to: string) => {
+    const others = next.get(from);
+    if (others) others.push(to);
+    else next.set(from, [to]);
+  };
   for (const { source, target } of links) {
     add(source, target);
     add(target, source);
   }
   const reached = new Map<string, string | null>([[start, null]]);
-  for (const id of reached.keys()) for (const other of next.get(id) ?? []) if (!reached.has(other)) reached.set(other, id);
+  for (const id of reached.keys()) for (const other of (next.get(id) ?? []).sort()) if (!reached.has(other)) reached.set(other, id);
   return reached;
 }
 
@@ -341,14 +349,14 @@ export function wayBetween(from: string, to: string, links: Array<{ source: stri
 /**
  * What the canvas draws: the individuals not hidden whose BFO category is shown, and the
  * relations between them whose predicate is shown (none when relations are off). With an
- * `anchor` (the person of "My graphs"), no individual stands alone: the anchor and the relations
- * are always drawn, and an individual that a filter cuts from it goes with what is left out.
+ * `anchor` in the state (the person of "My graphs"), no individual stands alone: the anchor is always drawn,
+ * and an individual that a filter cuts from it goes with what is left out.
  */
 export function visibleExploration(
   state: ExplorationState,
   bucketOf: (classUri: string) => BfoBucketDef,
-  anchor?: string,
 ): { nodes: ExploreNode[]; edges: ExploreEdge[]; dense: boolean } {
+  const { anchor } = state;
   const hidden = new Set(state.hidden);
   const buckets = new Set(state.hiddenBuckets);
   const classes = new Set(state.hiddenClasses ?? []);
@@ -359,12 +367,12 @@ export function visibleExploration(
   const shown = new Set(nodes.map((node) => node.id));
   const predicates = new Set(state.hiddenPredicates);
   let linked = Object.values(state.edges).filter((edge) => shown.has(edge.source) && shown.has(edge.target) && !predicates.has(edge.predicate));
-  if (anchor && shown.has(anchor)) {
+  if (anchor) {
     const reached = reachedFrom(anchor, linked);
     nodes = nodes.filter((node) => reached.has(node.id));
     linked = linked.filter((edge) => reached.has(edge.source));
   }
-  const edges = anchor || state.showRelations ? linked : [];
+  const edges = state.showRelations ? linked : [];
   return { nodes, edges, dense: edges.length > EXPLORE_BUDGET.labelledEdges };
 }
 
@@ -553,23 +561,13 @@ export function radialLayout(
 ): Record<string, Point> {
   if (!ids.length) return {};
   const root = center && ids.includes(center) ? center : ids[0];
-  const adjacent = new Map<string, string[]>(ids.map((id) => [id, []]));
-  for (const link of links) {
-    if (!adjacent.has(link.source) || !adjacent.has(link.target)) continue;
-    adjacent.get(link.source)!.push(link.target);
-    adjacent.get(link.target)!.push(link.source);
-  }
-  const depth = new Map<string, number>([[root, 0]]);
-  const rings: string[][] = [[root]];
-  for (let r = 0; rings[r]?.length; r += 1) {
-    const next: string[] = [];
-    for (const id of rings[r])
-      for (const other of [...adjacent.get(id)!].sort())
-        if (!depth.has(other)) {
-          depth.set(other, r + 1);
-          next.push(other);
-        }
-    if (next.length) rings.push(next);
+  const known = new Set(ids);
+  const depth = new Map<string, number>();
+  const rings: string[][] = [];
+  for (const [id, before] of reachedFrom(root, links.filter((link) => known.has(link.source) && known.has(link.target)))) {
+    const ring = before === null ? 0 : depth.get(before)! + 1;
+    depth.set(id, ring);
+    (rings[ring] ??= []).push(id);
   }
   const unreached = ids.filter((id) => !depth.has(id)).sort();
   if (unreached.length) rings.push(unreached);

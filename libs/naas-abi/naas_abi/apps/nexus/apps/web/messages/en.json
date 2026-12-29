@@ -1590,7 +1590,7 @@
       "empty": "Your graph is being prepared. Come back in a few minutes.",
       "recentActivity": "Recent activity",
       "allActivity": "See all in Usage",
-      "noActivity": "No activity yet this year"
+      "noActivity": "No activity in the last twelve months"
     },
     "usage": {
       "title": "Usage",

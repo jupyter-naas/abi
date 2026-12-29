@@ -2684,10 +2684,10 @@ class GraphService:
     @workspace_graph_operation()
     async def explorer_opening(self, workspace_id: str, centre: str) -> dict[str, Any]:
         """``centre`` and what stands around it, over every graph of the scope (#2347)."""
+        from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import resolve_graphs
         from naas_abi.apps.nexus.apps.api.app.services.graph.opening import opening
 
-        packs = await self._explorer_packs(workspace_id)
-        graphs = sorted(graph.uri for pack in packs for graph in pack.graphs)
+        graphs = resolve_graphs(await self._explorer_packs(workspace_id), [])
         found = await asyncio.to_thread(
             lambda: opening(self._get_triple_store(), graphs, centre, str(SCHEMA_GRAPH_URI))
         )
