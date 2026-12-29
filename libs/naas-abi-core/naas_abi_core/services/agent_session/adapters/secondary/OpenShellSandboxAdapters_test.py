@@ -63,6 +63,7 @@ from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellAdapt
     _adapter,
 )
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+    AccessDeniedError,
     ProvisionTimeoutError,
 )
 from naas_abi_core.services.coding_environment.CodingEnvironmentService import (
@@ -1337,3 +1338,23 @@ def test_no_secret_grant_and_no_key_for_a_session_on_a_machine():
     hosted = _session(environment_id="w.e")
     assert credentials.launch(hosted, profile) == {}
     assert service.calls == ["grant_secret"]
+
+
+def test_a_secret_that_cannot_be_granted_is_named_as_not_available():
+    from naas_abi_core.services.agent_session.AgentSessionPorts import Profile
+    from naas_abi_core.services.agent_session.ProfilePorts import (
+        SecretNotAvailableError,
+    )
+
+    class Refusing(_GrantRecorder):
+        def grant_secret(self, **options: Any) -> Any:
+            raise AccessDeniedError(f"Secret {options['key']} is not available")
+
+    credentials = CredentialDeliveryOpenShellAdapter()
+    credentials.wire_services(_Services(Refusing()))
+    profile = Profile(
+        id="p", command="agent", secrets=(("MODEL_KEY", "a-type", "ORGANISATION_KEY"),)
+    )
+    with pytest.raises(SecretNotAvailableError, match="ORGANISATION_KEY") as refused:
+        credentials.launch(_session(environment_id="w.e"), profile)
+    assert refused.value.key == "ORGANISATION_KEY"

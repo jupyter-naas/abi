@@ -88,6 +88,8 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
 from naas_abi_core.services.agent_session.SessionCredentials import (
     AskedBy,
     asked_by,
+    current_asked,
+    follows,
 )
 from naas_abi_core.services.iam.IAMPorts import IAMError, PermissionDeniedError
 from naas_abi_core.services.iam.roles import WORK_ACCOUNT
@@ -114,6 +116,13 @@ NOT_THE_OWNER = (
 )
 NO_TASK = "Only the agent sessions of tasks start here."
 NOT_ASKED = "The work service could not read the task's project: {reason}"
+RIGHT_NOT_READ = (
+    "The work service could not read whether you may start agents on the task: {reason}"
+)
+MAY_NOT_START = (
+    "You may not start agents on this task any more. The next agent starts in your name and on your login, so it did "
+    "not start."
+)
 # The last events of a session that ended, where the error it ended on is: an error that ends an agent is followed only
 # by the end of its turn, its closed requests and its last status.
 FAILURE_EVENTS = 50
@@ -163,7 +172,9 @@ class AgentSessionRuns:
     user, which the clone of a repository needs, and gives it the access to `repository` IAM lets the person have,
     before a session that clones one starts (sync, in the worker thread; it raises why it can't).
     `usable(person, container, keys)`: the keys of these the person may `Use` in the container now (sync, in a worker
-    thread; it raises when it can't tell); None: each counts (no secret service to ask)."""
+    thread; it raises when it can't tell); None: each counts (no secret service to ask). `may_start(task_id)`: whether
+    the caller's person may start runs on the task now (sync, in a worker thread; it raises when it can't tell): asked
+    for a start that an agent's move caused on that person's login; None: not asked."""
 
     def __init__(
         self,
@@ -173,6 +184,7 @@ class AgentSessionRuns:
         repository_of: Callable[[str, int], str | None] | None = None,
         forge_user: Callable[[str, str], None] | None = None,
         usable: Callable[[str, str, Sequence[str]], Collection[str]] | None = None,
+        may_start: Callable[[int], bool] | None = None,
     ) -> None:
         self._sessions = sessions
         self._project_container = project_container
@@ -180,6 +192,7 @@ class AgentSessionRuns:
         self._repository_of = repository_of
         self._forge_user = forge_user
         self._usable = usable
+        self._may_start = may_start
         # What each run started here lately gave: a repeat of a start gives it again.
         self._by_run: OrderedDict[str, SessionStarted] = OrderedDict()
 
@@ -218,6 +231,7 @@ class AgentSessionRuns:
             if repository:
                 self._ensure_forge_user(repository)
             with inside(container), _asked(spec.asker):
+                self._check_right(spec.task_id)
                 session = self._sessions.start(
                     workspace_id=workspace_id,
                     profile_id=profile,
@@ -280,9 +294,30 @@ class AgentSessionRuns:
             asked = read(container)
             if asked is None:
                 return None
-            return Asker(asked.logins, asked.account, asked.account_name)
+            return Asker(asked.logins, asked.account, asked.account_name, asked.login)
 
         return await asyncio.to_thread(asks)
+
+    def follows(self, session_id: str) -> AbstractContextManager[None]:
+        """Nothing when the service runs in another process: an agent's call then asks for no login, as its session is
+        served there too (ABI's MCP route runs on the engine that serves both services)."""
+        read = getattr(self._sessions, "agent_asks", None)
+        return follows(None if read is None else read(session_id))
+
+    def _check_right(self, task_id: int | None) -> None:
+        """A start that the move of a task's agent asked for, on its person's login, needs that person's right to start
+        runs on the task, as it is now (sync, in the call's context)."""
+        asked = current_asked()
+        if asked is None or asked.login is None:
+            return
+        if self._may_start is None or task_id is None:
+            return
+        try:
+            allowed = self._may_start(task_id)
+        except Exception as error:
+            raise NotAsked(RIGHT_NOT_READ.format(reason=error)) from error
+        if not allowed:
+            raise SessionFailed(MAY_NOT_START)
 
     def _ensure_forge_user(self, repository: str) -> None:
         """The caller's person's forge user and its access to `repository`, before their session clones it: its git
@@ -328,6 +363,7 @@ class AgentSessionRuns:
         asker: Asker | None = None,
     ) -> SessionStarted:
         with _asked(asker):
+            await asyncio.to_thread(self._check_right, task_id)
             return await self._resume(session_id, prompt, effort)
 
     async def _resume(
@@ -473,7 +509,9 @@ def _asked(asker: Asker | None) -> AbstractContextManager[None]:
     person = current_call_context().user
     if asker is None or person is None:
         return nullcontext()
-    return asked_by(AskedBy(person.id, asker.logins, asker.account, asker.account_name))
+    return asked_by(
+        AskedBy(person.id, asker.logins, asker.account, asker.account_name, asker.login)
+    )
 
 
 def _filled(keys: Iterable[str | None]) -> tuple[str, ...]:

@@ -157,6 +157,7 @@ from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyService im
 from naas_abi_core.services.agent_session.SessionCredentials import (
     AskedBy,
     SessionCredentials,
+    asked_before,
     current_asked,
 )
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
@@ -764,6 +765,17 @@ class AgentSessionService(ServiceBase, AgentSessions):
         only."""
         return self.session_credentials.who_asks(container, current_call_context())
 
+    def agent_asks(self, session_id: str) -> AskedBy | None:
+        """Who asks for what follows from this call of the session's agent,
+        made with its session key (``SessionCredentials.follows``): in process
+        only. ``session_id`` is the one of the verified key, never a value of
+        a request."""
+        try:
+            session = self.store.get_session(session_id)
+        except StoredSessionNotFound:
+            return None
+        return self.session_credentials.agent_asks(session, current_call_context())
+
     # -- the offer --------------------------------------------------------------------
 
     def register_offer_check(self, offers: OfferCheck) -> None:
@@ -954,9 +966,9 @@ class AgentSessionService(ServiceBase, AgentSessions):
         """The service account that acts on behalf of the call's user, by id
         (a work agent's account, or any actor that is not first party); None
         when the user acts, or a first-party service (``api``, ``engine``) for
-        them. The one that asked for it, for a start that waited. Recorded on a
-        session it starts and in the audit events."""
-        if (asked := current_asked()) is not None:
+        them. The one that asked for it, for a start that waited. Recorded in
+        the audit events, and on a session it starts (``_started_by``)."""
+        if (asked := asked_before()) is not None:
             return asked.account
         context = current_call_context()
         principal = context.principal
@@ -974,9 +986,17 @@ class AgentSessionService(ServiceBase, AgentSessions):
         name."""
         if self._acting_account() is None:
             return None
-        if (asked := current_asked()) is not None:
+        if (asked := asked_before()) is not None:
             return asked.account_name
         return principal_name(current_call_context().principal, self._guard.iam)
+
+    def _started_by(self) -> tuple[str | None, str | None]:
+        """The account a session that starts now records, and its name: the one
+        that asked for it, also when an agent of it caused the start (its
+        person's agents keep the rule of a work agent's session)."""
+        if (asked := current_asked()) is not None:
+            return asked.account, asked.account_name
+        return self._acting_account(), self._acting_account_name()
 
     def _emit(self, event: object) -> None:
         if self.services_wired and self.services.events_available():
@@ -1153,6 +1173,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
         runner = self.runner
         now = self.clock.now()
         session_id = self.ids.new("session")
+        started_by, started_by_name = self._started_by()
         # The place first: a start that finds none leaves no session.
         with runner.place_for(session_id):
             session = self.store.create_session(
@@ -1174,8 +1195,8 @@ class AgentSessionService(ServiceBase, AgentSessions):
                     repository=repository,
                     branch=branch,
                     cut_from=cut_from,
-                    started_by=self._acting_account(),
-                    started_by_name=self._acting_account_name(),
+                    started_by=started_by,
+                    started_by_name=started_by_name,
                     # None: not recorded, as for a session stored before, or one on an
                     # enrolled machine, whose node gives its own credentials.
                     keys_given=() if machine is None else None,

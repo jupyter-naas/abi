@@ -2666,6 +2666,20 @@ an `error` event with the rule's code):
   `login_not_offered`. A start that a work agent's account asked for keeps
   that agent's rule (below), and records it (`started_by`). In process only:
   no request, token or operation carries it, so no caller can claim it;
+* or **an agent on a login of the owner caused the start**, with a call it
+  made with its session key (the `work` service: an agent moves its task, and
+  the next one starts). `agent_asks(session id)` reads who asks: the session's
+  owner, when the call is made with a session key (its audience) for that same
+  owner, and the session runs on a login. The caller makes the change inside
+  `follows(...)`, and what it starts, at once or in the background, runs on
+  that login, call after call. The login is out: the next one of the owner
+  that has room. None can run it, or logins are no longer offered: refused, as
+  above. Never the organisation's key, not even when the owner's order names
+  it. The id is the one of the verified key, and the person and the login are
+  those of the session's record: no request names one. A session on the
+  organisation's key gives nothing: what follows runs on that key. A session of
+  a work agent's account keeps that agent's rule and records it. In process
+  only, as above;
 * the session's workspace offers `agent_session_logins`
   (`login_not_offered`; checked at each prompt too: a prompt after the offer
   ended is refused with that `error` event, and the agent stops). In Nexus
@@ -2674,6 +2688,13 @@ an `error` event with the rule's code):
   organisation that turns the feature off stops its members' logins in each
   of its workspaces, even one whose own offer still names it;
 * the login is `ok` and has room (`usage_limit`, `login_not_usable`).
+
+**No key at all.** When the organisation's key in a slot that a login can fill
+is not available (no value, or the owner may not use it:
+`SecretNotAvailableError`), or the profile has none and the owner has no login,
+the `error` event is `no_credential` and says what to do (`no_key`): connect a
+login in Account › Logins, or, where logins cannot run agents, ask an
+administrator for the key.
 
 **A work agent: its person's own login.** A coordinator, a thread's agent or
 a Master starts for its person through its own account, which acts on behalf

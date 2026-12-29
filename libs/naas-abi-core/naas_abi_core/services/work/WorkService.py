@@ -1072,6 +1072,15 @@ class WorkService(CoordinatorOperations, ServiceBase):
             repository_of=self._project_repository,
             forge_user=self._ensure_forge_user,
             usable=self._usable_at_a_start,
+            may_start=self._may_start_runs,
+        )
+
+    def _may_start_runs(self, task_id: int) -> bool:
+        """Whether the caller's person may start runs on the task now (`work:StartRun`). Called from a worker
+        thread."""
+        card, workspace = self._task_place(task_id)
+        return self._allowed(
+            "StartRun", lambda: self._task_name(card.id, card.project_id, workspace)
         )
 
     def _usable_at_a_start(
@@ -2393,7 +2402,8 @@ class WorkService(CoordinatorOperations, ServiceBase):
         The checks here use the call's context, narrowed by the session key's scope. A change then runs as the same
         person without that scope: what follows from it on the board (the next column's agents start, a landing) is
         the work service's, as after that person's own move, and a key of one session holds no right to start
-        another one. The person's own rights still decide each of these: a move into the column that lands needs their
+        another one. The call stays an agent's: the starts that follow run on the login that this session runs on, or
+        on the organisation's key when it runs on that (`Runs.follows`). The person's own rights still decide each of these: a move into the column that lands needs their
         `LandTask`, and their right to merge into the repository, as their own move there does. The board asks it while
         it makes the move (`_agent_change`): a vote, or an approval that a hold keeps in place, needs neither.
 
@@ -2549,7 +2559,8 @@ class WorkService(CoordinatorOperations, ServiceBase):
             except _Lands as lands:
                 return lands
 
-        with _past_the_key():
+        # Read in the call as it came: what follows from it is asked for by the person whose login its session uses.
+        with self.host.follows(session_id), _past_the_key():
             for _ in range(LANDING_CHECKS):
                 done = self._in(workspace, operate)
                 if not isinstance(done, _Lands):
@@ -3344,11 +3355,12 @@ def _agent_ops_of(work: WorkspaceWork) -> AgentTaskOps:
 
 
 def _past_the_key() -> contextlib.AbstractContextManager[Any]:
-    """The call's own principal and person, without the narrowing of the token that made the call."""
+    """The call's own principal and person, without the narrowing of the token that made the call. Its audience stays:
+    an agent's call is never its person's own, in person, so it opens none of their logins by itself (`Runs.follows`
+    says which one it may use)."""
     return use_call_context(
         dataclasses.replace(
             current_call_context(),
-            audience=None,
             token_id=None,
             token_issued_at=None,
             scope=None,

@@ -182,7 +182,10 @@ from naas_abi_core.services.agent_session.paste_files import (
     DEFAULT_MAX_FILE_BYTES,
     DEFAULT_MAX_PROMPT_FILES,
 )
-from naas_abi_core.services.agent_session.ProfilePorts import CredentialDelivery
+from naas_abi_core.services.agent_session.ProfilePorts import (
+    CredentialDelivery,
+    SecretNotAvailableError,
+)
 from naas_abi_core.services.agent_session.sandbox_files import SessionFile, spool
 from naas_abi_core.services.agent_session.SessionCredentials import (
     AskedBy,
@@ -2265,9 +2268,13 @@ class AcpRunner:
             # Before the call: a launch that fails after a grant is revoked too.
             live.credentials_given = True
             self._keys_given(live, profile, None, usable)
-            return await asyncio.to_thread(
-                self.credentials.launch, live.session, profile
-            )
+            try:
+                return await asyncio.to_thread(
+                    self.credentials.launch, live.session, profile
+                )
+            except SecretNotAvailableError as exc:
+                refusal = self._no_key(live.session, profile, exc.key)
+                raise (refusal or exc) from exc
         chooser = self.session_credentials
         assert chooser is not None
         session = live.session
@@ -2283,6 +2290,20 @@ class AcpRunner:
             del grant  # the token: no reference stays in this frame
         await asyncio.to_thread(chooser.used, credential, session)
         return env
+
+    def _no_key(
+        self, session: Session, profile: Profile, key: str
+    ) -> CredentialRefused | None:
+        """When ``key`` is the organisation's key in a slot that a login can
+        fill: the refusal that says what the person can do. None: another
+        secret of the profile."""
+        chooser = self.session_credentials
+        replaced = {replaces for _k, _e, _p, replaces in profile.logins}
+        if chooser is None or not any(
+            env in replaced and key == name for env, _p, name in profile.secrets
+        ):
+            return None
+        return chooser.no_key(session)
 
     def _keys_given(
         self,

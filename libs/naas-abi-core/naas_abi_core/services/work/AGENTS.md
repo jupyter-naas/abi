@@ -368,10 +368,18 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
     try, and a right they lost makes the run `failed` with the reason.
   - *On which login or key.* As the call with no wait would have started it. A start that joins the queue keeps who
     asked for it (`Runs.asker`, `PlaceWait.asker`): the person themselves, with the kinds of login of their own that
-    could run it, or the account of their coordinator. None: another agent of the task, or the service. The call made
-    later gives it back (`SessionStart.asker`, then `SessionCredentials.asked_by`). A login that is gone since makes
-    the run `failed` with that reason, never a start on another key. Only an `agent_session` service in this process
-    can be told: with one in another process, such a start counts as an agent's.
+    could run it, or the account of their coordinator. None: an agent of the task on the organisation's key, or the
+    service. The call made later gives it back (`SessionStart.asker`, then `SessionCredentials.asked_by`). A login that
+    is gone since makes the run `failed` with that reason, never a start on another key. Only an `agent_session`
+    service in this process can be told: with one in another process, such a start counts as the service's.
+  - *After the move of a task's agent.* `agent_task` makes the change inside `Runs.follows(session)`: each start, resume
+    and second round that follows, with or without a wait, is asked for by the person whose login that session runs on
+    (`AgentSessionService.agent_asks`), and runs on that login (`Asker.login`). A chain of agents thus counts on the
+    subscription of the person who started it. The session's own record names the person and the login: no tool, module
+    or request does. After an agent on the organisation's key, the starts run on that key: the call keeps its audience
+    (`_past_the_key`), so it is never its person's own. A person's own move runs on that person's own login. Such a
+    start also needs the person's right to start runs on the task as it is then (`may_start`, `work:StartRun`): without
+    it, nothing starts and the run says so (`MAY_NOT_START`).
   - *The end of a wait.* The task leaves the column, is held, archived or deleted, gets an open link or subtask
     that holds it, or you stop the run. A first start then leaves no run; a resume is the ended run that it was
     (`RunEnd`), with its keys. The brief, the branch and the notes are read at the start, not before the wait.

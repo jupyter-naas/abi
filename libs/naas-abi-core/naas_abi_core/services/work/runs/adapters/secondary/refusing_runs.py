@@ -1,6 +1,8 @@
 """`Runs` until the `agent_session` service's client binds it: every start and resume is refused with a clear error,
 and the stage engine records it on the run. No session exists, so there is nothing to prompt, cancel or stop."""
 
+from contextlib import AbstractContextManager, nullcontext
+
 from naas_abi_core.services.work.runs.domain.models import (
     Asker,
     Recipient,
@@ -24,6 +26,9 @@ class RefusingRuns:
 
     async def asker(self, workspace_id: str, project_id: int) -> Asker | None:
         return None
+
+    def follows(self, session_id: str) -> AbstractContextManager[None]:
+        return nullcontext()
 
     async def resume(
         self,

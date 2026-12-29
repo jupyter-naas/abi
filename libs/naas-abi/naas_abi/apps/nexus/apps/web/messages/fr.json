@@ -1629,6 +1629,7 @@
       }
     },
     "logins": {
+      "nextAgents": "Quand votre agent fait avancer une tâche, les agents suivants utilisent aussi cette connexion.",
       "setupInstruction": "Exécutez `claude setup-token` sur votre propre ordinateur, puis collez le jeton ici.",
       "noUsage": "Utilisation indisponible pour ce jeton",
       "notRead": "Pas encore lue",

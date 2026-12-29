@@ -125,6 +125,10 @@ describe('AddLoginForm', () => {
     }),
   );
 
+  it('says that the next agents of a task use the login too', () => {
+    expect(html).toContain('the next agents use this login too');
+  });
+
   it('gives the instruction, the text to confirm and its checkbox', () => {
     expect(html).toContain(testText()(SETUP_INSTRUCTION));
     expect(html).toContain('The text to confirm.');

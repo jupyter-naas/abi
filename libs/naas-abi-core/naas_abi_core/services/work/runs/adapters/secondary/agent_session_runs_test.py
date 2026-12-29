@@ -657,6 +657,75 @@ async def test_a_resume_that_waited_says_who_asked_for_it_in_that_call_only():
     ]
 
 
+class Followed(Asked):
+    """The session s1 runs on a login of its person; no other session does."""
+
+    def agent_asks(self, session_id: str) -> AskedBy | None:
+        if session_id != "s1":
+            return None
+        return AskedBy("usr_mia", ("a_kind",), login="login-1")
+
+    def who_asks(self, container: Any) -> AskedBy | None:
+        return current_asked()
+
+
+@pytest.mark.anyio
+async def test_what_follows_from_an_agent_is_asked_for_by_the_person_of_its_login():
+    sessions = Followed()
+    adapter = AgentSessionRuns(sessions, lambda w, p: "c", may_start=lambda task: True)
+    with use_call_context(CallContext(principal=user("usr_mia"))):
+        with adapter.follows("s1"):
+            later = asyncio.create_task(adapter.resume("s2", "", task_id=1))
+            asker = await adapter.asker("w", 1)
+        await later  # begun in the block, made after it
+        with adapter.follows("s2"):
+            await adapter.resume("s2", "", task_id=1)
+        await adapter.resume("s2", "", task_id=1, asker=asker)  # it waited
+
+    assert asker == Asker(("a_kind",), login="login-1")
+    kept = AskedBy("usr_mia", ("a_kind",), login="login-1")
+    assert sessions.told == [kept, None, kept]
+
+
+@pytest.mark.anyio
+async def test_a_start_an_agent_asked_for_needs_its_persons_right_to_start_runs():
+    sessions = Followed()
+    asked: list[int] = []
+
+    def lost(task_id: int) -> bool:
+        asked.append(task_id)
+        return False
+
+    def unread(task_id: int) -> bool:
+        raise RuntimeError("the store is down")
+
+    with use_call_context(CallContext(principal=user("usr_mia"))):
+        adapter = AgentSessionRuns(sessions, lambda w, p: "c", may_start=lost)
+        with (
+            adapter.follows("s1"),
+            pytest.raises(SessionFailed, match="may not start agents"),
+        ):
+            await adapter.resume("s2", "", task_id=7)
+        await adapter.resume("s2", "", task_id=7)  # a person's own: as before
+        adapter = AgentSessionRuns(sessions, lambda w, p: "c", may_start=unread)
+        with (
+            adapter.follows("s1"),
+            pytest.raises(NotAsked, match="the store is down"),
+        ):
+            await adapter.resume("s2", "", task_id=7)
+
+    assert asked == [7] and sessions.told == [None]
+
+
+@pytest.mark.anyio
+async def test_a_service_in_another_process_names_nobody_for_an_agents_call():
+    sessions = Asked()  # it has no `agent_asks`
+    adapter = AgentSessionRuns(sessions, lambda w, p: "c")
+    mia = CallContext(principal=user("usr_mia"))
+    with use_call_context(mia), adapter.follows("s1"):
+        assert current_asked() is None
+
+
 def test_a_start_that_waited_says_who_asked_for_it():
     told: list[Any] = []
 

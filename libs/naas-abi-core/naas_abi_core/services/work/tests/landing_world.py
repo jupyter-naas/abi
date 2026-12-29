@@ -23,8 +23,16 @@ from typing import Any, Protocol
 
 import pytest
 
-from naas_abi_core.engine.call_context import as_service_account, current_call_context
+from naas_abi_core.engine.call_context import (
+    CallContext,
+    as_service_account,
+    current_call_context,
+    service_account,
+    use_call_context,
+    user,
+)
 from naas_abi_core.engine.IEngine import IEngine
+from naas_abi_core.engine.nats_auth import AGENT_SESSION_AUDIENCE
 from naas_abi_core.services.agent_session.adapters.secondary.CredentialDeliveryAdapters import (
     CredentialDeliveryInMemoryAdapter,
 )
@@ -441,6 +449,21 @@ class World:
         with self.as_ada():
             self.host.run(moves)
 
+    def agent_calls(self, session_id: str, op: str, **args: Any) -> dict[str, Any]:
+        """A Work tool of the agent of `session_id`, as ABI's MCP route calls it: with its session key, which acts for
+        the session's owner and is not their own call."""
+        session = self.agent.store.get_session(session_id)
+        assert session.container is not None
+        with use_call_context(
+            CallContext(
+                principal=service_account("api"),
+                on_behalf_of=user(session.owner),
+                audience=AGENT_SESSION_AUDIENCE,
+                container=session.container,
+            )
+        ):
+            return self.work.agent_task(session_id, session.container, op, args)
+
     def lands_on_a_new_branch(self, task_id: int) -> str:
         """Ada chooses that the task lands on a new branch, made from `main` and named after the task: its name. (The
         board's choice: the service has no operation for it yet.)"""
@@ -576,6 +599,7 @@ def landing_world(
         {"claude": FAKE.id},
         repository_of=lambda w, p: holder[0]._project_repository(w, p),
         usable=lambda *asked: holder[0]._usable_at_a_start(*asked),
+        may_start=lambda task_id: holder[0]._may_start_runs(task_id),
     )
 
     def scan(workspace: str, runs: Any) -> Any:

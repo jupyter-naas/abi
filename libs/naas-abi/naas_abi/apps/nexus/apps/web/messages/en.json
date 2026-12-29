@@ -1629,6 +1629,7 @@
       }
     },
     "logins": {
+      "nextAgents": "When your agent moves a task on, the next agents use this login too.",
       "setupInstruction": "Run `claude setup-token` on your own computer, then paste the token here.",
       "noUsage": "Usage not available for this token",
       "notRead": "Not read yet",

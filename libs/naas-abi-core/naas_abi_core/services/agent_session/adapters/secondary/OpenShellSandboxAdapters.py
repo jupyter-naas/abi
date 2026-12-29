@@ -63,6 +63,7 @@ from naas_abi_core.services.agent_session.paste_files import (
 from naas_abi_core.services.agent_session.ProfilePorts import (
     CredentialDelivery,
     LoginLaunch,
+    SecretNotAvailableError,
     refuse_on_machine,
 )
 from naas_abi_core.services.agent_session.sandbox_files import (
@@ -74,6 +75,7 @@ from naas_abi_core.services.agent_session.sandbox_files import (
     under,
 )
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+    AccessDeniedError,
     WorkspaceNotFoundError,
     repository_folder,
 )
@@ -393,9 +395,12 @@ class CredentialDeliveryOpenShellAdapter(_CodingEnvironment, CredentialDelivery)
                 service, environment, {env for _k, env, _p, _r in profile.logins}
             )
             for env, provider, key in profile.secrets:
-                service.grant_secret(
-                    workspace_id=environment, key=key, profile=provider, env_var=env
-                )
+                try:
+                    service.grant_secret(
+                        workspace_id=environment, key=key, profile=provider, env_var=env
+                    )
+                except AccessDeniedError as exc:
+                    raise SecretNotAvailableError(key) from exc
         return {}
 
     def launch_login(

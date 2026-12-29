@@ -80,7 +80,7 @@ class RunRepositoryContract:
                 "in_progress",
                 entry=True,
                 ahead=2,
-                asker=Asker(("a", "b"), "sa_1", "coordinator"),
+                asker=Asker(("a", "b"), "sa_1", "coordinator", "login-1"),
             ),
         )
         resume = dataclasses.replace(

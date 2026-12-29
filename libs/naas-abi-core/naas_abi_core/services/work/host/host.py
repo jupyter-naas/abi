@@ -329,6 +329,10 @@ class WorkHost:
     def owner(self) -> str:
         return self._lease.owner
 
+    def follows(self, session_id: str) -> contextlib.AbstractContextManager[None]:
+        """`Runs.follows`: what the block does, the agent of this session asked for."""
+        return self._sessions.follows(session_id)
+
     @property
     def runs_sessions(self) -> bool:
         """Whether its runs start agent sessions (not `RefusingRuns`)."""
@@ -1635,6 +1639,9 @@ class _Followed:
 
     async def asker(self, workspace_id: str, project_id: int) -> Asker | None:
         return await self._sessions.asker(workspace_id, project_id)
+
+    def follows(self, session_id: str) -> contextlib.AbstractContextManager[None]:
+        return self._sessions.follows(session_id)
 
     async def resume(
         self,

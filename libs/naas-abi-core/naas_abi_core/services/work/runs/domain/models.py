@@ -340,11 +340,14 @@ class RunEnd:
 @dataclass(frozen=True)
 class Asker:
     """Who asked for a start that waits, as the agent session service tells them apart (`Runs.asker`): the run's person
-    themselves, with the kinds of login of their own that could run it then, or the `account` of their coordinator."""
+    themselves, with the kinds of login of their own that could run it then, or the `account` of their coordinator.
+    `login`: the login that the session of the task's agent runs on, when a move of that agent asked for it: a login of
+    the run's person, by its id."""
 
     logins: tuple[str, ...] = ()
     account: str | None = None
     account_name: str | None = None
+    login: str | None = None
 
 
 @dataclass(frozen=True)
@@ -363,7 +366,8 @@ class PlaceWait:
     # For a resume: what its session is told, and how the run had ended.
     tell: Tell | None = None
     end: RunEnd | None = None
-    # Who asked for it: it starts as that call would have started it. None: another agent of the task, or the service.
+    # Who asked for it: it starts as that call would have started it. None: an agent of the task on the organisation's
+    # key, or the service.
     asker: Asker | None = None
 
 

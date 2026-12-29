@@ -1,6 +1,7 @@
 """Agent sessions held in memory, for tests of the stage engine: what was started, prompted, resumed, cancelled and
 stopped, and each session's state, which a test moves on as the `agent_session` service would report it."""
 
+import contextlib
 import itertools
 from dataclasses import dataclass, field
 
@@ -59,6 +60,8 @@ class InMemoryRuns:
         self.starts_for = Recipient("ada", ())
         self._ids = itertools.count(1)
         self._by_run: dict[str, str] = {}
+        # The sessions whose agents' calls the changes followed from (`follows`).
+        self.followed_calls: list[str] = []
         # Who asks (`asker`), and who asked for each resume, as it was told.
         self.asks: Asker | None = None
         self.resumed_for: list[Asker | None] = []
@@ -131,6 +134,10 @@ class InMemoryRuns:
 
     async def asker(self, workspace_id: str, project_id: int) -> Asker | None:
         return self.asks
+
+    def follows(self, session_id: str) -> contextlib.AbstractContextManager[None]:
+        self.followed_calls.append(session_id)
+        return contextlib.nullcontext()
 
     def _started(self, session: Session, spec: SessionStart) -> SessionStarted:
         if self.cut is not None and spec.branch:

@@ -78,9 +78,16 @@ class Runs(Protocol):
         ...
 
     async def asker(self, workspace_id: str, project_id: int) -> Asker | None:
-        """Who makes this call, for a start in the project that has to wait: None when an agent of a task does, or no
-        one. The start or the resume made later gives it back, and runs on the login or the key that this call would
-        have run on: never on another key in place of a login that is gone."""
+        """Who makes this call, for a start in the project that has to wait: None when an agent of a task on the
+        organisation's key does, or no one. The start or the resume made later gives it back, and runs on the login or
+        the key that this call would have run on: never on another key in place of a login that is gone."""
+        ...
+
+    def follows(self, session_id: str) -> AbstractContextManager[None]:
+        """A block that makes a change for the agent of this session (its call with its session key): the starts and
+        resumes that follow from it, at once or in the background, are asked for by the person whose login that session
+        runs on, and run on that login, never on another key in its place. Nothing changes for a session on the
+        organisation's key. No login and no person is named here: the session's own record has them."""
         ...
 
     async def resume(

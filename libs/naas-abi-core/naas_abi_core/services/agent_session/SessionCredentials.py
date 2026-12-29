@@ -27,6 +27,15 @@ who asked for it. The code that kept it says who that was around its call
 made: the owner in person, or a work agent's account (below). It never runs on
 the organisation's key in place of a login that is gone since.
 
+**What follows from a call of a session's agent.** An agent calls ABI with its
+session key: that is never its owner in person. When its session runs on a
+login of its owner, that owner asks for the starts that follow from the call
+(``agent_asks``, ``follows``): they run on that login, or on the next one of
+the owner that has room, never on the organisation's key in its place. The
+session's own record says whose login it is: no request names a person or a
+login. What follows from the call of an agent on the organisation's key is
+asked for by nobody in person: it runs on that key.
+
 **A work agent's session.** A coordinator, a thread's agent or a Master
 starts for its person, through its own account acting on behalf of that
 person (``agent_account``, ``on_behalf_of``): it runs on that person's own
@@ -52,7 +61,13 @@ from datetime import datetime
 from typing import Any
 
 from naas_abi_core import logger
-from naas_abi_core.engine.call_context import CallContext, Principal
+from naas_abi_core.engine.call_context import (
+    CallContext,
+    Principal,
+    current_call_context,
+    vouched_by_first_party,
+)
+from naas_abi_core.engine.nats_auth import AGENT_SESSION_AUDIENCE
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     Clock,
     Profile,
@@ -114,7 +129,14 @@ AGENTS_NO_LOGIN = (
 NO_ORGANISATION_KEY = (
     "This profile has no organisation key: choose one of your own logins"
 )
-# Why a start that waited does not run (``AskedBy.logins``).
+# Why an agent has no key at all, and what its person does about it.
+NO_KEY = "This agent has no key to run on: the organisation's key is not available. "
+CONNECT_LOGIN = "Connect a login in Account › Logins, then start the agent again."
+ASK_FOR_THE_KEY = (
+    "Ask an administrator to set it: your own logins cannot run agents here."
+)
+# Why a start that waited, or one that an agent asked for, does not run
+# (``AskedBy.logins``).
 LOGIN_GONE = (
     "This start was asked for with a login of your own, and you have none now: "
     "add one in Account › Logins, or start it again to run it without one"
@@ -123,18 +145,25 @@ LOGIN_GONE = (
 
 @dataclass(frozen=True)
 class AskedBy:
-    """Who asked for a start that could not be made at once: ``owner`` in
-    person, or the work agent's ``account`` acting for them. ``logins``: the
-    kinds of login that the owner had for it, when they asked in person."""
+    """Who asked for a start that the call at hand does not ask for in person:
+    one that could not be made at once, or one that an agent's call caused.
+    ``owner`` in person, or the work agent's ``account`` acting for them.
+    ``logins``: the kinds of login that the owner had for it, when they asked
+    in person. ``login``: the login that the session of the calling agent runs
+    on (``SessionCredentials.agent_asks``): the start runs on it too."""
 
     owner: str
     logins: tuple[str, ...] = ()
     account: str | None = None
     account_name: str | None = None
+    login: str | None = None
 
 
 # In process only, as ``as_service_account``: no request carries it.
 _asked: ContextVar[AskedBy | None] = ContextVar("agent_session_asked_by", default=None)
+_follows: ContextVar[tuple[AskedBy, Principal] | None] = ContextVar(
+    "agent_session_follows", default=None
+)
 
 
 @contextmanager
@@ -149,8 +178,40 @@ def asked_by(asked: AskedBy) -> Iterator[None]:
         _asked.reset(token)
 
 
-def current_asked() -> AskedBy | None:
+@contextmanager
+def follows(asked: AskedBy | None) -> Iterator[None]:
+    """The starts and resumes that the block causes, at once or in the tasks it
+    begins, are asked for by ``asked`` (``SessionCredentials.agent_asks``).
+    Only those made for that person by the block's own actor, or by a first
+    party for them (a landing's steps): a coordinator that the block wakes acts
+    through its own account."""
+    actor = current_call_context().principal
+    token = _follows.set(None if asked is None else (asked, actor))
+    try:
+        yield
+    finally:
+        _follows.reset(token)
+
+
+def asked_before() -> AskedBy | None:
+    """Who asked for the one start or resume of ``asked_by``'s block."""
     return _asked.get()
+
+
+def current_asked() -> AskedBy | None:
+    """Who asks for a start or a resume made now (``asked_by``, else
+    ``follows``); None: the call itself."""
+    if (asked := _asked.get()) is not None:
+        return asked
+    if (following := _follows.get()) is None:
+        return None
+    asked, actor = following
+    context = current_call_context()
+    person, principal = context.user, context.principal
+    if person is None or person.id != asked.owner:
+        return None
+    same = (principal.kind, principal.id) == (actor.kind, actor.id)
+    return asked if same or vouched_by_first_party(context) else None
 
 
 def in_person(context: CallContext, owner: str) -> bool:
@@ -285,8 +346,11 @@ class SessionCredentials:
     def who_asks(self, container: str | None, context: CallContext) -> AskedBy | None:
         """Who makes this call, for a start in ``container`` that is made for
         them later (``asked_by``); None for a call that is neither a person's
-        own nor a work agent's. Logins that cannot be read all count, so that
-        no other key takes their place in silence."""
+        own nor a work agent's, and follows from no agent's call on a login
+        (``follows``). Logins that cannot be read all count, so that no other
+        key takes their place in silence."""
+        if (asked := current_asked()) is not None:
+            return asked
         person, principal = context.user, context.principal
         if person is None:
             return None
@@ -296,18 +360,45 @@ class SessionCredentials:
             return None
         if not self._offered(container) or not self._takes_logins():
             return AskedBy(person.id)
+        return AskedBy(person.id, self._kinds_of(person.id))
+
+    def _kinds_of(self, owner: str) -> tuple[str, ...]:
+        """The kinds of login ``owner`` has; all of them when not readable."""
         try:
-            kinds = [
+            return tuple(
                 kind
                 for kind in KINDS
-                if self.logins.order_for_session(kind, session_owner=person.id)
-            ]
+                if self.logins.order_for_session(kind, session_owner=owner)
+            )
         except Exception as exc:  # noqa: BLE001 - not read: each kind counts
             logger.warning(
                 f"agent_session: a person's logins were not read ({type(exc).__name__})"
             )
-            kinds = list(KINDS)
-        return AskedBy(person.id, tuple(kinds))
+            return tuple(KINDS)
+
+    def agent_asks(self, session: Session, context: CallContext) -> AskedBy | None:
+        """Who asks for what follows from this call of ``session``'s agent
+        (``follows``): its owner, as its start had it (in person, or through a
+        work agent's account), on the login that the session runs on. None for
+        a session on the organisation's key, for a call that was not made with
+        a session key, and for one of anyone but the session's owner."""
+        person, login = context.user, session.credential
+        if person is None or not session.owner or person.id != session.owner:
+            return None
+        if context.audience != AGENT_SESSION_AUDIENCE:
+            return None
+        if login is None or login == ORGANISATION:
+            return None
+        # The kinds its login may be of too: it can be gone already.
+        profile = session.profile
+        kinds = (login_kinds(profile) if profile is not None else ()) or tuple(KINDS)
+        return AskedBy(
+            session.owner,
+            tuple(dict.fromkeys((*kinds, *self._kinds_of(session.owner)))),
+            session.started_by,
+            session.started_by_name,
+            login,
+        )
 
     # -- at a start or a resume, in the caller's call ---------------------------------
 
@@ -393,9 +484,11 @@ class SessionCredentials:
         or resumes it: its person's own login, never the organisation's key
         (``_agents_login``).
 
-        ``asked``: who asked for this start, which waited. Its owner in person:
-        it is in person, and with a login then and none that can run now, it is
-        refused, never moved to the organisation's key."""
+        ``asked``: who asked for this start, which waited or which an agent's
+        call caused. Its owner in person: it is in person, and with a login
+        then and none that can run now, it is refused, never moved to the
+        organisation's key. With ``asked.login``, a session that ran on nothing
+        yet starts on that login as on its own."""
         if session.machine_id:
             return None
         if asked is not None and asked.owner != session.owner:
@@ -415,7 +508,9 @@ class SessionCredentials:
             return ORGANISATION_KEY
         org = organisation_key(profile)
         if not moving and self._agents_session(session, context, asked):
-            return self._agents_login(session, kinds, choice)
+            return self._agents_login(
+                session, kinds, choice, self._recorded(session, asked)
+            )
         refusal = self._login_refusal(
             session, context, moving=moving, asked=asked is not None
         )
@@ -430,7 +525,7 @@ class SessionCredentials:
             return self._organisation(org)
         if choice is not None:
             return self._named(session, choice, kinds, refusal)
-        recorded = session.credential
+        recorded = self._recorded(session, asked)
         if recorded == ORGANISATION and org:
             return ORGANISATION_KEY
         if recorded is not None and recorded != ORGANISATION and refusal is None:
@@ -454,7 +549,38 @@ class SessionCredentials:
             if org and not had_login:
                 return ORGANISATION_KEY
             raise refusal
+        if had_login and asked is not None and asked.login is not None:
+            # An agent's call: its login is gone or cannot run. Another login of
+            # its owner, never the organisation's key, not even from the order.
+            if not self._has_login(session, kinds):
+                raise CredentialRefused("no_credential", LOGIN_GONE)
+            return self._next_login(session, kinds)
         return self._first_with_room(session, kinds, org, had_login)
+
+    @staticmethod
+    def _recorded(session: Session, asked: AskedBy | None) -> str | None:
+        """What the session runs on: its own record, else, at its first start,
+        the login of the agent whose call asked for it."""
+        if session.credential is None and asked is not None:
+            return asked.login
+        return session.credential
+
+    def _has_login(self, session: Session, kinds: tuple[str, ...]) -> bool:
+        return any(
+            isinstance(entry, Login)
+            for kind in kinds
+            for entry in self.logins.order_for_session(
+                kind, session_owner=session.owner
+            )
+        )
+
+    def no_key(self, session: Session) -> CredentialRefused:
+        """The refusal of an agent on the organisation's key when that key is
+        not available: it says what its person can do."""
+        own = self._offered(session.container) and self._takes_logins()
+        return CredentialRefused(
+            "no_credential", NO_KEY + (CONNECT_LOGIN if own else ASK_FOR_THE_KEY)
+        )
 
     def _login_refusal(
         self,
@@ -480,7 +606,11 @@ class SessionCredentials:
         return None
 
     def _agents_login(
-        self, session: Session, kinds: tuple[str, ...], choice: str | None
+        self,
+        session: Session,
+        kinds: tuple[str, ...],
+        choice: str | None,
+        recorded: str | None,
     ) -> Credential:
         """A work agent's start for its person: the session's own login while
         it has room, else the first of the person's order with room. Never the
@@ -501,7 +631,6 @@ class SessionCredentials:
             )
         if choice is not None:
             return self._named(session, choice, kinds, None)
-        recorded = session.credential
         if recorded is not None and recorded != ORGANISATION:
             try:
                 login = self.logins.login_for_session(
@@ -602,7 +731,9 @@ class SessionCredentials:
         if not seen_any:
             if had_login:
                 raise CredentialRefused("no_credential", LOGIN_GONE)
-            return self._organisation(org)
+            if not org:
+                raise self.no_key(session)
+            return ORGANISATION_KEY
         if out:
             raise self._usage_limit(out)
         raise CredentialRefused(

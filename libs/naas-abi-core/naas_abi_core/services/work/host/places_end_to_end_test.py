@@ -18,11 +18,14 @@ from naas_abi_core.engine.call_context import (
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import EventKind
 from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
-from naas_abi_core.services.agent_session.LoginPorts import ORGANISATION
+from naas_abi_core.services.agent_session.LoginPorts import ORGANISATION, LoginState
 from naas_abi_core.services.agent_session.SessionCredentials import LOGIN_GONE
 from naas_abi_core.services.agent_session.tests.own_logins import add_login
 from naas_abi_core.services.agent_session.tests.support import FAKE
 from naas_abi_core.services.iam.tests.iam_harness import statement
+from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
+    MAY_NOT_START,
+)
 from naas_abi_core.services.work.runs.adapters.secondary.in_memory_source_control import (
     SourceControlWorld,
 )
@@ -344,8 +347,170 @@ def test_a_start_that_waited_for_a_login_that_is_gone_fails_and_says_so(engine):
         assert credential_of(world, run) is None  # on no other key
 
 
-def test_a_start_that_waited_after_an_agent_s_move_uses_no_login(engine):
-    """As one that found a place at once: an agent's move is not its person's own call."""
+def on_a_login(world: World) -> str:
+    with world.as_ada():
+        return str(add_login(world.agent).id)
+
+
+def building(world: World) -> tuple[int, Run]:
+    task_id = task(world, project_on(world, REPOSITORY), "One")
+    world.move(task_id, "in_progress")
+    return task_id, running(world, task_id, "build")
+
+
+def another_waits(world: World, task_id: int) -> int:
+    """A second task of the project, whose Scoping agent waits for the only place."""
+    with world.as_ada():
+        project_id = world.work.get_task(task_id).task.project_id
+    other = task(world, project_id, "Two")
+    world.move(other, "scoping")
+    waits(world, other, "scoping", ahead=0)
+    return other
+
+
+def moves_and_waits(world: World, task_id: int, build: Run) -> Run:
+    """The build's agent moves its task on; the review waits behind another task, whose agent runs (given)."""
+    other = another_waits(world, task_id)
+    world.agent_calls(build.session_id or "", "move", stage="review")
+    holder = running(world, other, "scoping")
+    waits(world, task_id, "review", ahead=0)
+    world.host.run_settled()
+    return holder
+
+
+def test_the_agents_of_a_chain_run_on_the_login_of_the_person_who_started_it(engine):
+    """Each agent moves its task on: the next one is a new session, then a second round of the first."""
+    with engine(4, logins=True) as world:
+        login = on_a_login(world)
+        task_id, build = building(world)
+        assert build.session_id and credential_of(world, build) == login
+
+        world.agent_calls(build.session_id, "move", stage="review")
+        review = running(world, task_id, "review")
+        assert review.session_id and credential_of(world, review) == login
+
+        # What the first one did is over; the reviewer sends the task back.
+        world.wait(lambda: world.state(build.session_id) == "stopped", "its stop")
+        world.agent_calls(review.session_id, "note", body="The form has no label.")
+        world.agent_calls(review.session_id, "move", stage="in_progress")
+        again = running(world, task_id, "build")
+        assert (again.session_id, credential_of(world, again)) == (
+            build.session_id,
+            login,
+        )
+        owners = {s.owner for s in sessions(world)}
+        assert owners == {world.people["ada"].id}
+
+
+def test_a_start_that_waited_after_an_agent_s_move_runs_on_its_login(engine):
+    with engine(1, logins=True) as world:
+        login = on_a_login(world)
+        task_id, build = building(world)
+        holder = moves_and_waits(world, task_id, build)
+
+        stops(world, holder)
+
+        assert credential_of(world, running(world, task_id, "review")) == login
+
+
+def test_a_login_gone_while_the_start_after_an_agent_s_move_waits_gives_no_other_key(
+    engine,
+):
+    with engine(1, logins=True) as world:
+        login = on_a_login(world)
+        task_id, build = building(world)
+        moves_and_waits(world, task_id, build)
+
+        with world.as_ada():  # the agent that holds the place runs on it too: it stops
+            world.agent.logins.remove_login(login)
+
+        run = failed(world, task_id, "review")
+        assert run.error == LOGIN_GONE
+        assert credential_of(world, run) is None
+
+
+def test_a_login_that_cannot_run_at_an_agent_s_move_gives_no_other_key(engine):
+    with engine(4, logins=True) as world:
+        login = on_a_login(world)
+        task_id, build = building(world)
+        store = world.agent.logins.store
+        store.put_login(store.get_login(login).but(state=LoginState.REJECTED))
+
+        world.agent_calls(build.session_id or "", "move", stage="review")
+
+        run = failed(world, task_id, "review")
+        assert "paste a token again in Account › Logins" in (run.error or "")
+        assert credential_of(world, run) is None
+
+
+def test_the_move_of_an_agent_on_the_organisation_s_key_opens_no_login(engine):
+    with engine(4, logins=True) as world:
+        task_id, build = building(world)
+        assert build.session_id and credential_of(world, build) == ORGANISATION
+        on_a_login(world)  # added since: nobody asked for a start on it
+
+        world.agent_calls(build.session_id, "move", stage="review")
+
+        review = running(world, task_id, "review")
+        assert credential_of(world, review) == ORGANISATION
+
+
+def test_a_person_s_own_move_runs_on_their_own_login_and_not_on_the_agent_s(engine):
+    with engine(4, logins=True) as world:
+        hers = on_a_login(world)
+        task_id, build = building(world)
+        assert credential_of(world, build) == hers
+        ben = world.h.user("ben")
+        workspace = world.h.register(WS)
+        world.h.attach("builtin.admin", ben.id, workspace)
+        feature = statement(
+            "Allow", ["nexus:UseFeature"], ["${scope}/nexus:feature/work"]
+        )
+        world.h.grant(ben.id, feature, scope=workspace)
+        with world.h.as_(ben):
+            his = add_login(world.agent).id
+            world.work.move_task(task_id, "review")
+
+        review = running(world, task_id, "review")
+        assert credential_of(world, review) == his != hers
+        assert world.agent.store.get_session(review.session_id).owner == ben.id
+
+
+@pytest.mark.parametrize("right", ["work:StartRun", "agent_session:StartSession"])
+def test_a_person_who_lost_the_right_to_start_agents_gets_no_start_in_their_name(
+    engine, right
+):
+    with engine(4, logins=True) as world:
+        on_a_login(world)
+        task_id, build = building(world)
+        world.h.grant(world.people["ada"].id, statement("Deny", [right], ["*"]))
+
+        moved = world.agent_calls(build.session_id or "", "move", stage="review")
+
+        assert moved["moved"] and world.stage(task_id) == "review"
+        run = failed(world, task_id, "review")
+        assert run.error
+        if right == "work:StartRun":
+            assert run.error == MAY_NOT_START
+        assert run.session_id is None and len(sessions(world)) == 1
+
+
+def test_a_person_who_lost_the_right_while_the_start_waited_gets_none(engine):
+    with engine(1, logins=True) as world:
+        on_a_login(world)
+        task_id, build = building(world)
+        holder = moves_and_waits(world, task_id, build)
+        lost = statement("Deny", ["work:StartRun"], ["*"])
+        world.h.grant(world.people["ada"].id, lost)
+
+        stops(world, holder)
+
+        assert failed(world, task_id, "review").error == MAY_NOT_START
+        assert len(sessions(world)) == 2
+
+
+def test_a_start_that_waited_after_a_move_of_the_service_uses_no_login(engine):
+    """As one that found a place at once: such a move is not its person's own call, and no agent's."""
     with engine(1, logins=True) as world:
         project_id = project_on(world, REPOSITORY)
         with world.as_ada():
