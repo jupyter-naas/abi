@@ -121,6 +121,53 @@
 
 <!-- version list -->
 
+## v8.41.0 (2026-12-29)
+
+### Bug Fixes
+
+- **nexus**: Announcements are recorded, and reach who works in one workspace
+  ([#2366](https://github.com/jupyter-naas/abi/pull/2366),
+  [`a0c065b`](https://github.com/jupyter-naas/abi/commit/a0c065ba1b80707fc2481f466884d04a1c97191d))
+
+- **nexus**: Announcements ask IAM only when one is on, and the dialog shows its error
+  ([#2366](https://github.com/jupyter-naas/abi/pull/2366),
+  [`032cb42`](https://github.com/jupyter-naas/abi/commit/032cb4227f5c2fd09a52b3880e4b8e23148b47a6))
+
+- **nexus**: List the announcement tables in Platform Settings
+  ([#2366](https://github.com/jupyter-naas/abi/pull/2366),
+  [`1a09e98`](https://github.com/jupyter-naas/abi/commit/1a09e9869f7d9b301341cd46440c1d845052dc8c))
+
+- **nexus-web**: One class keeps fixed panels below the banners
+  ([#2366](https://github.com/jupyter-naas/abi/pull/2366),
+  [`db3ae6f`](https://github.com/jupyter-naas/abi/commit/db3ae6f1c8bb21d1084a46c7faa0550be9648102))
+
+### Features
+
+- **nexus**: Announcements of a platform, an organization or a workspace
+  ([#2366](https://github.com/jupyter-naas/abi/pull/2366),
+  [`a90cb81`](https://github.com/jupyter-naas/abi/commit/a90cb814513f3d5cb681709f0e110c6e1bc5574c))
+
+- **nexus**: Within a type, the platform's announcements come first
+  ([#2366](https://github.com/jupyter-naas/abi/pull/2366),
+  [`ccac813`](https://github.com/jupyter-naas/abi/commit/ccac813bed4561572992f4f0b0adcfeef84304ff))
+
+- **nexus-web**: Announcements banner and its settings page
+  ([#2366](https://github.com/jupyter-naas/abi/pull/2366),
+  [`40c1ff1`](https://github.com/jupyter-naas/abi/commit/40c1ff1672c8d2369a9f984d8a8a2d7667d77d84))
+
+### Refactoring
+
+- **nexus**: Simpler announcements, for the people of a place only
+  ([#2366](https://github.com/jupyter-naas/abi/pull/2366),
+  [`6ea9d6e`](https://github.com/jupyter-naas/abi/commit/6ea9d6e7ea28c0640603b398b42e5d08c350ea8a))
+
+### Testing
+
+- **nexus**: Every role of a place reads its announcements, and they add up
+  ([#2366](https://github.com/jupyter-naas/abi/pull/2366),
+  [`964ac7d`](https://github.com/jupyter-naas/abi/commit/964ac7db54335177d49d3aff657c46616787cc58))
+
+
 ## v8.40.0 (2026-12-28)
 
 
