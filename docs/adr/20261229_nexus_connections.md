@@ -24,7 +24,8 @@ each computer, so it must open very little.
    deleting, regenerating and expiry apply at the next read. Every refusal is the same 401.
 4. **A refresh reads one version.** The first page fixes the table's snapshot, and `@odata.nextLink` carries it with
    the last row read. Pages of 20,000 rows go by row id, not by offset, so a table that changes during a refresh
-   arrives whole. A snapshot that maintenance removed answers 410: refresh again.
+   arrives whole. The link also carries the shape of the columns: a table made again with others
+   answers 410, as does a snapshot that maintenance removed. Refresh again.
 5. **A row needs a key.** OData wants one and a dataset may have none, so the feed adds `_row`, the row's own number.
 6. **What Power Query pushes down is answered or refused.** `$select`, `$filter`, `$orderby`, `$top`, `$skip` and
    `$count` work; Power Query sends filters and sorts even when a feed says it has none. Anything else is an
@@ -40,6 +41,8 @@ used here is small.
 - The address must be the API's public one: set `public_api_host` (`NEXUS_API_URL`).
 - Power Query keeps a password per address level, the site by default. Two connected tables need the longest
   address chosen in the sign-in window; the dialog says so.
+- Signing out everywhere leaves connections working, as it does API keys: delete them in My account › Connections.
+- Sorting in the feed (`$orderby`) sorts the table again at each page: slow on a large one.
 - Excel shows 15 significant digits: longer integers and decimals lose the rest in a cell.
 - The scheduled refresh of the Power BI service needs the API reachable from the internet, with a certificate it
   trusts; otherwise it needs a gateway. Not checked yet.

@@ -16,15 +16,15 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { Ltr } from '@/components/ui/ltr';
 import { LoadError } from '@/components/ui/notice';
 import { Loading } from '@/components/ui/spinner';
-import { msg, useText, type Text } from '@/i18n/message';
+import { useText, type Text } from '@/i18n/message';
 import { formatKeyDate } from '@/lib/api-keys';
 import {
-  connectionsErrorText,
   deleteConnection,
   listConnections,
   regeneratePassword,
   type Connection,
   type ConnectionMade,
+  type ConnectionsError,
 } from '@/lib/connections';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { AccountPageHeader } from '../components/account-page-header';
@@ -55,7 +55,7 @@ export default function ConnectionsPage() {
     try {
       setConnections(await listConnections());
     } catch (failure) {
-      setLoadError(connectionsErrorText(failure, msg('connections.errors.load')));
+      setLoadError((failure as ConnectionsError).text);
     }
   }, []);
 
@@ -84,9 +84,7 @@ export default function ConnectionsPage() {
       }
       setAsked(null);
     } catch (failure) {
-      setError(
-        connectionsErrorText(failure, msg(what === 'delete' ? 'connections.errors.delete' : 'connections.errors.regenerate')),
-      );
+      setError((failure as ConnectionsError).text);
     } finally {
       setBusy(false);
     }

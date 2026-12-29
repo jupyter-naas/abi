@@ -67,9 +67,12 @@ def wrap_limit(sql: str, limit: int) -> str:
     return f"SELECT * FROM (\n{sql}\n) AS _nexus_q LIMIT {int(limit)}"
 
 
+def quote_ident(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
 def preview_sql(name: str, limit: int) -> str:
-    ident = name.replace('"', '""')
-    return f'SELECT * FROM "{ident}" LIMIT {int(limit)}'
+    return f"SELECT * FROM {quote_ident(name)} LIMIT {int(limit)}"
 
 
 def _strip_comments_and_strings(sql: str) -> str:

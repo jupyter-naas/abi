@@ -29,6 +29,7 @@ from naas_abi.apps.nexus.apps.api.app.services.connections.port import (
     TableSource,
     VersionGone,
 )
+from naas_abi.apps.nexus.apps.api.app.services.datasets.sql_safe import quote_ident
 from naas_abi_core.services.dataset.DatasetPort import (
     DatasetNotFoundError,
     DatasetSnapshotNotFoundError,
@@ -67,7 +68,7 @@ class DatasetSource(TableSource):
     def count(self, version: int, where: Expression | None) -> int:
         try:
             found = self._dataset.query(
-                f"SELECT count(*) AS n FROM {_ident(self._name)}{_where(where)}",
+                f"SELECT count(*) AS n FROM {quote_ident(self._name)}{_where(where)}",
                 namespace=self._namespace,
                 snapshot_id=version,
             )
@@ -90,26 +91,22 @@ class DatasetSource(TableSource):
             stream.__exit__(None, None, None)
 
     def sql(self, page: Page) -> str:
-        columns = [f"{_ROWID} AS {_ident(ROW)}"]
-        columns += [_ident(name) for name in page.columns if name != ROW]
+        columns = [f"{_ROWID} AS {quote_ident(ROW)}"]
+        columns += [quote_ident(name) for name in page.columns if name != ROW]
         order = [
             f"{_name(name)} {'DESC NULLS LAST' if down else 'ASC NULLS FIRST'}"
             for name, down in page.order
         ]
         after = f"{_ROWID} > {int(page.after)}" if page.after is not None else None
         sql = (
-            f"SELECT {', '.join(columns)} FROM {_ident(self._name)}{_where(page.where, after)}"
+            f"SELECT {', '.join(columns)} FROM {quote_ident(self._name)}{_where(page.where, after)}"
             f" ORDER BY {', '.join([*order, _ROWID])} LIMIT {int(page.limit)}"
         )
         return f"{sql} OFFSET {int(page.skip)}" if page.skip else sql
 
 
-def _ident(name: str) -> str:
-    return '"' + name.replace('"', '""') + '"'
-
-
 def _name(name: str) -> str:
-    return _ROWID if name == ROW else _ident(name)
+    return _ROWID if name == ROW else quote_ident(name)
 
 
 def _where(where: Expression | None, after: str | None = None) -> str:

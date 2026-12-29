@@ -13,6 +13,7 @@ counted per address and connection, so an old workbook locks out no one else in 
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Iterator
+from dataclasses import dataclass
 from typing import Any
 
 import anyio
@@ -39,12 +40,13 @@ from naas_abi.apps.nexus.apps.api.app.services.connections.odata.documents impor
     rows_document,
     service_document,
 )
-from naas_abi.apps.nexus.apps.api.app.services.connections.odata.options import Query, parse_query
+from naas_abi.apps.nexus.apps.api.app.services.connections.odata.options import parse_query
 from naas_abi.apps.nexus.apps.api.app.services.connections.port import (
     FeedError,
     Table,
     TableNotFound,
     TableSource,
+    VersionGone,
 )
 from naas_abi.apps.nexus.apps.api.app.services.connections.service import DatasetTable
 from naas_abi.apps.nexus.apps.api.app.services.datasets import access
@@ -58,6 +60,7 @@ from naas_abi.apps.nexus.apps.api.app.services.rate_limit import (
     get_rate_limit_identifier,
     record_attempt,
 )
+from naas_abi_core import logger
 from naas_abi_core.engine.nats_auth import parse_key
 from naas_abi_core.services.dataset.DatasetService import DatasetService
 
@@ -100,13 +103,13 @@ def _unauthorized() -> HTTPException:
     )
 
 
+@dataclass(frozen=True)
 class Feed:
     """The feed a request may read, its table described."""
 
-    def __init__(self, source: TableSource, table: Table, root: str) -> None:
-        self.source = source
-        self.table = table
-        self.root = root
+    source: TableSource
+    table: Table
+    root: str
 
 
 async def readable_feed(
@@ -199,7 +202,8 @@ async def count(entity_set: str, request: Request, feed: Feed = Depends(readable
     try:
         given = request.query_params.multi_items()
         query = parse_query(given, feed.table)
-        if query != Query(columns=query.columns, where=query.where, repeated=query.repeated):
+        paged = query.skip or query.top is not None or query.version is not None
+        if query.selected or query.order or query.count or paged:
             raise FeedError(400, "BadRequest", "/$count takes $filter only")
         found = await run_in_threadpool(feed.source.count, feed.table.version, query.where)
     except FeedError as exc:
@@ -241,6 +245,12 @@ async def rows(entity_set: str, request: Request, feed: Feed = Depends(readable_
         first = await run_in_threadpool(next, body)
     except FeedError as exc:
         return _refused(exc)
+    except Exception:
+        if query.version is None or query.version == feed.table.version:
+            raise
+        # A next page of an older version the store no longer reads.
+        logger.exception("The next page of a connected table could not be read")
+        return _refused(VersionGone())
     return StreamingResponse(_written(first, body), media_type=media_type, headers=_HEADERS)
 
 

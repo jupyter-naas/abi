@@ -23,8 +23,7 @@ from naas_abi.apps.nexus.apps.api.app.services.api_keys.service import (
     acting_for,
 )
 from naas_abi.apps.nexus.apps.api.app.services.auth import credentials
-from naas_abi.apps.nexus.apps.api.app.services.iam.catalog.datasets import OWN
-from naas_abi.apps.nexus.apps.api.app.services.iam.names import nexus_resource
+from naas_abi.apps.nexus.apps.api.app.services.datasets.access import read_scope
 from naas_abi_core.engine.nats_auth import CONNECTION_AUDIENCE
 from naas_abi_core.services.iam.IAMPorts import (
     IAMConflictError,
@@ -33,6 +32,7 @@ from naas_abi_core.services.iam.IAMPorts import (
 )
 
 DATASETS = "datasets"
+_NEVER = datetime.min.replace(tzinfo=UTC)
 
 
 @dataclass(frozen=True)
@@ -54,33 +54,6 @@ class DatasetTable:
         if len(parts) != 4 or parts[0] != DATASETS or not all(parts):
             return None
         return cls(*parts[1:])
-
-    def scope(self, container: str) -> tuple[dict[str, Any], ...]:
-        """Reading this table and nothing else, for Nexus and for the kernel. Nexus asks
-        about its workspace's own namespaces as one (``dataset/-``), so what separates two
-        tables of one is the kernel's side here, and the key's ``resource``."""
-        spelled = dict.fromkeys(
-            (ns, name)
-            for ns in (self.namespace, self.namespace.lower())
-            for name in (self.name, self.name.lower())
-        )
-        namespaces = dict.fromkeys(ns for ns, _ in spelled)
-        asked = [OWN, *namespaces, *([ns, name] for ns, name in spelled)]
-        return (
-            _allow(
-                ["nexus:UseFeature"], [nexus_resource("feature", container=container, id=DATASETS)]
-            ),
-            _allow(["nexus:QueryDataset"], [nexus_resource("dataset", id=id) for id in asked]),
-            _allow(
-                ["dataset:Describe", "dataset:Query", "dataset:QueryStream"],
-                # Wherever its namespace is placed: a workspace's container or the platform.
-                [f"abi:*dataset:dataset/{self.namespace}/{self.name}"],
-            ),
-        )
-
-
-def _allow(actions: list[str], resources: list[str]) -> dict[str, Any]:
-    return {"effect": "Allow", "actions": actions, "resources": resources}
 
 
 @dataclass(frozen=True)
@@ -114,7 +87,7 @@ class ConnectionService:
         views = [_view(key) for key in found if key.revoked_at is None]
         return sorted(
             (view for view in views if view is not None),
-            key=lambda c: c.created_at or datetime.min.replace(tzinfo=UTC),
+            key=lambda c: c.created_at or _NEVER,
             reverse=True,
         )
 
@@ -133,23 +106,35 @@ class ConnectionService:
         live = next((c for c in same if not c.expired), None)
         if live is not None:
             return live, None
+        credentials.refuse_a_limited_credential("connect a table")
         made = self._make(user_id, table, container)
         for old in same:
             self._revoke(user_id, old.id)
+        # Asked twice at once: the first made is the one, so one password opens the table.
+        twins = [c for c in self.list(user_id) if c.table == table and not c.expired]
+        first = min(twins, key=lambda c: (c.created_at or _NEVER, c.id), default=made[0])
+        if first.id != made[0].id:
+            self._revoke(user_id, made[0].id)
+            return first, None
         return made
 
-    def regenerate(
-        self, user_id: str, connection_id: str, container: str
-    ) -> tuple[Connection, str]:
+    def regenerate(self, user_id: str, old: Connection, container: str) -> tuple[Connection, str]:
         """A new password for the same table, for a year; the old one stops now."""
-        old = self.get(user_id, connection_id)
+        credentials.refuse_a_limited_credential("connect a table")
         try:
             made = self._make(user_id, old.table, container)
         except IAMConflictError:
+            if old.expired:
+                raise  # it holds no place to give
             # At the limit: the old one gives its place.
             self._revoke(user_id, old.id)
             return self._make(user_id, old.table, container)
-        self._revoke(user_id, old.id)
+        try:
+            self._revoke(user_id, old.id)
+        except Exception:
+            # The old one still works: the new one, which nobody has seen, goes.
+            self._revoke(user_id, made[0].id)
+            raise
         return made
 
     def delete(self, user_id: str, connection_id: str) -> None:
@@ -163,7 +148,7 @@ class ConnectionService:
                 description=f"{table.namespace}/{table.name}",
                 audience=CONNECTION_AUDIENCE,
                 resource=table.resource,
-                scope=table.scope(container),
+                scope=read_scope(container, table.namespace, table.name),
                 expires_at=datetime.now(UTC) + timedelta(days=MAX_DAYS),
             )
         view = _view(created.record)

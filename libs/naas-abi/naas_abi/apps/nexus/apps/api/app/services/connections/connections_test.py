@@ -30,6 +30,10 @@ from naas_abi.apps.nexus.apps.api.app.services.connections.adapters.primary impo
     odata__primary_adapter__FastAPI as odata_api,
 )
 from naas_abi.apps.nexus.apps.api.app.services.connections.handlers import odata_router, router
+from naas_abi.apps.nexus.apps.api.app.services.connections.service import (
+    ConnectionService,
+    DatasetTable,
+)
 from naas_abi.apps.nexus.apps.api.app.services.datasets.adapters.primary.datasets__primary_adapter__dependencies import (  # noqa: E501
     get_dataset_service,
 )
@@ -59,6 +63,7 @@ from naas_abi_core.services.dataset.adapters.secondary.DatasetSecondaryAdapterDu
 )
 from naas_abi_core.services.dataset.DatasetPort import ColumnSpec, DatasetSpec
 from naas_abi_core.services.dataset.DatasetService import DatasetService
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 
 PUBLIC = "https://api.example.com"
 COLUMNS = {
@@ -322,6 +327,50 @@ def test_a_new_password_stops_the_old_one(client, orders):
     assert len(client.get("/api/iam/connections", headers=session("ann")).json()) == 1
 
 
+def test_a_new_password_that_cannot_stop_the_old_one_is_not_made(
+    client, world, orders, monkeypatch
+):
+    revoke, asked = world.iam.revoke_key, []
+
+    def fails_once(*args, **kwargs):
+        asked.append(args)
+        if len(asked) == 1:
+            raise RuntimeError("the store is down")
+        return revoke(*args, **kwargs)
+
+    monkeypatch.setattr(world.iam, "revoke_key", fails_once)
+    url = f"/api/iam/connections/{orders.made['connection']['id']}/password"
+    with pytest.raises(RuntimeError):
+        client.post(url, headers=session("ann"))
+    left = client.get("/api/iam/connections", headers=session("ann")).json()
+    assert [c["id"] for c in left] == [orders.made["connection"]["id"]]
+    assert orders().status_code == 200
+
+
+def test_a_table_connected_twice_at_once_has_one_password(world, orders, monkeypatch):
+    """The second request read the list before the first had made its connection."""
+    service = ConnectionService(lambda: world.iam)
+    listed, real = [], service.list
+    monkeypatch.setattr(
+        service, "list", lambda user: listed.append(user) or (real(user) if len(listed) > 1 else [])
+    )
+    table = DatasetTable("ws-1", "sales", "orders")
+    found, password = service.connect("ann", table, world.container)
+    assert (found.id, password) == (orders.made["connection"]["id"], None)
+    assert len(real("ann")) == 1
+
+
+def test_a_credential_with_a_limit_makes_no_connection(world, orders):
+    service = ConnectionService(lambda: world.iam)
+    (old,) = service.list("ann")
+    scope = ({"effect": "Allow", "actions": ["*"], "resources": ["*"]},)
+    with use_call_context(CallContext(user("ann"), scope=scope)):
+        with pytest.raises(PermissionDeniedError):
+            service.connect("ann", DatasetTable("ws-1", "sales", "secret"), world.container)
+        with pytest.raises(PermissionDeniedError):
+            service.regenerate("ann", old, world.container)
+
+
 def test_a_deleted_connection_stops(client, orders):
     url = f"/api/iam/connections/{orders.made['connection']['id']}"
     assert client.delete(url, headers=session("bob")).status_code == 404
@@ -481,6 +530,26 @@ def test_a_table_larger_than_a_page_arrives_whole_while_it_changes(client, world
     assert len(pages(client, orders, "/orders")[0]) == 41
 
 
+def test_a_table_made_again_with_other_columns_ends_the_refresh(client, world, orders, many):
+    """Its next pages would lack columns, or hold some the reader was not told of."""
+    following = orders("/orders").json()["@odata.nextLink"]
+    with as_service_account("engine"), inside(world.container):
+        world.datasets.drop("orders", namespace="sales")
+        columns = tuple(ColumnSpec(name=n, type=t) for n, t in COLUMNS.items() if n != "customer")
+        world.datasets.create(DatasetSpec(name="orders", namespace="sales", columns=columns))
+    gone = client.get(path_of(following), headers=basic(orders.password))
+    assert gone.status_code == 410 and gone.json()["error"]["code"] == "Gone"
+    assert orders().status_code == 200
+
+
+def test_a_version_the_store_does_not_read_is_gone(client, orders, many):
+    following = orders("/orders").json()["@odata.nextLink"]
+    version, _, rest = following.partition("$skiptoken=")[2].partition(".")
+    for other in ("999999", "0"):
+        gone = orders("/orders", params={"$skiptoken": f"{other}.{rest}"})
+        assert version != other and gone.status_code == 410, gone.text
+
+
 def test_options_hold_across_pages(client, orders, many):
     rows, count = pages(client, orders, "/orders?$top=25&$skip=2&$select=id")
     assert count == 3 and [r["id"] for r in rows] == [3, *range(100, 124)]
@@ -539,7 +608,7 @@ REFUSED = [
     ("top=1", 400),
     ("$top=1&$top=2", 400),
     ("$skiptoken=1", 400),
-    ("$skiptoken=999999.a0.-", 410),
+    ("$filter=" + " or ".join(["paid"] * 400), 400),
 ]
 
 

@@ -20,11 +20,15 @@ from naas_abi.apps.nexus.apps.api.app.services.connections.port import (
     NotSupported,
     Page,
     Table,
+    VersionGone,
 )
 
 _KNOWN = ("select", "filter", "orderby", "top", "skip", "count", "format", "skiptoken")
 _OTHERS = ("expand", "search", "apply", "compute", "levels", "index", "schemaversion", "deltatoken")
-_TOKEN = re.compile(r"(\d{1,18})\.([ap])(\d{1,18})\.(\d{1,18}|-)", re.ASCII)
+_TOKEN = re.compile(
+    r"(?P<version>\d{1,18})\.(?P<shape>[0-9a-f]{12})\.(?P<way>[ap])(?P<at>\d{1,18})\.(?P<left>\d{1,18}|-)",
+    re.ASCII,
+)
 
 
 @dataclass(frozen=True)
@@ -59,47 +63,48 @@ class Query:
     def shown(self, size: int) -> int:
         return size if self.top is None else min(size, self.top)
 
-    def next(self, version: int, shown: int, last_row: int) -> str | None:
+    def next(self, table: Table, version: int, shown: int, last_row: int) -> str | None:
         """The query string of the page after ``shown`` rows; None when ``$top`` is reached."""
         left = None if self.top is None else self.top - shown
         if left == 0:
             return None
         at = f"p{self.skip + shown}" if self.order else f"a{last_row}"
-        token = f"{version}.{at}.{'-' if left is None else left}"
+        token = f"{version}.{table.shape}.{at}.{'-' if left is None else left}"
         return urlencode([*self.repeated, ("$skiptoken", token)], quote_via=quote, safe="$,'()")
 
 
 def parse_query(given: Iterable[tuple[str, str]], table: Table) -> Query:
     options = _named(given)
-    query = Query(columns=(*(c.name for c in table.columns), ROW))
     if "format" in options:
         _check_format(options["format"])
-    if (select := options.get("select", "*").strip()) != "*":
-        names = tuple(dict.fromkeys(name.strip() for name in select.split(",")))
+    selected = options.get("select", "*").strip() != "*"
+    names = (*(c.name for c in table.columns), ROW)
+    if selected:
+        names = tuple(dict.fromkeys(name.strip() for name in options["select"].split(",")))
         for name in names:
             _column(name, table)
-        query = replace(query, columns=names, selected=True)
-    if "filter" in options:
-        query = replace(query, where=parse_filter(options["filter"], table))
-    if "orderby" in options:
-        query = replace(query, order=_order(options["orderby"], table))
-    repeated = tuple(
-        (f"${name}", options[name]) for name in ("select", "filter", "orderby") if name in options
-    )
-    query = replace(query, repeated=repeated)
-    if "skiptoken" in options:
-        if options.keys() & {"top", "skip", "count"}:
-            raise BadQuery("$skiptoken already holds $top and $skip")
-        return _from_token(query, options["skiptoken"])
     count = options.get("count", "false")
     if count not in ("true", "false"):
         raise BadQuery("$count is true or false")
-    return replace(
-        query,
+    query = Query(
+        columns=names,
+        selected=selected,
+        where=parse_filter(options["filter"], table) if "filter" in options else None,
+        order=_order(options["orderby"], table) if "orderby" in options else (),
+        repeated=tuple(
+            (f"${name}", options[name])
+            for name in ("select", "filter", "orderby")
+            if name in options
+        ),
         skip=_number("skip", options.get("skip", "0")),
         top=_number("top", options["top"]) if "top" in options else None,
         count=count == "true",
     )
+    if "skiptoken" not in options:
+        return query
+    if options.keys() & {"top", "skip", "count"}:
+        raise BadQuery("$skiptoken already holds $top and $skip")
+    return _from_token(query, options["skiptoken"], table)
 
 
 def _named(given: Iterable[tuple[str, str]]) -> dict[str, str]:
@@ -153,15 +158,18 @@ def _order(text: str, table: Table) -> tuple[tuple[str, bool], ...]:
     return tuple(order)
 
 
-def _from_token(query: Query, token: str) -> Query:
+def _from_token(query: Query, token: str, table: Table) -> Query:
     match = _TOKEN.fullmatch(token)
-    if match is None or (match[2] == "p") != bool(query.order):
+    if match is None or (match["way"] == "p") != bool(query.order):
         raise BadQuery("This $skiptoken is not one of this feed")
-    at = int(match[3])
+    if match["shape"] != table.shape:
+        # Made again with other columns: the rows of before no longer fit what was announced.
+        raise VersionGone()
+    at = int(match["at"])
     return replace(
         query,
-        version=int(match[1]),
+        version=int(match["version"]),
         after=None if query.order else at,
         skip=at if query.order else 0,
-        top=None if match[4] == "-" else int(match[4]),
+        top=None if match["left"] == "-" else int(match["left"]),
     )

@@ -33,44 +33,46 @@ export class ConnectionsError extends TextError {
   }
 }
 
-/** The API's words for a failure, else ours. */
-export function connectionsErrorText(error: unknown, fallback: Message): Text {
-  return error instanceof ConnectionsError ? error.text : fallback;
-}
+const BASE = '/api/iam/connections';
 
-async function answer(response: Response, fallback: Message): Promise<Response> {
-  if (response.ok) return response;
+/** The answer, or a `ConnectionsError` in the API's words, else `fallback` (no network included). */
+async function request<T>(fetcher: Fetcher, url: string, fallback: Message, options?: RequestInit): Promise<T> {
+  let response: Response;
+  let body;
+  try {
+    response = await fetcher(url, options);
+    body = response.status === 204 ? null : await response.json().catch(() => null);
+  } catch {
+    throw new ConnectionsError(fallback);
+  }
+  if (response.ok) return body as T;
   if (response.status === 409) throw new ConnectionsError(msg('connections.errors.tooMany'));
   if (response.status === 503) throw new ConnectionsError(msg('connections.errors.unavailable'));
-  const body = await response.json().catch(() => null);
   throw new ConnectionsError(typeof body?.detail === 'string' ? body.detail : fallback);
 }
 
-const BASE = '/api/iam/connections';
-
-export async function listConnections(fetcher: Fetcher = authFetch): Promise<Connection[]> {
-  return (await answer(await fetcher(BASE), msg('connections.errors.load'))).json();
+export function listConnections(fetcher: Fetcher = authFetch): Promise<Connection[]> {
+  return request(fetcher, BASE, msg('connections.errors.load'));
 }
 
 /** The person's connection to a table, made now or found. */
-export async function connectTable(
+export function connectTable(
   { workspaceId, namespace, table }: ConnectedTable,
   fetcher: Fetcher = authFetch,
 ): Promise<ConnectionMade> {
-  const response = await fetcher(BASE, {
+  return request(fetcher, BASE, msg('connections.errors.connect'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ workspace_id: workspaceId, namespace, table }),
   });
-  return (await answer(response, msg('connections.errors.connect'))).json();
 }
 
 /** A new password for the same table: the one before stops at once. */
-export async function regeneratePassword(id: string, fetcher: Fetcher = authFetch): Promise<ConnectionMade> {
-  const response = await fetcher(`${BASE}/${encodeURIComponent(id)}/password`, { method: 'POST' });
-  return (await answer(response, msg('connections.errors.regenerate'))).json();
+export function regeneratePassword(id: string, fetcher: Fetcher = authFetch): Promise<ConnectionMade> {
+  const url = `${BASE}/${encodeURIComponent(id)}/password`;
+  return request(fetcher, url, msg('connections.errors.regenerate'), { method: 'POST' });
 }
 
-export async function deleteConnection(id: string, fetcher: Fetcher = authFetch): Promise<void> {
-  await answer(await fetcher(`${BASE}/${encodeURIComponent(id)}`, { method: 'DELETE' }), msg('connections.errors.delete'));
+export function deleteConnection(id: string, fetcher: Fetcher = authFetch): Promise<void> {
+  return request(fetcher, `${BASE}/${encodeURIComponent(id)}`, msg('connections.errors.delete'), { method: 'DELETE' });
 }

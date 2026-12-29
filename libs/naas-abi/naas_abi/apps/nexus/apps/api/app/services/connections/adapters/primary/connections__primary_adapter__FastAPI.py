@@ -196,7 +196,7 @@ async def regenerate_password(
         old = await run_in_threadpool(service.get, current_user.id, connection_id)
         _, container = await _readable(current_user, old.table, dataset)
         connection, password = await run_in_threadpool(
-            service.regenerate, current_user.id, connection_id, container
+            service.regenerate, current_user.id, old, container
         )
     except _REFUSED as exc:
         raise _refusal(exc) from exc

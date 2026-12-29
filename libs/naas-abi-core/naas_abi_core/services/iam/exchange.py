@@ -45,6 +45,7 @@ from naas_abi_core.engine.nats_auth import (
     AGENT_AUDIENCE,
     API_KEY_AUDIENCE,
     CLOCK_SKEW_SECONDS,
+    CONNECTION_AUDIENCE,
     DELEGATED_AUDIENCES,
     EXCHANGE_AUDIENCES,
     MAX_DELEGATION_SECONDS,
@@ -262,7 +263,8 @@ class TokenExchanger:
             raise ValueError("session_id is too long")
         return _Subject(
             user_id=user_id,
-            allowed=frozenset(EXCHANGE_AUDIENCES),
+            # A connection is its key alone, with the table it names: never vouched for.
+            allowed=frozenset(EXCHANGE_AUDIENCES) - {CONNECTION_AUDIENCE},
             groups=self._groups(request.groups),
             session=session,
         )

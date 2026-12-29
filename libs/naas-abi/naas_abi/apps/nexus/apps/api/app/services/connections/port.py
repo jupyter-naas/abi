@@ -11,6 +11,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
+from hashlib import sha256
 from typing import Any, Literal
 
 ColumnType = Literal[
@@ -67,6 +68,12 @@ class Table:
     name: str
     columns: tuple[Column, ...]
     version: int
+
+    @property
+    def shape(self) -> str:
+        """The columns and their types in short: a next page checks they are the same."""
+        named = "|".join(f"{c.name}:{c.type}" for c in self.columns)
+        return sha256(named.encode()).hexdigest()[:12]
 
     def column(self, name: str) -> Column | None:
         if name == ROW:

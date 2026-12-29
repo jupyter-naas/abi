@@ -624,7 +624,9 @@ def test_a_connection_is_bound_to_its_table_and_counts_apart(h, iam, bob):
     for missing in ({"scope": READ_ONE}, {"resource": "acme/orders"}):
         with pytest.raises(ValueError, match="names the table"):
             _key(h, bob, audience=CONNECTION_AUDIENCE, **missing)
-    # No session is exchanged into one: the key alone is.
+    # Nexus does not vouch for one, and no session is exchanged into one: the key alone is.
+    with pytest.raises(PermissionDeniedError):
+        _vouched(iam, bob.id, CONNECTION_AUDIENCE)
     with pytest.raises(PermissionDeniedError):
         _exchange(
             iam,

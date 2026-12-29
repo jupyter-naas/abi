@@ -22,6 +22,8 @@ are current at each refresh (#2371). Decision: [docs/adr/20261229_nexus_connecti
   under `/api/odata/` only. It is shown once and never logged or put in a URL.
 - IAM decides at every read; no role check in the routes. Every refusal is the same 401, and refused passwords are
   counted per address and connection.
+- A dataset key's limit is written beside the checks it answers (`datasets/access.py`, `read_scope`): change both together.
+- A next page of a table made again with other columns, or of a version no longer kept, is a 410.
 - An option the feed does not support is an error (400, 501), never ignored.
 - Every column type has its line in `odata/documents.py`; a new dataset type needs one, and a test.
 - Links use the public address (`public_api_host`), never the request's host.
@@ -35,4 +37,5 @@ uv run pytest libs/naas-abi/naas_abi/apps/nexus/apps/api/app/services/connection
 ## Adding a source (graph views, sheets)
 
 Implement `TableSource`, give it its own path under `/api/odata/`, a `resource` and a `scope` that read that one thing,
-and reuse `odata/` as it is.
+and reuse `odata/` as it is. `service.py` and the two routers know datasets only (`DatasetTable`): the second source is
+where that name becomes one kind among others.

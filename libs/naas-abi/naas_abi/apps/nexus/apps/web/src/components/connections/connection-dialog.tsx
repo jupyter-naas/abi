@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
-import { msg, useText, type Text } from '@/i18n/message';
+import { useText, type Text } from '@/i18n/message';
 import { Button } from '@/components/ui/button';
 import { CopyButton } from '@/components/ui/copy-button';
 import { Dialog } from '@/components/ui/dialog';
@@ -17,10 +17,10 @@ import { Notice } from '@/components/ui/notice';
 import { Loading } from '@/components/ui/spinner';
 import {
   connectTable,
-  connectionsErrorText,
   regeneratePassword,
   type ConnectedTable,
   type ConnectionMade,
+  type ConnectionsError,
 } from '@/lib/connections';
 
 function Value({ label, value }: { label: string; value: string }) {
@@ -123,7 +123,7 @@ export function ConnectTableDialog({ table, onClose }: { table: ConnectedTable; 
     asked.current = true;
     connectTable(table)
       .then(setMade)
-      .catch((failure) => setError(connectionsErrorText(failure, msg('connections.errors.connect'))));
+      .catch((failure: ConnectionsError) => setError(failure.text));
   }, [table]);
 
   const regenerate = async () => {
@@ -133,7 +133,7 @@ export function ConnectTableDialog({ table, onClose }: { table: ConnectedTable; 
     try {
       setMade(await regeneratePassword(made.connection.id));
     } catch (failure) {
-      setError(connectionsErrorText(failure, msg('connections.errors.regenerate')));
+      setError((failure as ConnectionsError).text);
     } finally {
       setBusy(false);
     }

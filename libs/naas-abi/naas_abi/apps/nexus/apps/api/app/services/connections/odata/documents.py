@@ -79,20 +79,19 @@ def metadata_document(table: Table) -> str:
     )
 
 
-def _text(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+# One encoder for every row: ``json.dumps`` with options makes one at each call.
+_text = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode
 
 
-def _writer(type_: str, *, big_as_text: bool) -> Callable[[Any], Any]:
-    if type_ == "json":
-        return _text
-    if type_ == "timestamp":
-        return lambda value: value if _OFFSET.search(value) else f"{value}Z"
+def _utc(value: str) -> str:
+    return value if _OFFSET.search(value) else f"{value}Z"
+
+
+def _written_as(type_: str, *, big_as_text: bool) -> Callable[[Any], str] | None:
+    """How a value is changed for the feed; None when it is written as it is."""
     if type_ == "bigint" and big_as_text:
         return str
-    if type_ == "string":
-        return str
-    return lambda value: value
+    return {"json": _text, "timestamp": _utc}.get(type_)
 
 
 def rows_document(
@@ -109,14 +108,11 @@ def rows_document(
 ) -> Iterator[str]:
     """The page as JSON, in pieces: ``rows`` is read as it is written, and the link to the
     next page comes last. ``rows`` holds one row more than the page when there is one."""
-    writers = [
-        (
-            name,
-            _text(name),
-            _writer(table.column(name).type, big_as_text=big_as_text),  # type: ignore[union-attr]
-        )
+    changes = {
+        name: change
         for name in query.columns
-    ]
+        if (change := _written_as(table.column(name).type, big_as_text=big_as_text))  # type: ignore[union-attr]
+    }
     rows = iter(rows)
     # Read before anything is written: a query that fails must not have begun an answer.
     first = list(islice(rows, 1))
@@ -135,15 +131,15 @@ def rows_document(
         if written == shown:
             more = True
             break
-        cells = ",".join(
-            f"{key}:{'null' if row[name] is None else _text(write(row[name]))}"
-            for name, key, write in writers
-        )
-        chunk.append(f"{',' if written else ''}{{{cells}}}")
+        shown_row = {name: row[name] for name in query.columns}
+        for name, change in changes.items():
+            if shown_row[name] is not None:
+                shown_row[name] = change(shown_row[name])
+        chunk.append(f"{',' if written else ''}{_text(shown_row)}")
         written, last = written + 1, row[ROW]
         if len(chunk) == _CHUNK:
             yield "".join(chunk)
             chunk.clear()
-    following = query.next(version, written, last) if more else None
+    following = query.next(table, version, written, last) if more else None
     link = f',"@odata.nextLink":{_text(f"{root}/{table.name}?{following}")}' if following else ""
     yield "".join(chunk) + "]" + link + "}"

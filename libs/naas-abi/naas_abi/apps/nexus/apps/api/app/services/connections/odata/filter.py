@@ -9,6 +9,8 @@ is applied whole or refused, never in part.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, date, datetime
 
 from naas_abi.apps.nexus.apps.api.app.services.connections.port import (
@@ -26,6 +28,7 @@ from naas_abi.apps.nexus.apps.api.app.services.connections.port import (
 
 MAX_LENGTH = 8_000
 MAX_DEPTH = 100
+MAX_TERMS = 300
 COMPARISONS = ("eq", "ne", "gt", "ge", "lt", "le")
 # name -> (what each argument is, what it answers)
 FUNCTIONS: dict[str, tuple[tuple[str, ...], str]] = {
@@ -119,6 +122,7 @@ class _Parser:
         self._table = table
         self._at = 0
         self._depth = 0
+        self._terms = 0
 
     def peek(self) -> tuple[str, str] | None:
         return self._tokens[self._at] if self._at < len(self._tokens) else None
@@ -141,14 +145,19 @@ class _Parser:
         if self._took("mark", mark) is None:
             raise BadQuery(f"$filter: {mark!r} is missing")
 
-    def any_of(self) -> Expression:
+    @contextmanager
+    def _nested(self) -> Iterator[None]:
         self._depth += 1
         if self._depth > MAX_DEPTH:
             raise BadQuery("$filter is nested too deep")
-        left = self._all_of()
-        while self._took("name", "or"):
-            left = self._logic("or", left, self._all_of())
+        yield
         self._depth -= 1
+
+    def any_of(self) -> Expression:
+        with self._nested():
+            left = self._all_of()
+            while self._took("name", "or"):
+                left = self._logic("or", left, self._all_of())
         return left
 
     def _all_of(self) -> Expression:
@@ -157,8 +166,10 @@ class _Parser:
             left = self._logic("and", left, self._comparison())
         return left
 
-    @staticmethod
-    def _logic(op, left: Expression, right: Expression) -> Expression:
+    def _logic(self, op, left: Expression, right: Expression) -> Expression:
+        self._terms += 1
+        if self._terms >= MAX_TERMS:
+            raise BadQuery(f"$filter has more than {MAX_TERMS} conditions")
         _require(left, "boolean", op)
         _require(right, "boolean", op)
         return Logic(op, left, right)
@@ -189,11 +200,8 @@ class _Parser:
     def _named(self, name: str) -> Expression:
         following = self.peek()
         if name == "not":
-            self._depth += 1
-            if self._depth > MAX_DEPTH:
-                raise BadQuery("$filter is nested too deep")
-            inner = self._value()
-            self._depth -= 1
+            with self._nested():
+                inner = self._value()
             _require(inner, "boolean", "not")
             return Not(inner)
         if following == ("mark", "("):
