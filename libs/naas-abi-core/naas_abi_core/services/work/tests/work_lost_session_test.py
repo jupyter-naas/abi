@@ -138,8 +138,25 @@ class Agent:
             what=f"{session_id} idle",
         )
 
+    def settled(self, session_id: str) -> None:
+        """Idle, and what Mia wrote went in: a message that still waits starts a turn of its own, or starts the agent
+        again at once after an idle stop."""
+
+        async def read() -> bool:
+            reasons = self.org.coordinators._reasons
+            return not await reasons.pending(self.key, self.thread)
+
+        def went_in() -> bool:
+            self.look()
+            return bool(self.world.on_loop(read))
+
+        if self.kind != "master":
+            wait_for(went_in, what="her message gone in")
+        self.idle(session_id)
+
     def idle_stop(self, session_id: str) -> None:
         """The service stops the idle agent."""
+        self.settled(session_id)
         clock: Any = self.world.agent.runner.clock
         clock.advance(601)
         wait_for(
@@ -272,7 +289,7 @@ def test_a_fresh_session_after_a_loss_starts_with_the_effort_and_the_tools_of_a_
 
     def given(session_id: str) -> tuple[Any, ...]:
         """What the session's agent works with, and what its program got: as the service keeps it, and as it says."""
-        agent.idle(session_id)
+        agent.settled(session_id)
         with world.as_("mia"):
             world.agent.prompt(session_id, "meta")
 
