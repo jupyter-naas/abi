@@ -6,6 +6,7 @@ import re
 
 import pytest
 
+from naas_abi_core.services.agent_session.McpKeyPorts import WORK_TOOLS
 from naas_abi_core.services.work.coordinators.domain import ops as coordinator_ops
 from naas_abi_core.services.work.master.domain import master as master_domain
 from naas_abi_core.services.work.runs.domain.agent_tools import (
@@ -13,6 +14,8 @@ from naas_abi_core.services.work.runs.domain.agent_tools import (
     GROUPS,
     MASTER,
     NAME,
+    RUN_TASK,
+    TASK_TOOLS,
     TOOLS,
     group_tools,
     tool_name,
@@ -42,8 +45,31 @@ def test_a_tools_text_is_its_operations():
         assert tool.description == OPERATIONS[tool.operation]
 
 
+def test_each_task_operation_with_a_tool_has_one_and_no_profile_group_gives_it():
+    """The session key names the same tools. Landing is no operation of an agent, and the secrets have no tool yet."""
+    operations = {name for name in OPERATIONS if name.startswith("task.")}
+
+    assert {t.operation for t in TASK_TOOLS.values()} == operations
+    assert tuple(TASK_TOOLS) == tuple(sorted(TASK_TOOLS, key=WORK_TOOLS.index))
+    assert set(TASK_TOOLS) == set(WORK_TOOLS)
+    assert RUN_TASK not in GROUPS and not set(TASK_TOOLS) & set(TOOLS)
+    for name, tool in TASK_TOOLS.items():
+        assert NAME.fullmatch(name) and name == tool_name(tool.operation)
+        assert tool.description == OPERATIONS[tool.operation]
+
+
+def test_a_task_tool_takes_a_text_as_long_as_a_plan():
+    move, split = TASK_TOOLS["task_move"], TASK_TOOLS["task_split"]
+
+    assert split.arguments({"plan": "x" * 200_000})
+    with pytest.raises(ValueError, match="plan: at most 200000"):
+        split.arguments({"plan": "x" * 200_001})
+    with pytest.raises(ValueError, match="stage: at most 32000"):
+        move.arguments({"stage": "x" * 32_001})
+
+
 def test_a_schema_is_an_object_of_named_arguments_that_it_requires_among_them():
-    for tool in TOOLS.values():
+    for tool in (*TOOLS.values(), *TASK_TOOLS.values()):
         schema = tool.parameters
         assert schema["type"] == "object" and schema["additionalProperties"] is False
         assert set(schema.get("required", ())) <= set(schema["properties"]), tool.name

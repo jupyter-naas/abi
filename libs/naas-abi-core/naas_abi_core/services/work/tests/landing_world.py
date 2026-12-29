@@ -12,15 +12,22 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import re
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 
+import pytest
+
 from naas_abi_core.engine.call_context import as_service_account, current_call_context
 from naas_abi_core.engine.IEngine import IEngine
+from naas_abi_core.services.agent_session.adapters.secondary.CredentialDeliveryAdapters import (
+    CredentialDeliveryInMemoryAdapter,
+)
 from naas_abi_core.services.agent_session.adapters.secondary.LivePublisherAdapters import (
     LivePublisherBusAdapter,
 )
@@ -29,6 +36,7 @@ from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters impo
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     EventKind,
+    Profile,
     Session,
     SessionSandbox,
     SessionSandboxes,
@@ -43,8 +51,13 @@ from naas_abi_core.services.agent_session.iam_catalog import (
 )
 from naas_abi_core.services.agent_session.tests.support import FAKE, build
 from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStoreMemory
+from naas_abi_core.services.iam.catalog import ActionSpec, ResourceType
 from naas_abi_core.services.iam.IAMService import IAMService
-from naas_abi_core.services.iam.tests.iam_harness import NEXUS, IAMHarness
+from naas_abi_core.services.iam.tests.authorization_contract import wire
+from naas_abi_core.services.iam.tests.iam_harness import NEXUS, IAMHarness, statement
+from naas_abi_core.services.secret.iam_catalog import CATALOG as SECRET_CATALOG
+from naas_abi_core.services.secret.Secret import Secret
+from naas_abi_core.services.secret.Secret_authorization_test import MemorySecrets
 from naas_abi_core.services.source_control.iam_catalog import CATALOG as SC_CATALOG
 from naas_abi_core.services.source_control.SourceControlPorts import (
     PROPOSAL_CLOSED,
@@ -81,13 +94,15 @@ from naas_abi_core.services.work.runs.adapters.secondary.source_control_heads im
 )
 from naas_abi_core.services.work.runs.domain.models import RunStatus
 from naas_abi_core.services.work.WorkPorts import (
+    AgentClone,
     LineComment,
     NewProject,
     NewTask,
     Run,
     SendBack,
+    WorkInvalid,
 )
-from naas_abi_core.services.work.WorkService import WorkService
+from naas_abi_core.services.work.WorkService import WorkService, _usable_by
 
 WS = "ws-1"
 MAIN = "main"
@@ -192,6 +207,18 @@ class LiveForge:
                 adapter.delete_branch(repo_id=repo, name=branch)
 
 
+# Nexus's own actions also have the switch of a workspace's features, which an agent's tool asks for.
+FEATURES = dataclasses.replace(
+    NEXUS,
+    version=NEXUS.version + 1,
+    resource_types=(
+        *NEXUS.resource_types,
+        ResourceType("feature", id="opaque", policy_only=True),
+    ),
+    actions=(*NEXUS.actions, ActionSpec("UseFeature", "read", ("feature",))),
+)
+
+
 class LocalBus:
     """The bus's publish and subscribe in this process: each message goes to each subscriber of its topic at once."""
 
@@ -231,6 +258,26 @@ class Sandboxes(SessionSandboxes):
 
     def sweep(self, keep: Callable[[str], bool]) -> list[str]:
         return []
+
+
+class Delivery(CredentialDeliveryInMemoryAdapter):
+    """Gives an agent placeholders for its profile's secrets, when its session's owner may `Use` each of them, checked
+    on the secret service as a sandbox's delivery checks it."""
+
+    def __init__(self, secrets: Secret) -> None:
+        super().__init__()
+        self._secrets = secrets
+
+    def usable(self, session: Session, profile: Profile) -> tuple[str, ...]:
+        keys = [key for _env, _provider, key in profile.secrets]
+        may = _usable_by(self._secrets, session.owner, session.container, keys)
+        return tuple(key for key in keys if key in may)
+
+    def launch(self, session: Session, profile: Profile) -> dict[str, str]:
+        may = self.usable(session, profile)
+        if any(key not in may for _env, _provider, key in profile.secrets):
+            raise PermissionError("A secret is not available to this session")
+        return super().launch(session, profile)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -454,17 +501,45 @@ def landing_world(
     times: Times = Times(),
     title: str = "Fix login",
     path: str = "login.py",
+    given: Mapping[str, str] | None = None,
 ) -> Iterator[World]:
-    """The world on `sc` (its forges unbound to IAM yet), with `forge` beside it."""
+    """The world on `sc` (its forges unbound to IAM yet), with `forge` beside it. `given`: the secrets (name to value)
+    that the agents' profile names, in a secret service on the same IAM: each agent gets those its person may `Use`,
+    and the landing scans as `WorkService.landing_binding` binds it. None: no secret, and a scan that finds none."""
     iam = IAMService(IAMStoreMemory())
     iam.bootstrap()
-    for catalog in (NEXUS, CATALOG, SC_CATALOG, AGENT_SESSION_CATALOG):
+    for catalog in (
+        FEATURES,
+        CATALOG,
+        SC_CATALOG,
+        AGENT_SESSION_CATALOG,
+        SECRET_CATALOG,
+    ):
         iam._register_catalog(catalog)
     h = IAMHarness(iam)
     workspace = h.register(WS)
     people = {"ada": h.user("ada")}
     h.attach("builtin.admin", people["ada"].id, workspace)
+    h.grant(
+        people["ada"].id,
+        statement("Allow", ["nexus:UseFeature"], ["${scope}/nexus:feature/work"]),
+        scope=workspace,
+    )
     sc.set_services(IEngine.Services(iam=iam))
+
+    profile, services = FAKE, {}
+    credentials = None
+    if given is not None:
+        values = MemorySecrets()
+        values.values.update(given)
+        services = {"secret": wire(Secret([values]), iam)}
+        credentials = Delivery(services["secret"])
+        profile = dataclasses.replace(
+            FAKE,
+            secrets=tuple(
+                (f"FAKE_KEY_{n}", "generic", name) for n, name in enumerate(given)
+            ),
+        )
 
     bus = LocalBus()
     sandboxes = Sandboxes(tmp_path / "sandboxes")
@@ -472,11 +547,12 @@ def landing_world(
         tmp_path,
         sandboxes=sandboxes,
         publisher=LivePublisherBusAdapter(bus),
-        profiles=(FAKE,),
+        profiles=(profile,),
+        credentials=credentials,
         clock=FakeClock(datetime.now(UTC)),
         settings=RunnerSettings(idle_check_seconds=0, idle_stop_seconds=600),
     )
-    agent.set_services(IEngine.Services(iam=iam))
+    agent.set_services(IEngine.Services(iam=iam, **services))
     agent.start_runner("engine-1")
 
     # As `WorkService.agent_sessions` binds them: each run's session clones its project's repository.
@@ -486,7 +562,16 @@ def landing_world(
         lambda w, p: holder[0]._project_container(w, p),
         {"claude": FAKE.id},
         repository_of=lambda w, p: holder[0]._project_repository(w, p),
+        usable=lambda *asked: holder[0]._usable_at_a_start(*asked),
     )
+
+    def scan(workspace: str, runs: Any) -> Any:
+        if given is None:
+            return InMemorySecretScan({})
+        binding = holder[0].landing_binding()
+        assert binding is not None and binding.scan is not None
+        return binding.scan(workspace, runs)
+
     host = WorkHost(
         work_store,
         object_storage,
@@ -496,7 +581,7 @@ def landing_world(
         heads=SourceControlBranchHeads(sc),
         landing=LandingBinding(
             sc,
-            scan=lambda workspace, runs: InMemorySecretScan({}),
+            scan=scan,
             acting=CallActing(),
             refresh_every=times.refresh_every,
             check_every=times.check_every,
@@ -507,9 +592,12 @@ def landing_world(
             poll=times.poll,
         ),
     )
-    work = WorkService(host, InMemoryHistory())
+    # As the engine's: the name of the fake agent's profile is the one `runs` starts.
+    work = WorkService(host, InMemoryHistory(), profiles={"claude": FAKE.id})
     holder.append(work)
-    work.set_services(IEngine.Services(iam=iam, source_control=sc))
+    work.set_services(
+        IEngine.Services(iam=iam, source_control=sc, agent_session=agent, **services)
+    )
     AgentSessionRunEvents(bus).follow(host.session_reported)
     host.start()
     wait_for(lambda: host.serving, what="the work lease")
@@ -575,23 +663,33 @@ def built(
     if new_branch:
         world.lands_on_a_new_branch(task.id)
     world.move(task.id, "in_progress")
-    session_id = world.working(task.id)
+    return (task.id, *builds(world, task.id, repository))
+
+
+def builds(
+    world: World, task_id: int, repository: str, content: str = FIRST
+) -> tuple[str, str]:
+    """The task's build, once it works: it pushes `content` on its branch and moves the task to Review. The branch and
+    the pushed head."""
+    session_id = world.working(task_id)
     with world.as_ada():
-        changes = world.work.get_changes(task.id)
+        changes = world.work.get_changes(task_id)
     branch = changes.branch
     assert branch and changes.nothing == "unpushed"
     assert world.sandboxes.clones[session_id] == (repository, branch, (MAIN,))
+    # Its reviewers clone the branch from the forge: its brief asks it to push.
+    assert "`git push -u origin HEAD`" in world.told(session_id)
     world.forge.clean(repository, branch)
-    head = world.push(repository, branch, FIRST, "Check the password")
+    head = world.push(repository, branch, content, "Check the password")
     try:
         world.agent_moves(session_id, "review")
         world.release(session_id)
-        world.wait(lambda: world.status(task.id) == "stopped", "the build to stop")
+        world.wait(lambda: world.status(task_id) == "stopped", "the build to stop")
     except BaseException:
         # The scenario's own clean-up never starts: the branch must not stay.
         world.forge.clean(repository, branch)
         raise
-    return task.id, branch, head
+    return branch, head
 
 
 def in_qa(world: World, task_id: int) -> int:
@@ -955,3 +1053,116 @@ def a_new_branch_task_with_a_push_after_the_review_merges_nothing(
     finally:
         world.forge.clean(repository, branch)
         world.forge.clean(repository, new)
+
+
+def a_build_moves_on_once_its_work_is_pushed(world: World, repository: str) -> None:
+    """The agent's own move, as ABI's MCP route makes it (`WorkService.agent_task`, with its session's clone): refused
+    while the forge lacks the branch, then while it lacks the clone's last commit; it goes on once all is pushed."""
+    project_id = project_on(world, repository)
+    with world.as_ada():
+        task = world.work.create_task(project_id, NewTask(world.title, stage="ready"))
+    world.move(task.id, "in_progress")
+    session = world.agent.store.get_session(world.working(task.id))
+    with world.as_ada():
+        branch = world.work.get_changes(task.id).branch
+    cloned, container = session.repository, session.container
+    assert branch and cloned and container
+    commit = ["c1" * 20]
+
+    def moves() -> dict[str, Any]:
+        clone = AgentClone(cloned, lambda: commit[0])
+        with world.as_ada():
+            return world.work.agent_task(
+                session.id, container, "move", {"stage": "review"}, clone
+            )
+
+    world.forge.clean(repository, branch)
+    try:
+        with pytest.raises(WorkInvalid, match=f"has no branch {branch}.*git push"):
+            moves()
+        pushed = world.push(repository, branch, FIRST, "Check the password")
+        with pytest.raises(WorkInvalid, match="does not have c1c1c1c1c1c1.*git push"):
+            moves()
+        assert world.stage(task.id) == "in_progress"
+
+        commit[0] = pushed
+        assert moves()["moved"] and world.stage(task.id) == "review"
+        world.release(session.id)
+    finally:
+        world.forge.clean(repository, branch)
+
+
+def a_branch_its_owner_may_not_list_stops_no_build(
+    world: World, repository: str
+) -> None:
+    """The forge's list hides a branch from who may not list it, and says nothing: the build's agent can't push what
+    is there already, so its move goes on, and a note on the task says that nobody checked."""
+    project_id = project_on(world, repository)
+    with world.as_ada():
+        task = world.work.create_task(project_id, NewTask(world.title, stage="ready"))
+    world.move(task.id, "in_progress")
+    session = world.agent.store.get_session(world.working(task.id))
+    cloned, container = session.repository, session.container
+    assert cloned and container
+    ada = world.people["ada"].id
+    world.h.grant(ada, statement("Deny", ["source_control:ListBranches"], ["*"]))
+
+    with world.as_ada():
+        moved = world.work.agent_task(
+            session.id,
+            container,
+            "move",
+            {"stage": "review"},
+            AgentClone(cloned, lambda: "c1" * 20),
+        )
+        notes = [note.body for note in world.work.get_task(task.id).notes]
+    assert moved["moved"] and world.stage(task.id) == "review"
+    assert any("may not list that branch on the forge" in body for body in notes)
+    world.release(session.id)
+
+
+def a_review_compares_with_what_its_build_was_cut_from(
+    world: World, repository: str
+) -> None:
+    """What a Review agent is told to compare with is what the sandbox of the build was asked to cut from, in the same
+    order: for a subtask whose family branch is not on the forge yet, and for a task that lands on a new branch."""
+    project_id = project_on(world, repository)
+    with world.as_ada():
+        world.sc.create_branch(repo_id=repository, name="develop", from_ref=MAIN)
+        whole = world.work.create_task(project_id, NewTask("Whole job", stage="ready"))
+        login = world.work.create_task(project_id, NewTask("Login", stage="ready"))
+
+        async def split() -> Any:
+            board = (await world.host.workspace(WS)).board
+            await board.choose_target(whole.id, "develop")
+            await board.add_subtask(whole.id, "One part")
+            return await board.subtasks(whole.id)
+
+        [part] = world.host.run(split)
+    new = world.lands_on_a_new_branch(login.id)
+
+    for task_id, points in (
+        (part.id, (f"work/{whole.id}-whole-job", "develop")),
+        (login.id, (MAIN,)),
+    ):
+        world.move(task_id, "in_progress")
+        build = world.working(task_id)
+        _, branch, cut_from = world.sandboxes.clones[build]
+        assert branch and cut_from == points
+        world.push(repository, branch, FIRST, "Work")
+        world.agent_moves(build, "review")
+        world.release(build)
+        told = world.wait(
+            partial(_review_told, world, task_id), "the brief of the Review agent"
+        )
+        asked = re.findall(r"see the changes with `git diff (\S+)\.\.\.HEAD`", told)
+        asked += re.findall(r"compare with `([^`]+)` instead", told)
+        assert asked == [f"origin/{point}" for point in points]
+        assert f"origin/{new}" not in told
+
+
+def _review_told(world: World, task_id: int) -> str:
+    with world.as_ada():
+        runs = world.work.get_task(task_id).runs
+    session = next((r.session_id for r in runs if r.agent == "review"), None)
+    return world.told(session) if session else ""

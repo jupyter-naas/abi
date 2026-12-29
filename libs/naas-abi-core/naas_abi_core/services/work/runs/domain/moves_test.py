@@ -129,8 +129,9 @@ def test_splitting_needs_a_split_column_on_a_workflow_with_a_subtask_workflow():
 
 def test_landing_again_is_for_the_column_that_lands():
     assert (
-        landing_again(Stay(STANDARD, "done"), ": then nothing")
-        == "When the way is clear, run `task.land`: then nothing."
+        landing_again(Stay(STANDARD, "done"))
+        == "When the way is clear, write a note that says so with `task.note`, then stop: I land the task again with "
+        "Retry, or a workspace administrator does when I may not."
     )
     assert landing_again(Stay(STANDARD, "qa")) == ""
     assert "write what you found for the builder" in send_backs(Stay(STANDARD, "done"))

@@ -32,6 +32,11 @@ starts with no clone, as before.
 (`claude` -> `claude-code`), else the profile whose id is the provider's. The profile chooses the model: the
 workspace's offer is checked by the `agent_session` service.
 
+**The recipient.** `recipient(spec)` says, before a start, whose session it makes and the keys it could give them: the
+filled slots of the profile the start names, read as that person where the start reads it, that they may `Use` in the
+project's container (`usable`, the check of the delivery). Names only. The start may give fewer: a person's own login
+replaces the organisation's key.
+
 **States.** `stopped` (no live agent: it stopped when idle, or the engine restarted) and `closed` are an ended session
 to the stage engine (`SessionState.CLOSED`); a resume starts its agent again.
 
@@ -47,7 +52,7 @@ import asyncio
 import dataclasses
 import logging
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from typing import Any
 
 from naas_abi_core.engine.call_context import (
@@ -76,6 +81,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
 from naas_abi_core.services.iam.IAMPorts import IAMError, PermissionDeniedError
 from naas_abi_core.services.iam.roles import WORK_ACCOUNT
 from naas_abi_core.services.work.runs.domain.models import (
+    Recipient,
     SessionBlocked,
     SessionFailed,
     SessionGone,
@@ -120,7 +126,9 @@ class AgentSessionRuns:
     `project_container(workspace_id, project_id)`: the IAM container of a project, where its runs' sessions are
     placed. `profiles`: the profile of each agent provider. `forge_user(person, repository)`: makes the person's forge
     user, which the clone of a repository needs, and gives it the access to `repository` IAM lets the person have,
-    before a session that clones one starts (sync, in the worker thread; it raises why it can't)."""
+    before a session that clones one starts (sync, in the worker thread; it raises why it can't).
+    `usable(person, container, keys)`: the keys of these the person may `Use` in the container now (sync, in a worker
+    thread; it raises when it can't tell); None: each counts (no secret service to ask)."""
 
     def __init__(
         self,
@@ -129,12 +137,14 @@ class AgentSessionRuns:
         profiles: Mapping[str, str] | None = None,
         repository_of: Callable[[str, int], str | None] | None = None,
         forge_user: Callable[[str, str], None] | None = None,
+        usable: Callable[[str, str, Sequence[str]], Collection[str]] | None = None,
     ) -> None:
         self._sessions = sessions
         self._project_container = project_container
         self._profiles = dict(profiles or {})
         self._repository_of = repository_of
         self._forge_user = forge_user
+        self._usable = usable
         # What each run started here lately gave: a repeat of a start gives it again.
         self._by_run: OrderedDict[str, SessionStarted] = OrderedDict()
 
@@ -186,6 +196,33 @@ class AgentSessionRuns:
         self._remember(spec.run_id, started)
         return started
 
+    async def recipient(self, spec: SessionStart) -> Recipient:
+        person = current_call_context().user
+        if person is None or spec.workspace_id is None or spec.project_id is None:
+            return Recipient(person.id if person is not None else None, None)
+        owner, workspace_id, project_id = person.id, spec.workspace_id, spec.project_id
+        profile = self.profile_of(spec.preset.provider)
+
+        def keys() -> tuple[str, ...]:
+            container = self._project_container(workspace_id, project_id)
+            with inside(container):
+                view = self._sessions.get_profile(profile, workspace_id=workspace_id)
+            slots = _filled(view.profile.spec.secrets.values())
+            if not slots or self._usable is None:
+                return slots
+            may = set(self._usable(owner, container, slots))
+            return tuple(key for key in slots if key in may)
+
+        try:
+            return Recipient(owner, await asyncio.to_thread(keys))
+        except Exception:  # not read: recorded as not known, and the landing decides
+            log.warning(
+                "work: the secrets that the start of %s could give were not read",
+                spec.run_id,
+                exc_info=True,
+            )
+            return Recipient(owner, None)
+
     def _ensure_forge_user(self, repository: str) -> None:
         """The caller's person's forge user and its access to `repository`, before their session clones it: its git
         token is that forge user's. Raises SessionFailed saying why it can't be made."""
@@ -211,7 +248,7 @@ class AgentSessionRuns:
         then reads its profile at the landing."""
         copy = getattr(session, "profile", None)
         if copy is not None:
-            return tuple(dict.fromkeys(key for _env, _kind, key in copy.secrets if key))
+            return _filled(key for _env, _kind, key in copy.secrets)
         try:
             view = self._sessions.get_profile(profile, workspace_id=workspace_id)
         except Exception:  # noqa: BLE001 - not read: the landing reads it, and stops by its name if it can't
@@ -219,9 +256,7 @@ class AgentSessionRuns:
                 "work: the secrets of profile %s were not read at a start", profile
             )
             return None
-        return tuple(
-            dict.fromkeys(key for key in view.profile.spec.secrets.values() if key)
-        )
+        return _filled(view.profile.spec.secrets.values())
 
     async def resume(
         self, session_id: str, prompt: str, task_id: int | None = None
@@ -318,6 +353,11 @@ class AgentSessionRuns:
                 return self._sessions.stream(session_id, after_seq=after_seq)
 
         return _failing(opened)
+
+
+def _filled(keys: Iterable[str | None]) -> tuple[str, ...]:
+    """The key of each filled secret slot, once."""
+    return tuple(dict.fromkeys(key for key in keys if key))
 
 
 def cut_points(spec: SessionStart) -> tuple[str, ...]:

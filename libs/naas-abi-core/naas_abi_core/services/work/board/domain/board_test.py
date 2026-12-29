@@ -1187,7 +1187,7 @@ async def test_a_reviewer_sends_work_back_only_with_findings_from_this_round(
 
     with pytest.raises(
         InvalidTask,
-        match=r"Write your findings.*`work task note`.*`work task move in_progress` again",
+        match=r"Write your findings.*`task_note`.*`task_move` to in_progress again",
     ):
         await board.agent_move(AGENT, "in_progress")
 
@@ -3884,7 +3884,7 @@ async def test_the_agent_of_a_column_that_splits_gives_its_whole_plan_to_split(
 
     assert (
         str(refused.value)
-        == "In Scoping, give the whole plan to `work task split`: it keeps the subtasks that have started and replaces the others."
+        == "In Scoping, give the whole plan to `task_split`: it keeps the subtasks that have started and replaces the others."
     )
     assert await late.subtasks(task.id) == []
 
@@ -7496,7 +7496,7 @@ async def test_ten_tasks_from_one_task_and_no_more_archived_ones_counting_delete
 
     with pytest.raises(
         InvalidTask,
-        match=rf"^#{origin.id} has made 10 tasks already, the most one task makes: put the work in a note on your task instead \(`work task note`\)",
+        match=rf"^#{origin.id} has made 10 tasks already, the most one task makes: put the work in a note on your task instead \(`task_note`\)",
     ):
         await board.agent_create_task(AGENT, "T10")
     assert len(await board.notes(origin.id)) == 10

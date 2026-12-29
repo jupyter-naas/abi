@@ -18,6 +18,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     Run,
     RunStatus,
     SecretsUnopened,
+    Unopened,
 )
 from naas_abi_core.services.work.runs.domain.providers import AgentPreset
 
@@ -36,6 +37,7 @@ def run(
     base: str | None = None,
     keys: tuple[str, ...] | None = None,
     role: Role = Role.BUILDS,
+    person: str | None = None,
 ) -> Run:
     return dataclasses.replace(
         Run(
@@ -52,6 +54,7 @@ def run(
         branch=branch,
         base=base,
         secret_keys=keys,
+        person=person,
     )
 
 
@@ -150,7 +153,9 @@ async def test_a_profile_not_read_for_a_run_with_no_keys_stops_the_scan_by_its_n
     keys = RunSecretKeys(runs, lambda provider: provider, lambda p: None)
     with pytest.raises(SecretsUnopened) as refused:
         await keys(1, "work/1")
-    assert refused.value.names == ("the secrets of agent profile gone",)
+    assert refused.value.reasons == {
+        "the secrets of agent profile gone": Unopened.NOT_READ
+    }
 
 
 async def test_the_keys_a_run_s_session_got_stand_for_the_keys_of_its_profile():
@@ -201,5 +206,72 @@ async def test_keys_no_launch_recorded_count_only_for_those_their_starter_may_us
     assert await keys(1, "work/1") == ("ORG_KEY",)
     with pytest.raises(SecretsUnopened) as stopped:
         await keys(1, "work/2")
-    assert stopped.value.names == ("ORG_KEY",)
+    assert stopped.value.reasons == {"ORG_KEY": Unopened.NOT_YOURS}
     assert asked == [("s-old", ("ORG_KEY", "DB_PASSWORD")), (None, ("ORG_KEY",))]
+
+
+def none_usable(session_id, keys):
+    """The mover may use no key, and no starter is known."""
+    return (), tuple(keys)
+
+
+async def test_a_run_that_was_given_nothing_adds_no_key_and_reads_no_profile():
+    runs = await runs_of(
+        run("refused", 1, "claude", branch="work/1", keys=(), person="ada"),
+        run("early", 1, "claude", branch="work/1", keys=()),
+    )
+    keys = RunSecretKeys(
+        runs, lambda provider: provider, refusing, usable=lambda *asked: refusing("any")
+    )
+    assert await keys(1, "work/1") == ()
+
+
+async def test_the_keys_a_start_with_no_known_result_recorded_need_no_right_of_the_mover():
+    runs = await runs_of(
+        run("a", 1, "claude", branch="work/1", keys=("ORG_KEY",), person="ada")
+    )
+    keys = RunSecretKeys(runs, lambda provider: provider, refusing, usable=none_usable)
+    assert await keys(1, "work/1") == ("ORG_KEY",)
+
+
+async def test_a_start_whose_keys_could_not_be_read_is_checked_for_the_mover():
+    runs = await runs_of(run("a", 1, "claude", branch="work/1", person="ada"))
+    keys = RunSecretKeys(
+        runs, lambda provider: provider, lambda p: {"a": "ORG_KEY"}, usable=none_usable
+    )
+    with pytest.raises(SecretsUnopened) as stopped:
+        await keys(1, "work/1")
+    assert stopped.value.reasons == {"ORG_KEY": Unopened.NOT_YOURS}
+
+
+async def test_a_session_that_is_not_read_still_stops_the_scan_whatever_the_run_recorded():
+    lost = dataclasses.replace(
+        run("a", 1, "claude", branch="work/1", keys=("ORG_KEY",), person="ada"),
+        session_id="s-lost",
+    )
+    keys = RunSecretKeys(
+        await runs_of(lost),
+        lambda provider: provider,
+        refusing,
+        given=lambda session_id: None,
+        usable=none_usable,
+    )
+    with pytest.raises(SecretsUnopened) as stopped:
+        await keys(1, "work/1")
+    assert stopped.value.reasons == {"ORG_KEY": Unopened.NOT_YOURS}
+
+
+async def test_each_reason_that_stops_the_scan_is_kept_with_its_name():
+    runs = await runs_of(
+        run("a", 1, "claude", branch="work/1", keys=("OLD_KEY",)),
+        run("b", 1, "gone", branch="work/1"),
+    )
+    keys = RunSecretKeys(
+        runs, lambda provider: provider, lambda p: None, usable=none_usable
+    )
+    with pytest.raises(SecretsUnopened) as stopped:
+        await keys(1, "work/1")
+    assert stopped.value.reasons == {
+        "OLD_KEY": Unopened.NOT_YOURS,
+        "the secrets of agent profile gone": Unopened.NOT_READ,
+    }

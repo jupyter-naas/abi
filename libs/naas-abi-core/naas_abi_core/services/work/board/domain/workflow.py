@@ -90,23 +90,23 @@ def check_agent_writes(task: Task, agent: AgentLink, workflow: Workflow) -> None
         return
     if stay is None:
         raise InvalidTask(
-            f"#{task.id} takes no changes from this agent. `work task show` still prints it."
+            f"#{task.id} takes no changes from this agent. `task_show` still prints it."
         )
     here = workflow.label(task.stage)
     if stay.stage != task.stage:
         raise InvalidTask(
             f"You worked on #{task.id} in {workflow.label(stay.stage)}, and it is in {here} now: it takes no more "
-            "changes from you. `work task show` still prints it."
+            "changes from you. `task_show` still prints it."
         )
     raise InvalidTask(
         f"#{task.id} came back to {here} after you were linked to it: it takes no more changes from you. "
-        "`work task show` still prints it."
+        "`task_show` still prints it."
     )
 
 
 def _may(workflow: Workflow, column: str) -> str:
     """Where agents may move a task from `column`, as a sentence without its full stop: the approving moves apart, since
-    `work task approve` takes them."""
+    `task_approve` takes them."""
     edges = [edge for edge in workflow.edges_from(column) if edge.by is By.AGENTS]
     plain = " or ".join(edge.target for edge in edges if not edge.approves)
     approving = " or ".join(edge.target for edge in edges if edge.approves)
@@ -152,7 +152,7 @@ def agent_edge(workflow: Workflow, column: str, target: str) -> Edge:
 
 
 def approving_edge(workflow: Workflow, column: str) -> Edge:
-    """The edge `work task approve` takes from `column`: its only approving one, which agents take."""
+    """The edge `task_approve` takes from `column`: its only approving one, which agents take."""
     edges = [edge for edge in workflow.edges_from(column) if edge.approves]
     here = workflow.label(column)
     if not edges:
@@ -172,7 +172,7 @@ def approving_edge(workflow: Workflow, column: str) -> Edge:
     if len(edges) > 1:
         targets = " or ".join(edge.target for edge in edges)
         raise InvalidTask(
-            f"{here} approves on more than one move, to {targets}: run `work task move <column>` with the one you mean."
+            f"{here} approves on more than one move, to {targets}: run `task_move` with the one you mean."
         )
     [edge] = edges
     if edge.by is By.YOU:
@@ -198,11 +198,8 @@ def check_agent_land(workflow: Workflow, column: str) -> None:
 
 
 def split_columns(workflow: Workflow) -> str:
-    """The labels of the columns tasks split in, for a refusal: "Scoping", "Scoping or Design"."""
-    return (
-        " or ".join(column.label for column in workflow.columns if column.split)
-        or "no column"
-    )
+    """The labels of the columns tasks split in, for a refusal: "Scoping", "Scoping or Design"; empty for none."""
+    return " or ".join(column.label for column in workflow.columns if column.split)
 
 
 def author_in(workflow: Workflow, column: str) -> str:
@@ -262,12 +259,12 @@ def check_note(
     if workflow.backward(edge):
         raise InvalidTask(
             "Write your findings before sending the task back: you haven't added a note since it entered "
-            f"{here}. Add one saying what needs changing with `work task note`, then run "
-            f"`work task move {edge.target}` again."
+            f"{here}. Add one saying what needs changing with `task_note`, then run "
+            f"`task_move` to {edge.target} again."
         )
     raise InvalidTask(
         f"Write a note before moving the task on: you haven't added one since it entered {here}. Add one with "
-        f"`work task note`, then run `work task move {edge.target}` again."
+        f"`task_note`, then run `task_move` to {edge.target} again."
     )
 
 

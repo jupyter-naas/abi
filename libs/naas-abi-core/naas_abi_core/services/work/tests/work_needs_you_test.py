@@ -14,6 +14,7 @@ the first is answered.
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -650,12 +651,8 @@ def test_a_report_that_came_before_the_host_followed_its_session_is_not_lost(
     _held_by(world, key)
 
 
-def test_a_taken_wait_reaches_its_coordinator_when_the_bus_loses_the_request_s_report(
-    world, monkeypatch
-):
-    """The work service took the wait of the build's request: the host reads the session itself until it sees it
-    wait, so the coordinator is woken at once although the bus lost every report of the run's session (else: at the
-    next sweep, 300 s)."""
+def _loses_run_reports(world: World, monkeypatch: Any) -> None:
+    """The bus loses every report of a run's session, not those of the coordinators' sessions."""
     from naas_abi_core.services.work.runs.adapters.secondary import agent_session_runs
 
     host = world.host
@@ -676,6 +673,15 @@ def test_a_taken_wait_reaches_its_coordinator_when_the_bus_loses_the_request_s_r
             callback(payload)
 
     monkeypatch.setattr(coordinators.LocalBus, "publish", lossy)
+
+
+def test_a_taken_wait_reaches_its_coordinator_when_the_bus_loses_the_request_s_report(
+    world, monkeypatch
+):
+    """The work service took the wait of the build's request: the host reads the session itself until it sees it
+    wait, so the coordinator is woken at once although the bus lost every report of the run's session (else: at the
+    next sweep, 300 s)."""
+    _loses_run_reports(world, monkeypatch)
     project = _project(world)
     _asking(world.work)
     key = project_key(project.id, world.people["mia"].id)
@@ -684,3 +690,59 @@ def test_a_taken_wait_reaches_its_coordinator_when_the_bus_loses_the_request_s_r
     _held_by(world, key)
     _taken(world, run, (request_id,))
     assert _items(world, "mia") == []
+
+
+def test_the_first_request_of_an_agent_that_comes_back_is_its_coordinator_s(
+    world, monkeypatch
+):
+    """The build stopped at the idle limit and its person answers it: it asks a permission before the host heard that
+    it runs again (here the bus loses every report). Its run goes on then, and the wait is the coordinator's."""
+    from naas_abi_core.services.work.host import host as host_module
+
+    project = _project(world)
+    _asking(world.work)
+    key = project_key(project.id, world.people["mia"].id)
+    _switch(world, "mia", f"project:{project.id}")
+    task, run, request_id = _run_asking(world, "mia", project)
+    _held_by(world, key)
+    _answer(world, run, request_id)
+
+    def status() -> str:
+        with world.as_("mia"):
+            return world.work.get_task(task.id).runs[0].status
+
+    def state() -> str:
+        return world.agent.store.get_session(run).state.value
+
+    wait_for(lambda: state() == "idle", what="the turn's end")
+    runner = world.agent.runner
+    limits = runner.settings
+    monkeypatch.setattr(
+        runner, "settings", dataclasses.replace(limits, idle_stop_seconds=0)
+    )
+    runner.check_idle()
+    monkeypatch.setattr(runner, "settings", limits)
+    wait_for(lambda: state() == "stopped" and status() == "exited", what="the end")
+
+    async def swept() -> None:  # the host then follows the ended session no longer
+        await world.host._follow_up(WS, await world.host.workspace(WS))
+
+    def forgotten() -> bool:
+        with as_service_account("engine"):
+            world.on_loop(swept)
+        return run not in world.host._following
+
+    # Again when the host's own sweep ran at the same time, with a read from before the end.
+    wait_for(forgotten, what="the host to follow it no longer")
+    _loses_run_reports(world, monkeypatch)
+    # The rule, not the speed of a loaded test machine: past these limits its person gets the wait.
+    monkeypatch.setattr(host_module, "FOLLOW_SECONDS", 20.0)
+    monkeypatch.setattr(agent_session_ports, "TAKE_SECONDS", 30.0)
+
+    with world.as_("mia"):
+        world.agent.prompt(run, "permission")
+
+    wait_for(lambda: status() == "needs_you", what="the run's return, asking")
+    [(asked, _kind)] = world.agent.store.get_session(run).open_requests
+    _taken(world, run, (asked,))
+    _held_by(world, key)

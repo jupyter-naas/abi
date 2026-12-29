@@ -8,7 +8,11 @@ from datetime import UTC, datetime
 
 from naas_abi_core.services.work.runs.adapters.secondary.workflow_view import seeded
 from naas_abi_core.services.work.runs.domain import briefs, moves
-from naas_abi_core.services.work.runs.domain.agent_tools import TOOLS, tool_names
+from naas_abi_core.services.work.runs.domain.agent_tools import (
+    TASK_TOOLS,
+    TOOLS,
+    tool_names,
+)
 from naas_abi_core.services.work.runs.domain.briefs import (
     Changes,
     FailedLanding,
@@ -143,8 +147,8 @@ def _pulls() -> list[PullRequestRecord]:
     ]
 
 
-def every_text() -> list[str]:
-    """Every brief and note, for every stay of the seeded workflows, every coordinator kind and the Master."""
+def run_texts() -> list[str]:
+    """Every brief and note of a run's agent, for every stay of the seeded workflows."""
     texts: list[str] = []
     for stay in _stays():
         texts += [
@@ -152,7 +156,7 @@ def every_text() -> list[str]:
             moves.send_backs(stay),
             moves.yours(stay),
             moves.splitting(stay),
-            moves.landing_again(stay, ": then it lands"),
+            moves.landing_again(stay),
             moves.late_subtasks(stay),
             moves.pinning(stay),
             moves.voting(stay),
@@ -235,6 +239,12 @@ def every_text() -> list[str]:
         briefs.ATTACH_ASK,
         briefs.SCREENSHOTS,
     ]
+    return texts
+
+
+def every_text() -> list[str]:
+    """Every brief and note: a run's agent's, every coordinator kind's and the Master's."""
+    texts = run_texts()
     started = StartedFor(
         "acme / web",
         "the acme/web coordinator",
@@ -296,6 +306,14 @@ def test_every_operation_a_brief_names_is_in_the_table():
     )
 
     assert unknown == set() and unknown_tools == set()
+
+
+def test_a_runs_brief_names_only_operations_its_agent_has_a_tool_for():
+    """Its brief says that each one is a tool (`OPERATIONS_ARE_TOOLS`): one with none is a call that fails."""
+    with_tool = {tool.operation for tool in TASK_TOOLS.values()}
+    named = {name for text in run_texts() for name in operation_names(text)}
+
+    assert named - with_tool == set()
 
 
 def test_every_operation_in_the_table_is_named_by_a_brief():
