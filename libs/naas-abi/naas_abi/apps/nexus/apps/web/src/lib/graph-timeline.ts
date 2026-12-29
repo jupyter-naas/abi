@@ -37,9 +37,9 @@ export interface TimelineAnswer {
   /** Property IRI -> its label. */
   properties: Record<string, string>;
 }
-/** The dates a graph carries, counted with its figures (`overview.temporal`). */
+/** The dates a graph carries, counted with its figures (`overview.temporal`); `region`: read through a temporal region. */
 export interface TemporalInventory {
-  properties: Array<{ property: string; label: string; kind: DateKind; class: string; count: number; first: string; last: string }>;
+  properties: Array<{ property: string; label: string; kind: DateKind; region: boolean; class: string; count: number; first: string; last: string }>;
   /** Class IRI -> its individuals placed in time. */
   dated: Record<string, number>;
   /** Those placed by the temporal region they occupy (BFO), without the dates they hold themselves. */
@@ -170,9 +170,12 @@ function marksOf(low: number, high: number, { unit, by }: Step): number[] {
   return found;
 }
 
+/** What a row has to show: its dates or, for want of any, when it was recorded. */
+export const shownDates = (item: TimelineItem) => (item.recorded ? [item.recorded] : item.dates);
+
 /** From the first to the last date of the rows, or as far as the period says; `null` without a row. */
 export function timelineAxis(items: TimelineItem[], from: string, to: string): TimelineAxis | null {
-  const spans = items.flatMap((item) => [...item.dates, ...(item.recorded ? [item.recorded] : [])].map((date) => dateSpan(date.value))).filter((span): span is Span => span !== null);
+  const spans = items.flatMap((item) => shownDates(item).map((date) => dateSpan(date.value))).filter((span): span is Span => span !== null);
   const since = isDay(from) ? dateSpan(from) : null;
   const until = isDay(to) ? dateSpan(to) : null;
   if (!spans.length) return null;
@@ -197,10 +200,8 @@ const within = (value: number) => Math.min(100, Math.max(0, value));
 interface RowShape {
   /** Its interval, in % of the axis; an open side is not stated, and drawn to the axis's end. */
   bar: { x: number; width: number; openStart: boolean; openEnd: boolean } | null;
-  /** Its events, and the two dates of an interval that ends before it starts. */
+  /** Its events, when it was recorded, and the two dates of an interval that ends before it starts. */
   points: Array<{ x: number; width: number; value: string }>;
-  /** When it was recorded, if that is all there is. */
-  recorded: { x: number; width: number } | null;
 }
 
 export function rowShape(item: TimelineItem, axis: TimelineAxis): RowShape {
@@ -212,14 +213,15 @@ export function rowShape(item: TimelineItem, axis: TimelineAxis): RowShape {
     const until = end ? within(axisPosition(end.high, axis)) : 100;
     if (until > x) bar = { x, width: until - x, openStart: !start, openEnd: !end };
   }
-  const point = ({ value }: TimelineDate) => {
-    const span = dateSpan(value);
-    if (!span || span.high < axis.low || span.low > axis.high) return [];
-    const x = within(axisPosition(span.low, axis));
-    return [{ x, width: within(axisPosition(span.high, axis)) - x, value }];
-  };
-  const points = item.dates.filter((date) => date.kind === 'event' || item.contradictory).flatMap(point);
-  return { bar, points, recorded: (item.recorded && point(item.recorded)[0]) || null };
+  const points = shownDates(item)
+    .filter((date) => date.kind === 'event' || date.kind === 'recorded' || item.contradictory)
+    .flatMap(({ value }) => {
+      const span = dateSpan(value);
+      if (!span || span.high < axis.low || span.low > axis.high) return [];
+      const x = within(axisPosition(span.low, axis));
+      return [{ x, width: within(axisPosition(span.high, axis)) - x, value }];
+    });
+  return { bar, points };
 }
 
 /** Rows by class, the processes' first, in the order they were read. */
@@ -274,18 +276,14 @@ interface InventoryEntry {
   classes: Array<{ uri: string; count: number }>;
 }
 
-/** The dates a graph carries, by family; with `shown`, only those of the options that are on. */
-export function inventoryFamilies(
-  inventory: TemporalInventory,
-  bucketOf: (classUri: string) => BfoBucketDef,
-  shown: Pick<TimelineState, 'own' | 'recorded'> = { own: true, recorded: true },
-): Record<DateFamily, InventoryEntry[]> {
+/** The dates a graph carries, by family: those of the regions, with `own` those the individuals hold, and the recorded ones. */
+export function inventoryFamilies(inventory: TemporalInventory, bucketOf: (classUri: string) => BfoBucketDef, own: boolean): Record<DateFamily, InventoryEntry[]> {
   const found = Object.fromEntries(DATE_FAMILIES.map((family) => [family, new Map()])) as Record<DateFamily, Map<string, InventoryEntry>>;
   for (const item of inventory.properties) {
     const bucket = bucketOf(item.class);
     // When a region or an instant was recorded says nothing of the graph's individuals.
     if (isTime(bucket)) continue;
-    if (item.kind === 'recorded' ? !shown.recorded : !shown.own && !inventory.by_region[item.class]) continue;
+    if (item.kind !== 'recorded' && !own && !item.region) continue;
     const family: DateFamily = item.kind === 'event' || item.kind === 'recorded' ? item.kind : isProcess(bucket) ? 'process' : bucket.type === 'Unknown' ? 'interval' : 'validity';
     const entry = found[family].get(item.property);
     if (!entry) {
@@ -294,7 +292,9 @@ export function inventoryFamilies(
     }
     if (item.first < entry.first) entry.first = item.first;
     if (item.last > entry.last) entry.last = item.last;
-    entry.classes.push({ uri: item.class, count: item.count });
+    const known = entry.classes.find((cls) => cls.uri === item.class);
+    if (known) known.count += item.count;
+    else entry.classes.push({ uri: item.class, count: item.count });
   }
   return Object.fromEntries(DATE_FAMILIES.map((family) => [family, [...found[family].values()]])) as Record<DateFamily, InventoryEntry[]>;
 }

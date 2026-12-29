@@ -118,11 +118,11 @@ function TimelineGroup({ title, hint, color, count, more = false, children }: { 
 const TimelineRow = memo(function TimelineRow({ item, axis, color, selected, onSelect }: { item: TimelineItem; axis: TimelineAxis | null; color: string; selected: boolean; onSelect: (item: TimelineItem) => void }) {
   const t = useTranslations('graph.timelineMode');
   const format = useFormatter();
-  const recorded = item.recorded ? t('recordedOn', { date: writtenDate(format, item.recorded.value) }) : '';
+  const noDate = item.recorded ? t('recordedOn', { date: writtenDate(format, item.recorded.value) }) : t('noDate');
   // "Oct 1, 2019 – Mar 15, 2021", an unknown side said; its events, when it has no interval.
   const when = () => {
     const events = item.dates.filter((date) => date.kind === 'event').map((date) => writtenDate(format, date.value));
-    if (!item.start && !item.end) return events.length ? format.list(events, { type: 'unit' }) : recorded || t('noDate');
+    if (!item.start && !item.end) return events.length ? format.list(events, { type: 'unit' }) : noDate;
     const start = item.start ? writtenDate(format, item.start) : t('startUnknown');
     const end = item.end ? writtenDate(format, item.end) : t('endUnknown');
     return t('interval', { start, end });
@@ -135,11 +135,7 @@ const TimelineRow = memo(function TimelineRow({ item, axis, color, selected, onS
       <span dir="auto" className="graph-timeline-name own-direction">{name}</span>
       <span className="sr-only">{said}</span>
       <span className="graph-timeline-track" dir="ltr" aria-hidden="true">
-        {shape?.recorded ? (
-          <span className="graph-timeline-point is-recorded" style={{ insetInlineStart: `${shape.recorded.x}%`, width: `${shape.recorded.width}%` }} />
-        ) : !item.dates.length ? (
-          <span className="graph-timeline-nodate">{recorded || t('noDate')}</span>
-        ) : null}
+        {!item.dates.length && !shape?.points.length ? <span className="graph-timeline-nodate">{noDate}</span> : null}
         {shape?.bar ? (
           <span
             className={['graph-timeline-bar', shape.bar.openStart && 'is-open-start', shape.bar.openEnd && 'is-open-end'].filter(Boolean).join(' ')}
@@ -147,7 +143,7 @@ const TimelineRow = memo(function TimelineRow({ item, axis, color, selected, onS
           />
         ) : null}
         {shape?.points.map((point) => (
-          <span key={`${point.value}|${point.x}`} className="graph-timeline-point" style={{ insetInlineStart: `${point.x}%`, width: `${point.width}%`, color }} />
+          <span key={`${point.value}|${point.x}`} className={item.recorded ? 'graph-timeline-point is-recorded' : 'graph-timeline-point'} style={{ insetInlineStart: `${point.x}%`, width: `${point.width}%`, color }} />
         ))}
       </span>
     </button>

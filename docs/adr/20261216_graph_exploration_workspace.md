@@ -39,8 +39,9 @@ loading the whole graph, and with nothing simulated when the data is not there.
      dates the individuals hold themselves (`abi:hire_date`), then, as a last resort, when those
      without any other date were recorded (a hollow mark in "No known date", that no period counts).
      The panel lists the properties of the options that are on.
-     An individual whose own dates are left out is never listed as undated, and a graph no region
-     dates offers its own dates in one click.
+     An individual whose own dates are left out is never listed as undated. The network places its
+     neighbours by the same dates: without the option, one with dates of its own alone is drawn as
+     having no dated temporal region. A graph no region dates offers its own dates in one click.
    - *Placed by the server.* `POST /explorer/timeline` (and its platform and organization twins)
      returns pages of individuals of the graphs the caller may read, latest first, with their dates
      and their place against a period: `in`, `maybe` or `out`. A date is every moment it may mean

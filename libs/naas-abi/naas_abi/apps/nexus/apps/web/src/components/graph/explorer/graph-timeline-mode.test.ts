@@ -55,8 +55,8 @@ const OVERVIEW = {
     dated: { 'urn:Work': 1 },
     by_region: { 'urn:Work': 1 },
     properties: [
-      { property: 'urn:began', label: 'began', kind: 'start', class: 'urn:Work', count: 1, first: '2019-10-01', last: '2019-10-01' },
-      { property: 'urn:created', label: 'created', kind: 'recorded', class: 'urn:Person', count: 2, first: '2026-01-01', last: '2026-01-01' },
+      { property: 'urn:began', label: 'began', kind: 'start', region: true, class: 'urn:Work', count: 1, first: '2019-10-01', last: '2019-10-01' },
+      { property: 'urn:created', label: 'created', kind: 'recorded', region: false, class: 'urn:Person', count: 2, first: '2026-01-01', last: '2026-01-01' },
     ],
   },
 } as unknown as ExplorerOverview;
@@ -137,7 +137,7 @@ describe('Timeline', () => {
     await settle();
     expect(box()?.checked).toBe(true);
     // The people, only ever recorded, come with it; the dated rows are not asked again.
-    expect(reads.slice(2).map((read) => read.body)).toEqual([expect.objectContaining({ undated: true, recorded: true, class_uris: ['urn:Work', 'urn:Person'] })]);
+    expect(reads.slice(2).map((read) => read.body)).toEqual([expect.objectContaining({ undated: true, recorded: true, class_uris: ['urn:Person', 'urn:Work'] })]);
     expect(groups()).toEqual(['Work', 'No known date']);
     expect(mounted.host.querySelectorAll('.is-recorded')).toHaveLength(1);
     expect([...mounted.host.querySelectorAll('.graph-timeline-row')].at(-1)?.textContent).toContain('Recorded Jan 1, 2026');
@@ -155,6 +155,24 @@ describe('Timeline', () => {
     await act(async () => option('Dates in properties')?.click());
     await settle();
     expect(reads.filter((read) => read.body.own_dates === true)).toHaveLength(1);
+  });
+
+  it('reads the dates before the figures of the graph are there, unless a class is hidden', async () => {
+    await show({}, null);
+    expect(reads.map((read) => read.body)).toEqual([{ graph_uris: ['urn:g'], limit: 100, offset: 0, own_dates: false }]);
+    expect(rows()).toEqual(['Job']);
+    await mounted.unmount();
+    reads.length = 0;
+    await show({ hidden: ['urn:Work'] }, null);
+    expect(reads).toEqual([]);
+  });
+
+  it('has no recorded class left in the network, where the option does not apply', async () => {
+    served.answer = (endpoint) => (endpoint.endsWith('/network') ? { items: [], neighbors: [], relations: [] } : page([job]));
+    await show({ recorded: true });
+    expect(option('Person')).toBeDefined();
+    await click('Temporal network');
+    expect(option('Person')).toBeUndefined();
   });
 
   it('has no option for recorded dates a graph does not carry', async () => {
@@ -218,7 +236,9 @@ describe('Timeline', () => {
     expect(reads.map((read) => read.endpoint.split('/').at(-1))).toEqual(['timeline', 'network', 'timeline']);
     expect(reads[0].body).toMatchObject({ from_date: '2020-05-01', to_date: '2020-05-01' });
     expect(reads[1].body).toMatchObject({ instance_uris: ['urn:Job'] });
-    expect(reads[2].body).toMatchObject({ instance_uris: ['urn:Alice', 'urn:Old'], from_date: '2020-05-01' });
+    // Placed by the same dates as the rows they are linked to.
+    expect(reads[2].body).toMatchObject({ instance_uris: ['urn:Alice', 'urn:Old'], from_date: '2020-05-01', own_dates: false });
+    expect(mounted.host.querySelector('.graph-timeline-legend')?.textContent).toContain('No dated temporal region');
     expect(mounted.host.querySelector('[data-canvas]')?.getAttribute('data-canvas')).toBe('Job:maybe,Alice:undated');
     expect(mounted.host.querySelector('.graph-workspace-notice')?.textContent).toContain('1 linked instance is left out');
   });

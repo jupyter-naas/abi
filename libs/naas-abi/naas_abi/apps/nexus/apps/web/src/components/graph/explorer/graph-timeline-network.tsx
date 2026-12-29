@@ -2,10 +2,10 @@
 
 /**
  * Timeline's network (#2028): the individuals a date or a period keeps, with what they are linked
- * to. A neighbour its own dates rule out is left out, one without a date stays and is drawn as
+ * to. A neighbour its dates rule out is left out, one without a date stays and is drawn as
  * undated: nothing is said to be active, or over, for want of a date.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { Notice } from '@/components/ui/notice';
 import { Loading } from '@/components/ui/spinner';
@@ -22,7 +22,7 @@ const STANDINGS: Standing[] = ['in', 'maybe', 'undated'];
 export function GraphTimelineNetwork({
   read,
   kept,
-  period,
+  placed,
   hidden,
   bucketOf,
   labels,
@@ -32,7 +32,8 @@ export function GraphTimelineNetwork({
   read: ReadExplorer;
   /** The first page of what the period keeps. */
   kept: TimelinePages;
-  period: Record<string, string>;
+  /** The period, and the dates that place the individuals in it: the same for the neighbours. */
+  placed: { own_dates: boolean; from_date?: string; to_date?: string };
   hidden: string[];
   bucketOf: (classUri: string) => BfoBucketDef;
   labels: Map<string, string>;
@@ -41,6 +42,8 @@ export function GraphTimelineNetwork({
 }) {
   const t = useTranslations('graph.timelineMode');
   const text = useText();
+  const own = placed.own_dates;
+  const standingLabel = useCallback((standing: Standing) => t(`standing.${standing === 'undated' && !own ? 'noRegion' : standing}`), [t, own]);
   const [found, setFound] = useState<{ answer: NetworkAnswer; neighbours: TimelineItem[] } | null>(null);
   const [error, setError] = useState<Text | null>(null);
   const seeds = kept.items;
@@ -53,7 +56,7 @@ export function GraphTimelineNetwork({
       const uris = seeds.map((item) => item.uri);
       const answer = await read<NetworkAnswer>('network', { instance_uris: uris, limit: uris.length }, controller.signal);
       const others = [...new Set(answer.neighbors.filter((item) => isShown(item, hidden, bucketOf)).map((item) => item.uri))].filter((uri) => !uris.includes(uri));
-      const dated = others.length ? await read<TimelineAnswer>('timeline', { ...period, instance_uris: others }, controller.signal) : null;
+      const dated = others.length ? await read<TimelineAnswer>('timeline', { ...placed, instance_uris: others }, controller.signal) : null;
       if (!controller.signal.aborted) setFound({ answer, neighbours: dated?.items ?? [] });
     };
     load().catch((reason) => {
@@ -77,10 +80,10 @@ export function GraphTimelineNetwork({
     () =>
       (network?.nodes ?? []).map((node) => {
         const bucket = bucketOf(node.class_uri ?? '');
-        const detail = [labels.get(node.class_uri ?? '') || node.class_label, node.standing === 'in' ? '' : t(`standing.${node.standing}`)].filter(Boolean).join(' · ');
+        const detail = [labels.get(node.class_uri ?? '') || node.class_label, node.standing === 'in' ? '' : standingLabel(node.standing)].filter(Boolean).join(' · ');
         return { id: node.uri, label: node.label || node.uri, detail, image: node.image, color: bucket.color, border: bucket.border, outline: node.standing === 'in' ? undefined : node.standing };
       }),
-    [network, bucketOf, labels, t],
+    [network, bucketOf, labels, standingLabel],
   );
 
   const failed = kept.error ?? error;
@@ -106,7 +109,7 @@ export function GraphTimelineNetwork({
           positions={positions}
           selectedId={selected}
           showEdgeLabels={false}
-          fitKey={`${JSON.stringify(period)}:${nodes.length}`}
+          fitKey={`${JSON.stringify(placed)}:${nodes.length}`}
           onSelect={(id) => onSelect((id && items.get(id)) || null)}
           ariaLabel={t('views.network')}
         />
@@ -115,7 +118,7 @@ export function GraphTimelineNetwork({
         {STANDINGS.map((standing) => (
           <li key={standing}>
             <span data-outline={standing} />
-            {t(`standing.${standing}`)}
+            {standingLabel(standing)}
           </li>
         ))}
       </ul>

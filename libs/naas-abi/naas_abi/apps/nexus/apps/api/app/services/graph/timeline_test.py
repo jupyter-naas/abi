@@ -263,6 +263,10 @@ def test_the_dates_of_the_regions_alone(store: Store) -> None:
     # A date left out is not a missing one.
     assert names(read(store, own_dates=False, undated=True)) == ["bob"]
     assert names(read(store, own_dates=False, graphs=[G2])) == []
+    # The individuals picked by hand (the network's neighbours) follow the same rule.
+    picked: dict[str, Any] = {"instance_uris": ["job", "record"], "until": "2020-03-01"}
+    assert statuses(read(store, **picked)) == {"job": "in", "record": "out"}
+    assert statuses(read(store, own_dates=False, **picked)) == {"job": "in", "record": None}
 
 
 def test_an_instant_is_dated_by_its_iso_label_when_it_has_no_date(store: Store) -> None:
@@ -434,6 +438,8 @@ def test_the_inventory_counts_each_kind_apart(store: Store) -> None:
         ("created", "urn:Employment", "recorded"): (1, "2026-01-01", "2026-01-01"),
         ("created", "urn:Person", "recorded"): (1, "2026-01-02", "2026-01-02"),
     }
+    regions = {item["property"].rsplit("/")[-1] for item in found["properties"] if item["region"]}
+    assert regions == {"hasFirstInstant", "hasLastInstant"}
     # Placed in time by any date but a recording one: neither ``undated`` nor Alice.
     assert found["dated"] == {"urn:Working": 2, "urn:Employment": 1}
     assert found["by_region"] == {"urn:Working": 2}
@@ -500,6 +506,7 @@ def test_the_overview_carries_the_inventory(store: Store) -> None:
             "label": "hasFirstInstant",
             "class": "urn:Working",
             "kind": "start",
+            "region": True,
             "count": 2,
             "first": "2018-10-01",
             "last": "2019-10-01",
@@ -515,13 +522,6 @@ def test_the_overview_carries_the_inventory(store: Store) -> None:
     assert partly["dated"] == {"urn:Working": 1}
     assert overview(store, packs, [G1], SCHEMA, snapshot=older)["temporal"] is None
     assert merge_inventories([]) is None
-
-    # An inventory that does not tell the regions apart waits for its recount too.
-    first = graph_snapshot(store, G1)
-    first["temporal"].pop("by_region")
-    assert merge_inventories([first]) is None
-    both = merge_inventories([first, graph_snapshot(store, G2)])
-    assert both is not None and both["dated"] == {"urn:Working": 1}
 
 
 def test_a_failed_inventory_leaves_the_figures(store: Store, monkeypatch) -> None:

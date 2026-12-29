@@ -102,7 +102,7 @@ describe('rows', () => {
 });
 
 describe('what a graph carries', () => {
-  const entry = (property: string, kind: TemporalInventory['properties'][number]['kind'], cls: string, first = '2020-01-01', last = '2021-01-01') => ({ property, label: property, kind, class: cls, count: 2, first, last });
+  const entry = (property: string, kind: TemporalInventory['properties'][number]['kind'], cls: string, first = '2020-01-01', last = '2021-01-01') => ({ property, label: property, kind, region: cls === 'urn:Work' && kind !== 'recorded', class: cls, count: 2, first, last });
   const inventory: TemporalInventory = {
     dated: { 'urn:Work': 2, 'urn:Record': 1 },
     by_region: { 'urn:Work': 1 },
@@ -117,7 +117,7 @@ describe('what a graph carries', () => {
   };
 
   it('keeps a process, a validity, an event and a record apart', () => {
-    const found = inventoryFamilies(inventory, bucketOf);
+    const found = inventoryFamilies(inventory, bucketOf, true);
     expect(found.process.map((item) => [item.property, item.first])).toEqual([['began', '2020-01-01']]);
     expect(found.validity.map((item) => [item.property, item.first])).toEqual([['began', '2010-01-01']]);
     // Neither a process nor a validity: no ontology says what an Odd is.
@@ -126,10 +126,16 @@ describe('what a graph carries', () => {
     // When a region was recorded says nothing of the graph's individuals.
     expect(found.recorded).toEqual([{ property: 'created', label: 'created', first: '2020-01-01', last: '2021-01-01', classes: [{ uri: 'urn:Work', count: 2 }] }]);
 
-    // Each option brings its own: with both off, only what the regions date.
-    const regions = inventoryFamilies(inventory, bucketOf, { own: false, recorded: false });
-    expect(Object.entries(regions).filter(([, entries]) => entries.length).map(([family]) => family)).toEqual(['process']);
-    expect(inventoryFamilies(inventory, bucketOf, { own: false, recorded: true }).recorded).toEqual(found.recorded);
+    // Without the dates the individuals hold themselves, a process's included.
+    const review = { ...entry('review', 'event', 'urn:Work'), region: false };
+    const regions = inventoryFamilies({ ...inventory, properties: [...inventory.properties, review] }, bucketOf, false);
+    expect(Object.entries(regions).flatMap(([family, entries]) => entries.map((item) => [family, item.property]))).toEqual([
+      ['process', 'began'],
+      ['recorded', 'created'],
+    ]);
+    // One property read both ways is one line, and one count per class.
+    const both = inventoryFamilies({ ...inventory, properties: [entry('began', 'start', 'urn:Work'), { ...entry('began', 'start', 'urn:Work'), region: false }] }, bucketOf, true);
+    expect(both.process[0].classes).toEqual([{ uri: 'urn:Work', count: 4 }]);
   });
 
   it('lists the dated classes and every process, never the regions', () => {

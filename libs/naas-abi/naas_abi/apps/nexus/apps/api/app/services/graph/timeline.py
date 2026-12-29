@@ -21,6 +21,7 @@ from __future__ import annotations
 import calendar
 import logging
 import re
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime, timedelta
@@ -411,15 +412,16 @@ def _lookups(dates: GraphDates) -> list[str]:
 def temporal_inventory(store: QueryStore, graph_uri: str, schema_uri: str) -> dict[str, Any]:
     """What dates one graph carries, for its snapshot: per property and class, how many
     individuals it dates and its first and last dates; per class, how many are placed in
-    time by any date but a recording one, and by the region they occupy alone; and the ways that do date something, which the
-    pages then read. It scans the graph: the read model computes it in the background, a
-    page never does."""
+    time by any date but a recording one, and by the region they occupy alone; and the ways
+    that do date something, which the pages then read. It scans the graph: the read model
+    computes it in the background, a page never does."""
     candidates, literals = _candidates(store, [graph_uri], schema_uri)
     aggregate = "(COUNT(DISTINCT ?s) AS ?n) (MIN(STR(?raw)) AS ?first) (MAX(STR(?raw)) AS ?last)"
-    found: dict[tuple[str, str, str], dict[str, Any]] = {}
+    found: dict[_EntryKey, dict[str, Any]] = {}
 
-    def add(prop: str, kind: str, query: str) -> bool:
-        """Count what ``query`` dates per class; whether it dates anything."""
+    def add(prop: str, kind: str, region: bool, query: str) -> bool:
+        """Count what ``query`` dates per class, through a ``region`` or by a date of its own;
+        whether it dates anything."""
         some = False
         for row in rows(store, query):
             cls = row.get("cls")
@@ -431,6 +433,7 @@ def temporal_inventory(store: QueryStore, graph_uri: str, schema_uri: str) -> di
             item = {
                 "property": prop,
                 "kind": kind,
+                "region": region,
                 "class": str(cls),
                 "count": int(row["n"]),
                 "first": str(row["first"]),
@@ -444,13 +447,14 @@ def temporal_inventory(store: QueryStore, graph_uri: str, schema_uri: str) -> di
     for way, kind in candidates[graph_uri]:
         branch = _branch(possible, way, kind, "?s a ?cls .")
         query = f"{_XSD}SELECT ?cls {aggregate} WHERE {{ {branch} {_KEPT} }} GROUP BY ?cls"
-        if add(way.property, kind, query):
+        if add(way.property, kind, bool(way.occupies), query):
             ways.append((way, kind))
     for prop in sorted(literals[graph_uri]):
         if date_kind(prop) == RECORDED:
             add(
                 prop,
                 RECORDED,
+                False,
                 f"""{_XSD}SELECT ?cls {aggregate} WHERE {{ GRAPH {sparql_iri(graph_uri)} {{
                     ?s {sparql_iri(prop)} ?raw . FILTER(isIRI(?s) && {_IS_DATE}) ?s a ?cls
                 }} }} GROUP BY ?cls""",
@@ -481,9 +485,12 @@ def temporal_inventory(store: QueryStore, graph_uri: str, schema_uri: str) -> di
     }
 
 
-def _add_entry(found: dict[tuple[str, str, str], dict[str, Any]], item: dict[str, Any]) -> None:
+_EntryKey = tuple[str, str, bool, str]
+
+
+def _add_entry(found: dict[_EntryKey, dict[str, Any]], item: dict[str, Any]) -> None:
     """Sum the dates of one property and one class: read another way, or in another graph."""
-    key = item["property"], item["kind"], item["class"]
+    key = item["property"], item["kind"], item["region"], item["class"]
     entry = found.get(key)
     if entry is None:
         found[key] = {**item}
@@ -495,31 +502,25 @@ def _add_entry(found: dict[tuple[str, str, str], dict[str, Any]], item: dict[str
 
 def _ranked(found: Mapping[Any, dict[str, Any]]) -> list[dict[str, Any]]:
     return sorted(
-        found.values(), key=lambda item: (-item["count"], item["property"], item["class"])
+        found.values(),
+        key=lambda item: (-item["count"], item["property"], item["class"], item["region"]),
     )[:INVENTORY_LIMIT]
 
 
 def merge_inventories(snapshots: list[dict[str, Any]]) -> dict[str, Any] | None:
     """The selection's inventory from its graphs' snapshots, ``None`` when none has one (each
-    was computed before it existed, or before it told the temporal regions apart: the next start
-    counts it again)."""
-    known = [snap for snap in snapshots if "by_region" in (snap.get("temporal") or {})]
+    was computed before it existed)."""
+    known = [snap for snap in snapshots if snap.get("temporal") is not None]
     if not known:
         return None
-    merged: dict[tuple[str, str, str], dict[str, Any]] = {}
-    dated: dict[str, int] = {}
-    by_region: dict[str, int] = {}
+    merged: dict[_EntryKey, dict[str, Any]] = {}
+    counts: dict[str, Counter[str]] = {"dated": Counter(), "by_region": Counter()}
     for snap in known:
         for item in snap["temporal"]["properties"]:
             _add_entry(merged, {**item, "label": local_name(item["property"])})
-        for part, total in (("dated", dated), ("by_region", by_region)):
-            for cls, count in snap["temporal"][part].items():
-                total[cls] = total.get(cls, 0) + count
-    return {
-        "properties": _ranked(merged),
-        "dated": dated,
-        "by_region": by_region,
-    }
+        for part, total in counts.items():
+            total.update(snap["temporal"][part])
+    return {"properties": _ranked(merged), **counts}
 
 
 # ── Against a period ─────────────────────────────────────────────────────────
@@ -581,8 +582,8 @@ class TimelineSearch:
     since: date | None = None
     until: date | None = None
     # With the dates the individuals hold themselves (``abi:hire_date``), whose kind is read from
-    # a name; without, those of the region they occupy alone. It narrows the dated page only: an
-    # individual with a date of its own is never said to have none.
+    # a name; without, those of the region they occupy alone. ``undated`` looks at all of them
+    # either way: an individual with a date of its own is not one of those without.
     own_dates: bool = True
     # The individuals without a date instead of those with one.
     undated: bool = False
@@ -764,6 +765,8 @@ def timeline(
     dated = [dates for dates in known if dates.graph in graphs]
     ready = {dates.graph for dates in dated}
     dated += graph_dates(store, [graph for graph in graphs if graph not in ready], schema_uri)
+    if not (search.own_dates or search.undated):
+        dated = [dates.by_region for dates in dated]
     wanted: Mapping[str, Iterable[str]] = {}
     if search.instance_uris:
         uris = list(dict.fromkeys(search.instance_uris))
@@ -772,8 +775,6 @@ def timeline(
         if search.undated:
             uris = _undated_page(store, graphs, dated, search)
         else:
-            if not search.own_dates:
-                dated = [dates.by_region for dates in dated]
             wanted = _dated_page(store, dated, search)
             uris = list(wanted)
         if len(uris) > search.limit:

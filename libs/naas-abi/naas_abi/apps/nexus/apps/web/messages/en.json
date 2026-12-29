@@ -4578,7 +4578,8 @@
       "standing": {
         "in": "Certain",
         "maybe": "Not certain",
-        "undated": "No known date"
+        "undated": "No known date",
+        "noRegion": "No dated temporal region"
       },
       "networkCut": "The network of the {count, plural, =1 {latest instance} other {# latest instances}} only: narrow the classes or the period to see the others.",
       "relationsCut": "The first {count, plural, =1 {relation} other {# relations}} only.",

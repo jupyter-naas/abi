@@ -79,6 +79,7 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.timeline import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.port import (
     GRAPH,
+    GRAPH_STATS_VERSION,
     GraphRecord,
     GraphStats,
     IGraphProjector,
@@ -712,8 +713,12 @@ def _stats_snapshot(graph_uri: str, stats: GraphStats | None) -> dict[str, Any] 
     """A read model's stats as the Explorer's snapshot of the graph (``None``: pending)."""
     if stats is None or not stats.data:
         return None
+    # Written before the inventory was what it is now: as if it had none, until the graph is
+    # counted again.
+    current = stats.data.get("version") == GRAPH_STATS_VERSION
     return {
         **stats.data,
+        "temporal": stats.data.get("temporal") if current else None,
         "graph_uri": graph_uri,
         "unavailable": list(stats.data.get("unavailable") or []),
         "unreadable_predicates": list(stats.data.get("unreadable_predicates") or []),
