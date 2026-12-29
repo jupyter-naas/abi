@@ -216,7 +216,7 @@ class IamActionRights:
 class IamRequestApprovers:
     """`approvers.RequestApprovers` on IAM. `project_container(project_id)`: the project's container, None for one IAM
     does not know. `organisation_container`: the organisation's. `members(containers)`: the members of those
-    containers (read as the engine). All sync: read in a worker thread."""
+    containers, each by the id calls name them by (read as the engine). All sync: read in a worker thread."""
 
     def __init__(
         self,

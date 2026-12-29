@@ -13,7 +13,7 @@ from naas_abi_core.engine.call_context import (
 from naas_abi_core.services.iam import grants
 from naas_abi_core.services.iam.catalog import ActionCatalog, ActionSpec, ResourceType
 from naas_abi_core.services.iam.IAMPorts import PrincipalRecord
-from naas_abi_core.services.iam.IAMService import IAMService
+from naas_abi_core.services.iam.IAMService import LEGACY_NEXUS_ISSUER, IAMService
 from naas_abi_core.services.iam.names import PLATFORM, container_name
 
 TRIPLE_STORE = ActionCatalog(
@@ -134,6 +134,14 @@ class IAMHarness:
         with as_service_account("engine"):
             return self.iam.ensure_user("https://idp.example", subject, **profile)
 
+    def nexus_user(
+        self, subject: str = "user-0123456789ab", **profile
+    ) -> PrincipalRecord:
+        """A user of the old Nexus login: calls name them by ``subject``, their
+        Nexus id, never by the record's own id (``IAMService.user_name``)."""
+        with as_service_account("engine"):
+            return self.iam.ensure_user(LEGACY_NEXUS_ISSUER, subject, **profile)
+
     def service_account(self, name: str) -> PrincipalRecord:
         with as_service_account("engine"):
             return self.iam.create_service_account(name)
@@ -191,13 +199,13 @@ class IAMHarness:
         else:
             assert record is not None
             principal = Principal(
-                id=record.id,
+                id=IAMService.user_name(record),
                 kind=record.kind,  # type: ignore[arg-type]  # users and accounts only
                 name=record.name,
                 groups=groups,
             )
         obo = (
-            Principal(id=on_behalf_of.id, kind="user", groups=groups)
+            Principal(id=IAMService.user_name(on_behalf_of), kind="user", groups=groups)
             if on_behalf_of is not None
             else None
         )
