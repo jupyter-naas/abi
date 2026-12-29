@@ -135,7 +135,6 @@ jobs:
       matrix:
         python-version: ['3.11', '3.12']
         part: [tests, others]
-        round: [1, 2, 3, 4, 5]  # temporary: ten repeats at the same time
     services:
       postgres:
         image: postgres:17
