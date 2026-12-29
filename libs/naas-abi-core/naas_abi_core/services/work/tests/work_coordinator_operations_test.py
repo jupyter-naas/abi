@@ -457,6 +457,7 @@ def test_a_member_reaches_their_own_organisation_coordinator(world: World):
         assert world.work.read_coordinator_log(key).entries == ()
 
 
+@pytest.mark.alone
 def test_an_organisation_coordinator_switched_on_reaches_the_home_project(
     world: World, project: int
 ):

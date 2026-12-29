@@ -467,6 +467,7 @@ class Slow(Sessions):
             await self.go.wait()
 
 
+@pytest.mark.alone
 @pytest.mark.parametrize("via", ["recheck", "request"])
 async def test_a_brief_cut_off_mid_send_by_a_restart_is_never_sent_again(via):
     # Its agent may have taken it already: sent again, it would read it twice.
@@ -495,6 +496,7 @@ async def test_a_brief_cut_off_mid_send_by_a_restart_is_never_sent_again(via):
     assert (left.status, left.error) == (BriefStatus.FAILED, RESTARTED)
 
 
+@pytest.mark.alone
 async def test_a_brief_asked_for_before_the_first_recheck_after_a_restart_is_not_sent_again_at_once():
     briefs, slow = InMemoryBriefRepository(), Slow()
     before, *_ = await setup(sessions=slow, briefs=briefs)
@@ -515,6 +517,7 @@ async def test_a_brief_asked_for_before_the_first_recheck_after_a_restart_is_not
     assert prompts(fresh) == [AGENT]
 
 
+@pytest.mark.alone
 async def test_a_brief_on_its_way_holds_up_no_other_agent_and_is_not_sent_twice():
     slow = Slow()
     service, _, _, briefs, *_ = await setup(
@@ -545,6 +548,7 @@ async def test_rechecks_with_nothing_waiting_change_nothing():
     assert (sessions.prompted, changes) == ([], [])
 
 
+@pytest.mark.alone
 async def test_closing_lets_a_brief_finish_but_never_waits_on_a_hung_session():
     class Hung(Sessions):
         async def prompt(self, session_id, text):

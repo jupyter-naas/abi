@@ -24,6 +24,9 @@ from naas_abi_core.services.work.WorkPorts import (
 )
 from naas_abi_core.services.work.WorkService import WorkService
 
+# A lease of 1 s: other tests at the same time can make its renewal late.
+pytestmark = pytest.mark.alone
+
 LEASE = 1.0
 
 

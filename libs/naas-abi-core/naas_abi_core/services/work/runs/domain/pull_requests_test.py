@@ -736,6 +736,7 @@ class Late(InMemoryForges):
         return answer
 
 
+@pytest.mark.alone
 async def test_a_refresh_that_comes_back_late_keeps_a_note_made_meanwhile_and_never_puts_back_an_older_state():
     world = Late()
     w = await setup(world=world)

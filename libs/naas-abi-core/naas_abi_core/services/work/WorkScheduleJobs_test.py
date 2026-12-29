@@ -45,6 +45,9 @@ from naas_abi_core.services.work.WorkScheduleJobs import (
 )
 from naas_abi_core.services.work.WorkService import WorkService
 
+# Leases of 1 s, and triggers that must come in their minute.
+pytestmark = pytest.mark.alone
+
 PROJECT = "itest"
 WS = "ws-1"
 T0 = datetime(2027, 3, 1, 8, 0, 30, tzinfo=UTC)

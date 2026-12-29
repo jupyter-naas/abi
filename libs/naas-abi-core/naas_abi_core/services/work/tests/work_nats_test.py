@@ -371,6 +371,7 @@ def test_the_caller_comes_from_the_call_never_from_the_message(nats_url):
         remote.stop()
 
 
+@pytest.mark.alone
 def test_an_agents_tool_call_goes_as_its_caller_with_its_json_and_waits_long(nats_url):
     """The tools of a work agent's session: the arguments and the answer travel as JSON, the caller is the call's, a
     refusal keeps its class, and a call may take longer than the client's default (a Master's write waits for its

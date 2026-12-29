@@ -82,6 +82,7 @@ help:
 	@echo "  test-document-core       Run document tests (set DOCUMENT_TEST_POSTGRES_DSN for PostgreSQL)"
 	@echo "  test-event-core          Run event and activity log tests (set EVENT_TEST_POSTGRES_DSN, DOCUMENT_TEST_POSTGRES_DSN)"
 	@echo "  test-work-core           Run work service tests (set DOCUMENT_TEST_POSTGRES_DSN for PostgreSQL)"
+	@echo "  test-work-core-parallel  Run the same tests with WORK_TEST_WORKERS workers (3; at most 4), then those marked 'alone' with none"
 	@echo "  test-work-nexus          Run the work routes and their live changes (needs nats-server; set DOCUMENT_TEST_POSTGRES_DSN)"
 	@echo "  test-agent-sessions-nexus Run the agent session routes and the terminal takeover (needs nats-server; set DOCUMENT_TEST_POSTGRES_DSN)"
 	@echo "  test-agent-memory-core   Run agent memory migration tests (set DOCUMENT_TEST_POSTGRES_DSN for PostgreSQL)"
@@ -404,6 +405,23 @@ test-work-core:
 	@ uv run --project libs/naas-abi-core --all-extras python -m pytest -c libs/naas-abi-core/pyproject.toml libs/naas-abi-core/naas_abi_core/services/work -q
 
 .PHONY: test-work-core
+
+# The same tests in two parts: with workers (pytest-xdist), then the tests marked `alone`, which measure short
+# times, with none. Both parts always run, and it fails when one of them does. Each PostgreSQL test has a schema of
+# its own, so the workers share the database.
+WORK_TEST_WORKERS ?= 3
+test-work-core-parallel:
+	@ case '$(WORK_TEST_WORKERS)' in \
+		[1-4]) workers='$(WORK_TEST_WORKERS)' ;; \
+		''|0*|*[!0-9]*) echo "WORK_TEST_WORKERS must be a number from 1 to 4, not '$(WORK_TEST_WORKERS)'" >&2; exit 2 ;; \
+		*) workers=4; echo "WORK_TEST_WORKERS=$(WORK_TEST_WORKERS): 4 workers, the most" ;; \
+	esac; \
+	failed=0; \
+	uv run --project libs/naas-abi-core --all-extras python -m pytest -c libs/naas-abi-core/pyproject.toml libs/naas-abi-core/naas_abi_core/services/work -q -m "not alone" -n "$$workers" --dist worksteal || failed=1; \
+	uv run --project libs/naas-abi-core --all-extras python -m pytest -c libs/naas-abi-core/pyproject.toml libs/naas-abi-core/naas_abi_core/services/work -q -m alone || failed=1; \
+	exit $$failed
+
+.PHONY: test-work-core-parallel
 
 # The work routes (/api/work) and their live changes across two API processes, on SQLite documents and on
 # PostgreSQL when the DSN is set; the tests over NATS need nats-server on PATH
