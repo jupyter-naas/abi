@@ -45,6 +45,7 @@ from naas_abi_core.services.work.coordinators.ports import (
 log = logging.getLogger(__name__)
 
 LANDED = "landed"
+NOTHING_LANDED = "It finished with nothing to land: its project names no repository, and its work is only in its sandbox and files."
 FAILED = ("failed", "conflict")
 # What each kind of change is, and the kinds of wait that tell it too: a held task in a final column waits as its landing.
 MOVED, LANDS, LANDING_FAILED, HELD = "moved", "landed", "landing", "held"
@@ -82,7 +83,9 @@ def news(before: TaskMark, task: TaskView) -> list[tuple[str, str]]:
         )
     if (task.landing, task.landing_at) != (before.landing, before.landing_at):
         if task.landing == LANDED:
-            changes.append((LANDS, "It landed."))
+            changes.append(
+                (LANDS, "It landed." if task.nothing is None else NOTHING_LANDED)
+            )
         elif task.landing in FAILED:
             why = task.landing_error or (
                 "its rebase hit a conflict."

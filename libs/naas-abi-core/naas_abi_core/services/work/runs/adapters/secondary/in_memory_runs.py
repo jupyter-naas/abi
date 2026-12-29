@@ -1,6 +1,7 @@
 """Agent sessions held in memory, for tests of the stage engine: what was started, prompted, resumed, cancelled and
 stopped, and each session's state, which a test moves on as the `agent_session` service would report it."""
 
+import dataclasses
 import itertools
 from dataclasses import dataclass, field
 
@@ -50,6 +51,8 @@ class InMemoryRuns:
         self.start_state: SessionState | None = None
         # What a build's sandbox says it cut the task's branch from, when not what it was asked for.
         self.cut: SessionStarted | None = None
+        # Whether the projects name a repository: a session on a branch clones it, and reports what it cut from.
+        self.repository = True
         # Whom the next sessions start for, and the secrets they could get (`recipient`).
         self.starts_for = Recipient("ada", ())
         self._ids = itertools.count(1)
@@ -96,7 +99,10 @@ class InMemoryRuns:
 
     async def recipient(self, spec: SessionStart) -> Recipient:
         self._raise("recipient")
-        return self.starts_for
+        return dataclasses.replace(self.starts_for, clones=self._clones(spec))
+
+    def _clones(self, spec: SessionStart) -> bool:
+        return self.repository and bool(spec.branch)
 
     def _started(self, session: Session, spec: SessionStart) -> SessionStarted:
         if self.cut is not None and spec.branch:
@@ -108,17 +114,19 @@ class InMemoryRuns:
                 self.cut.family_base,
                 self.cut.family_base_remote,
                 self.cut.made_from,
+                cloned=True,
             )
-        base = spec.base if spec.branch and not spec.family else None
-        family_base = spec.base if spec.branch and spec.family else None
-        made_from = spec.new_from if spec.new_branch else None
+        waiting = session.state is SessionState.WAITING
+        if not self._clones(spec):
+            return SessionStarted(session.id, waiting)
         return SessionStarted(
             session.id,
-            session.state is SessionState.WAITING,
-            base=base,
-            base_remote=spec.base_remote if base else None,
-            family_base=family_base,
-            made_from=made_from,
+            waiting,
+            base=spec.family or spec.base,
+            base_remote=spec.base_remote if spec.base and not spec.family else None,
+            family_base=spec.base if spec.family else None,
+            made_from=spec.new_from if spec.new_branch else None,
+            cloned=True,
         )
 
     async def resume(

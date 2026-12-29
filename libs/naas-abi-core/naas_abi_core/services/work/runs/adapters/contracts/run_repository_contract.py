@@ -54,6 +54,7 @@ ENDED = run(
     stop_due=StopDue(StopKind.BASE, "the base was refused", "in_progress|x"),
     secret_keys=("TEAM_ANTHROPIC", "BOT_TOKEN"),
     person="usr_ada",
+    cloned=True,
 )
 
 

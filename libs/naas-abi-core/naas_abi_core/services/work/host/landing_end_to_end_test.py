@@ -15,6 +15,9 @@ and the PostgreSQL document adapters.
   head.
 - A task that lands on a new branch, with a push after QA: Done merges nothing onto the new branch and says why; a
   Retry refuses again; once the task went through QA again, the new branch holds the new head, and Done lands it.
+- A task split in two: the first subtask makes the family branch, the second is cut from it, and the parent lands both
+  on `main`, or on a new branch whose pull request stays open.
+- A project that names no repository: a task alone, two subtasks and their parent finish with nothing to land.
 - A build that moves on through its tool before it pushed: refused, with what to do; once it pushed, it moves on.
 """
 
@@ -36,9 +39,11 @@ from naas_abi_core.services.work.tests.landing_world import (
     a_push_after_the_read_merges_nothing,
     a_push_after_the_review_merges_nothing,
     a_review_compares_with_what_its_build_was_cut_from,
+    a_split_task_lands_through_its_family_branch,
     landing_world,
     lands_after_a_review_round,
     lands_once_the_qa_helper_stopped,
+    with_no_repository_tasks_finish_with_nothing_to_land,
 )
 
 
@@ -104,3 +109,16 @@ def test_a_review_compares_with_what_its_build_was_cut_from(
     world: World, repository: str
 ):
     a_review_compares_with_what_its_build_was_cut_from(world, repository)
+
+
+@pytest.mark.parametrize("new_branch", [False, True], ids=["on main", "on a new one"])
+def test_a_split_task_lands_through_its_family_branch(
+    world: World, repository: str, new_branch: bool
+):
+    a_split_task_lands_through_its_family_branch(world, repository, new_branch)
+
+
+def test_with_no_repository_tasks_and_a_family_finish_with_nothing_to_land(
+    world: World,
+):
+    with_no_repository_tasks_finish_with_nothing_to_land(world)

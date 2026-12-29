@@ -919,8 +919,10 @@ class RunService:
                     asked_at=asked,
                     base=cut,
                     base_remote=cut_remote,
-                    # Refused before an agent ran: nothing was given. One that cut a branch had a sandbox.
+                    # Refused before an agent ran: nothing was given, nothing cloned. One that cut a branch had a
+                    # sandbox.
                     secret_keys=r.secret_keys if made_a_sandbox else (),
+                    cloned=made_a_sandbox,
                 ),
             )
             return False
@@ -981,6 +983,7 @@ class RunService:
                     secret_keys=started.secret_keys
                     if started.secret_keys is not None
                     else r.secret_keys,
+                    cloned=started.cloned,
                 ),
             )
             await self._went_live(live, asked, in_column)
@@ -992,16 +995,20 @@ class RunService:
     async def _record_recipient(
         self, run: Run, spec: SessionStart, asked: datetime
     ) -> bool:
-        """Records on the run whom its session starts for and the secrets it could give them, just before the start
-        call: record first, then start, so a start whose result is never known (a timeout, a restart) keeps the keys
-        its session may have got, and a right or a profile changed later takes none from the scan. Whether it is
-        recorded: if not, no start call is made and the run fails."""
+        """Records on the run whom its session starts for, the secrets it could give them and whether it would clone a
+        repository, just before the start call: record first, then start, so a start whose result is never known (a
+        timeout, a restart) keeps the keys its session may have got and the clone it may have made, and a right, a
+        profile or a repository changed later takes none from the landing. Whether it is recorded: if not, no start
+        call is made and the run fails."""
         try:
             to = await self._sessions.recipient(spec)
             await self._update(
                 run.id,
                 lambda r: dataclasses.replace(
-                    r, person=to.person, secret_keys=to.secret_keys
+                    r,
+                    person=to.person,
+                    secret_keys=to.secret_keys,
+                    cloned=to.clones,
                 ),
             )
             return True

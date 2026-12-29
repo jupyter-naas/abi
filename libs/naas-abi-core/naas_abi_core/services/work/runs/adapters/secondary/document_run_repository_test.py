@@ -14,6 +14,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.document_run_repository
     run_data,
     run_of,
 )
+from naas_abi_core.services.work.runs.domain.builds import cloned
 
 pytestmark = pytest.mark.anyio
 
@@ -52,3 +53,16 @@ async def test_a_run_stored_before_its_person_was_recorded_has_none(work_store):
     read = run_of(cast(Any, SimpleNamespace(id="r1", data=old, version=1)))
 
     assert (read.person, read.secret_keys) == (None, None)
+
+
+@pytest.mark.parametrize(("base", "expected"), [("main", True), (None, False)])
+async def test_a_run_stored_before_its_clone_was_recorded_cloned_when_it_has_a_base(
+    work_store, base, expected
+):
+    saved = await DocumentRunRepository(work_store).save(run("r1", 12, base=base))
+    old = {**run_data(saved), "project": saved.project_id}
+    del old["cloned"]
+
+    read = run_of(cast(Any, SimpleNamespace(id="r1", data=old, version=1)))
+
+    assert read.cloned is None and cloned(read) is expected

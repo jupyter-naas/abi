@@ -26,6 +26,23 @@ def cut(run: Run) -> bool:
     return bool(run.session_id or run.base)
 
 
+def cloned(run: Run) -> bool:
+    """Whether a run's session cloned a repository of its project. A run stored before that was recorded did when it
+    recorded the base it was cut from."""
+    return run.cloned if run.cloned is not None else run.base is not None
+
+
+def lands_again(task: TaskInfo, landing: TaskLanding | None, build: Run | None) -> bool:
+    """Whether a task that finished with nothing to land (`TaskLanding.nothing`) has work that can land since: its project
+    names a repository now, and its build cloned it, or for a parent a subtask's build did, which recorded the base of
+    its family branch. Any other task that landed never lands again."""
+    if landing is None or landing.nothing is None:
+        return False
+    if task.parent_id is None and task.base is not None:
+        return True
+    return build is not None and cloned(build)
+
+
 def has_landed(
     stage: str,
     landing: TaskLanding | None,

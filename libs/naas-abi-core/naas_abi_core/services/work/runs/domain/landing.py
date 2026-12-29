@@ -11,11 +11,15 @@ from typing import TYPE_CHECKING, Any
 
 from naas_abi_core.services.work.runs.domain.builds import (
     build_to_land,
+    cloned,
     cut,
+    lands_again,
     lands_on_new_branch,
     parent_family_branch,
+    whole_cut_from,
 )
 from naas_abi_core.services.work.runs.domain.models import (
+    NO_REPOSITORY,
     By,
     DiscardSpec,
     Ending,
@@ -81,7 +85,12 @@ class LandingService:
     does, with a note naming the secret and the file, never the value.
 
     A parent with a family branch lands it, with every subtask on it, like any task's branch: from its checkout, which
-    is opened on the branch first when no agent did.
+    is opened on the branch first when no agent did. The first subtask that lands makes that branch on the forge.
+
+    A task of a project that names no repository has nothing to land, when no build of it (for a parent, none of its
+    subtasks' either) cloned one: it finishes, landed, with why on its landing (`TaskLanding.nothing`) and a note, once
+    its agents stopped. Its sandbox and its files hold the only copy of the work. When a build cloned a repository that
+    the project no longer names, the work may be on a branch there: the landing fails, with the reason.
 
     A task that lands on a new branch it made has it pushed with an upstream instead, for a pull request: its landing
     keeps where it went and the link the remote printed, or why it stays in the project's checkout. Discarding its work
@@ -458,7 +467,11 @@ class LandingService:
                 "The work service restarted while it discarded its work: Discard again."
             )
             await self._end(landing, LandingStatus.NOT_LANDED, error=error)
-        elif landing.status is LandingStatus.LANDED and landing.task_id in unaware:
+        elif (
+            landing.status is LandingStatus.LANDED
+            and landing.nothing is None  # the board is never told of that one
+            and landing.task_id in unaware
+        ):
             await self._landed(landing.task_id)
 
     async def _resume(self, landing: TaskLanding) -> None:
@@ -607,9 +620,12 @@ class LandingService:
             raise RunRefused(
                 "Its new branch has no name, so it can't land: turn landing off, then discard its work."
             )
+        # A build that recorded no base (its project named no repository then, or it was stored before a subtask's build
+        # recorded its family branch) says nothing against the family's: `_land_steps` lands it there.
         if (
             task.parent_id is not None
             and task.base is not None
+            and build.base is not None
             and build.base != task.base
         ):
             raise RunRefused(
@@ -619,7 +635,11 @@ class LandingService:
         landing = await self._landings.get(task_id)
         if landing is not None and landing.status in BUSY and not again:
             raise RunRefused(BUSY[landing.status])
-        if landing is not None and landing.status is LandingStatus.LANDED:
+        if (
+            landing is not None
+            and landing.status is LandingStatus.LANDED
+            and not lands_again(task, landing, build)
+        ):
             raise RunRefused("It has landed already.")
         if discarded(landing, build):
             raise RunRefused("Its work was discarded: there is nothing left to land.")
@@ -732,7 +752,11 @@ class LandingService:
         """A new branch the task made, and a subtask's family branch, are made on the forge from where they start when
         they aren't there. A task that lands on a new branch and started a review in the column that opens its pull
         request lands only the head of its branch that was reviewed (`LandSpec.pin`): at any other head, or with no head
-        reviewed, nothing merges and the landing fails, saying so; a Retry refuses again."""
+        reviewed, nothing merges and the landing fails, saying so; a Retry refuses again. With no repository, and no
+        review started, a task whose builds cloned none has nothing to land."""
+        if project.forge is None:
+            # As it is now: it may name one since the landing started to wait for the task's agents.
+            project = await self._projects.project(task.project_id)
         if self._pull_landing is not None and await self._pull_landing.takes(
             task, project, build
         ):
@@ -756,6 +780,9 @@ class LandingService:
                     error=self._pull_landing.unreviewed(task, moved),
                 )
                 return
+        if project.forge is None and pin is None and not await self._cloned(task):
+            await self._nothing_lands(landing)
+            return
         family = await self._parent_checkout(task)
         spec = LandSpec(
             landing.task_id,
@@ -768,7 +795,7 @@ class LandingService:
             made_from=task.made_from if new_branch else None,
             family_task=family,
             lease=lease,
-            create_from=await self._created_from(task, new_branch),
+            create_from=await self._created_from(task, new_branch, project),
             title=task.title,
             body=pull_body(task),
             pin=pin,
@@ -858,9 +885,67 @@ class LandingService:
             await self._note_local_base(landing.task_id, result.note)
         await self._landed_and_told(landing.task_id)
 
-    async def _created_from(self, task: TaskInfo, new_branch: bool) -> str | None:
+    async def _cloned(self, task: TaskInfo) -> bool:
+        """Whether a build of the task, or of a subtask of it, cloned a repository: its work may be on a branch there. A
+        parent's recorded base says so too, also once the subtask whose build recorded it is deleted; a subtask's is
+        its family branch, which it has with no clone. A subtask's build stored before a build recorded its clone
+        recorded no base either: it cloned when its parent has one."""
+        if task.parent_id is None and task.base is not None:
+            return True
+        runs = [
+            run
+            for run in await self._runs.of_tasks((task.id, *task.subtasks))
+            if run.role is Role.BUILDS
+        ]
+        if any(cloned(run) for run in runs):
+            return True
+        if task.parent_id is None or not any(
+            run.cloned is None and run.session_id is not None for run in runs
+        ):
+            return False
+        try:
+            return (await self._tasks.task(task.parent_id)).base is not None
+        except LookupError:
+            return False  # its parent is gone: a task of its own, whose builds recorded no base
+
+    async def _nothing_lands(self, landing: TaskLanding) -> None:
+        """The task finishes with nothing on a branch: landed, so all that waits for it goes on, with the reason on its
+        landing and in a note. One that left the column that lands while this was decided finishes nothing. The board
+        is not told that it landed (`Task.landed`): that says that its work is on a branch for good, and nothing asks
+        for the right to land it again (`host.landing_rules.landable`). Built on a repository later, this one lands
+        (`lands_again`)."""
+        async with self._lock(landing.task_id):
+            try:
+                task = await self._tasks.task(landing.task_id)
+            except LookupError:
+                return  # deleting the task forgets its landing
+            if not task.workflow.lands_in(task.stage) or self._leaving.get(
+                landing.task_id
+            ):
+                await self._left(landing, _here(task.workflow))
+                return
+            landed = await self._end(
+                landing, LandingStatus.LANDED, nothing=NO_REPOSITORY
+            )
+        if landed is None:
+            return  # saved elsewhere meanwhile: what is stored stands, and the next event reads it
+        try:
+            await self._tasks.add_note(landing.task_id, NOTHING_LANDED)
+        except LookupError:
+            pass  # deleted or archived meanwhile: its landing says so
+        except Exception:
+            # The task has landed: a note that can't be written must not keep the tasks after it waiting.
+            log.exception(
+                "could not note that #%s has nothing to land", landing.task_id
+            )
+        self._tell_landed(landing.task_id)
+
+    async def _created_from(
+        self, task: TaskInfo, new_branch: bool, project: ProjectInfo
+    ) -> str | None:
         """Where the task's base is made from on the forge when it isn't there: a new branch from the branch it was made
-        from, a subtask's family branch from its family's base (its parent's). None for any other base."""
+        from, a subtask's family branch from where its family's is cut (`whole_cut_from`: a parent's new branch is not
+        on the forge before the parent's own review). None for any other base."""
         if new_branch:
             return task.made_from or task.new_from
         if task.parent_id is None or task.family_branch is None:
@@ -869,7 +954,7 @@ class LandingService:
             parent = await self._tasks.task(task.parent_id)
         except LookupError:
             return None
-        return parent.base or parent.target
+        return whole_cut_from(parent, project.default_branch)
 
     async def _conflict_back(
         self, landing: TaskLanding, base: str, detail: str | None = None
@@ -1011,8 +1096,11 @@ class LandingService:
 
     async def _landed_and_told(self, task_id: int) -> None:
         if await self._landed(task_id):
-            for listener in self._landed_listeners:
-                listener(task_id)
+            self._tell_landed(task_id)
+
+    def _tell_landed(self, task_id: int) -> None:
+        for listener in self._landed_listeners:
+            listener(task_id)
 
     async def _landed(self, task_id: int) -> bool:
         """Tells the board the task landed. False when the task was deleted meanwhile."""
@@ -1295,6 +1383,10 @@ class LandingService:
         return saved
 
 
+NOTHING_LANDED = (
+    "Nothing to land: the project names no repository, so nothing landed. The work is only in the task's sandbox and "
+    "files."
+)
 LAND_BROKE = "The landing failed without saying why: Retry, and ask for help when it fails again."
 DISCARD_BROKE = "The discard failed without saying why: Discard again, and ask for help when it fails again."
 PULL_NOT_CLOSED = "Its pull request may still be open on the forge: close it there."

@@ -4,7 +4,8 @@ agent pushes its task's branch, QA opens a pull request, Done merges it; a confl
 of branch moves the open pull request; with pull requests off Done opens one and merges it at once; a value of a
 secret stops all of it."""
 
-from datetime import UTC, datetime
+import dataclasses
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -56,8 +57,12 @@ from naas_abi_core.services.work.runs.adapters.secondary.source_control_landing 
     SourceControlRetargeting,
 )
 from naas_abi_core.services.work.runs.adapters.secondary.sources import BoardTasks
-from naas_abi_core.services.work.runs.domain.landing import LandingService
+from naas_abi_core.services.work.runs.domain.landing import (
+    NOTHING_LANDED,
+    LandingService,
+)
 from naas_abi_core.services.work.runs.domain.models import (
+    NO_REPOSITORY,
     ForgeInfo,
     LandingStatus,
     ProjectInfo,
@@ -446,15 +451,88 @@ async def test_a_branch_the_agent_did_not_push_does_not_land_and_says_why(reposi
     assert "did not push its branch" in (landing.error or "")
 
 
-async def test_a_project_without_a_repository_lands_nothing_and_says_so():
+async def test_a_project_without_a_repository_finishes_with_nothing_to_land():
+    w = await world(None, pull_requests=False)
+    task = await w.board.create(1, "Fix login", stage="qa")
+    await w.runs.save(dataclasses.replace(build(task.id), base=None, cloned=False))
+
+    await move(w, task.id, "done")
+
+    landing = await w.landings.get(task.id)
+    assert (landing.status, landing.nothing) == (LandingStatus.LANDED, NO_REPOSITORY)
+    # Its work is on no branch: a later move into Done asks for the right to land it, should it have work to land.
+    assert not (await w.board.task(task.id)).landed
+    assert NOTHING_LANDED in await notes(w, task.id)
+    # Its sandbox and files hold the only copy of the work: a person archives it.
+    assert await w.board.archive_stale(T0 + timedelta(days=365)) == []
+    assert (await w.board.archive(task.id)).archived
+
+
+async def test_a_task_that_finished_with_nothing_to_land_lands_once_it_is_built_on_a_repository(
+    repository,
+):
+    w = await world(None, pull_requests=False)
+    task = await w.board.create(1, "Fix login", stage="qa")
+    first = dataclasses.replace(build(task.id), base=None, cloned=False)
+    await w.runs.save(first)
+    await move(w, task.id, "done")
+    assert (await w.landings.get(task.id)).nothing == NO_REPOSITORY
+
+    # Back in Done with no new build, it stays as it finished, with one note.
+    await move(w, task.id, "in_progress")
+    await move(w, task.id, "done")
+    assert (await w.landings.get(task.id)).nothing == NO_REPOSITORY
+    assert (await notes(w, task.id)).count(NOTHING_LANDED) == 1
+
+    # The project names a repository, and a new build pushes its branch there.
+    w.forge.repository(repository, [])
+    w.projects.info = dataclasses.replace(w.projects.info, forge=ForgeInfo(repository))
+    await move(w, task.id, "in_progress")
+    await w.runs.save(
+        dataclasses.replace(
+            build(task.id), id="again", cloned=True, started_at=T0 + timedelta(hours=1)
+        )
+    )
+    w.forge.push(repository, branch(task.id), {"login.py": "fixed = True\n"})
+    await move(w, task.id, "done")
+
+    landing = await w.landings.get(task.id)
+    assert (landing.status, landing.nothing) == (LandingStatus.LANDED, None)
+    assert w.forge.file(repository, "main", "login.py") == "fixed = True\n"
+    assert (await w.board.task(task.id)).landed
+
+
+async def test_a_repository_that_the_project_no_longer_names_fails_the_landing_of_a_build_that_cloned_it():
     w = await world(None, pull_requests=False)
     task = await built_task(w, stage="qa")
 
     await move(w, task.id, "done")
 
     landing = await w.landings.get(task.id)
-    assert landing.status is LandingStatus.FAILED
+    assert (landing.status, landing.nothing) == (LandingStatus.FAILED, None)
     assert "no repository" in (landing.error or "")
+    assert not (await w.board.task(task.id)).landed
+
+
+async def test_a_task_in_review_whose_project_no_longer_names_a_repository_does_not_finish(
+    repository,
+):
+    """Also when its build is not known to have cloned one: a review started, though its pull request did not open."""
+    w = await world(repository)
+    task = await built_task(w)
+    await move(w, task.id, "qa")
+    current = await w.runs.get(f"b{task.id}")
+    await w.runs.save(dataclasses.replace(current, base=None, cloned=False))
+    record = await w.pulls.get(task.id)
+    assert record.reviewed
+    await w.pulls.save(dataclasses.replace(record, number=None, state=None))
+    w.projects.info = dataclasses.replace(w.projects.info, forge=None)
+
+    await move(w, task.id, "done")
+
+    landing = await w.landings.get(task.id)
+    assert (landing.status, landing.nothing) == (LandingStatus.FAILED, None)
+    assert "names no repository now, so nothing merged" in (landing.error or "")
 
 
 async def test_a_branch_whose_file_list_the_forge_cut_gets_no_pull_request_and_does_not_land(

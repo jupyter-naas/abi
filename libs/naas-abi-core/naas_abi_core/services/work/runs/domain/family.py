@@ -60,6 +60,7 @@ async def family_of(
                 landing.onto if landed and landing else None,
                 landing.commit if landed and landing else None,
                 subtask.summary,
+                landing.nothing if landed and landing else None,
             )
         )
     if not members:

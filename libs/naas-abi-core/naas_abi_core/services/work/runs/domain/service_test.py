@@ -3698,3 +3698,42 @@ async def test_a_session_may_be_starting_only_until_its_run_links_it():
     build = phase_of(w, "build")
     assert build.live and build.session_id
     assert not await w.service.may_be_starting(WEB.id, build.session_id)
+
+
+# Whether a run's session cloned a repository
+
+
+@pytest.mark.parametrize("repository", [True, False], ids=["a repository", "none"])
+async def test_a_run_records_whether_its_session_cloned_a_repository(repository):
+    w = await setup(task(stage="in_progress"))
+    w.sessions.repository = repository
+    at_the_call: list[bool | None] = []
+    start = w.sessions.start
+
+    async def called(spec):
+        at_the_call.append((await w.runs.get(spec.run_id)).cloned)
+        return await start(spec)
+
+    w.sessions.start = called
+
+    run = await started(w)
+
+    assert (at_the_call, run.cloned) == ([repository], repository)
+
+
+async def test_a_refused_start_cloned_nothing_and_one_that_cut_a_branch_did():
+    for error, expected in (
+        ("This engine runs 4 live agents already", False),
+        (SessionFailed("setup failed", base="develop"), True),
+    ):
+        w = await setup(task(stage="in_progress", target="develop"))
+        w.sessions.fail("start", error)
+
+        assert (await started(w)).cloned is expected
+
+
+async def test_a_start_with_no_answer_may_have_cloned():
+    w = await setup(task(stage="in_progress"))
+    w.sessions.fail("start", TimeoutError("no answer"))
+
+    assert (await started(w)).cloned is True
