@@ -34,7 +34,7 @@ import {
   type GraphTab,
   type IndividualsView,
 } from '@/lib/graph-explorer-page';
-import { SHOWN_EXPLORATION_MODES } from '@/lib/graph-exploration';
+import { EXPLORATION_MODES } from '@/lib/graph-exploration';
 import { GraphIndividualsDatabase, useGraphIndividuals } from './graph-individuals-database';
 import { GraphKnowledgeComposition } from './graph-knowledge-composition';
 import { BarTabButton, MODE_ICONS, type BarTab } from './graph-network-bar';
@@ -250,11 +250,11 @@ export function GraphTabsPage({
   const view: IndividualsView = individualsView(query);
   const showView = (next: IndividualsView) =>
     onNavigate(explorerQuery(query, { mode: next === 'explore' ? null : next, seedClass: null, seedBucket: null, focus: null, within: null }));
-  const graphTabs = SHOWN_EXPLORATION_MODES.map((item, index) => (
+  const graphTabs = EXPLORATION_MODES.map((item, index) => (
     <BarTabButton
       key={item.id}
       first={index === 0}
-      tab={{ id: item.id, label: text(item.label), icon: MODE_ICONS[item.id], title: text(item.description), badge: item.planned, onSelect: () => showView(item.id) }}
+      tab={{ id: item.id, label: text(item.label), icon: MODE_ICONS[item.id], title: text(item.description), onSelect: () => showView(item.id) }}
     />
   ));
   const databaseTabs: BarTab[] = [

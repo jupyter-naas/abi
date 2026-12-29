@@ -72,8 +72,14 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.query.sparql_safe import (
     sparql_string_literal,
 )
 from naas_abi.apps.nexus.apps.api.app.services.graph.read_ahead import read_ahead
+from naas_abi.apps.nexus.apps.api.app.services.graph.timeline import (
+    TimelineSearch,
+    known_dates,
+    timeline,
+)
 from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.port import (
     GRAPH,
+    GRAPH_STATS_VERSION,
     GraphRecord,
     GraphStats,
     IGraphProjector,
@@ -109,6 +115,8 @@ GRAPH_UPLOAD_MAX_BYTES = 20 * 1024 * 1024
 GRAPH_UPLOAD_PARSE_SECONDS = 60.0
 # What a path search has past its own time limit, to end its last read and name what it found.
 PATHS_GRACE_SECONDS = 5.0
+# What one page of the timeline may take in all.
+TIMELINE_SECONDS = 20.0
 
 # New graphs are named ``<namespace>graph/<slug>`` (``ontology_iri``); the system
 # graphs below and the graphs already made keep their IRIs.
@@ -705,8 +713,12 @@ def _stats_snapshot(graph_uri: str, stats: GraphStats | None) -> dict[str, Any] 
     """A read model's stats as the Explorer's snapshot of the graph (``None``: pending)."""
     if stats is None or not stats.data:
         return None
+    # Written before the inventory was what it is now: as if it had none, until the graph is
+    # counted again.
+    current = stats.data.get("version") == GRAPH_STATS_VERSION
     return {
         **stats.data,
+        "temporal": stats.data.get("temporal") if current else None,
         "graph_uri": graph_uri,
         "unavailable": list(stats.data.get("unavailable") or []),
         "unreadable_predicates": list(stats.data.get("unreadable_predicates") or []),
@@ -2678,15 +2690,42 @@ class GraphService:
 
         packs = await self._explorer_packs(workspace_id)
         selected = resolve_graphs(packs, graph_uris) if graph_uris else []
-        reads = asyncio.to_thread(
-            lambda: find_paths(self._get_triple_store(), selected, search, str(SCHEMA_GRAPH_URI))
+        # The search stops itself between two reads; this answers for a store that hangs.
+        return await self._bounded(
+            search.timeout_seconds + PATHS_GRACE_SECONDS,
+            lambda: find_paths(self._get_triple_store(), selected, search, str(SCHEMA_GRAPH_URI)),
         )
+
+    async def _bounded(self, seconds: float, read: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+        """``read`` off the event loop, given up after ``seconds``: the store has no limit
+        per query, and the thread ends with the read that hangs."""
         try:
-            # The search stops itself between two reads; the store has no limit per query,
-            # so one that hangs is answered here (its thread ends with that read).
-            return await asyncio.wait_for(reads, search.timeout_seconds + PATHS_GRACE_SECONDS)
+            return await asyncio.wait_for(asyncio.to_thread(read), seconds)
         except TimeoutError as exc:
             raise GraphServiceUnavailableError("The graph store took too long to answer.") from exc
+
+    @workspace_graph_operation()
+    async def explorer_timeline(
+        self, workspace_id: str, graph_uris: list[str], search: TimelineSearch
+    ) -> dict[str, Any]:
+        """The dated individuals of the readable graphs asked for, page by page (#2028). The
+        date properties come from the graphs' inventories (the read model's), or from the
+        graphs while one of them has none."""
+        from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import resolve_graphs
+
+        packs = await self._explorer_packs(workspace_id)
+        selected = resolve_graphs(packs, graph_uris)
+        known = [
+            known_dates(uri, snap["temporal"])
+            for uri, snap in (await self._graph_snapshots(selected)).items()
+            if snap and snap.get("temporal")
+        ]
+        return await self._bounded(
+            TIMELINE_SECONDS,
+            lambda: timeline(
+                self._get_triple_store(), selected, search, str(SCHEMA_GRAPH_URI), known
+            ),
+        )
 
     @workspace_graph_operation()
     async def clear_cache(self, workspace_id: str) -> None:

@@ -7,21 +7,18 @@
  * the canvas as it was left.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useFormatter, useTranslations } from 'next-intl';
 import type { BfoBucketDef } from '@/lib/bfo-buckets';
 import { explorerQuery, type ExplorerOverview, type KnowledgeGraphTarget } from '@/lib/graph-explorer';
-import { SHOWN_EXPLORATION_MODES, loadExploration, saveExploration, type ExplorationMode, type ExplorationState } from '@/lib/graph-exploration';
-import { GraphClustersMode, GraphModePending } from './graph-clusters-mode';
+import { EXPLORATION_MODES, loadExploration, saveExploration, type ExplorationMode, type ExplorationState } from '@/lib/graph-exploration';
+import { GraphClustersMode } from './graph-clusters-mode';
 import { GraphExploreMode, exploreSeed } from './graph-explore-mode';
 import { GraphPathsMode } from './graph-paths-mode';
+import { GraphTimelineMode } from './graph-timeline-mode';
 import { NetworkBar, type BarTab, type NetworkBarSlots } from './graph-network-bar';
-
-/** When Timeline is planned: January 2027. */
-const PLANNED = new Date(Date.UTC(2027, 0, 15));
 
 export function networkMode(query: string): ExplorationMode {
   const mode = new URLSearchParams(query).get('mode');
-  return SHOWN_EXPLORATION_MODES.some((item) => item.id === mode) ? (mode as ExplorationMode) : 'explore';
+  return EXPLORATION_MODES.some((item) => item.id === mode) ? (mode as ExplorationMode) : 'explore';
 }
 
 export function GraphNetworkWorkspace({
@@ -49,9 +46,6 @@ export function GraphNetworkWorkspace({
   onNavigate: (query: string) => void;
   onOpenIndividual?: (uri: string) => void;
 }) {
-  const t = useTranslations('graph.networkWorkspace');
-  const format = useFormatter();
-  const planned = format.dateTime(PLANNED, { month: 'long', year: 'numeric', timeZone: 'UTC' });
   const key = `${target.scope === 'workspace' ? target.workspaceId : 'platform'}|${graphUri}`;
   const [state, setState] = useState<ExplorationState>(() => loadExploration(key, graphUri));
   useEffect(() => saveExploration(key, state), [key, state]);
@@ -113,13 +107,17 @@ export function GraphNetworkWorkspace({
     );
   else if (mode === 'timeline')
     body = (
-      <GraphModePending
-        bar={bar()}
-        title={t('timeline.title')}
-        issue={2028}
-        planned={planned}
-        shows={[t('timeline.shows.process'), t('timeline.shows.network'), t('timeline.shows.undated')]}
-        needs={[t('timeline.needs.inventory'), t('timeline.needs.dates')]}
+      <GraphTimelineMode
+        bar={bar}
+        target={target}
+        graphUri={graphUri}
+        graphLabel={graphLabel}
+        bucketOf={bucketOf}
+        overview={overview}
+        labels={labels}
+        state={state}
+        setState={setState}
+        onOpenIndividual={onOpenIndividual}
       />
     );
   else

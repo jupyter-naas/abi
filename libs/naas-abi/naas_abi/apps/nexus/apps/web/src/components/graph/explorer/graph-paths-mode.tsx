@@ -14,7 +14,7 @@ import { Notice } from '@/components/ui/notice';
 import { SearchBox } from '@/components/ui/search-box';
 import { Loading } from '@/components/ui/spinner';
 import { failureText, msg, useText, type Text } from '@/i18n/message';
-import { bfoBucketName, type BfoBucketDef } from '@/lib/bfo-buckets';
+import type { BfoBucketDef } from '@/lib/bfo-buckets';
 import type { KnowledgeGraphTarget } from '@/lib/graph-explorer';
 import { toggleIn, type ExplorationState, type ReadIndividual } from '@/lib/graph-exploration';
 import {
@@ -31,12 +31,11 @@ import {
   type PathsAnswer,
   type PathsOptions,
 } from '@/lib/graph-paths';
-import { InstanceInspector } from '../instance-inspector';
 import { FacetHead } from './graph-facet-head';
 import { GraphFlowCanvas, type CanvasNode } from './graph-flow-canvas';
 import type { NetworkBarSlots } from './graph-network-bar';
 import { IndividualHits, useIndividualHits } from './individual-search';
-import { SelectedInstanceHead } from './selected-instance-head';
+import { SelectedInstancePanel } from './selected-instance-head';
 import { useExplorerRead, type ReadExplorer } from './use-explorer-read';
 
 export function GraphPathsMode({
@@ -62,7 +61,6 @@ export function GraphPathsMode({
   onOpenIndividual?: (uri: string) => void;
 }) {
   const t = useTranslations('graph.pathsMode');
-  const te = useTranslations('graph.exploreMode');
   const text = useText();
   const workspaceId = target.scope === 'workspace' ? target.workspaceId : '';
   // The individual selected in Explore is the first end offered.
@@ -260,31 +258,16 @@ export function GraphPathsMode({
         </section>
 
         {inspected ? (
-          <aside className="graph-workspace-panel graph-workspace-right" aria-label={te('selectedInstance')}>
-            <SelectedInstanceHead
-              label={inspected.label || inspected.uri}
-              onOpen={onOpenIndividual ? () => onOpenIndividual(inspected.uri) : undefined}
-              closeLabel={t('backToPaths')}
-              onClose={() => setSelected(null)}
-            />
-            <p className="graph-workspace-meta">
-              <span className="graph-check-swatch" style={{ background: bucketOf(inspected.class_uri ?? '').color }} />
-              {[inspected.class_label || te('noClass'), bfoBucketName(bucketOf(inspected.class_uri ?? ''), text)].join(' · ')}
-            </p>
-            {workspaceId ? (
-              <div className="graph-workspace-inspector">
-                <InstanceInspector
-                  key={inspected.uri}
-                  headless
-                  instance={{ uri: inspected.uri, label: inspected.label ?? '', class_uri: inspected.class_uri ?? '', class_label: inspected.class_label ?? '' }}
-                  graphUri={inspected.graph_uri || graphUri}
-                  graphLabel={graphLabel}
-                  workspaceId={workspaceId}
-                  onClose={() => setSelected(null)}
-                />
-              </div>
-            ) : null}
-          </aside>
+          <SelectedInstancePanel
+            instance={inspected}
+            bucket={bucketOf(inspected.class_uri ?? '')}
+            graphUri={graphUri}
+            graphLabel={graphLabel}
+            workspaceId={workspaceId}
+            closeLabel={t('backToPaths')}
+            onClose={() => setSelected(null)}
+            onOpenIndividual={onOpenIndividual}
+          />
         ) : answer?.paths.length ? (
           <aside className="graph-workspace-panel graph-workspace-right" aria-label={t('list')}>
             <p className="graph-browser-muted">
