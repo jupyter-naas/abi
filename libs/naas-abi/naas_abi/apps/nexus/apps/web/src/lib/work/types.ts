@@ -315,6 +315,11 @@ export interface Landing {
   waiting: string | null;
   branch_note: string | null;
   version: number;
+  /**
+   * Why it is `landed` with nothing on a branch: `no_repository`, the project names none, so the work
+   * is only in the task's sandbox and files. Null (or not said, by an older API) for any other landing.
+   */
+  nothing?: string | null;
 }
 
 export interface PullCheck {

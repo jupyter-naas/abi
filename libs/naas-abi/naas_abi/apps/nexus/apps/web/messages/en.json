@@ -13644,9 +13644,11 @@
       "unarchive": "Unarchive",
       "notUnarchived": "The task was not put back",
       "notArchived": "The task was not archived",
+      "archiveTitle": "Archive #{id}?",
       "delete": "Delete the task",
       "deleteTitle": "Delete #{id}?",
       "deleteDetail": "The task, its notes, files and history go for good. Its agent sessions stay.",
+      "deleteAll": "The task, its notes, files and history go for good.",
       "taskNumber": "Task #{id}"
     },
     "panel": {
@@ -13851,6 +13853,7 @@
       "status": {
         "landing": "Landing",
         "landed": "Landed",
+        "nothing": "Nothing to land",
         "failed": "Did not land",
         "conflict": "Conflict: sent back to its builder",
         "not_landed": "Kept: its landing is off",
@@ -13891,6 +13894,7 @@
       "landing": "Landing",
       "opening": "Opening",
       "nothingYet": "It has not landed yet, and has no pull request.",
+      "nothingToLand": "Nothing to land: the project named no repository when this task finished. The work is only in the task's sandbox and files.",
       "notOpened": "It did not open: {reason}",
       "branch": "Branch",
       "head": "Head",
@@ -13914,6 +13918,12 @@
       },
       "into": "<code>{head}</code> into <code>{base}</code>",
       "asCommit": "as <code>{commit}</code>"
+    },
+    "onlyCopy": {
+      "checking": "Checking whether the only copy of its work goes too…",
+      "own": "Nothing of this task landed, as the project named no repository. The only copy of its work, in its sandbox and files, goes too.",
+      "subtasks": "{count, plural, one {The only copy of the work of # subtask goes too.} other {The only copy of the work of # subtasks goes too.}}",
+      "unread": "It could not be checked whether the only copy of its work goes too. Look at the task first."
     },
     "moves": {
       "changedByYou": "#{id} changed by you before your move",

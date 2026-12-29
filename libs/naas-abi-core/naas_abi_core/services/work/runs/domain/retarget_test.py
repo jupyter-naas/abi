@@ -311,3 +311,24 @@ async def test_an_undo_that_fails_in_a_way_it_doesn_t_say_is_logged_not_raised(
     )
 
     assert "could not undo moving #12 onto release-2.3" in caplog.text
+
+
+async def test_a_subtask_that_finished_with_nothing_to_land_has_its_work_still(world):
+    await world.runs.save(build(55, "work/55-permissions"))
+    await world.landings.save(
+        TaskLanding(
+            55,
+            PROJECT,
+            LandingStatus.LANDED,
+            "work/55-permissions",
+            T1,
+            nothing="no_repository",
+        )
+    )
+
+    await world.service.retarget(
+        RetargetChange(44, PROJECT, "main", "develop", subtask_ids=(55,))
+    )
+
+    [spec] = world.git.retargets
+    assert (spec.branches, spec.landed) == (("work/55-permissions",), ())

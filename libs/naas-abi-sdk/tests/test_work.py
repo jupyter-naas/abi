@@ -156,6 +156,23 @@ def test_a_project_and_a_task_are_models():
     assert detail.notes[0].body == "n"
 
 
+def test_a_landing_with_nothing_on_a_branch_says_why_and_an_older_engine_says_nothing():
+    engine = Engine(
+        get_landing=[
+            pb.GetLandingResponse(
+                landing=pb.TaskLanding(
+                    task_id=7,
+                    landing=pb.Landing(task_id=7, status="landed", **said),
+                )
+            )
+            for said in ({"nothing": "no_repository"}, {})
+        ]
+    )
+    work = _work(engine)
+    found = [asyncio.run(work.get_landing(7)).landing for _ in range(2)]
+    assert [landing.nothing for landing in found] == ["no_repository", None]
+
+
 def test_a_task_s_landing_and_its_pull_request_are_models():
     started = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
     landing = pb.Landing(

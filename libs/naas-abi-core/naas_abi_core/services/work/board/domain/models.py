@@ -587,6 +587,8 @@ class TaskWork:
     pull_number: int | None = None
     waiting: str | None = None
     landing_error: str | None = None
+    # Why it landed with nothing on a branch: "no_repository", its project names none (`TaskLanding.nothing`).
+    nothing: str | None = None
 
 
 @dataclass(frozen=True)

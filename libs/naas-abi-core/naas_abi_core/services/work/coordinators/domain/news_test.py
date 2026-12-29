@@ -140,6 +140,18 @@ async def test_a_landing_wakes_it_once(room):
     ]
 
 
+async def test_a_task_with_nothing_to_land_is_never_told_as_landed(room):
+    thread = await room.opened()
+    room.change(
+        stage="done", landing="landed", landing_at=LANDING_AT, nothing="no_repository"
+    )
+
+    await room.news.check()
+
+    [heard] = await room.heard(thread)
+    assert "It finished with nothing to land" in heard and "It landed" not in heard
+
+
 async def test_a_failed_landing_wakes_it_with_why_and_each_attempt_counts(room):
     thread = await room.opened()
     room.change(

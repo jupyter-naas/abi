@@ -6,6 +6,7 @@ import pytest
 from naas_abi_core.services.work.runs.adapters.secondary.workflow_view import seeded
 from naas_abi_core.services.work.runs.domain.changes_place import changes_place
 from naas_abi_core.services.work.runs.domain.models import (
+    NO_REPOSITORY,
     ChangesPlace,
     LandingStatus,
     NoChanges,
@@ -122,6 +123,16 @@ def test_a_landed_task_names_the_commit_it_landed():
     with pytest.raises(NoChanges) as none:
         place(replace(TASK, landed=True), landing=landing)
     assert (none.value.kind, none.value.commit) == ("landed", "f" * 40)
+
+
+def test_a_task_with_nothing_to_land_says_that_its_work_is_on_no_branch():
+    landing = TaskLanding(
+        12, 1, LandingStatus.LANDED, "work/12-fix-login", T1, nothing=NO_REPOSITORY
+    )
+
+    with pytest.raises(NoChanges, match="only in its sandbox and files") as none:
+        place(build=replace(BUILD, base=None, cloned=False), landing=landing)
+    assert (none.value.kind, none.value.commit) == (NO_REPOSITORY, None)
 
 
 def test_work_that_was_discarded_after_the_build_has_no_branch_left():

@@ -13644,9 +13644,11 @@
       "unarchive": "Désarchiver",
       "notUnarchived": "La tâche n’a pas été remise",
       "notArchived": "La tâche n’a pas été archivée",
+      "archiveTitle": "Archiver #{id} ?",
       "delete": "Supprimer la tâche",
       "deleteTitle": "Supprimer #{id} ?",
       "deleteDetail": "La tâche, ses notes, ses fichiers et son historique disparaissent définitivement. Ses sessions d’agents restent.",
+      "deleteAll": "La tâche, ses notes, ses fichiers et son historique disparaissent définitivement.",
       "taskNumber": "Tâche #{id}"
     },
     "panel": {
@@ -13851,6 +13853,7 @@
       "status": {
         "landing": "Intégration en cours",
         "landed": "Intégrée",
+        "nothing": "Rien à intégrer",
         "failed": "Non intégrée",
         "conflict": "Conflit : renvoyée à son agent",
         "not_landed": "Conservée : son intégration est désactivée",
@@ -13891,6 +13894,7 @@
       "landing": "Intégration",
       "opening": "Ouverture",
       "nothingYet": "Elle n’est pas encore intégrée et n’a pas de pull request.",
+      "nothingToLand": "Rien à intégrer : le projet n’indiquait aucun dépôt quand cette tâche s’est terminée. Le travail est seulement dans le bac à sable et les fichiers de la tâche.",
       "notOpened": "Elle ne s’est pas ouverte : {reason}",
       "branch": "Branche",
       "head": "Dernier commit",
@@ -13914,6 +13918,12 @@
       },
       "into": "<code>{head}</code> vers <code>{base}</code>",
       "asCommit": "sous <code>{commit}</code>"
+    },
+    "onlyCopy": {
+      "checking": "Vérification : la seule copie de son travail part-elle aussi…",
+      "own": "Rien de cette tâche n’a été intégré, car le projet n’indiquait aucun dépôt. La seule copie de son travail, dans son bac à sable et ses fichiers, part aussi.",
+      "subtasks": "{count, plural, one {La seule copie du travail de # sous-tâche part aussi.} other {La seule copie du travail de # sous-tâches part aussi.}}",
+      "unread": "Impossible de vérifier si la seule copie de son travail part aussi. Regardez d’abord la tâche."
     },
     "moves": {
       "changedByYou": "Vous avez modifié #{id} avant votre déplacement",

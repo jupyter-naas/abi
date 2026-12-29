@@ -15,6 +15,9 @@ and the PostgreSQL document adapters.
   head.
 - A task that lands on a new branch, with a push after QA: Done merges nothing onto the new branch and says why; a
   Retry refuses again; once the task went through QA again, the new branch holds the new head, and Done lands it.
+- A task split in two: the first subtask makes the family branch, the second is cut from it, and the parent lands both
+  on `main`, or on a new branch whose pull request stays open.
+- A project that names no repository: a task alone, two subtasks and their parent finish with nothing to land.
 - A build that moves on through its tool before it pushed: refused, with what to do; once it pushed, it moves on.
 """
 
@@ -32,13 +35,18 @@ from naas_abi_core.services.work.tests.landing_world import (
     World,
     a_branch_its_owner_may_not_list_stops_no_build,
     a_build_moves_on_once_its_work_is_pushed,
+    a_first_subtask_is_reviewed_before_its_branch_is_pushed,
     a_new_branch_task_with_a_push_after_the_review_merges_nothing,
+    a_parent_whose_project_names_a_repository_later_is_built_again,
     a_push_after_the_read_merges_nothing,
     a_push_after_the_review_merges_nothing,
+    a_repository_named_later_takes_the_work_of_a_new_build,
     a_review_compares_with_what_its_build_was_cut_from,
+    a_split_task_lands_through_its_family_branch,
     landing_world,
     lands_after_a_review_round,
     lands_once_the_qa_helper_stopped,
+    with_no_repository_tasks_finish_with_nothing_to_land,
 )
 
 
@@ -104,3 +112,34 @@ def test_a_review_compares_with_what_its_build_was_cut_from(
     world: World, repository: str
 ):
     a_review_compares_with_what_its_build_was_cut_from(world, repository)
+
+
+@pytest.mark.parametrize("new_branch", [False, True], ids=["on main", "on a new one"])
+def test_a_split_task_lands_through_its_family_branch(
+    world: World, repository: str, new_branch: bool
+):
+    a_split_task_lands_through_its_family_branch(world, repository, new_branch)
+
+
+def test_with_no_repository_tasks_and_a_family_finish_with_nothing_to_land(
+    world: World,
+):
+    with_no_repository_tasks_finish_with_nothing_to_land(world)
+
+
+def test_a_first_subtask_is_reviewed_before_its_branch_is_pushed(
+    world: World, repository: str
+):
+    a_first_subtask_is_reviewed_before_its_branch_is_pushed(world, repository)
+
+
+def test_a_repository_named_later_takes_the_work_of_a_new_build(
+    world: World, repository: str
+):
+    a_repository_named_later_takes_the_work_of_a_new_build(world, repository)
+
+
+def test_a_parent_whose_project_names_a_repository_later_is_built_again(
+    world: World, repository: str
+):
+    a_parent_whose_project_names_a_repository_later_is_built_again(world, repository)

@@ -846,6 +846,8 @@ class TaskView:
     lands: bool = True
     landing: str | None = None
     landing_at: datetime | None = None
+    # Why it landed with nothing on a branch: "no_repository", its project names none.
+    nothing: str | None = None
     parent_id: int | None = (
         None  # a subtask's parent: a link takes top-level tasks alone
     )

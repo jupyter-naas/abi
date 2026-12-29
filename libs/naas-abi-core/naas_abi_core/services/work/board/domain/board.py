@@ -302,6 +302,7 @@ def _added_note(
 
 
 NOT_LANDED = "Its work hasn't landed: archive it yourself once you have looked at it."
+ONLY_COPY = "Its sandbox and files hold the only copy of its work: archive it yourself."
 
 
 def _ids(ids: Sequence[int]) -> str:
@@ -3792,7 +3793,8 @@ class TaskBoard:
     async def archive_stale(self, now: datetime) -> list[Task]:
         """The work service archives each task in a final column (Done) for longer than the delay you set that landed or had
         nothing to land, with the subtasks that go with it. A subtask whose parent is on the board waits
-        for it. Nothing while the delay is off. Every task archived."""
+        for it. Never one whose sandbox and files hold the only copy of its work (`ArchiveRules.auto_archivable`), nor
+        such a subtask with its parent. Nothing while the delay is off. Every task archived."""
         days = (await self.settings()).archive_after_days
         if days is None:
             return []
@@ -3889,7 +3891,9 @@ class TaskBoard:
     ) -> Archived:
         by = actor.author  # `Task.archived_by`: "you" or "work"
         # What the landings say of the subtasks is asked before the lock is taken: they read the board.
-        verdicts = await self._verdicts(task_id, await self._all_workflows())
+        verdicts = await self._verdicts(
+            task_id, await self._all_workflows(), by_work=by == WORK
+        )
         async with self._lock:
             task = await self.task(task_id)
             if task.archived:
@@ -3936,10 +3940,11 @@ class TaskBoard:
         return Archived(gone[0], tuple(gone[1:]), stayed)
 
     async def _verdicts(
-        self, parent_id: int, workflows: dict[int, Workflow]
+        self, parent_id: int, workflows: dict[int, Workflow], by_work: bool
     ) -> dict[int, tuple[str, str | None]]:
         """For each subtask on the board of a task about to be archived: the stage it is in and why it stays on the
-        board, or None when it goes with the task, in a final column having landed or had nothing to land."""
+        board, or None when it goes with the task, in a final column having landed or had nothing to land. `by_work`:
+        the work service archives the task by itself, with only the subtasks that it may archive by itself."""
         verdicts: dict[int, tuple[str, str | None]] = {}
         for subtask in await self._children(parent_id):
             if subtask.archived:
@@ -3949,8 +3954,10 @@ class TaskBoard:
                 why = f"It is in {workflow.label(subtask.stage)}."
             elif reason := await self._rules.refusal(subtask.id):
                 why = reason
-            elif not await self._rules.auto_archivable(subtask.id):
+            elif not await self._rules.finished(subtask.id):
                 why = NOT_LANDED
+            elif by_work and not await self._rules.auto_archivable(subtask.id):
+                why = ONLY_COPY
             else:
                 why = None
             verdicts[subtask.id] = (subtask.stage, why)

@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from naas_abi_core.services.work.runs.domain.models import (
+    NO_REPOSITORY,
     LandingChanged,
     LandingStatus,
     TaskLanding,
@@ -38,12 +39,18 @@ class LandingRepositoryContract:
             conflicts=("app.py", "src/login.py"),
         )
 
+        nothing = TaskLanding(
+            8, 1, LandingStatus.LANDED, "work/8-x", T0, ended_at=T0, nothing=NO_REPOSITORY
+        )  # fmt: skip
+
         await repository.save(LANDED)
         await repository.save(conflict)
+        await repository.save(nothing)
 
         assert (await repository.get(12), await repository.get(7)) == (LANDED, conflict)
+        assert await repository.get(8) == nothing
         assert await repository.get(99) is None
-        assert await repository.of_project(1) == [conflict, LANDED]
+        assert await repository.of_project(1) == [conflict, nothing, LANDED]
 
     async def test_a_failure_says_whether_git_refused_it(self, repository):
         refused = TaskLanding(

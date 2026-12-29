@@ -15,7 +15,7 @@ import dataclasses
 import re
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -92,12 +92,15 @@ from naas_abi_core.services.work.runs.adapters.secondary.in_memory_source_contro
 from naas_abi_core.services.work.runs.adapters.secondary.source_control_heads import (
     SourceControlBranchHeads,
 )
+from naas_abi_core.services.work.runs.domain.landing import NOTHING_LANDED
 from naas_abi_core.services.work.runs.domain.models import RunStatus
+from naas_abi_core.services.work.runs.domain.service import BUILT_ANEW
 from naas_abi_core.services.work.WorkPorts import (
     AgentClone,
     LineComment,
     NewProject,
     NewTask,
+    ProjectChanges,
     Run,
     SendBack,
     WorkInvalid,
@@ -241,13 +244,21 @@ class LocalBus:
 
 class Sandboxes(SessionSandboxes):
     """A sandbox for each session, with no git in it: each records what it clones (the repository, the branch, where
-    the branch is cut from)."""
+    the branch is cut from). As the clone of a real one, it fails when the forge (`branches`, of a repository) has
+    neither the branch nor one to cut it from."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
+        self.branches: Callable[[str], Collection[str]] | None = None
         self.clones: dict[str, tuple[str | None, str | None, tuple[str, ...]]] = {}
 
     def ensure(self, session: Session) -> SessionSandbox:
+        if session.repository and session.branch and self.branches is not None:
+            there = self.branches(session.repository)
+            points = (session.branch, *session.cut_from)
+            new = session.id not in self.clones
+            if new and session.cut_from and not any(p in there for p in points):
+                raise RuntimeError(f"the remote has none of the branches {points}")
         self.clones[session.id] = (session.repository, session.branch, session.cut_from)
         workdir = self.root / session.id
         workdir.mkdir(parents=True, exist_ok=True)
@@ -413,15 +424,26 @@ class World:
             if event.kind is EventKind.USER_MESSAGE
         )
 
-    def push(self, repository: str, branch: str, content: str, message: str) -> str:
-        """The build's agent commits `content` at `path` on `branch` and pushes it, as the person its session is
-        for: a `source_control` tree write (the branch is cut from `main` the first time). Its new head."""
+    def push(
+        self,
+        repository: str,
+        branch: str,
+        content: str,
+        message: str,
+        path: str | None = None,
+        cut_from: tuple[str, ...] = (MAIN,),
+    ) -> str:
+        """The build's agent commits `content` at `path` (the world's by default) on `branch` and pushes it, as the
+        person its session is for: a `source_control` tree write (the branch is cut from the first of `cut_from` that
+        the forge has, as its sandbox cuts it, the first time). Its new head."""
         with self.as_ada():
-            if branch not in self.forge.branches(repository):
-                self.sc.create_branch(repo_id=repository, name=branch, from_ref=MAIN)
+            branches = self.forge.branches(repository)
+            if branch not in branches:
+                start = next(point for point in cut_from if point in branches)
+                self.sc.create_branch(repo_id=repository, name=branch, from_ref=start)
             commit = self.sc.upsert_files(
                 repo_id=repository,
-                files=[FileWrite(self.path, content)],
+                files=[FileWrite(path or self.path, content)],
                 message=message,
                 branch=branch,
             )
@@ -550,7 +572,10 @@ def landing_world(
         profiles=(profile,),
         credentials=credentials,
         clock=FakeClock(datetime.now(UTC)),
-        settings=RunnerSettings(idle_check_seconds=0, idle_stop_seconds=600),
+        # An idle agent keeps its place: a family's builds, reviewers and helpers are more than the default 8.
+        settings=RunnerSettings(
+            idle_check_seconds=0, idle_stop_seconds=600, max_live_agents=16
+        ),
     )
     agent.set_services(IEngine.Services(iam=iam, **services))
     agent.start_runner("engine-1")
@@ -602,7 +627,7 @@ def landing_world(
     host.start()
     wait_for(lambda: host.serving, what="the work lease")
     try:
-        yield World(
+        world = World(
             h,
             work,
             host,
@@ -616,6 +641,8 @@ def landing_world(
             title,
             path,
         )
+        sandboxes.branches = forge.branches
+        yield world
     finally:
         host.stop()
         agent.stop_runner()
@@ -1166,3 +1193,270 @@ def _review_told(world: World, task_id: int) -> str:
         runs = world.work.get_task(task_id).runs
     session = next((r.session_id for r in runs if r.agent == "review"), None)
     return world.told(session) if session else ""
+
+
+# A split task, and a project with no repository
+
+
+def split_in_two(
+    world: World, project_id: int, new_branch: bool = False
+) -> tuple[int, int, int]:
+    """Ada makes a task in Ready and splits it in two: the parent and its subtasks, the second after the first.
+    `new_branch`: she chose first that the parent lands on a new branch made from `main`."""
+    with world.as_ada():
+        whole = world.work.create_task(project_id, NewTask(world.title, stage="ready"))
+    if new_branch:
+        world.lands_on_a_new_branch(whole.id)
+
+    async def split() -> Any:
+        board = (await world.host.workspace(WS)).board
+        await board.add_subtask(whole.id, f"{world.title} one")
+        [one] = await board.subtasks(whole.id)
+        await board.add_subtask(whole.id, f"{world.title} two", after=[one.id])
+        return await board.subtasks(whole.id)
+
+    with world.as_ada():
+        one, two = world.host.run(split)
+    return whole.id, one.id, two.id
+
+
+def worked_on(
+    world: World,
+    task_id: int,
+    repository: str | None,
+    cut_from: tuple[str, ...],
+    path: str,
+) -> str:
+    """The build of a task in In progress, once it works: its sandbox cloned `repository`, with its branch cut from the
+    first of `cut_from` that the forge has, and it pushes a file at `path` there. With no `repository`, nothing was
+    cloned and nothing is pushed. It moves the task to Review and stops. Its branch on the forge ("" with none)."""
+    session_id = world.working(task_id)
+    cloned, branch, points = world.sandboxes.clones[session_id]
+    assert (cloned, points) == (repository, cut_from)
+    if repository is not None:
+        assert branch is not None
+        world.forge.clean(repository, branch)
+        world.push(repository, branch, FIRST, f"Add {path}", path, cut_from)
+    world.agent_moves(session_id, "review")
+    world.release(session_id)
+    world.wait(lambda: world.status(task_id) == "stopped", "the build to stop")
+    return branch or ""
+
+
+def to_done(world: World, task_id: int, *stages: str) -> Any:
+    """Ada moves the task on through `stages` to Done: its landing, landed."""
+    world.move(task_id, *stages)
+    world.host.run_settled()
+    world.quiet(task_id, stages[-1])
+    world.move(task_id, "done")
+    landing = ended(world, task_id, "landed")
+    with world.as_ada():
+        assert world.work.get_task(task_id).task.stage == "done"
+    return landing
+
+
+def files_of(world: World) -> tuple[str, str]:
+    """The file each of the two subtasks writes."""
+    stem = world.path.removesuffix(".py")
+    return f"{stem}-one.py", f"{stem}-two.py"
+
+
+def a_split_task_lands_through_its_family_branch(
+    world: World, repository: str, new_branch: bool = False
+) -> None:
+    """A task split in two. The first subtask that lands makes the family branch, from where the parent's work is cut;
+    the second is cut from it and lands on it; then the parent lands both, on `main`, or with `new_branch` on the new
+    branch, whose pull request stays open for others. The family branch is deleted."""
+    project_id = project_on(world, repository)
+    whole, one, two = split_in_two(world, project_id, new_branch)
+    first, second = files_of(world)
+    target = world.target(whole) if new_branch else MAIN
+    assert target is not None
+
+    branches = [target] if new_branch else []
+    try:
+        # The forge has no family branch yet: the first subtask is cut from `main`, where it starts.
+        world.move(one, "in_progress")
+        _, _, (family, _) = world.sandboxes.clones[world.working(one)]
+        assert family.startswith(f"work/{whole}-")
+        branches.append(family)
+        world.forge.clean(repository, family)
+        branches.append(worked_on(world, one, repository, (family, MAIN), first))
+
+        landed = to_done(world, one, "security")
+
+        assert (landed.base, landed.nothing) == (family, None)
+        assert world.forge.file(repository, family, first) == FIRST
+        assert world.forge.file(repository, MAIN, first) is None
+        if new_branch:
+            assert target not in world.forge.branches(repository)
+
+        # The second one is cut from the family branch, so it has the work of the first.
+        world.move(two, "in_progress")
+        branch = worked_on(world, two, repository, (family, MAIN), second)
+        branches.append(branch)
+        assert world.forge.file(repository, branch, first) == FIRST
+
+        assert to_done(world, two, "security").base == family
+        assert world.forge.file(repository, family, second) == FIRST
+
+        # The whole job, which a person moves on.
+        world.move(whole, "review")
+        number = in_qa(world, whole)
+        world.move(whole, "done")
+        landing = ended(world, whole, "landed")
+
+        assert (landing.pull_number, landing.nothing) == (number, None)
+        assert [world.forge.file(repository, target, f) for f in (first, second)] == [
+            FIRST,
+            FIRST,
+        ]
+        state = world.forge.proposal(repository, number).state
+        assert state == ("open" if new_branch else "merged")
+        if new_branch:
+            assert world.forge.file(repository, MAIN, first) is None
+        world.wait(
+            lambda: not set(branches) - {target} & world.forge.branches(repository),
+            "the branches' delete",
+        )
+    finally:
+        for branch in branches:
+            world.forge.clean(repository, branch)
+
+
+def a_first_subtask_is_reviewed_before_its_branch_is_pushed(
+    world: World, repository: str
+) -> None:
+    """A person moves the first subtask to Review while its build pushed nothing: the forge has neither its branch nor
+    the family branch, so the reviewer's sandbox cuts the branch from `main`, as the build's did."""
+    project_id = project_on(world, repository)
+    _, one, _ = split_in_two(world, project_id)
+    world.move(one, "in_progress")
+    build = world.working(one)
+    _, branch, points = world.sandboxes.clones[build]
+    family, _ = points
+    assert not {branch, family} & world.forge.branches(repository)
+    world.release(build)
+
+    world.move(one, "review")
+
+    review = world.wait(
+        lambda: (run := world.run_of(one, "review")) and run.session_id,
+        "the review's session",
+    )
+    assert world.sandboxes.clones[review] == (repository, branch, (family, MAIN))
+
+
+def names_a_repository(world: World, project_id: int, repository: str) -> None:
+    project_on(world, repository)  # places it in the workspace
+    with world.as_ada():
+        world.work.update_project(
+            project_id, ProjectChanges(repository=repository, default_branch=MAIN)
+        )
+
+
+def a_parent_whose_project_names_a_repository_later_is_built_again(
+    world: World, repository: str
+) -> None:
+    """A parent and its two subtasks finish with nothing to land. No build opened the parent's family branch, only the
+    agents that read it. Its project names a repository, and the parent goes on to Done with no new build: the reason names
+    the column where one starts. It does start there, with a clone, and its work lands."""
+    with world.as_ada():
+        plain = world.work.create_project(WS, NewProject("plain"))
+    _for_the_fake_agent(world.work)
+    whole, one, two = split_in_two(world, plain.id)
+    for subtask in (one, two):
+        world.move(subtask, "in_progress")
+        worked_on(world, subtask, None, (), "")
+        assert to_done(world, subtask, "security").nothing == "no_repository"
+    assert to_done(world, whole, "review", "security", "qa").nothing == "no_repository"
+
+    names_a_repository(world, plain.id, repository)
+    world.move(whole, "qa")
+    world.host.run_settled()
+    world.quiet(whole, "qa")
+    world.move(whole, "done")
+    error = ended(world, whole, "failed").error
+    assert "Move the task to In progress: a new build starts there" in error
+
+    world.move(whole, "in_progress")
+    _, family, points = world.sandboxes.clones[world.working(whole)]
+    assert family is not None and MAIN in points
+    try:
+        worked_on(world, whole, repository, points, world.path)
+        assert to_done(world, whole, "security", "qa").nothing is None
+        assert world.forge.file(repository, MAIN, world.path) == FIRST
+    finally:
+        world.forge.clean(repository, family)
+
+
+def a_repository_named_later_takes_the_work_of_a_new_build(
+    world: World, repository: str
+) -> None:
+    """A task finishes with nothing to land; then its project names a repository. Back in In progress it is no longer
+    finished, and a new build starts, as the first one has no clone. Its work lands."""
+    with world.as_ada():
+        plain = world.work.create_project(WS, NewProject("plain"))
+        task = world.work.create_task(plain.id, NewTask(world.title, stage="ready")).id
+    _for_the_fake_agent(world.work)
+    world.move(task, "in_progress")
+    worked_on(world, task, None, (), "")
+    assert to_done(world, task, "security", "qa").nothing == "no_repository"
+    first = world.run_of(task)
+    assert first is not None
+
+    names_a_repository(world, plain.id, repository)
+    world.move(task, "in_progress")
+    world.wait(
+        lambda: (run := world.run_of(task)) and run.session_id != first.session_id,
+        "a new build",
+    )
+    world.host.run_settled()
+    assert world.landing(task).landing is None
+    with world.as_ada():
+        notes = [note.body for note in world.work.get_task(task).notes]
+    assert notes.count(BUILT_ANEW) == 1
+
+    branch = worked_on(world, task, repository, (MAIN,), world.path)
+    try:
+        assert to_done(world, task, "security", "qa").nothing is None
+        assert world.forge.file(repository, MAIN, world.path) == FIRST
+    finally:
+        world.forge.clean(repository, branch)
+
+
+def with_no_repository_tasks_finish_with_nothing_to_land(world: World) -> None:
+    """In a project that names no repository: a task alone finishes, then a parent whose second subtask comes after the
+    first. Each says why nothing landed, on its landing and in one note."""
+    with world.as_ada():
+        project = world.work.create_project(WS, NewProject("plain"))
+    assert project.repository is None
+    _for_the_fake_agent(world.work)
+    with world.as_ada():
+        alone = world.work.create_task(project.id, NewTask("Alone", stage="ready")).id
+    whole, one, two = split_in_two(world, project.id)
+
+    def finished(task_id: int, *stages: str) -> None:
+        landing = to_done(world, task_id, *stages)
+        assert (landing.nothing, landing.error, landing.commit) == (
+            "no_repository",
+            None,
+            None,
+        )
+
+        def noted() -> bool:
+            with world.as_ada():
+                notes = [n.body for n in world.work.get_task(task_id).notes]
+            return notes.count(NOTHING_LANDED) == 1
+
+        world.wait(noted, "the note that says why nothing landed")
+
+    for task_id, stages in (
+        (alone, ("security", "qa")),
+        (one, ("security",)),
+        (two, ("security",)),
+    ):
+        world.move(task_id, "in_progress")
+        worked_on(world, task_id, None, (), "")
+        finished(task_id, *stages)
+    finished(whole, "review", "security", "qa")

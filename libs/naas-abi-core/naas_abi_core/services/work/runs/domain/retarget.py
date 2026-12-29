@@ -124,7 +124,12 @@ class RetargetService:
         landed: list[LandedWork] = []
         for task_id in (change.task_id, *change.subtask_ids):
             landing = await self._landings.get(task_id)
-            if landing is not None and landing.status is LandingStatus.LANDED:
+            # One that finished with nothing on a branch (`TaskLanding.nothing`) has its work still.
+            if (
+                landing is not None
+                and landing.status is LandingStatus.LANDED
+                and landing.nothing is None
+            ):
                 if landing.commit and task_id != change.task_id:
                     landed.append(LandedWork(task_id, landing.commit))
                 continue

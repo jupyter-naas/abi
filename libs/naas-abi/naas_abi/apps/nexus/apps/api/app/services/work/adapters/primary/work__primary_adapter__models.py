@@ -317,7 +317,9 @@ class RunResponse(_Response):
 
 class LandingResponse(_Response):
     """A task's latest landing: ``status`` is landing, landed, failed, conflict,
-    not_landed, discarding or discarded."""
+    not_landed, discarding or discarded. ``nothing``: why it is landed with nothing on a
+    branch (``no_repository``: the project names none, so the work is only in the task's
+    sandbox and files); null for any other landing."""
 
     task_id: int
     status: str
@@ -333,6 +335,7 @@ class LandingResponse(_Response):
     waiting: str | None = None
     branch_note: str | None = None
     version: int = 0
+    nothing: str | None = None
 
 
 class PullRequestCheckResponse(_Response):

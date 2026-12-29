@@ -1213,7 +1213,7 @@ async def test_a_task_moved_between_the_check_and_the_move_gets_no_note_no_move_
 @pytest.mark.parametrize("builders", [None, "qa"])
 async def test_without_a_builder_in_another_column_the_task_stays_with_one_note_and_no_conflict_head(monkeypatch, builders):  # fmt: skip
     monkeypatch.setattr(
-        "naas_abi_core.services.work.runs.domain.pull_requests._builders",
+        "naas_abi_core.services.work.runs.domain.pull_requests.builders",
         lambda workflow, build: builders,
     )
     w = await setup(stage_since=T0)

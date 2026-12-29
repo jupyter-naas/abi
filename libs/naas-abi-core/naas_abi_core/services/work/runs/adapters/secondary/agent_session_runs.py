@@ -25,8 +25,9 @@ states (`AgentSessionRunEvents`, the `RunEvents` port's binding).
 run's branch: checked out when the remote has it, else made from the first branch of `cut_points(spec)` that the remote
 has (the family branch, then the branch the task is cut from), or the start fails. The sandbox's git credential is the
 `coding_environment` service's (see its `AGENTS.md`, "Git on each forge"): the agent commits and pushes the branch from
-the sandbox. The reported base is the one asked for: the sandbox cut from it or failed. A project with no repository
-starts with no clone, as before.
+the sandbox. The reported base is the one asked for: the sandbox cut from it or failed. A subtask's is its family
+branch, also while the remote has none (the first subtask that lands makes it), and `family_base` is where that branch
+is cut from. A project with no repository starts with no clone and reports no base (`SessionStarted.cloned`).
 
 **Profiles.** A run's agent session starts the `agent_session` profile its agent's provider names in `profiles`
 (`claude` -> `claude-code`), else the profile whose id is the provider's. The profile chooses the model: the
@@ -35,7 +36,7 @@ workspace's offer is checked by the `agent_session` service.
 **The recipient.** `recipient(spec)` says, before a start, whose session it makes and the keys it could give them: the
 filled slots of the profile the start names, read as that person where the start reads it, that they may `Use` in the
 project's container (`usable`, the check of the delivery). Names only. The start may give fewer: a person's own login
-replaces the organisation's key.
+replaces the organisation's key. It also says whether the start would clone the project's repository (`clones`).
 
 **States.** `stopped` (no live agent: it stopped when idle, or the engine restarted) and `closed` are an ended session
 to the stage engine (`SessionState.CLOSED`); a resume starts its agent again.
@@ -162,11 +163,7 @@ class AgentSessionRuns:
         profile = self.profile_of(spec.preset.provider)
 
         def start() -> tuple[Any, bool, tuple[str, ...] | None]:
-            repository = (
-                self._repository_of(workspace_id, project_id)
-                if self._repository_of is not None and spec.branch
-                else None
-            )
+            repository = self._repository(spec)
             clone: dict[str, Any] = (
                 {
                     "repository": repository,
@@ -201,6 +198,7 @@ class AgentSessionRuns:
         person = current_call_context().user
         if person is None or spec.workspace_id is None or spec.project_id is None:
             return Recipient(person.id if person is not None else None, None)
+        clones = await asyncio.to_thread(self._clones, spec)
         owner, workspace_id, project_id = person.id, spec.workspace_id, spec.project_id
         profile = self.profile_of(spec.preset.provider)
 
@@ -215,14 +213,34 @@ class AgentSessionRuns:
             return tuple(key for key in slots if key in may)
 
         try:
-            return Recipient(owner, await asyncio.to_thread(keys))
+            return Recipient(owner, await asyncio.to_thread(keys), clones)
         except Exception:  # not read: recorded as not known, and the landing decides
             log.warning(
                 "work: the secrets that the start of %s could give were not read",
                 spec.run_id,
                 exc_info=True,
             )
-            return Recipient(owner, None)
+            return Recipient(owner, None, clones)
+
+    def _repository(self, spec: SessionStart) -> str | None:
+        """The repository a start clones: its project's, for a run on a branch. None: it clones none."""
+        if self._repository_of is None or not spec.branch:
+            return None
+        assert spec.workspace_id is not None and spec.project_id is not None
+        return self._repository_of(spec.workspace_id, spec.project_id)
+
+    def _clones(self, spec: SessionStart) -> bool:
+        """Whether a start would clone a repository. One that can't be read counts as one it clones: the landing never
+        takes work that may be on a branch for work that is nowhere else."""
+        try:
+            return bool(self._repository(spec))
+        except Exception:
+            log.warning(
+                "work: the repository that %s would clone was not read",
+                spec.run_id,
+                exc_info=True,
+            )
+            return True
 
     def _ensure_forge_user(self, repository: str) -> None:
         """The caller's person's forge user and its access to `repository`, before their session clones it: its git
@@ -374,7 +392,10 @@ def _filled(keys: Iterable[str | None]) -> tuple[str, ...]:
 def cut_points(spec: SessionStart) -> tuple[str, ...]:
     """Where the sandbox cuts a run's branch from when the remote does not have it: a subtask's family branch first
     (itself cut from where the parent lands), then the branch the task is made from (`new_from`) or cut from (`base`).
-    None: the remote's default branch."""
+    An agent that reads a branch built before says itself where it was cut from (`cut_from`). None: the remote's default
+    branch."""
+    if spec.cut_from:
+        return spec.cut_from
     points = [spec.family] if spec.family else []
     start = spec.new_from if spec.new_branch else spec.base
     if start:
@@ -384,14 +405,14 @@ def cut_points(spec: SessionStart) -> tuple[str, ...]:
 
 def _started(session_id: str, spec: SessionStart) -> SessionStarted:
     """A start with a clone: the sandbox cut the branch from what it was asked for, or the start failed. A subtask's
-    base is its family branch's (`family_base`)."""
-    base = spec.base if not spec.family else None
+    base is its family branch, where it lands, with no remote branch of its own; `family_base` is that branch's."""
     return SessionStarted(
         session_id,
-        base=base,
-        base_remote=spec.base_remote if base else None,
+        base=spec.family or spec.base,
+        base_remote=spec.base_remote if spec.base and not spec.family else None,
         family_base=spec.base if spec.family else None,
         made_from=spec.new_from if spec.new_branch else None,
+        cloned=True,
     )
 
 

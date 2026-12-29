@@ -3,9 +3,11 @@
 /**
  * The panel's header: number, title (edit in place), project, column, the state of its runs,
  * and the actions the caller may do: Move to… (`m`), Approve (a gate of its column, with
- * `ApproveStage`), Archive or Unarchive, and Delete (`DeleteTask`, admins).
+ * `ApproveStage`), Archive or Unarchive, and Delete (`DeleteTask`, admins). Archive asks first only
+ * when the only copy of a task's work goes with it, or when that could not be read
+ * (`lib/work/only-copy.ts`); Delete always asks, and says it too.
  */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Archive, ArchiveRestore, ArrowLeft, Check, Maximize2, MoreHorizontal, MoveRight, Pencil, Trash2, X } from 'lucide-react';
 import { useTranslations } from 'next-intl';
@@ -15,8 +17,10 @@ import { ConfirmDialog } from '@/components/ui/dialogs';
 import { Input } from '@/components/ui/input';
 import { Menu, type MenuEntry } from '@/components/ui/menu';
 import { columnOf } from '@/lib/work/board-model';
+import { onlyCopyLines, readOnlyCopies, warns, type OnlyCopies } from '@/lib/work/only-copy';
 import { approvingEdges, canApprove, columnLabel, runsSummary } from '@/lib/work/task-panel';
 import { may, type Project } from '@/lib/work/types';
+import { useOnlyCopies } from '@/components/work/use-only-copies';
 import { workTaskBackPath, workTaskPath } from '@/app/workspace/[workspaceId]/work/lib/work-route';
 import { StaleEditNotice } from './stale-edit-notice';
 import type { PanelState } from './panel-state';
@@ -46,6 +50,13 @@ export function TaskHeader({
   const { api, task, detail, definition, allowed, workspaceId } = panel;
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // The archive that waits for the person's answer, for the task it was asked for.
+  const [archiving, setArchiving] = useState<{ taskId: number; copies: OnlyCopies } | null>(null);
+  const lost = useOnlyCopies(api, confirmDelete ? task : null);
+  const shown = useRef(task.id);
+  useEffect(() => {
+    shown.current = task.id;
+  }, [task.id]);
   const canEdit = may(allowed, 'UpdateTask');
   const canMove = may(allowed, 'MoveTask');
   const canArchive = may(allowed, 'ArchiveTask');
@@ -82,6 +93,19 @@ export function TaskHeader({
     label: t('approveTo', { column: columnLabel(definition, edge.to) }),
     onSelect: () => void act(() => api.approveStage(task.id, edge.to), t('notApproved')),
   }));
+
+  const archive = async () => {
+    setArchiving(null);
+    await act(() => api.archiveTask(task.id), t('notArchived'));
+  };
+  const askArchive = async () => {
+    setBusy(true);
+    const copies = await readOnlyCopies(api, task);
+    setBusy(false);
+    if (shown.current !== task.id) return; // another task opened meanwhile: nothing was confirmed for this one
+    if (warns(copies)) setArchiving({ taskId: task.id, copies });
+    else await archive();
+  };
 
   const remove = async () => {
     // No read after: the task is gone, and the panel closes.
@@ -223,7 +247,7 @@ export function TaskHeader({
               {t('unarchive')}
             </Button>
           ) : (
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act(() => api.archiveTask(task.id), t('notArchived'))} data-testid="work-archive">
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void askArchive()} data-testid="work-archive">
               <Archive size={12} aria-hidden="true" />
               {tCommon('archive')}
             </Button>
@@ -252,12 +276,21 @@ export function TaskHeader({
       </div>
 
       <ConfirmDialog
+        open={archiving?.taskId === task.id}
+        title={t('archiveTitle', { id: task.id })}
+        description={onlyCopyLines(archiving?.copies ?? null).join('\n')}
+        confirmLabel={tCommon('archive')}
+        busy={busy}
+        onConfirm={() => void archive()}
+        onCancel={() => setArchiving(null)}
+      />
+      <ConfirmDialog
         open={confirmDelete}
         title={t('deleteTitle', { id: task.id })}
-        description={t('deleteDetail')}
+        description={[lost && !warns(lost) ? t('deleteDetail') : t('deleteAll'), ...onlyCopyLines(lost)].join('\n')}
         confirmLabel={tCommon('delete')}
         confirmText={String(task.id)}
-        busy={busy}
+        busy={busy || lost === null}
         onConfirm={() => void remove()}
         onCancel={() => setConfirmDelete(false)}
       />
