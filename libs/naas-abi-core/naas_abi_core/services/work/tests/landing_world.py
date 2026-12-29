@@ -93,6 +93,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.source_control_heads im
     SourceControlBranchHeads,
 )
 from naas_abi_core.services.work.runs.domain.models import RunStatus
+from naas_abi_core.services.work.tests.unswept_host import start_unswept
 from naas_abi_core.services.work.WorkPorts import (
     AgentClone,
     LineComment,
@@ -599,7 +600,7 @@ def landing_world(
         IEngine.Services(iam=iam, source_control=sc, agent_session=agent, **services)
     )
     AgentSessionRunEvents(bus).follow(host.session_reported)
-    host.start()
+    start_unswept(host)
     wait_for(lambda: host.serving, what="the work lease")
     try:
         yield World(

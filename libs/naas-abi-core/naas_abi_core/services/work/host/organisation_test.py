@@ -378,7 +378,8 @@ def test_a_coordinator_whose_person_lost_the_right_stops_with_the_reason(
 
     service.lost[MIA] = "Mia is no longer a member of the workspace"
     wait_for(lambda: org.coordinators.halted(key) is not None)
-    wait_for(lambda: not on_loop(a, org.coordinators.state(key)).live)
+    # Its state gives the reason once its agent stopped: a moment after it is no longer live.
+    wait_for(lambda: on_loop(a, org.coordinators.state(key)).error is not None)
     state = on_loop(a, org.coordinators.state(key))
     assert not state.live
     assert state.error is not None

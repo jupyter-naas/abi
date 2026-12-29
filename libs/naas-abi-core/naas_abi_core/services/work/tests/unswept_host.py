@@ -1,0 +1,14 @@
+"""The start of a work host whose own sweep never comes during a test."""
+
+import time
+
+from naas_abi_core.services.work.host.host import SWEEP_SECONDS, WorkHost
+
+
+def start_unswept(host: WorkHost) -> None:
+    """Starts `host` with its first sweep `SWEEP_SECONDS` (5 minutes) away. Else it comes at the first renewal of the
+    lease, about a second after the start and at any point of the test: it reads a session whose report the test lost,
+    and a run whose start writes its session while the sweep reads the runs is no longer followed until the next one.
+    A test of a sweep asks for it (`_follow_up`, `follow_up`)."""
+    host._next_sweep = time.monotonic() + SWEEP_SECONDS
+    host.start()

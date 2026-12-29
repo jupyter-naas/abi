@@ -81,6 +81,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     SessionState as RunSessionState,
 )
 from naas_abi_core.services.work.runs.domain.service import RunService
+from naas_abi_core.services.work.tests.unswept_host import start_unswept
 from naas_abi_core.services.work.WorkPorts import (
     NewProject,
     NewTask,
@@ -288,7 +289,7 @@ def world(work_store, object_storage, tmp_path) -> Iterator[World]:
         IEngine.Services(iam=iam, events=_Audit(audit))  # type: ignore[arg-type]
     )
     AgentSessionRunEvents(bus).follow(host.session_reported)
-    host.start()
+    start_unswept(host)
     wait_for(lambda: host.serving, what="the work lease")
     try:
         yield World(h, work, agent, runs, bus, people, state_root, offers, clock, audit)
@@ -308,13 +309,6 @@ def project(world: World):
         project = world.work.create_project(WS, NewProject("web"))
     _holding(world.work, WS)
     return project
-
-
-def first_sweep_ended(world: World) -> None:
-    """Waits for the host's first sweep, which follows its start by a renewal of its lease (the next one is 5 minutes
-    later). `run_settled` does not wait for it: on a slow machine, it can read a session that the test closes after
-    its reports are lost."""
-    wait_for(lambda: world.work.host.sweeps, what="the host's first sweep")
 
 
 def _started_task(world: World, project, who: str = "mia") -> tuple[int, Run]:
@@ -399,7 +393,6 @@ def test_a_request_and_the_end_of_a_session_reach_the_run(world: World, project)
 
 def test_a_lost_report_is_read_again_by_the_sweep(world: World, project):
     task_id, build = _started_task(world, project)
-    first_sweep_ended(world)
     world.bus.drop_from_now()
     world.work.host.run_settled()  # the reports given before are read, before the close
     with world.as_("mia"):
@@ -955,7 +948,6 @@ def test_one_run_that_cannot_be_read_does_not_stop_the_follow_up(
 ):
     _, unreadable = _started_task(world, project)
     closed_task, closed = _started_task(world, project)
-    first_sweep_ended(world)
     world.bus.drop_from_now()
     world.work.host.run_settled()  # the reports given before are read, before the close
     with world.as_("mia"):
