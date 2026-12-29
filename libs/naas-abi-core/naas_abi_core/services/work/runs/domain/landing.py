@@ -778,8 +778,8 @@ class LandingService:
             # started it asked for no right to land there (`host.landing_rules.landable`): a Retry does.
             project = await self._projects.project(task.project_id)
             if project.forge is not None:
-                why = await self._no_clone(task, build) or NAMED_MEANWHILE
-                await self._end(landing, LandingStatus.FAILED, error=why)
+                error = await self._no_clone(task, build) or NAMED_MEANWHILE
+                await self._end(landing, LandingStatus.FAILED, error=error)
                 return
         elif build.base is None and (why := await self._no_clone(task, build)):
             # It was cut from no branch of the repository, so it lands on none: only a new build does.
