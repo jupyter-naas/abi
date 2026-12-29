@@ -577,6 +577,8 @@ class IAMService(IIAMService, PolicySource):
         # What is held at a container, by what it is read from (``_held_there``):
         # never stale, a change of a policy is another key.
         self._held = _TTLCache(subject_ttl, cache_size)
+        # A person's statements in held form (``_held_statements``): the few being read.
+        self._held_forms = _TTLCache(subject_ttl, 64)
         # Never staler than cache_ttl_seconds, the bound the configuration keeps.
         self._revision_check_seconds = min(revision_check_seconds, cache_ttl_seconds)
         self._revision_checked_at = time.monotonic()
@@ -4264,8 +4266,8 @@ class IAMService(IIAMService, PolicySource):
         ]:
             if origins:
                 held = self._held_there(holdings, scope)
-                return catalogs, mine, holdings.with_origins(scope, held)
-            return catalogs, (), holdings.grantable(scope)
+                return catalogs, mine, holdings.at(scope).with_origins(scope, held)
+            return catalogs, (), holdings.at(scope).grantable(scope)
 
         of, theirs, found = self._held.get((origins, seen), read)
         if of != catalogs:  # a catalog was registered since
@@ -4710,25 +4712,40 @@ class IAMService(IIAMService, PolicySource):
             for seal in self.seals()
             if given and not opens(seal, ctx)
         )
-        held = (
-            grants.held_statement(
-                statement,
-                effective.scope,
-                principal_id=subject.principal_id,
-                user_id=user_id,
-                policy_id=effective.policy_id,
-                group_id=effective.via_group,
-            )
-            for effective in subject.statements
-            # What was given to a container's members is not theirs to give.
-            if given or not effective.given
-            for statement in _unbounded(effective)
-        )
         return grants.Side(
-            (*held, *sealed),
+            (*self._held_statements(subject, user_id, given=given), *sealed),
             lacks,
             active=subject.status == "active",
         )
+
+    def _held_statements(
+        self, subject: Subject, user_id: str | None, *, given: bool
+    ) -> tuple[grants.HeldStatement, ...]:
+        """The statements of ``subject`` in held form, read once for all the containers
+        they are asked at: the graphs of what each person may do (#2236) ask at each of
+        theirs. Kept by the very statements they are read from, which the entry holds,
+        so a subject computed again is read again."""
+        statements = subject.statements
+
+        def read() -> tuple[object, tuple[grants.HeldStatement, ...]]:
+            return statements, tuple(
+                grants.held_statement(
+                    statement,
+                    effective.scope,
+                    principal_id=subject.principal_id,
+                    user_id=user_id,
+                    policy_id=effective.policy_id,
+                    group_id=effective.via_group,
+                )
+                for effective in statements
+                # What was given to a container's members is not theirs to give.
+                if given or not effective.given
+                for statement in _unbounded(effective)
+            )
+
+        key = (id(statements), subject.principal_id, user_id, given)
+        _statements, held = self._held_forms.get(key, read)
+        return held
 
     def _first_party(self, principal: CallPrincipal) -> bool:
         if principal.kind != "service_account":
@@ -6596,6 +6613,7 @@ class IAMService(IIAMService, PolicySource):
         """Drop every cached policy, subject, placement, principal, attachment and
         group membership."""
         self._subjects.clear()
+        self._held_forms.clear()
         self._policies.clear()
         self._placements.clear()
         self._floors.clear()
