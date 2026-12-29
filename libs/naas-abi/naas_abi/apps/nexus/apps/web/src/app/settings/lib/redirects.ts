@@ -20,6 +20,7 @@ import { PLATFORM_ANALYTICS_PATH } from '../analytics/analytics-path';
 import { PLATFORM_DRIVES_PATH } from '../drives/drives-model';
 import { PLATFORM_FEATURE_PAGES, isPlatformFeaturePath } from '../features/features-paths';
 import { PLATFORM_GENERAL_PATH } from '../general/general-model';
+import { PLATFORM_ANNOUNCEMENTS_PATH } from '../announcements/announcements-path';
 import { PLATFORM_LANGUAGE_PATH } from '../language/language-path';
 import { PLATFORM_ORGANIZATIONS_PATH } from '../organizations/organizations-model';
 import { PLATFORM_THEME_PATH } from '../theme/theme-model';
@@ -51,6 +52,7 @@ export const PLATFORM_SETTINGS_SECTIONS: readonly string[] = [
   PLATFORM_GENERAL_PATH,
   PLATFORM_THEME_PATH,
   PLATFORM_LANGUAGE_PATH,
+  PLATFORM_ANNOUNCEMENTS_PATH,
   PLATFORM_TABLES_PATH,
   SECTION_PATHS.system,
   SECTION_PATHS.activity,

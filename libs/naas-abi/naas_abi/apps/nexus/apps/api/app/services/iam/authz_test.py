@@ -80,6 +80,7 @@ async def test_roles_are_cumulative_by_the_level_of_the_action(world) -> None:
             "GetRoleFeatures",
             "UpdateRoleFeatures",
             "ReadOrganizationAnalytics",
+            "ManageOrganizationAnnouncements",
         }:
             continue  # org- and platform-level: checked below
         if kind.policy_only:

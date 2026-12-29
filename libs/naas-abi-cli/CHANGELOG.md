@@ -2,6 +2,19 @@
 
 <!-- version list -->
 
+## v7.1.0 (2026-12-28)
+
+### Features
+
+- **model-registry**: Defaults with their provider and backups
+  ([#1101](https://github.com/jupyter-naas/abi/pull/1101),
+  [`87b059a`](https://github.com/jupyter-naas/abi/commit/87b059a6182c12019840d90a2f34712e0c33ca68))
+
+- **model-registry**: Transcription and speech models, served to Nexus voice
+  ([#1101](https://github.com/jupyter-naas/abi/pull/1101),
+  [`730a3c1`](https://github.com/jupyter-naas/abi/commit/730a3c107724379b974fc6019c328ae078c47721))
+
+
 ## v7.0.1 (2026-12-27)
 
 ### Bug Fixes

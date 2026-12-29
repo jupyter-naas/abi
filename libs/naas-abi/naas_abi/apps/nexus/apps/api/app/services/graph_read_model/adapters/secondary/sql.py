@@ -35,6 +35,7 @@ from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.port import (
     fit,
     storable_terms,
 )
+from naas_abi_core.services.iam.action_types import PERMISSION_NAMESPACE
 from sqlalchemy import and_, case, delete, func, insert, literal, or_, select
 
 _G = KnowledgeGraphReadModel.__table__
@@ -43,6 +44,7 @@ _S = GraphStatsReadModel.__table__
 _T = GraphTermReadModel.__table__
 # "2026-12-23…": no regular expression reads the same in SQLite and PostgreSQL.
 _DATED = and_(_T.c.label.like("____-__-__%"), func.substr(_T.c.label, 1, 1).in_(list("0123456789")))
+_PERMISSION = _T.c.iri.startswith(PERMISSION_NAMESPACE, autoescape=True)
 
 # Rows per INSERT: SQLite allows 32766 bound parameters, a term row binds 8.
 _CHUNK = 500
@@ -413,8 +415,8 @@ class SqlGraphTermIndex(IGraphTermIndex):
         statement = (
             statement.order_by(
                 case((_T.c.kind == literal(CLASS), 0), else_=1),
-                # The names that are dates (instants) after the others.
-                case((_DATED, 1), else_=0),
+                # The names that are dates (instants) after the others, then IAM's permissions.
+                case((_PERMISSION, 2), (_DATED, 1), else_=0),
                 func.lower(_T.c.label),
                 _T.c.iri,
                 _T.c.graph,

@@ -12,6 +12,7 @@ import {
   Zap,
   Search,
   Map,
+  Megaphone,
   LayoutGrid,
   Files,
   type LucideIcon,
@@ -29,7 +30,7 @@ import { VectorsIcon } from '@/components/vectors/vectors-icon';
 
 /** A page of the Workspace level: its name is `shell.settingsNav.items.<id>`. */
 export type WorkspaceSettingsPageId =
-  | 'general' | 'users' | 'groups' | 'analytics'
+  | 'general' | 'announcements' | 'users' | 'groups' | 'analytics'
   | 'policies' | 'features' | 'coreServices' | 'modules'
   | 'agents' | 'apps' | 'datasets' | 'orchestrations' | 'files' | 'graphs' | 'maps' | 'models'
   | 'ontologies' | 'search' | 'skills' | 'vectors';
@@ -102,6 +103,7 @@ export const SETTINGS_GROUPS: SettingsNavGroup[] = [
     id: 'general',
     items: [
       { id: 'general', href: '/settings/general', icon: Globe }, // the Organization's and Platform's icon
+      { id: 'announcements', href: '/settings/announcements', icon: Megaphone },
       { id: 'users', href: '/settings/users', icon: Users },
       // Groups of people sit with the people; still a page of Access for whoever IAM lets open it.
       { id: 'groups', href: '/settings/groups', icon: Group, needs: 'groups' },

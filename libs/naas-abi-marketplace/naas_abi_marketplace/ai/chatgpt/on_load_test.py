@@ -105,7 +105,9 @@ def test_on_load_registers_text_embedding_3_large() -> None:
     assert got.provider == ModelProvider.OPENAI
 
 
-def test_on_load_registers_openai_chat_and_embedding_factories_for_off_catalog() -> None:
+def test_on_load_registers_openai_chat_and_embedding_factories_for_off_catalog() -> (
+    None
+):
     module, registry = _make_module()
     module.on_load()
 
@@ -118,3 +120,25 @@ def test_on_load_registers_openai_chat_and_embedding_factories_for_off_catalog()
     )
     assert isinstance(emb, EmbeddingModel)
     assert emb.model_id == "text-embedding-future"
+
+
+def test_on_load_registers_audio_models_and_factories() -> None:
+    module, registry = _make_module()
+    module.on_load()
+
+    for canonical_id in (
+        CanonicalModelId.GPT_4O_TRANSCRIBE,
+        CanonicalModelId.GPT_4O_MINI_TRANSCRIBE,
+    ):
+        listens = registry.get_transcription_model(canonical_id)
+        assert (listens.model_id, listens.provider) == (
+            str(canonical_id),
+            ModelProvider.OPENAI,
+        )
+    for canonical_id in (CanonicalModelId.TTS_1, CanonicalModelId.GPT_4O_MINI_TTS):
+        speaks = registry.get_speech_model(canonical_id)
+        assert (speaks.model_id, speaks.default_voice) == (str(canonical_id), "alloy")
+
+    future = {"provider": ModelProvider.OPENAI}
+    assert registry.get_transcription_model("next-ear", **future).model_id == "next-ear"
+    assert registry.get_speech_model("next-voice", **future).model_id == "next-voice"

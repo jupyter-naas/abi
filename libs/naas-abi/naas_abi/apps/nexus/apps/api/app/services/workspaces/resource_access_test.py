@@ -24,6 +24,7 @@ from naas_abi.apps.nexus.graph_policy_config import (
     SCHEMA_GRAPH,
     WorkspaceGraphPolicyConfig,
 )
+from naas_abi_core.services.triple_store.iam_catalog import user_graph
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -208,7 +209,8 @@ class ResourceAccessTests(unittest.IsolatedAsyncioTestCase):
                     "a", "graphs", {"include_owned": False}, saved.revision, "admin"
                 )
                 after = await load_workspace_scope(db, SimpleNamespace(), "a", "admin")
-                self.assertFalse(after.readable)
+                # The graph about them stays (#2236): the workspace does not offer it.
+                self.assertEqual(after.readable, {user_graph("admin")})
                 self.assertNotEqual(before.cache_key, after.cache_key)
                 self.assertEqual((await repo.effective_graph_policies(db))["org/a"].read, [])
 

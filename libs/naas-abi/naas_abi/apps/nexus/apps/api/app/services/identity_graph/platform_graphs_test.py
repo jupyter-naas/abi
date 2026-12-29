@@ -4,16 +4,25 @@ what a workspace's roles may do in it."""
 from __future__ import annotations
 
 import datetime
+from collections.abc import Iterable
 from dataclasses import replace
 
 import pytest
 from naas_abi.apps.nexus.apps.api.app.services.event_log.bridge import platform_catalogs
+from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import network
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import FEATURE_OF
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph import iris
+from naas_abi.apps.nexus.apps.api.app.services.identity_graph.person_graphs import (
+    PeopleSnapshots,
+    PersonGraphBuilder,
+    person_graph,
+)
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_graphs import (
-    PlatformGraphsService,
     build_platform_graph,
     platform_graphs,
+)
+from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_graphs_service import (
+    PlatformGraphsService,
 )
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_terms import (
     platform_ontologies,
@@ -33,13 +42,16 @@ from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
     IdentitySnapshot,
     IdentityUser,
     IdentityWorkspace,
+    PersonAccess,
+    PersonAccessPort,
     PlatformGraph,
     PlatformGraphAccessPort,
     PlatformGraphCatalogPort,
     PlatformSnapshot,
 )
+from naas_abi_core.services.iam.action_types import is_permission
 from naas_abi_core.utils.validate_bfo_ontology import BUCKET_ROOTS, _all_superclasses
-from rdflib import OWL, RDF, RDFS, BNode, Graph, Literal, Namespace, URIRef
+from rdflib import OWL, RDF, RDFS, BNode, Dataset, Graph, Literal, Namespace, URIRef
 
 ABI = Namespace("http://ontology.naas.ai/abi/")
 NEXUS = Namespace("http://ontology.naas.ai/nexus/")
@@ -236,7 +248,7 @@ def test_an_action_leads_to_the_event_types_it_records() -> None:
         for catalog in platform_catalogs()
         for spec in catalog.actions
         for event in spec.events
-        if (None, ABI.hasRealization, URIRef(f"{ABI}action/{catalog.service}/{spec.name}"))
+        if (None, ABI.permitsAction, URIRef(f"{ABI}action/{catalog.service}/{spec.name}"))
         in vocabulary
     }
     assert declared
@@ -423,10 +435,11 @@ def test_a_large_install_stays_small() -> None:
     assert len(of_agents) == 100 * 200
     assert len(whole) < 70_000
     assert len(build_platform_graph(snapshot, "org-o0")) < 20_000
-    assert len(build_platform_graph(snapshot, "org-o0", "ws-w0")) < 5_000
+    # Mostly the permissions the roles hold, some 300, each an individual (#2236).
+    assert len(build_platform_graph(snapshot, "org-o0", "ws-w0")) < 6_000
 
 
-def test_the_vocabulary_is_types_only() -> None:
+def test_the_vocabulary_names_no_person_and_no_event() -> None:
     vocabulary = platform_vocabulary()
 
     assert len(vocabulary) < 5_000
@@ -434,9 +447,11 @@ def test_the_vocabulary_is_types_only() -> None:
         OWL.Class,
         OWL.NamedIndividual,
         ABI.Service,
+        ABI.Permission,
+        ABI.IAMPolicy,
         NEXUS.Feature,
     }
-    assert Literal("builtin.member") in set(vocabulary.objects(None, ABI.iamPolicy))
+    assert "builtin.member" in _labels(vocabulary, ABI.IAMPolicy)
 
 
 # --- the sync -------------------------------------------------------------------------
@@ -486,9 +501,9 @@ class _Catalog(PlatformGraphCatalogPort):
 
 
 class _World:
-    def __init__(self) -> None:
+    def __init__(self, people: PersonAccessPort | None = None) -> None:
         self.store, self.access, self.catalog = _Store(), _Access(), _Catalog()
-        self.service = PlatformGraphsService(self.store, self.access, self.catalog)
+        self.service = PlatformGraphsService(self.store, self.access, self.catalog, people)
 
     async def sync(self, snapshot: IdentitySnapshot) -> set[URIRef]:
         """The graphs a sync wrote."""
@@ -585,3 +600,215 @@ def test_a_graph_defines_the_terms_it_uses_and_no_others(snapshot) -> None:
         OWL.DatatypeProperty,
         OWL.AnnotationProperty,
     }
+
+
+# --- one person's (#2236) ---------------------------------------------------------------
+
+BOB = URIRef(f"{PLATFORM}/user/usr-bob")
+ALICE = URIRef(f"{PLATFORM}/user/usr-alice")
+
+
+def _bob() -> PersonAccess:
+    """A member of Sales, where a Deny takes the files away, and a viewer of Ops."""
+    return PersonAccess(
+        user_id="usr-bob",
+        workspaces={
+            "ws-sales": ("nexus:CreateConversation", "nexus:UseFeature", "acme_crm:Export"),
+            "ws-ops": ("nexus:UseFeature",),
+        },
+        features={"ws-sales": ("chat",), "ws-ops": ()},
+    )
+
+
+def _alice() -> PersonAccess:
+    return PersonAccess(
+        user_id="usr-alice",
+        workspaces={"ws-sales": ("nexus:UpdateWorkspace",)},
+        organizations={"org-acme": ("nexus:UpdateOrganization",)},
+        platform=("nexus:ReadSystem",),
+        features={"ws-sales": ("chat", "files", "settings")},
+    )
+
+
+def _of(snapshot: IdentitySnapshot, person: PersonAccess) -> Graph:
+    return PersonGraphBuilder(PeopleSnapshots(snapshot).of(person), person).build()
+
+
+def _granted(graph: Graph, role: URIRef) -> set[str]:
+    return {str(graph.value(p, RDFS.label)) for p in graph.objects(role, ABI.grantsPermission)}
+
+
+def test_a_persons_graph_says_where_they_belong_and_what_they_may_do_there(snapshot) -> None:
+    graph = _of(snapshot, _bob())
+
+    # Across the platform, and nobody else: not even who made the workspaces.
+    assert _labels(graph, NEXUS.Workspace) == {"Sales", "Ops"}
+    assert _labels(graph, NEXUS.Organization) == {"Acme"}
+    assert _labels(graph, ABI.Person) == {"Bob"}
+    said = " ".join(map(str, graph.all_nodes()))
+    assert not [n for n in ("usr-root", "usr-alice", "usr-carol", "Globex", "Lab") if n in said]
+
+    sales = iris.workspace_role_iri("ws-sales", "usr-bob")
+    ops = iris.workspace_role_iri("ws-ops", "usr-bob")
+    assert (sales, RDF.type, NEXUS.WorkspaceMemberRole) in graph
+    assert (ops, RDF.type, NEXUS.WorkspaceViewerRole) in graph
+    # A module's own action too.
+    assert _granted(graph, sales) == {
+        "nexus:CreateConversation",
+        "nexus:UseFeature",
+        "acme_crm:Export",
+    }
+    assert _granted(graph, ops) == {"nexus:UseFeature"}
+    # The features they can use there, not all the workspace offers.
+    assert _labels(graph, NEXUS.Feature) == {"chat"}
+
+
+def test_an_admins_graph_says_what_they_may_do_at_each_level(snapshot) -> None:
+    graph = _of(snapshot, _alice())
+
+    assert _granted(graph, iris.workspace_role_iri("ws-sales", "usr-alice")) == {
+        "nexus:UpdateWorkspace"
+    }
+    assert _granted(graph, iris.organization_role_iri("org-acme", "usr-alice")) == {
+        "nexus:UpdateOrganization"
+    }
+    assert _granted(graph, iris.superadmin_role_iri("usr-alice")) == {"nexus:ReadSystem"}
+
+
+@pytest.mark.parametrize("person", [_bob, _alice])
+def test_a_persons_graph_describes_only_what_it_names(snapshot, person) -> None:
+    graph = _of(snapshot, person())
+    permissions = set(graph.objects(None, ABI.grantsPermission))
+    actions = set(graph.objects(None, ABI.permitsAction))
+
+    assert set(graph.subjects(RDF.type, ABI.Permission)) == permissions
+    assert set(graph.subjects(RDFS.subClassOf, ABI.ActionType)) == actions
+    assert len(actions) == len(permissions)
+    links = {o for s, p, o in graph if isinstance(o, URIRef) and p != RDF.type}
+    said = set(graph.subjects())
+    classes = {o for o in links if str(o).startswith((str(ABI), str(NEXUS)))}
+    assert {o for o in links - classes if o not in said} == set()
+
+
+# --- no node stands alone (#2236) ---------------------------------------------------------
+
+
+def _apart(nodes: Iterable[str], links: Iterable[tuple[str, str]]) -> set[str]:
+    """The nodes that no chain of links joins to the most of them."""
+    beside: dict[str, set[str]] = {node: set() for node in nodes}
+    for source, target in links:
+        beside[source].add(target)
+        beside[target].add(source)
+    pieces: list[set[str]] = []
+    while beside:
+        piece, todo = set(), {next(iter(beside))}
+        while todo:
+            node = todo.pop()
+            piece.add(node)
+            todo |= beside.pop(node) & beside.keys()
+        pieces.append(piece)
+    return set().union(*sorted(pieces, key=len)[:-1])
+
+
+def _alone(snapshot: IdentitySnapshot) -> IdentitySnapshot:
+    """A first start: the platform's administrator, and no organization yet."""
+    return replace(
+        snapshot,
+        users=[u for u in snapshot.users if u.is_superadmin],
+        organizations=[],
+        workspaces=[],
+        organization_memberships=[],
+        memberships=[],
+        offers=[],
+    )
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        _platform,
+        lambda s: _platform(_alone(s)),
+        _acme,
+        _sales,
+        lambda s: _of(s, _bob()),
+        lambda s: _of(s, _alice()),
+    ],
+    ids=["platform", "administrator-alone", "organization", "workspace", "member", "admin"],
+)
+def test_every_individual_is_linked_to_the_others(snapshot, build) -> None:
+    """A page draws individuals and what links them, never classes: a service, a feature, a
+    policy or a permission that nothing leads to says nothing to who reads it."""
+    graph = build(snapshot)
+    individuals = set(graph.subjects(RDF.type, OWL.NamedIndividual))
+
+    links = {(s, o) for s, _p, o in graph if s in individuals and o in individuals}
+    assert _apart(individuals, links) == set()
+    assert set(graph.subjects(RDF.type, ABI.Service)) <= individuals
+
+
+@pytest.mark.parametrize("people", [3, 60])
+def test_explore_opens_on_one_network_however_many_people(people) -> None:
+    """The page itself: its fifty first individuals, the links it has room for, and the
+    permissions left to who expands a policy or a service."""
+    ids = [f"u{i:02}" for i in range(people)]
+    snapshot = IdentitySnapshot(
+        users=[_user(i) for i in ids],
+        organizations=[_org("acme")],
+        workspaces=[_ws("sales", "acme")],
+        memberships=[_in_ws("sales", i, "member" if i != "u00" else "owner") for i in ids],
+        offers=[ACME_OFFER],
+        platform=PlatformSnapshot(host="h", applied_at=T0, enabled_features=["chat", "files"]),
+    )
+    store = Dataset()
+    opened = store.graph(SALES)
+    opened += _sales(snapshot)
+
+    page = network(store, [str(SALES)], [], "", 0, 50, "urn:schema")
+    drawn = [item["uri"] for item in (*page["items"], *page["neighbors"])]
+    links = [(link["source"], link["target"]) for link in page["relations"]]
+    assert _apart(drawn, links) == set()
+    assert not any(is_permission(uri) for uri in drawn)
+    assert page["relations_truncated"] == (people == 60)
+
+
+def test_what_nobody_offers_and_nothing_needs_is_not_said(snapshot) -> None:
+    gating = set(FEATURE_OF.values())
+    offered = {"chat", "files"}
+    assert _labels(_platform(snapshot), NEXUS.Feature) == gating | offered
+
+
+@pytest.mark.asyncio
+async def test_each_persons_graph_follows_their_access_alone(snapshot) -> None:
+    class People(PersonAccessPort):
+        found = [_alice(), _bob()]
+
+        async def access(self, _snapshot) -> list[PersonAccess]:
+            return self.found
+
+    people = People()
+    world = _World(people)
+    assert await world.sync(snapshot) == {*EVERY_GRAPH, ALICE, BOB}
+    assert await world.sync(snapshot) == set()
+
+    # An action taken from Bob by a policy: no other graph says it.
+    people.found = [_alice(), replace(_bob(), workspaces={"ws-sales": (), "ws-ops": ()})]
+    assert await world.sync(snapshot) == {BOB}
+
+    # Bob leaves Ops: the graphs it is in, not Alice's.
+    snapshot.memberships = [m for m in snapshot.memberships if m.id != "m-ops-bob"]
+    people.found = [_alice(), replace(_bob(), workspaces={"ws-sales": ()}, features={})]
+    assert await world.sync(snapshot) == {PLATFORM, ACME, OPS, BOB}
+    assert _labels(world.store.graphs[BOB][0], NEXUS.Workspace) == {"Sales"}
+
+    # An account that is gone.
+    people.found = [_alice()]
+    await world.sync(snapshot)
+    assert BOB not in world.store.graphs
+    assert BOB not in {g.uri for g in world.catalog.recorded}
+
+
+def test_the_record_of_a_persons_graph_does_not_name_them() -> None:
+    """It is in the catalog, with everyone's."""
+    record = person_graph(_bob())
+    assert record.uri == BOB
+    assert "bob" not in f"{record.label} {record.description}".lower()

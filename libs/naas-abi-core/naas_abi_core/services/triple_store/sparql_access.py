@@ -32,6 +32,7 @@ from __future__ import annotations
 import re
 import threading
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any
 
 from naas_abi_core.services.triple_store.TripleStorePorts import Exceptions
@@ -51,6 +52,7 @@ class ReadShape:
     from_named: tuple[URIRef, ...] = ()
     graphs: tuple[URIRef, ...] = ()  # GRAPH <iri>
     service: bool = False
+    any_graph: bool = False  # GRAPH ?g
 
     @property
     def has_dataset(self) -> bool:
@@ -107,6 +109,34 @@ def is_read(request: str) -> bool:
     return _READ.match(request) is not None
 
 
+# A SELECT or an ASK that says the graphs it runs over, each by a whole IRI, before its
+# pattern: what is sure of it without parsing. No BASE, which would change what an IRI
+# is, and nothing before the clauses that could hide one (an IRI, a string, a comment).
+_NAMED_DATASET = re.compile(
+    r"(?:[ \t\r\n]|PREFIX[ \t\r\n]+[^\s:<>#\\]*:[ \t\r\n]*<[^<>\\]*>)*"
+    r"(?:SELECT|ASK)\b[^<>{}#\"'\\]*?(?<![\w?$:.-])"
+    r"(?P<clauses>(?:FROM[ \t\r\n]+(?:NAMED[ \t\r\n]+)?"
+    r"<[A-Z][A-Z0-9+.-]*:[^<>\"{}|^`\\\x00-\x20]*>[ \t\r\n]*)+)"
+    r"(?:WHERE[ \t\r\n]*)?\{",
+    re.IGNORECASE,
+)
+_CLAUSE_IRI = re.compile(r"<([^<>]*)>")
+# What reaches past the dataset, or may be written to look like something else.
+_LEAVES_DATASET = re.compile(r"SERVICE|\\u", re.IGNORECASE)
+
+
+def named_dataset(request: str) -> tuple[URIRef, ...] | None:
+    """Every graph ``request`` can read, when it is surely a query over the graphs of
+    its own ``FROM`` clauses, told without parsing it. None says nothing: ``analyze``
+    does."""
+    found = _NAMED_DATASET.match(request)
+    if found is None or _LEAVES_DATASET.search(request):
+        return None
+    return tuple(
+        dict.fromkeys(URIRef(iri) for iri in _CLAUSE_IRI.findall(found["clauses"]))
+    )
+
+
 # rdflib's SPARQL grammar is pyparsing, whose state is not thread-safe, and
 # requests arrive on the NATS dispatcher's thread pool. The lock serializes
 # this module's parses only: other rdflib SPARQL parsing in the process (an
@@ -145,6 +175,21 @@ def analyze(request: str, *, union_default_graph: bool = False) -> Analysis:
     return Analysis(update=True, needs=tuple(needs))
 
 
+# A page sends the same few queries again and again, and parsing one takes longer than
+# most answers. Reads only, and short ones: an update may carry its data.
+_KEPT_CHARACTERS = 16_384
+
+
+@lru_cache(maxsize=512)
+def _analyzed(request: str) -> Analysis:
+    return analyze(request)
+
+
+def analyze_read(request: str) -> Analysis:
+    """``analyze`` for a request that is surely a query (``is_read``), kept."""
+    return _analyzed(request) if len(request) <= _KEPT_CHARACTERS else analyze(request)
+
+
 def read_shape(query: str) -> ReadShape:
     analysis = analyze(query)
     if analysis.update:
@@ -173,6 +218,7 @@ def _shape(parsed: Any) -> ReadShape:
         tuple(from_named),
         tuple(reads.graphs),
         reads.service,
+        reads.any_graph,
     )
 
 

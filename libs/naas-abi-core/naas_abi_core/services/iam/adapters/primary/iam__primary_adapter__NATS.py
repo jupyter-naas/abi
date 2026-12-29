@@ -193,6 +193,18 @@ class IAMPrimaryAdapterNATS(ServicePrimary):
             ]
         )
 
+    def _call_effective_actions(
+        self, req: pb.EffectiveActionsRequest
+    ) -> pb.EffectiveActionsResponse:
+        return pb.EffectiveActionsResponse(
+            catalogs=[
+                codec.grantable_to_pb(c)
+                for c in self._iam.effective_actions(
+                    req.scope, principal_id=req.principal_id or None
+                )
+            ]
+        )
+
     def _call_list_resources(
         self, req: pb.ListResourcesRequest
     ) -> pb.ListResourcesResponse:

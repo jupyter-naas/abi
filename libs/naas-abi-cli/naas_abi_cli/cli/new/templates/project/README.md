@@ -149,6 +149,15 @@ those too if you want the agents on a different model from plain chat. Whatever
 you pick must emit **structured tool calls**; a model that only writes prose
 leaves the agents silently answering without ever calling a tool.
 
+### Dictation and read aloud
+
+Two more defaults in `services.model_registry` choose the models of Nexus's
+voice: `default_transcription_model` writes what you dictate,
+`default_speech_model` reads answers aloud. Any default may be a list of
+`{model, provider}`: the next one answers when a provider does not. With `ai.openrouter`, French, Spanish,
+German and long texts are read by a narration model of the same provider; with
+`ai.chatgpt` (`tts-1`, `gpt-4o-mini-tts`) the configured model reads everything.
+
 ### Using another cloud provider
 
 1. Add the API key to `.env`, e.g. `OPENAI_API_KEY=sk-...`

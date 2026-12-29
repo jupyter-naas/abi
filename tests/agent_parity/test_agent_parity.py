@@ -289,6 +289,27 @@ def test_model_failure_becomes_a_friendly_answer(runner):
     ]
 
 
+def test_the_chat_is_told_when_another_model_answered(runner):
+    def answered_by(model: str) -> AIMessage:
+        mark = {"asked": "gpt-6.2-sol", "model": model, "provider": "anthropic"}
+        return AIMessage("Hello", response_metadata={"abi_answered_by": mark})
+
+    def told(model: str) -> list[dict]:
+        agent = runner.make(ScriptedChatModel(script=[answered_by(model)]))
+        events = runner.events(agent, "hi")
+        assert events[-2:] == [{"event": "message", "data": "Hello"}, DONE]
+        return [e for e in events if e["event"] == "model_fallback"]
+
+    assert told("claude-sonnet-5") == [
+        {
+            "event": "model_fallback",
+            "data": '{"asked": "gpt-6.2-sol", "model": "claude-sonnet-5"}',
+        }
+    ]
+    # The same model at another provider: nothing to tell.
+    assert told("gpt-6.2-sol") == []
+
+
 def _refusal(status: int = 402) -> RuntimeError:
     refusal = RuntimeError("sk-private")
     refusal.status_code = status  # type: ignore[attr-defined]

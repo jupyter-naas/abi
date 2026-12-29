@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v6.4.0 (2026-12-28)
+
+### Features
+
+- **model-registry**: Transcription and speech models, served to Nexus voice
+  ([#1101](https://github.com/jupyter-naas/abi/pull/1101),
+  [`730a3c1`](https://github.com/jupyter-naas/abi/commit/730a3c107724379b974fc6019c328ae078c47721))
+
+
 ## v6.3.3 (2026-12-27)
 
 ### Bug Fixes

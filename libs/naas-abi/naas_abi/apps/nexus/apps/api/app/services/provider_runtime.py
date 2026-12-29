@@ -1167,6 +1167,7 @@ def _refresh_inprocess_agent_cache_if_needed(modules: dict[str, object]) -> None
 def _resolve_inprocess_abi_agent(agent_name: str):
     """Resolve an ABI agent instance from in-process loaded modules with caching."""
     from naas_abi import ABIModule
+    from naas_abi_core.engine.call_context import inside
 
     raw_target = (agent_name or "").strip()
     if not raw_target:
@@ -1200,7 +1201,10 @@ def _resolve_inprocess_abi_agent(agent_name: str):
             return existing
 
         try:
-            instance = factory()
+            # Built once and shared by every workspace: with its own models, not those
+            # of the workspace that asked first.
+            with inside(None):
+                instance = factory()
         except Exception:
             from naas_abi_core import logger
 
@@ -1625,6 +1629,16 @@ def agent_event_chunk(
         return None
     if event_name == "ai_message":
         return text
+    if event_name == "model_fallback":
+        # Another model answered than the one asked: the message's footer names both.
+        import json
+
+        answered = json.loads(text)
+        return {
+            "event": event_name,
+            "llm_model": answered["model"],
+            "fallback_from": answered["asked"],
+        }
     key = _AGENT_STEP_EVENTS.get(event_name)
     if not key:
         return None

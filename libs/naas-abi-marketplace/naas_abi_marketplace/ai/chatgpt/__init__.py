@@ -35,6 +35,7 @@ class ABIModule(BaseModule):
             openai_api_key: "{{ secret.OPENAI_API_KEY }}"
             openrouter_api_key: "{{ secret.OPENROUTER_API_KEY }}"
         """
+
         openai_api_key: str
         openrouter_api_key: str | None = None
         datastore_path: str = "chatgpt"
@@ -65,4 +66,16 @@ class ABIModule(BaseModule):
 
         self.engine.services.model_registry.register_embedding_provider(
             ModelProvider.OPENAI, openai_embedding_factory
+        )
+
+        from naas_abi_marketplace.ai.chatgpt import audio
+
+        openai_key = self.configuration.openai_api_key
+        self.engine.services.model_registry.register_transcription_provider(
+            ModelProvider.OPENAI,
+            lambda model_id: audio.transcription_model(model_id, openai_key),
+        )
+        self.engine.services.model_registry.register_speech_provider(
+            ModelProvider.OPENAI,
+            lambda model_id: audio.speech_model(model_id, openai_key),
         )

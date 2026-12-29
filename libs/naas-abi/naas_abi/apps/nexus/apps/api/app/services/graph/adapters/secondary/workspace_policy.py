@@ -112,14 +112,17 @@ def build_scope(
     administers: bool = False,
 ) -> GraphAccessScope:
     """The workspace's view for ``user``: what it offers, narrowed to what IAM
-    lets the user read, and to write. With ``administers``, the graph about the workspace
-    too (#2235), which it does not offer: IAM lets only its admins read it."""
+    lets the user read, and to write. What it does not offer but shows: the graph about the
+    user (#2236), which IAM lets them alone read, and, with ``administers``, the one about
+    the workspace (#2235), its admins'."""
     owned = owned if config.include_owned else set()
     offered = (catalog if config.read_all else set()) | set(config.read) | set(config.write) | owned
     # What its organization shares with all its workspaces: read, never written here.
     offered |= set(config.organization)
     offered = without_system_graphs(offered)
     about = {workspace_graph(workspace_id)} if administers else set()
+    if (own := graph_iam.own_graph(user)) is not None:
+        about.add(own)
     readable = graph_iam.allowed("Query", offered | about, user=user)
     # The schema graph is read-only whatever IAM would say; sharing never writes it.
     every = catalog if config.read_all and config.write_all else set()

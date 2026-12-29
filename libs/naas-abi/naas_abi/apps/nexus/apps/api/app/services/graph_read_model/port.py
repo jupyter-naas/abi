@@ -262,7 +262,8 @@ class IGraphTermIndex(ABC):
 
     @abstractmethod
     async def search(self, query: TermQuery) -> list[GraphTerm]:
-        """Classes first, then individuals, each by label; at most ``query.limit``."""
+        """Classes first, then individuals, each by label, the names that are dates after the
+        others, then IAM's permissions; at most ``query.limit``."""
 
     @abstractmethod
     async def graphs(self) -> set[str]:

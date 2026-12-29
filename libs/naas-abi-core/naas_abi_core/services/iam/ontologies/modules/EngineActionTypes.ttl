@@ -1053,7 +1053,7 @@
     abi:iamAction "keyvalue:SetIfNotExists" ;
     abi:actionLevel "write" .
 
-# model_registry: 5 actions.
+# model_registry: 7 actions.
 
 <http://ontology.naas.ai/abi/action/model_registry/Chat> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
@@ -1088,6 +1088,20 @@
     rdfs:label "model_registry:Resolve"@en ;
     skos:definition "A run of the IAM action model_registry:Resolve, a read action on model."@en ;
     abi:iamAction "model_registry:Resolve" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/model_registry/Speak> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "model_registry:Speak"@en ;
+    skos:definition "A run of the IAM action model_registry:Speak, a read action on model."@en ;
+    abi:iamAction "model_registry:Speak" ;
+    abi:actionLevel "read" .
+
+<http://ontology.naas.ai/abi/action/model_registry/Transcribe> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "model_registry:Transcribe"@en ;
+    skos:definition "A run of the IAM action model_registry:Transcribe, a read action on model."@en ;
+    abi:iamAction "model_registry:Transcribe" ;
     abi:actionLevel "read" .
 
 # module: 10 actions.

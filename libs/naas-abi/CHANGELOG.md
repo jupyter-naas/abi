@@ -121,6 +121,85 @@
 
 <!-- version list -->
 
+## v8.41.0 (2026-12-29)
+
+### Bug Fixes
+
+- **nexus**: Announcements are recorded, and reach who works in one workspace
+  ([#2366](https://github.com/jupyter-naas/abi/pull/2366),
+  [`a0c065b`](https://github.com/jupyter-naas/abi/commit/a0c065ba1b80707fc2481f466884d04a1c97191d))
+
+- **nexus**: Announcements ask IAM only when one is on, and the dialog shows its error
+  ([#2366](https://github.com/jupyter-naas/abi/pull/2366),
+  [`032cb42`](https://github.com/jupyter-naas/abi/commit/032cb4227f5c2fd09a52b3880e4b8e23148b47a6))
+
+- **nexus**: List the announcement tables in Platform Settings
+  ([#2366](https://github.com/jupyter-naas/abi/pull/2366),
+  [`1a09e98`](https://github.com/jupyter-naas/abi/commit/1a09e9869f7d9b301341cd46440c1d845052dc8c))
+
+- **nexus-web**: One class keeps fixed panels below the banners
+  ([#2366](https://github.com/jupyter-naas/abi/pull/2366),
+  [`db3ae6f`](https://github.com/jupyter-naas/abi/commit/db3ae6f1c8bb21d1084a46c7faa0550be9648102))
+
+### Features
+
+- **nexus**: Announcements of a platform, an organization or a workspace
+  ([#2366](https://github.com/jupyter-naas/abi/pull/2366),
+  [`a90cb81`](https://github.com/jupyter-naas/abi/commit/a90cb814513f3d5cb681709f0e110c6e1bc5574c))
+
+- **nexus**: Within a type, the platform's announcements come first
+  ([#2366](https://github.com/jupyter-naas/abi/pull/2366),
+  [`ccac813`](https://github.com/jupyter-naas/abi/commit/ccac813bed4561572992f4f0b0adcfeef84304ff))
+
+- **nexus-web**: Announcements banner and its settings page
+  ([#2366](https://github.com/jupyter-naas/abi/pull/2366),
+  [`40c1ff1`](https://github.com/jupyter-naas/abi/commit/40c1ff1672c8d2369a9f984d8a8a2d7667d77d84))
+
+### Refactoring
+
+- **nexus**: Simpler announcements, for the people of a place only
+  ([#2366](https://github.com/jupyter-naas/abi/pull/2366),
+  [`6ea9d6e`](https://github.com/jupyter-naas/abi/commit/6ea9d6e7ea28c0640603b398b42e5d08c350ea8a))
+
+### Testing
+
+- **nexus**: Every role of a place reads its announcements, and they add up
+  ([#2366](https://github.com/jupyter-naas/abi/pull/2366),
+  [`964ac7d`](https://github.com/jupyter-naas/abi/commit/964ac7db54335177d49d3aff657c46616787cc58))
+
+
+## v8.40.0 (2026-12-28)
+
+
+## v8.39.0 (2026-12-28)
+
+### Documentation
+
+- Permissions in the platform's graphs, separate graphs per person and the view to come
+  ([#2236](https://github.com/jupyter-naas/abi/pull/2236),
+  [`1366b1a`](https://github.com/jupyter-naas/abi/commit/1366b1a572acda1903ceac4ff39246d76cecbb8b))
+
+### Features
+
+- **nexus**: A page with too many links draws first the ones that keep it in one piece
+  ([#2236](https://github.com/jupyter-naas/abi/pull/2236),
+  [`7a6811c`](https://github.com/jupyter-naas/abi/commit/7a6811c4267755ea6ec0af9f4e97aeca5ac61ece))
+
+- **nexus**: Explore opens without IAM's permissions, which come after the names in lists
+  ([#2236](https://github.com/jupyter-naas/abi/pull/2236),
+  [`8943f07`](https://github.com/jupyter-naas/abi/commit/8943f07fe7caa7bb6fbbc291d35cea141e1657f7))
+
+- **nexus**: Permissions and policies are individuals of the platform's graphs, none stands alone
+  ([#2236](https://github.com/jupyter-naas/abi/pull/2236),
+  [`10afc6b`](https://github.com/jupyter-naas/abi/commit/10afc6b8e2e414c5d9a301dd9d72de0a4617c0ce))
+
+### Refactoring
+
+- **nexus**: One description of a permission, for a person's graph and the platform's
+  ([#2236](https://github.com/jupyter-naas/abi/pull/2236),
+  [`07b272f`](https://github.com/jupyter-naas/abi/commit/07b272fe4739af2c79a0fd9d86ba18b2d97e214c))
+
+
 ## v8.38.1 (2026-12-27)
 
 ### Bug Fixes

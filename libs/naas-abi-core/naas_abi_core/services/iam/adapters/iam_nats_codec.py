@@ -60,6 +60,7 @@ OPERATIONS = {
     "filter": "Filter",
     "explain": "Explain",
     "grantable": "Grantable",
+    "effective_actions": "EffectiveActions",
     "list_resources": "ListResources",
     "ensure_user": "EnsureUser",
     "create_service_account": "CreateServiceAccount",

@@ -198,6 +198,7 @@ describe('PLATFORM_SETTINGS_SECTIONS', () => {
       'general',
       'theme',
       'language',
+      'announcements',
       'tables',
       'system',
       'activity',

@@ -95,6 +95,9 @@ def test_model_registry_defaults_are_the_cheap_openrouter_pair(filename: str) ->
 
     assert registry["default_chat_model"] == _DEFAULT_CHAT_MODEL
     assert registry["default_embedding_model"] == _DEFAULT_EMBEDDING_MODEL
+    # Models the openrouter module registers (its on_load_test.py).
+    assert registry["default_transcription_model"] == "gpt-4o-transcribe"
+    assert registry["default_speech_model"] == "kokoro-82m"
 
 
 @pytest.mark.parametrize("filename", _CONFIGS_SEEDING_USERS)

@@ -1,3 +1,4 @@
+from naas_abi_core.models.Model import ModelProvider
 from naas_abi_core.module.Module import (
     BaseModule,
     ModuleConfiguration,
@@ -38,3 +39,17 @@ class ABIModule(BaseModule):
 
     def on_load(self):
         super().on_load()
+
+        # Any other audio model of OpenRouter, by its OpenRouter id.
+        from naas_abi_marketplace.ai.openrouter import audio
+
+        api_key = self.configuration.openrouter_api_key
+        registry = self.engine.services.model_registry
+        registry.register_transcription_provider(
+            ModelProvider.OPENROUTER,
+            lambda model_id: audio.transcription_model(model_id, api_key),
+        )
+        registry.register_speech_provider(
+            ModelProvider.OPENROUTER,
+            lambda model_id: audio.speech_model(model_id, api_key),
+        )

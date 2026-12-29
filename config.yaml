@@ -213,9 +213,21 @@ services:
   # ModelRegistry defaults. Auto-resolved against models registered by the
   # enabled provider modules at boot — if the canonical id below isn't
   # registered after all modules load, ``Engine.load()`` hard-fails.
+  # Backups, tried in order when a provider does not answer (no credits, key refused,
+  # down): a list of {model, provider} instead of one id. `provider_order`: who is asked
+  # first for any other model that several providers serve.
+  #   default_chat_model:
+  #     - { model: "gpt-6.2-sol", provider: "openrouter" }
+  #     - { model: "gpt-6.2-sol", provider: "openai" }      # needs ai.chatgpt
+  #   provider_order: ["openrouter", "openai"]
   model_registry:
     default_chat_model: "gpt-4.1-mini"
     default_embedding_model: "text-embedding-3-large"
+    # Read aloud and dictation. Both provider modules above register the model of the
+    # second and the first loaded, OpenAI's, serves it: uncomment with an OpenAI key.
+    # Until then the API keys choose.
+    default_speech_model: "kokoro-82m"
+    # default_transcription_model: "gpt-4o-transcribe"
   secret:
     secret_adapters:
       - adapter: "dotenv"

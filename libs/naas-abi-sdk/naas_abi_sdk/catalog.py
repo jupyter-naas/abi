@@ -77,6 +77,7 @@ OPERATIONS = {
         "filter",
         "explain",
         "grantable",
+        "effective_actions",
         "list_resources",
         "ensure_user",
         "create_service_account",
@@ -172,6 +173,8 @@ OPERATIONS = {
         "stream_next",
         "stream_close",
         "embed",
+        "transcribe",
+        "speak",
     ],
     "object_storage": [
         "get_object",

@@ -26,7 +26,6 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any, NamedTuple
 
 from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import (
-    _DATED,
     _DEFINITION_PREDICATES,
     _EXAMPLE_PREDICATES,
     _LABEL,
@@ -38,6 +37,7 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import (
     QueryStore,
     _defining_graphs,
     _instance_class_filter,
+    _last,
     instances,
     local_name,
     rows,
@@ -647,7 +647,7 @@ def _undated_page(
             {placed}
           }} }}
           OPTIONAL {{ GRAPH ?g {{ {_LABEL} }} }}
-        }} GROUP BY ?s ORDER BY {_DATED} ?name ?s
+        }} GROUP BY ?s ORDER BY {_last(graphs)} ?name ?s
         LIMIT {search.limit + 1} OFFSET {search.offset}""",
     )
     return [str(row["s"]) for row in found]

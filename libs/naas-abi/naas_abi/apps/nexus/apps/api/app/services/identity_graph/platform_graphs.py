@@ -19,36 +19,26 @@ by one triple per thing offered (#1494 was a row per agent per workspace).
 
 from __future__ import annotations
 
-import asyncio
 import datetime
 import logging
 from collections.abc import Iterable
 from dataclasses import replace
-from functools import lru_cache
 from typing import Any
 
 from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import local_name
+from naas_abi.apps.nexus.apps.api.app.services.iam.iam_ontology import NEXUS_ROLES
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph import iris
-from naas_abi.apps.nexus.apps.api.app.services.identity_graph.inputs import inputs_digest
-from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_terms import (
-    ontologies_digest,
-    platform_ontologies,
-    terms_of,
-)
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_vocabulary import (
+    describe_policy,
     platform_vocabulary,
 )
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
-    IdentityGraphStorePort,
     IdentityOffer,
     IdentitySnapshot,
     PlatformGraph,
-    PlatformGraphAccessPort,
-    PlatformGraphCatalogPort,
     PlatformSnapshot,
 )
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.service import IdentityGraphBuilder
-from naas_abi.apps.nexus.apps.api.app.services.ontology.ontology_source import graph_version
 from naas_abi.apps.nexus.graph_policy_config import (
     PLATFORM_GRAPH,
     organization_graph,
@@ -61,16 +51,26 @@ from naas_abi.ontologies.modules.NexusPlatformOntology import (
     AIModel,
     CreateWorkspace,
     DeploymentSite,
+    Feature,
     KnowledgeGraph,
     MarketplaceApps,
     Ontology,
     OntologyModule,
 )
+from naas_abi_core.services.iam.roles import PLATFORM_ADMIN
 from rdflib import RDF, Graph, URIRef
 
 logger = logging.getLogger(__name__)
 
 EVERY = "*"
+
+
+def without_settings(snapshot: IdentitySnapshot) -> IdentitySnapshot:
+    """People and access, not the deployment's settings."""
+    if snapshot.platform is not None:
+        platform = replace(snapshot.platform, tenant={}, settings={}, workspace_seeds={})
+        snapshot = replace(snapshot, platform=platform)
+    return replace(snapshot, app_configs=[], agent_configs=[])
 
 
 def scoped(
@@ -85,10 +85,7 @@ def scoped(
     made a workspace when it does not belong to the organization, and no one's platform
     role. With a workspace, the same of it alone: its organization is named, not the
     people or roles there."""
-    if snapshot.platform is not None:
-        platform = replace(snapshot.platform, tenant={}, settings={}, workspace_seeds={})
-        snapshot = replace(snapshot, platform=platform)
-    snapshot = replace(snapshot, app_configs=[], agent_configs=[])
+    snapshot = without_settings(snapshot)
     if organization_id is None and workspace_id is None:
         return snapshot
     organizations = [o for o in snapshot.organizations if o.id == organization_id]
@@ -109,15 +106,15 @@ def scoped(
         snapshot,
         users=[replace(u, is_superadmin=False) for u in snapshot.users if u.id in people],
         # Who made the organization is not the workspace's to know either.
-        organizations=[_known_owner(o, set() if workspace_id else people) for o in organizations],
-        workspaces=[_known_owner(w, people) for w in workspaces],
+        organizations=[known_owner(o, set() if workspace_id else people) for o in organizations],
+        workspaces=[known_owner(w, people) for w in workspaces],
         memberships=memberships,
         organization_memberships=organization_memberships,
         offers=[o for o in snapshot.offers if o.workspace_id in inside],
     )
 
 
-def _known_owner(entity: Any, people: set[str]) -> Any:
+def known_owner(entity: Any, people: set[str]) -> Any:
     return entity if entity.owner_id in people else replace(entity, owner_id=None)
 
 
@@ -134,8 +131,26 @@ class PlatformGraphBuilder(IdentityGraphBuilder):
         super().build()
         for offer in self.snapshot.offers:
             self.offer(offer)
-        self.graph += platform_vocabulary()
+        self.vocabulary()
         return self.graph
+
+    def vocabulary(self) -> None:
+        """What the graph says of the platform itself, which each role borne leads to by the
+        built-in policy that grants it."""
+        said = platform_vocabulary()
+        for policy, nexus_roles in NEXUS_ROLES.items():
+            classes = [iris.NEXUS[name] for name in nexus_roles]
+            borne = [role for cls in classes for role in self.graph.subjects(RDF.type, cls)]
+            if not borne:
+                continue
+            granting = describe_policy(self.graph, policy)
+            for role in borne:
+                self.graph.add((role, iris.ABI.isGrantedBy, granting))
+            if policy == PLATFORM_ADMIN:
+                # It allows everything: the services say it, not each permission.
+                for service in said.subjects(RDF.type, iris.ABI.Service):
+                    self.graph.add((granting, iris.ABI.opensService, service))
+        self.graph += said
 
     def platform_configuration(self, platform: PlatformSnapshot) -> None:
         """Where the setup processes occur; not its settings nor its branding."""
@@ -193,7 +208,11 @@ class PlatformGraphBuilder(IdentityGraphBuilder):
 
         # A feature the deployment does not have is nobody's to use, offered or not.
         enabled = set(self.platform.enabled_features) if self.platform is not None else None
-        give(iris.feature_iri(key) for key in offer.features if enabled is None or key in enabled)
+        give(
+            self._thing(Feature, iris.feature_iri(key), key, feature_key=key)
+            for key in offer.features
+            if enabled is None or key in enabled
+        )
         give(self._item(Agent, iris.agent_iri, "agent", *item) for item in offer.agents)
         give(
             (self._item(MarketplaceApps, iris.app_iri, "app", *item) for item in offer.apps),
@@ -280,60 +299,3 @@ def platform_graphs(snapshot: IdentitySnapshot) -> list[PlatformGraph]:
             for workspace in snapshot.workspaces
         ),
     ]
-
-
-@lru_cache(maxsize=1)
-def _vocabulary_version() -> tuple[int, int]:
-    return graph_version(platform_vocabulary())
-
-
-class PlatformGraphsService:
-    """Keeps the platform's graphs from the identity graph's snapshot. A graph built from
-    the same is not built again: a change in one workspace builds and writes its graph, its
-    organization's and the platform's, whatever the number of the others."""
-
-    def __init__(
-        self,
-        store: IdentityGraphStorePort,
-        access: PlatformGraphAccessPort,
-        catalog: PlatformGraphCatalogPort,
-    ) -> None:
-        self._store = store
-        self._access = access
-        self._catalog = catalog
-
-    async def sync(self, snapshot: IdentitySnapshot) -> None:
-        graphs = platform_graphs(snapshot)
-        stored = await asyncio.to_thread(self._store.signatures, PLATFORM_GRAPH)
-        wanted = {g.uri for g in graphs}
-        gone = sorted(set(stored) - wanted)
-        foreign = await self._access.foreign([*wanted, *gone])
-        for uri in sorted(foreign):
-            logger.error(
-                "The graph %s was made in a workspace: the platform's graph of that name is "
-                "not written. Move or delete it.",
-                uri,
-            )
-        graphs = [g for g in graphs if g.uri not in foreign]
-
-        def write() -> list[str]:
-            written = [str(g.uri) for g in graphs if self._written(g, snapshot, stored.get(g.uri))]
-            for uri in gone:
-                if uri not in foreign:
-                    self._store.drop_graph(uri)
-            return written
-
-        written = await asyncio.to_thread(write)
-        await self._access.allow(graphs)
-        await self._catalog.record(graphs, written)
-
-    def _written(self, graph: PlatformGraph, snapshot: IdentitySnapshot, was: str | None) -> bool:
-        """Write ``graph`` unless it was built (``was``) from the same inputs."""
-        says = scoped(snapshot, graph.organization_id, graph.workspace_id)
-        digest = inputs_digest(says, _vocabulary_version(), ontologies_digest())
-        if digest == was:
-            return False
-        content = PlatformGraphBuilder(says).build()
-        content += terms_of(content, platform_ontologies())
-        self._store.replace_graph(graph.uri, content, digest)
-        return True

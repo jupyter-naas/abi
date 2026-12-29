@@ -51,6 +51,7 @@ from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.triple_store.adaptors.secondary.TripleStoreService__SecondaryAdaptor__OxigraphEmbedded import (  # noqa: E501
     TripleStoreService__SecondaryAdaptor__OxigraphEmbedded as OxigraphEmbedded,
 )
+from naas_abi_core.services.triple_store.iam_catalog import user_graph
 from naas_abi_core.services.triple_store.TripleStorePorts import Exceptions
 from naas_abi_core.services.triple_store.TripleStoreService import TripleStoreService
 from rdflib import Graph, Literal, URIRef
@@ -204,7 +205,7 @@ async def test_a_member_writes_a_graph_given_for_writing_and_a_viewer_only_reads
         given_graphs.name_in(world.nexus.containers["ws-1"], shared.uri)
     }
     for user in ("viewer2", "member2", "admin2"):
-        assert (await world.view(user, "ws-2")).readable == {shared.uri}, user
+        assert (await world.view(user, "ws-2")).readable == {shared.uri, user_graph(user)}, user
         assert world.select(user, shared.uri), user
     for user in ("member2", "admin2"):
         assert (await world.view(user, "ws-2")).writable == {shared.uri}, user
@@ -225,7 +226,7 @@ async def test_a_member_writes_a_graph_given_for_writing_and_a_viewer_only_reads
     assert graph_iam.owned_by("ws-1") == {shared.uri}
     # Nobody outside ws-2 is given it.
     for user in ("stranger", "other", "late"):
-        assert (await world.view(user, "ws-2")).readable == frozenset(), user
+        assert (await world.view(user, "ws-2")).readable == {user_graph(user)}, user
         with pytest.raises(CLOSED):
             world.select(user, shared.uri)
 
@@ -419,7 +420,7 @@ async def test_a_workspace_that_excludes_its_own_graphs_does_not_see_them(world)
         world.put(graph.uri)
     saved = await world.share("admin2", "ws-2", include_owned=False, read=[kept.uri])
     assert saved.include_owned is False and saved.allow_create is False
-    assert (await world.view("member2", "ws-2")).readable == {kept.uri}
+    assert (await world.view("member2", "ws-2")).readable == {kept.uri, user_graph("member2")}
     for user in ("viewer2", "member2", "admin2"):
         with pytest.raises(CLOSED):
             world.select(user, created.uri)
@@ -429,7 +430,11 @@ async def test_a_workspace_that_excludes_its_own_graphs_does_not_see_them(world)
     with pytest.raises(PermissionDeniedError):
         await world.share("admin2", "ws-2")
     await world.share("root", "ws-2")
-    assert (await world.view("member2", "ws-2")).readable == {created.uri, kept.uri}
+    assert (await world.view("member2", "ws-2")).readable == {
+        created.uri,
+        kept.uri,
+        user_graph("member2"),
+    }
     world.insert("member2", created.uri)
 
 

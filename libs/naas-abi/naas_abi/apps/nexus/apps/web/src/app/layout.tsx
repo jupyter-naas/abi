@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import { getLocale, getMessages, getTranslations } from 'next-intl/server';
 import localFont from 'next/font/local';
 import Script from 'next/script';
+import { AnnouncementBanner } from '@/components/announcements/announcement-banner';
 import { AnalyticsPageTracker } from '@/components/analytics-page-tracker';
 import { AuthSessionManager } from '@/components/auth-session-manager';
 import { ThemeProvider } from '@/components/theme-provider';
@@ -212,6 +213,7 @@ export default async function RootLayout({
               <LocaleSync />
               <AuthSessionManager />
               <ViewBanner />
+              <AnnouncementBanner />
               <WebSocketProvider>
                 <AnalyticsPageTracker />
                 {children}

@@ -10,7 +10,13 @@ from naas_abi_proto.model_registry.v1 import model_registry_pb2 as pb
 
 from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.engine.nats_test_tokens import TEST_TOKENS
-from naas_abi_core.models.Model import ChatModel, EmbeddingModel
+from naas_abi_core.models.Audio import SpeechSynthesizer, SpokenAudio, Transcriber
+from naas_abi_core.models.Model import (
+    ChatModel,
+    EmbeddingModel,
+    SpeechModel,
+    TranscriptionModel,
+)
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.iam.tests.authorization_contract import (
     JWT_SECRET,
@@ -33,8 +39,20 @@ from naas_abi_core.services.model_registry.ModelRegistryService import (
 CHAT = "abi:model_registry:model/demo-chat"
 
 
+class _Ear(Transcriber):
+    async def atranscribe(self, audio, *, filename="", media_type=""):
+        return "hi"
+
+
+class _Mouth(SpeechSynthesizer):
+    async def aspeak(self, text, *, voice=None, narration=False):
+        return SpokenAudio(b"mp3", "audio/mpeg")
+
+
 def _registry() -> ModelRegistryService:
     registry = ModelRegistryService()
+    registry.register("demo-ear", TranscriptionModel("fake-ear", "demo", _Ear()))
+    registry.register("demo-mouth", SpeechModel("fake-mouth", "demo", _Mouth()))
     registry.register(
         "demo-chat",
         ChatModel(
@@ -130,6 +148,40 @@ class TestEmbed(ModelRegistryContract):
         return service.resolve_ref("demo-embedding", kind="embedding", action="Embed")
 
 
+class TestTranscribe(ModelRegistryContract):
+    ACTION = "model_registry:Transcribe"
+
+    def resource(self, owner):
+        return "abi:model_registry:model/demo-ear"
+
+    def call(self, service):
+        if isinstance(service, ModelRegistryNATSClient):
+            ref = pb.ModelRef(canonical_id="demo-ear", kind="transcription")
+            return service._call(
+                service.remote._client.transcribe(
+                    pb.TranscribeRequest(ref=ref, audio=b"sound")
+                )
+            )
+        return service.resolve_ref(
+            "demo-ear", kind="transcription", action="Transcribe"
+        )
+
+
+class TestSpeak(ModelRegistryContract):
+    ACTION = "model_registry:Speak"
+
+    def resource(self, owner):
+        return "abi:model_registry:model/demo-mouth"
+
+    def call(self, service):
+        if isinstance(service, ModelRegistryNATSClient):
+            ref = pb.ModelRef(canonical_id="demo-mouth", kind="speech")
+            return service._call(
+                service.remote._client.speak(pb.SpeakRequest(ref=ref, text="hi"))
+            )
+        return service.resolve_ref("demo-mouth", kind="speech", action="Speak")
+
+
 def test_listing_shows_only_the_models_the_caller_may_list():
     iam = contract_iam()
     h = IAMHarness(iam)
@@ -140,7 +192,12 @@ def test_listing_shows_only_the_models_the_caller_may_list():
         assert registry.list_canonical_ids() == ["demo-chat"]
         assert [cid for cid, _ in registry.list_registered_models()] == ["demo-chat"]
     with as_service_account("engine"):
-        assert set(registry.list_canonical_ids()) == {"demo-chat", "demo-embedding"}
+        assert set(registry.list_canonical_ids()) == {
+            "demo-chat",
+            "demo-embedding",
+            "demo-ear",
+            "demo-mouth",
+        }
 
 
 def test_a_model_resolved_for_one_caller_is_checked_for_whoever_invokes_it():

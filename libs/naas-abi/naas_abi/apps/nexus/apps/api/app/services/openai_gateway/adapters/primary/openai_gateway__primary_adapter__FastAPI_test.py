@@ -49,16 +49,19 @@ def _client(monkeypatch: pytest.MonkeyPatch, user_id: str = "admin") -> TestClie
         allowed: frozenset[str] | None = None,
         processes: frozenset[tuple[str, str, str]] | None = None,
         models: object = None,
+        container: str | None = None,
     ) -> AsyncGenerator[str, None]:
         STREAMED.append(allowed)
         PROCESSES.append(processes)
         MODELS.append(models)
+        CONTAINERS.append(container)
         for piece in ["Hello", " world"]:
             yield piece
 
     STREAMED.clear()
     PROCESSES.clear()
     MODELS.clear()
+    CONTAINERS.clear()
     # This engine has no module workflows (the class registry is process-wide).
     from naas_abi.apps.nexus.apps.api.app.services.agents import scopes as agent_scopes
 
@@ -83,6 +86,7 @@ async def _no_remote_agents() -> dict:
 
 PROCESSES: list = []
 MODELS: list = []
+CONTAINERS: list = []
 STREAMED: list[frozenset[str] | None] = []
 RECORDED: list[dict] = []
 
@@ -356,6 +360,8 @@ def test_a_turn_runs_on_the_models_of_the_workspace_it_is_decided_in(
         )
         assert resp.status_code == 200, resp.text
     assert MODELS == [only_qwen, only_qwen]
+    # Its container goes with it: the engine keeps a backup model to the same offer.
+    assert CONTAINERS[0] is not None and CONTAINERS == [CONTAINERS[0]] * 2
     assert seen and all(seen)
 
 

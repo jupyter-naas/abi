@@ -84,7 +84,7 @@ from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.port import (
     IGraphProjector,
     IGraphReadModelReader,
 )
-from naas_abi.apps.nexus.graph_policy_config import is_nexus_system_graph
+from naas_abi.apps.nexus.graph_policy_config import is_nexus_system_graph, is_platform_graph
 from naas_abi.apps.nexus.ontology_iri import (
     InvalidGraphSlugError,
     graph_iri,
@@ -2772,29 +2772,27 @@ class GraphService:
             seen_uris.add(graph.uri)
             role_graphs.setdefault(graph.role_label, []).append(graph)
 
-        # Policy grants (and owned graphs) that are not yet in the Nexus catalog.
-        # Do not call store.list_graphs(): that enumerates every named graph and
-        # stalls the dropdown behind store I/O.
-        extra_uris = self.access_scope.readable if self.access_scope is not None else set()
-        for graph_uri in extra_uris:
-            if graph_uri in seen_uris or URIRef(graph_uri) in _PROTECTED_URIS:
-                continue
-            graph_id = graph_uri.rstrip("/").split("/")[-1] or graph_uri
-            seen_uris.add(graph_uri)
-            role_graphs.setdefault("unknown", []).append(
-                GraphInfoData(
-                    id=graph_id,
-                    uri=graph_uri,
-                    label=graph_id,
-                    role_label="unknown",
-                )
-            )
+        if unlisted := self._unlisted(seen_uris):
+            role_graphs.setdefault("unknown", []).extend(unlisted)
 
         packed_graphs: list[GraphPackData] = []
         for role_label in sorted(role_graphs):
             graphs = sorted(role_graphs[role_label], key=lambda graph: graph.label.lower())
             packed_graphs.append(GraphPackData(role_label=role_label, graphs=graphs))
         return packed_graphs
+
+    def _unlisted(self, listed: set[str]) -> list[GraphInfoData]:
+        """The graphs of the caller's view (granted, or owned) the catalog does not list
+        yet. Not from store.list_graphs(): that enumerates every named graph and stalls
+        the dropdown behind store I/O. One of the platform's (#2235, the graph about the
+        caller #2236) that is not listed is not written yet: there is nothing to show."""
+        readable = self.access_scope.readable if self.access_scope is not None else frozenset()
+        return [
+            GraphInfoData(id=graph_id, uri=uri, label=graph_id, role_label="unknown")
+            for uri in readable - listed
+            if URIRef(uri) not in _PROTECTED_URIS and not is_platform_graph(uri)
+            for graph_id in (uri.rstrip("/").split("/")[-1] or uri,)
+        ]
 
     def _packs_of_records(self, records: list[GraphRecord]) -> list[GraphPackData]:
         role_graphs: dict[str, list[GraphInfoData]] = {}
@@ -2812,15 +2810,8 @@ class GraphService:
                     description=record.description or None,
                 )
             )
-        extra_uris = self.access_scope.readable if self.access_scope is not None else set()
-        for graph_uri in extra_uris:
-            if graph_uri in seen_uris or URIRef(graph_uri) in _PROTECTED_URIS:
-                continue
-            graph_id = graph_uri.rstrip("/").split("/")[-1] or graph_uri
-            seen_uris.add(graph_uri)
-            role_graphs.setdefault("unknown", []).append(
-                GraphInfoData(id=graph_id, uri=graph_uri, label=graph_id, role_label="unknown")
-            )
+        if unlisted := self._unlisted(seen_uris):
+            role_graphs.setdefault("unknown", []).extend(unlisted)
         return [
             GraphPackData(
                 role_label=role_label,

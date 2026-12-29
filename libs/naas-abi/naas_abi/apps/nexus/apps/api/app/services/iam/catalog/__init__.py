@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import (
     agents,
+    announcements,
     apps,
     branding,
     chat,
@@ -101,7 +102,10 @@ SERVICE = "nexus"
 #     ``UpdateOntology`` and ``DeleteOntology``, ``write`` (its members).
 # 30: a workspace's ontologies versioned (#2200): ``ListOntologyVersions`` and
 #     ``GetOntologyVersion``, ``read``; ``RestoreOntologyVersion``, ``write``.
-VERSION = 30
+# 31: announcements (#2366): ``ManagePlatformAnnouncements`` (``platform_announcements``,
+#     platform-level, no role's), ``ManageOrganizationAnnouncements`` and
+#     ``ManageWorkspaceAnnouncements`` (admin, on the container).
+VERSION = 31
 
 _MODULES = (
     organizations,
@@ -125,6 +129,7 @@ _MODULES = (
     drives,
     branding,
     languages,
+    announcements,
     realtime,
 )
 

@@ -1248,6 +1248,11 @@ class Seal:
     ``co_owners``: other service accounts that own it too. ``actions``: the
     qualified actions it closes; none named, every action. A resource sealed for
     its writes alone stays readable to whoever a policy lets read it.
+
+    ``person``: the names, within the pattern, of what is one person's
+    (``${principal.id}``, the user of the call): the seal leaves those to that person,
+    whom a policy must still allow. No one else's policy opens them, the platform
+    admin's included.
     """
 
     pattern: str
@@ -1255,6 +1260,7 @@ class Seal:
     module_id: str | None = None
     co_owners: tuple[str, ...] = ()
     actions: tuple[str, ...] = ()
+    person: str = ""
 
     def closes(self, action: str) -> bool:
         return not self.actions or action in self.actions
@@ -1283,11 +1289,18 @@ class IAuthorizer(ABC):
     def explain(self, ctx: CallContext, action: str, resource: str) -> Explanation: ...
 
     def allows_every(
-        self, ctx: CallContext, action: str, service: str, resource_type: str
+        self,
+        ctx: CallContext,
+        action: str,
+        service: str,
+        resource_type: str,
+        *,
+        but_sealed: bool = False,
     ) -> bool:
         """Whether ``ctx`` may perform ``action`` on every resource of the type,
         whatever its id and placement. A shortcut for whole-store reads: False
-        whenever unsure, so a caller falls back to ``check`` and ``filter``."""
+        whenever unsure, so a caller falls back to ``check`` and ``filter``. With
+        ``but_sealed``, on every one that no seal closes to it."""
         return False
 
 
@@ -1315,9 +1328,10 @@ class PolicySource(ABC):
 
 @dataclass(frozen=True)
 class GrantableAction:
-    """An action the caller may grant at a scope, on these resource patterns
-    (``${scope}/…``); ``excluded`` are the patterns a Deny of theirs takes back,
-    written as the resources are where they fall under the scope."""
+    """An action held at a scope, on these resource patterns (``${scope}/…``):
+    by the caller, who may grant it (``grantable``), or by a principal
+    (``effective_actions``). ``excluded`` are the patterns a Deny of theirs takes
+    back, written as the resources are where they fall under the scope."""
 
     action: str
     resources: tuple[str, ...]
@@ -1326,7 +1340,7 @@ class GrantableAction:
 
 @dataclass(frozen=True)
 class GrantableCatalog:
-    """What the caller may grant of one catalog (a kernel service or a module)."""
+    """What is held of one catalog (a kernel service or a module)."""
 
     service: str
     actions: tuple[GrantableAction, ...]
@@ -1436,9 +1450,17 @@ class IIAMService(ABC):
     @abstractmethod
     def filter(self, action: str, resources: Iterable[str]) -> FilterResult: ...
 
-    def allows_every(self, action: str, service: str, resource_type: str) -> bool:
+    def allows_every(
+        self,
+        action: str,
+        service: str,
+        resource_type: str,
+        *,
+        but_sealed: bool = False,
+    ) -> bool:
         """Whether the caller may perform ``action`` on every resource of
-        ``service``'s ``resource_type``; False whenever unsure."""
+        ``service``'s ``resource_type`` (with ``but_sealed``, every one that no
+        seal closes to them); False whenever unsure."""
         return False
 
     @abstractmethod
@@ -1458,6 +1480,21 @@ class IIAMService(ABC):
         caller may derive from ``parent`` there, or read it; with ``derive`` (a
         new sub-policy), unless ``create_policy`` would take it as its parent
         (the derive rule, the owner, the depth: its refusal as it words it)."""
+
+    @abstractmethod
+    def effective_actions(
+        self, scope: str, *, principal_id: str | None = None
+    ) -> list[GrantableCatalog]:
+        """What the caller, or ``principal_id`` (IAM's id, or a user by the id
+        Nexus names them), may do at ``scope`` (a container, or the platform):
+        per catalog, the actions allowed there and the resource patterns they are
+        allowed on, after groups, levels, the bounds of the container, what its
+        offer gives, and the Denies. As ``explain`` decides, so it says no more
+        than it would; one that cannot be proven is left out. Unlike
+        ``grantable``, it counts what was only given to the principal, which is
+        theirs to use and not to grant. Asking about oneself needs no permission;
+        about another, ``iam:ListAttachments`` on them at ``scope``, which its
+        admins hold."""
 
     @abstractmethod
     def list_resources(

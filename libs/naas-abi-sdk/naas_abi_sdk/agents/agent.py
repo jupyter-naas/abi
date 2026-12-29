@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import uuid
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
@@ -146,6 +147,15 @@ class FinalStateEvent(Event):
 @dataclass
 class CallModelEvent(Event):
     agent_name: str
+
+
+@dataclass
+class ModelFallbackEvent(Event):
+    """Another model answered than the one asked: ``{"asked": ..., "model": ...}``."""
+
+
+# Where the engine's registry says who answered (core ``model_registry/fallback.py``).
+ANSWERED_BY = "abi_answered_by"
 
 
 @dataclass
@@ -421,6 +431,7 @@ class Agent(ToolCallRepair):
                     "messages": [AIMessage(content=friendly_model_invoke_error(e))],
                 },
             )
+        self._notify_model_fallback(response)
         if isinstance(response, AIMessage):
             response = self._normalize_ai_message_tool_inputs(
                 response, promote_text_handoffs
@@ -630,6 +641,17 @@ class Agent(ToolCallRepair):
         self._emit(CallModelEvent(payload=agent_name, agent_name=agent_name))
         self._on_call_model(agent_name)
 
+    def _notify_model_fallback(self, response: BaseMessage) -> None:
+        """Tell the chat when a backup answered with another model. The same model at
+        another provider is the operator's business: the engine's logs have it."""
+        answered = (getattr(response, "response_metadata", None) or {}).get(ANSWERED_BY)
+        if answered and answered["model"] != answered["asked"]:
+            self._emit(
+                ModelFallbackEvent(
+                    payload={"asked": answered["asked"], "model": answered["model"]}
+                )
+            )
+
     def _notify_agent_routing(self, agent_name: str) -> None:
         self._emit(AgentRoutingEvent(payload=agent_name, agent_name=agent_name))
         self._on_agent_routing(agent_name)
@@ -787,6 +809,11 @@ class Agent(ToolCallRepair):
                     }
                 elif isinstance(message, CallModelEvent):
                     yield {"event": "call_model", "data": str(message.payload)}
+                elif isinstance(message, ModelFallbackEvent):
+                    yield {
+                        "event": "model_fallback",
+                        "data": json.dumps(message.payload),
+                    }
                 elif isinstance(message, AgentRoutingEvent):
                     yield {"event": "agent_routing", "data": str(message.payload)}
                 elif isinstance(message, FinalStateEvent):

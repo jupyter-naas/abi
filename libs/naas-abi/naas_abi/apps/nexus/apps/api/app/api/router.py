@@ -18,6 +18,18 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.accounts.handlers import router as accounts_router
 from naas_abi.apps.nexus.apps.api.app.services.agents.handlers import router as agents_router
+from naas_abi.apps.nexus.apps.api.app.services.announcements.handlers import (
+    organization_router as organization_announcements_router,
+)
+from naas_abi.apps.nexus.apps.api.app.services.announcements.handlers import (
+    platform_router as platform_announcements_router,
+)
+from naas_abi.apps.nexus.apps.api.app.services.announcements.handlers import (
+    router as announcements_router,
+)
+from naas_abi.apps.nexus.apps.api.app.services.announcements.handlers import (
+    workspace_router as workspace_announcements_router,
+)
 from naas_abi.apps.nexus.apps.api.app.services.api_keys.handlers import router as api_keys_router
 from naas_abi.apps.nexus.apps.api.app.services.apps.handlers import router as apps_router
 from naas_abi.apps.nexus.apps.api.app.services.apps.projects.handlers import (
@@ -191,6 +203,15 @@ api_router.include_router(websocket.router, prefix="/websocket", tags=["websocke
 api_router.include_router(tenant_router, prefix="/tenant", tags=["tenant"])
 # Platform Settings > Language: the web app's languages, and the texts changed over its catalogs.
 api_router.include_router(languages_router, prefix="/languages", tags=["languages"])
+# Announcements: the banner everyone reads, then the settings page of each level (#2366).
+api_router.include_router(announcements_router, prefix="/announcements", tags=["announcements"])
+api_router.include_router(platform_announcements_router, prefix="/platform", tags=["announcements"])
+api_router.include_router(
+    organization_announcements_router, prefix="/organizations", tags=["announcements"]
+)
+api_router.include_router(
+    workspace_announcements_router, prefix="/workspaces", tags=["announcements"]
+)
 api_router.include_router(transcribe.router, prefix="/transcribe", tags=["transcribe"])
 api_router.include_router(speech.router, prefix="/speech", tags=["speech"])
 api_router.include_router(analytics.router, prefix="/analytics", tags=["analytics"])

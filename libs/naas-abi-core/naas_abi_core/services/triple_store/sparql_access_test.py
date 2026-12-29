@@ -11,6 +11,7 @@ from naas_abi_core.services.triple_store.sparql_access import (
     Need,
     analyze,
     is_read,
+    named_dataset,
     read_shape,
     update_needs,
 )
@@ -95,6 +96,46 @@ def test_a_query_is_told_from_its_first_keyword(request_):
 )
 def test_anything_else_is_left_to_the_parser(request_):
     assert not is_read(request_)
+
+
+@pytest.mark.parametrize(
+    ("request_", "graphs"),
+    [
+        (f"SELECT * FROM <{MINE}> WHERE {{ ?s ?p ?o }}", [MINE]),
+        (f"ASK FROM <{MINE}> {{ ?s ?p ?o }}", [MINE]),
+        (
+            (
+                f"PREFIX a: <urn:a#>\nSELECT (COUNT(?s) AS ?n)\nFROM <{MINE}>\n"
+                f"FROM NAMED <{SECRET}>\nWHERE {{ GRAPH ?g {{ ?s ?p '#' }} }} LIMIT 5"
+            ),
+            [MINE, SECRET],
+        ),
+    ],
+)
+def test_a_dataset_said_first_is_told_without_parsing(request_, graphs):
+    assert list(named_dataset(request_) or ()) == graphs
+    assert set(analyze(request_).shape.named) == set(graphs)
+
+
+@pytest.mark.parametrize(
+    "request_",
+    [
+        "SELECT * WHERE { ?s ?p ?o }",
+        f"SELECT * WHERE {{ GRAPH <{MINE}> {{ ?s ?p ?o }} }}",
+        "SELECT * FROM <mine> WHERE { ?s ?p ?o }",
+        f"BASE <urn:x:> SELECT * FROM <{MINE}> WHERE {{ ?s ?p ?o }}",
+        f"PREFIX a: <urn:> SELECT * FROM <{MINE}> FROM a:secret WHERE {{ ?s ?p ?o }}",
+        f"SELECT * FROM <{MINE}> # <\nFROM <{SECRET}> WHERE {{ ?s ?p ?o }}",
+        f"SELECT * # FROM <{MINE}> {{\nWHERE {{ GRAPH ?g {{ ?s ?p ?o }} }}",
+        f"SELECT ('FROM <{MINE}> {{' AS ?x) WHERE {{ GRAPH ?g {{ ?s ?p ?o }} }}",
+        f"SELECT * FROM <{MINE}> WHERE {{ SERVICE <urn:e> {{ ?s ?p ?o }} }}",
+        "SELECT * FROM <urn:\\u0073ecret> WHERE { ?s ?p ?o }",
+        f"SELECT * FROM <{MINE}> WHERE {{ ?s ?p '\\u007D' }}",
+        f"CLEAR GRAPH <{MINE}>",
+    ],
+)
+def test_a_dataset_not_surely_said_first_is_left_to_the_parser(request_):
+    assert named_dataset(request_) is None
 
 
 def test_parsing_is_safe_from_many_threads():

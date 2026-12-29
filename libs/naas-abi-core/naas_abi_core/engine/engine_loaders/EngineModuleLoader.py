@@ -209,8 +209,7 @@ class EngineModuleLoader:
         the in-memory ``ModelRegistry`` only knows about models registered
         by modules whose ``on_load`` actually ran — and ``Engine.load`` then
         calls ``validate_defaults()`` against the configured defaults
-        (``services.model_registry.default_chat_model`` /
-        ``default_embedding_model``). Without this expansion, asking to chat
+        (``services.model_registry.default_*_model``). Without this expansion, asking to chat
         with a module that does not declare an AI provider as a dependency
         silently drops the provider module, leaving the configured default
         unregistered and engine boot hard-fails.

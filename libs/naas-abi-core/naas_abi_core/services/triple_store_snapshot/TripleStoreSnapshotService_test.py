@@ -17,6 +17,7 @@ from naas_abi_core.services.triple_store.adaptors.secondary.TripleStoreService__
 from naas_abi_core.services.triple_store.adaptors.secondary.TripleStoreService__SecondaryAdaptor__OxigraphEmbedded import (
     TripleStoreService__SecondaryAdaptor__OxigraphEmbedded,
 )
+from naas_abi_core.services.triple_store.iam_catalog import USER_GRAPHS
 from naas_abi_core.services.triple_store.TripleStoreService import TripleStoreService
 from naas_abi_core.services.triple_store_snapshot.adapters.secondary.SnapshotCodecNQuadsGzip import (
     SnapshotCodecNQuadsGzip,
@@ -133,6 +134,16 @@ def test_a_snapshot_round_trips_every_graph_with_literals_and_blank_nodes(
         assert isomorphic(read(store, graph), before), graph
     # A graph the snapshot does not hold is left as it is.
     assert len(read(store, URIRef(EX + "graph/later"))) == len(people())
+
+
+def test_a_persons_own_graph_is_not_copied(store, snapshots):
+    """Its readers are one person; a snapshot's file has others. Nexus derives it again."""
+    mine = URIRef(f"{USER_GRAPHS}usr_1")
+    store.insert(people(), mine)
+    manifest = snapshots.take_snapshot()
+    assert str(mine) not in {g.iri for g in manifest.graphs}
+    snapshots.restore(manifest.id)
+    assert len(read(store, mine)) == len(people())
 
 
 def test_a_dropped_graph_comes_back(store, snapshots):

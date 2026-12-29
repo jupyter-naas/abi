@@ -1,48 +1,35 @@
-"""Unit tests for speech text preparation, language routing, and auth (no network)."""
+"""Read aloud's route: who may use it, and what it answers (no network)."""
 
 from collections.abc import AsyncIterator
 
-import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from naas_abi.apps.nexus.apps.api.app.api.endpoints import speech
-from naas_abi.apps.nexus.apps.api.app.api.endpoints.speech import (
-    MAX_INPUT_CHARS,
-    detect_speech_language,
-    prepare_speech_text,
-    router,
-)
+from naas_abi.apps.nexus.apps.api.app.api.endpoints.speech import router
 from naas_abi.apps.nexus.apps.api.app.core.config import FeatureFlagsConfig
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
+from naas_abi.apps.nexus.apps.api.app.services.voice.adapters.secondary.registry_models import (
+    RegistryVoiceModels,
+)
+from naas_abi.apps.nexus.apps.api.app.services.voice.service import VoiceService
+from naas_abi.apps.nexus.apps.api.app.services.voice.testing import speech_model
+from naas_abi_core.models.Audio import (
+    ModelBusyError,
+    ModelProviderError,
+    ModelProviderTimeoutError,
+)
+from naas_abi_core.services.model_registry.ModelRegistryService import ModelRegistryService
 
 
-def test_prepare_speech_text_strips_markdown() -> None:
-    raw = "# Title\n\n**Hello** [Naas](https://naas.ai) and `code`\n\n```python\nprint(1)\n```"
-    assert prepare_speech_text(raw) == "Title Hello Naas and code."
-
-
-def test_prepare_speech_text_truncates() -> None:
-    raw = "a" * (MAX_INPUT_CHARS + 50)
-    out = prepare_speech_text(raw)
-    assert len(out) == MAX_INPUT_CHARS
-    assert out.endswith("...")
-
-
-def test_prepare_speech_text_empty() -> None:
-    assert prepare_speech_text("   ") == ""
-    assert prepare_speech_text("```\nonly code\n```") == ""
-
-
-def test_detect_speech_language_french() -> None:
-    text = "Bonjour Jeremy. Je t'entends parfaitement. Je vais très bien, merci."
-    assert detect_speech_language(text) == "fr"
-
-
-def test_detect_speech_language_english() -> None:
-    text = "Hello Jeremy. I hear you perfectly. I am doing very well, thank you."
-    assert detect_speech_language(text) == "en"
+def _use(monkeypatch: pytest.MonkeyPatch, model=None) -> None:
+    """The engine's registry holds ``model`` as its default, or nothing."""
+    registry = ModelRegistryService(default_speech_model="mouth" if model else None)
+    if model:
+        registry.register("mouth", model)
+    models = RegistryVoiceModels(lambda: registry, lambda name: None)
+    monkeypatch.setattr(speech, "voice_service", lambda: VoiceService([models]))
 
 
 async def _no_db() -> AsyncIterator[None]:
@@ -76,19 +63,19 @@ def _signed_in_client(user_id: str) -> TestClient:
 def test_every_role_may_read_aloud(
     team: NexusIam, monkeypatch: pytest.MonkeyPatch, user: str
 ) -> None:
-    # No backend configured: the answer is the route's own, past authorization.
-    monkeypatch.setattr(speech, "resolve_speech_backend", lambda: None)
+    # No model configured: the answer is the route's own, past authorization.
+    _use(monkeypatch)
 
     response = _signed_in_client(user).post("/api/speech", json={"text": "hello"})
 
     assert response.status_code == 500
-    assert "No speech API key" in response.json()["error"]
+    assert "default_speech_model" in response.json()["error"]
 
 
 def test_a_user_with_no_workspace_may_not_use_speech(
     team: NexusIam, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(speech, "resolve_speech_backend", lambda: pytest.fail("reached"))
+    monkeypatch.setattr(speech, "voice_service", lambda: pytest.fail("reached"))
 
     response = _signed_in_client("stranger").post("/api/speech", json={"text": "hello"})
 
@@ -99,7 +86,7 @@ def test_the_workspace_named_by_the_client_decides(
     team: NexusIam, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     team.workspace("org-1", "ws-2")
-    monkeypatch.setattr(speech, "resolve_speech_backend", lambda: None)
+    _use(monkeypatch)
     client = _signed_in_client("member")
 
     assert client.post("/api/speech?workspace_id=ws-1", json={"text": "hello"}).status_code == 500
@@ -113,7 +100,7 @@ def test_speech_needs_the_chat_feature(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     nexus = NexusIam(flags)
     nexus.grant("member", "member", nexus.workspace("org-1", "ws-1"))
-    monkeypatch.setattr(speech, "resolve_speech_backend", lambda: pytest.fail("reached"))
+    monkeypatch.setattr(speech, "voice_service", lambda: pytest.fail("reached"))
 
     with nexus.installed():
         response = _signed_in_client("member").post("/api/speech", json={"text": "hello"})
@@ -121,19 +108,61 @@ def test_speech_needs_the_chat_feature(monkeypatch: pytest.MonkeyPatch) -> None:
     assert response.status_code == 403
 
 
+def test_a_text_is_read_aloud(team: NexusIam, monkeypatch: pytest.MonkeyPatch) -> None:
+    model = speech_model("hexgrad/kokoro-82m", "openai")
+    _use(monkeypatch, model)
+    client = _signed_in_client("member")
+
+    response = client.post("/api/speech", json={"text": "**Hello**"})
+
+    assert response.status_code == 200
+    assert response.content == b"mp3"
+    assert response.headers["content-type"] == "audio/mpeg"
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["x-tts-model"] == "hexgrad/kokoro-82m"
+    assert response.headers["x-tts-voice"] == "heart"
+    assert response.headers["x-tts-language"] == "en"
+    assert model.model.calls == [("Hello.", "heart", False)]
+
+
+def test_what_a_client_may_not_ask(team: NexusIam, monkeypatch: pytest.MonkeyPatch) -> None:
+    _use(monkeypatch, speech_model())
+    client = _signed_in_client("member")
+
+    nothing = client.post("/api/speech", json={"text": "```\ncode\n```"})
+    assert (nothing.status_code, nothing.json()["error"]) == (400, "No speakable text provided")
+    unknown = client.post("/api/speech", json={"text": "hello", "model": "org/costly"})
+    assert (unknown.status_code, unknown.json()["error"]) == (
+        400,
+        "Unknown speech model: org/costly",
+    )
+
+
 @pytest.mark.parametrize("provider", [401, 403, 429, 500])
 def test_a_failure_of_the_provider_is_a_bad_gateway(
     team: NexusIam, monkeypatch: pytest.MonkeyPatch, provider: int
 ) -> None:
-    monkeypatch.setattr(
-        speech, "resolve_speech_backend", lambda: ("https://tts.test", "key", "model", "voice")
-    )
-    monkeypatch.setattr(speech, "_secret", lambda name: None)
-    transport = httpx.MockTransport(lambda _: httpx.Response(provider, text="refused"))
-    client = httpx.AsyncClient
-    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: client(transport=transport, **kw))
+    error = ModelProviderError(f"the provider answered {provider}")
+    _use(monkeypatch, speech_model(error=error))
 
     response = _signed_in_client("member").post("/api/speech", json={"text": "hello"})
 
     assert response.status_code == 502
-    assert f"the provider answered {provider}" in response.json()["error"]
+    assert response.json() == {
+        "error": f"Speech synthesis failed: the provider answered {provider}"
+    }
+
+
+def test_a_silent_provider_is_a_gateway_timeout(
+    team: NexusIam, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _use(monkeypatch, speech_model(error=ModelProviderTimeoutError("late")))
+    response = _signed_in_client("member").post("/api/speech", json={"text": "hello"})
+    assert response.status_code == 504
+
+
+def test_too_many_at_once_is_said_in_json(team: NexusIam, monkeypatch: pytest.MonkeyPatch) -> None:
+    _use(monkeypatch, speech_model(error=ModelBusyError("full")))
+    response = _signed_in_client("member").post("/api/speech", json={"text": "hello"})
+    assert response.status_code == 503
+    assert "busy" in response.json()["error"]

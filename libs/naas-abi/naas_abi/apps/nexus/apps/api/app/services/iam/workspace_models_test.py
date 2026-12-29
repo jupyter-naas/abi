@@ -130,3 +130,23 @@ def test_the_model_a_turn_runs_on_by_provider():
     with pytest.raises(ModelNotOfferedError):
         turn(ONLY_QWEN, llm_model=None, provider_model="gpt-x", **own)
     assert turn(UNRESTRICTED, llm_model=None, provider_model="gpt-x", **own) is None
+
+
+def test_an_offer_in_memory_is_read_while_the_loop_waits(monkeypatch):
+    """Nexus's loop may be waiting for the engine that asks: nothing runs on it then."""
+    import time
+    from types import SimpleNamespace
+
+    from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
+
+    offer = SimpleNamespace(models=["qwen-3.8"], default_model="qwen-3.8")
+    monkeypatch.setattr(AUTHZ, "_offers", {"ws-a": (offer, time.monotonic() + 30)})
+    stopped = asyncio.new_event_loop()
+
+    async def read(container: str) -> WorkspaceModels:
+        raise AssertionError("not read")
+
+    try:
+        assert workspace_models.blocking_reader(read, stopped)("ws-a") == ONLY_QWEN
+    finally:
+        stopped.close()

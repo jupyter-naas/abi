@@ -143,12 +143,15 @@ DRIVE_ACTIONS: tuple[str, ...] = ("nexus:ListDrives",)
 BRANDING_ACTIONS: tuple[str, ...] = ("nexus:UpdatePlatformColors",)
 # The web app's languages and texts (Platform Settings > Language): answered at the platform only.
 LANGUAGE_ACTIONS: tuple[str, ...] = ("nexus:UpdatePlatformLanguages",)
+# The platform's announcements (Platform Settings > Announcements): answered at the platform only.
+ANNOUNCEMENT_ACTIONS: tuple[str, ...] = ("nexus:ManagePlatformAnnouncements",)
 # The ``nexus`` actions Platform Settings asks of the platform, each on ``<type>/-``.
 PLATFORM_NEXUS_ACTIONS: tuple[str, ...] = (
     *ACCOUNT_ACTIONS,
     *DRIVE_ACTIONS,
     *BRANDING_ACTIONS,
     *LANGUAGE_ACTIONS,
+    *ANNOUNCEMENT_ACTIONS,
 )
 
 # Each module's key and the ``module`` catalog types it exposes (its agents, apps,
@@ -275,7 +278,10 @@ class IamAdminService:
         """A change IAM decides, audited first: no record, no change."""
         session = self._session(user)
         action = AdminAction(_actor_id(user), SERVICE, operation, resource_id, detail)
-        return await run_audited(self._audit, action, lambda: run_in_threadpool(call, session))
+        done = await run_audited(self._audit, action, lambda: run_in_threadpool(call, session))
+        if operation not in _NO_ONES_ACCESS:
+            _tell_access_changed()
+        return done
 
     @staticmethod
     def _wildcard(kind: str, owner: str = PLATFORM) -> str:
@@ -443,10 +449,11 @@ class IamAdminService:
 
     async def _platform_nexus_actions(self, user: Any) -> dict[str, bool]:
         """Platform Settings > Users (``services/accounts``), Drives (``services/drives``),
-        General's colors (``services/tenant``) and Language (``services/languages``): each
-        ``nexus`` action on the platform's accounts, drives, branding and languages, as its
+        General's colors (``services/tenant``), Language (``services/languages``) and
+        Announcements (``services/announcements``): each ``nexus`` action on them, as its
         routes ask it (``abi:nexus:user/-``, ``abi:nexus:drive/-``,
-        ``abi:nexus:platform_branding/-``, ``abi:nexus:platform_languages/-``)."""
+        ``abi:nexus:platform_branding/-``, ``abi:nexus:platform_languages/-``,
+        ``abi:nexus:platform_announcements/-``)."""
         from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
 
         held = await asyncio.gather(
@@ -1405,6 +1412,19 @@ def _actor_id(user: Any) -> str:
 
 
 __all__ = ["ACCESS_ACTIONS", "IamAdminService"]
+
+
+# Changes that leave what people may do as it is: a key says who calls, and a new
+# account is nobody's.
+_NO_ONES_ACCESS = frozenset({"create_key", "revoke_key", "rotate_key", "create_service_account"})
+
+
+def _tell_access_changed() -> None:
+    """What people may do may be another now (a policy attached, a member of a group): what
+    is derived from it, the graph about each person (#2236), follows."""
+    from naas_abi.apps.nexus.apps.api.app.services.iam.authz import AUTHZ
+
+    AUTHZ.access_changed()
 
 
 def _forget_offers() -> None:

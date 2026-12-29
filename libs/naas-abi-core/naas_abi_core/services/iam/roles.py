@@ -29,6 +29,7 @@ from naas_abi_core.services.iam.catalog import (
 from naas_abi_core.services.iam.IAMPorts import Policy
 from naas_abi_core.services.iam.module_scopes import SERVICE as MODULE_SCOPES
 from naas_abi_core.services.iam.policy import PolicyDocument, Statement
+from naas_abi_core.services.triple_store.iam_catalog import GRAPH_READS, OWN_USER_GRAPH
 
 VIEWER = "builtin.viewer"
 MEMBER = "builtin.member"
@@ -128,6 +129,12 @@ PLATFORM_TYPES: tuple[_PlatformRow, ...] = (
         member=("CancelAgentRun",),
     ),
     _PlatformRow("triple_store", ("view/*",), viewer=("QueryView",)),
+    # The graph of what the person may do (sealed to them: ``SEALS``).
+    _PlatformRow(
+        "triple_store",
+        (OWN_USER_GRAPH.removeprefix("abi:triple_store:"),),
+        self_=GRAPH_READS,
+    ),
     _PlatformRow("coding_environment", ("template/*",), viewer=("ListTemplates",)),
     _PlatformRow(
         "coding_environment", ("coder_user/${principal.id}",), self_=("EnsureUser",)
@@ -536,7 +543,7 @@ _API_FOR_USERS = (
     ("Event", "event", "identity and activity events"),
     ("ActivityLog", "activity_log", "the activity log of each request"),
     ("Email", "email", "sign-in and invitation mail"),
-    ("ModelRegistry", "model_registry", "chat models and embeddings"),
+    ("ModelRegistry", "model_registry", "chat, embedding and voice models"),
     ("Discovery", "discovery", "agents, apps, models and jobs of modules"),
     (
         "SourceControl",
