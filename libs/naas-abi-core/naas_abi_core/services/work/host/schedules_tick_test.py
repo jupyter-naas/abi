@@ -36,6 +36,9 @@ from naas_abi_core.services.work.WorkPorts import (
 )
 from naas_abi_core.services.work.WorkService import WorkService
 
+# Leases of 1 and 3 s, and the time its ticks take.
+pytestmark = pytest.mark.alone
+
 WS = "ws-1"
 # A schedule made at T0 runs hourly: its first due time is 09:00.
 T0 = datetime(2027, 3, 1, 8, 0, 30, tzinfo=UTC)

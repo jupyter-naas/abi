@@ -3427,6 +3427,7 @@ dev = [
     { name = "mypy", specifier = ">=1.19.0" },
     { name = "naas-abi-sdk", extras = ["websocket"], editable = "../naas-abi-sdk" },
     { name = "pytest", specifier = ">=9.0.1" },
+    { name = "pytest-xdist", specifier = ">=3.7.0" },
     { name = "python-semantic-release", specifier = ">=9.21.0" },
     { name = "testcontainers", specifier = ">=4.13.2" },
     { name = "types-protobuf" },

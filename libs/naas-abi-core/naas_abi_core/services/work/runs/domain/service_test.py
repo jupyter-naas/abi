@@ -2669,6 +2669,7 @@ async def test_a_helper_asking_you_to_allow_its_teardown_waits_for_you():
     assert "it is in In progress now" in w.sessions.prompted[0][1]
 
 
+@pytest.mark.alone
 async def test_a_helper_that_keeps_its_turn_is_stopped_one_stop_wait_after_the_move():
     """The wind-down and the stop share one deadline: a helper that never ends its turn is cancelled `stop_wait` after
     the task left QA, not twice that. The landing waits that long, and a little more, for the task's agents."""

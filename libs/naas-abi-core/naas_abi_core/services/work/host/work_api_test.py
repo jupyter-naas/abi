@@ -34,7 +34,7 @@ from naas_abi_core.services.work.WorkService import WorkService
 @pytest.fixture
 def work(document_root, object_storage) -> Iterator[WorkService]:
     store = WorkStore(document_root.for_namespace(NAMESPACE), OutboxChangeEvents())
-    host = WorkHost(store, object_storage, sessions=InMemoryRuns(), lease_seconds=1.0)
+    host = WorkHost(store, object_storage, sessions=InMemoryRuns(), lease_seconds=10.0)
     host.start()
     end = time.monotonic() + 20
     while not host.serving:

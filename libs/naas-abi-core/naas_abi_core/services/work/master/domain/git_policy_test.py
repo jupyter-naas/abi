@@ -405,6 +405,7 @@ def test_what_a_read_prints_hides_the_credentials_git_keeps(argv, printed, shown
     assert redact(argv, printed) == shown
 
 
+@pytest.mark.alone
 @pytest.mark.parametrize(
     "text",
     [

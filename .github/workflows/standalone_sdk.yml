@@ -10,6 +10,13 @@ on:
       - 'tests/agent_parity/**'
       - '.github/workflows/standalone_sdk.yml'
   workflow_dispatch:
+
+# A new push to a pull request cancels the run of the push before. No other event cancels a run: its
+# group is its own.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   packages:
     runs-on: ubuntu-latest
@@ -137,13 +144,9 @@ jobs:
       - name: Kernel services and their NATS clients over a real broker
         run: |
           uv run --project libs/naas-abi-core --no-sync pytest --import-mode=importlib -q \
-            libs/naas-abi-core/naas_abi_core/services/dataset \
             libs/naas-abi-core/naas_abi_core/services/document/adapters \
             libs/naas-abi-core/naas_abi_core/services/event \
             libs/naas-abi-core/naas_abi_core/services/activity_log \
-            libs/naas-abi-core/naas_abi_core/services/agent_session \
-            libs/naas-abi-core/naas_abi_core/services/work/tests \
-            libs/naas-abi-core/naas_abi_core/services/work/WorkScheduleJobs_test.py \
             libs/naas-abi-core/naas_abi_core/services/vector_store \
             libs/naas-abi-core/naas_abi_core/services/triple_store/adapters \
             libs/naas-abi-core/naas_abi_core/engine/engine_loaders/EngineJobLoader_integration_test.py \
@@ -156,3 +159,58 @@ jobs:
             libs/naas-abi-core/naas_abi_core/services/source_control/tests/source_control_forges_test.py \
             libs/naas-abi-core/naas_abi_core/services/coding_environment/adapters/secondary/CodingEnvironmentSecondaryAdapterNATSClient_broker_test.py \
             libs/naas-abi-core/naas_abi_core/services/coding_environment/adapters/secondary/OpenShellSandboxPolicyWriter_test.py
+
+  # The two jobs below hold the longest of the kernel services' tests over a real broker.
+  nats-dataset-agent-session:
+    name: Dataset and agent sessions over real NATS
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      # A broker test skipped for want of nats-server fails instead (conftest hooks).
+      ABI_REQUIRE_NATS_SERVER: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          python-version: '3.12'
+      - name: Install pinned native NATS server
+        run: |
+          curl --fail --location --retry 3 -o /tmp/nats-server.tar.gz https://github.com/nats-io/nats-server/releases/download/v2.14.7/nats-server-v2.14.7-linux-amd64.tar.gz
+          echo "e5c20b1cb2c0566b54c544312e91e011f9e130c5c80f16a14f4cf28ef30b8be2  /tmp/nats-server.tar.gz" | sha256sum --check
+          tar -xzf /tmp/nats-server.tar.gz -C /tmp
+          sudo install /tmp/nats-server-v2.14.7-linux-amd64/nats-server /usr/local/bin/nats-server
+          nats-server --version
+      - name: Install engine test dependencies
+        run: uv sync --project libs/naas-abi-core --all-extras --python 3.12
+      - name: The dataset and agent session services and their NATS clients over a real broker
+        run: |
+          uv run --project libs/naas-abi-core --no-sync pytest --import-mode=importlib -q \
+            libs/naas-abi-core/naas_abi_core/services/dataset \
+            libs/naas-abi-core/naas_abi_core/services/agent_session
+
+  nats-work:
+    name: Work service over real NATS
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      # A broker test skipped for want of nats-server fails instead (conftest hooks).
+      ABI_REQUIRE_NATS_SERVER: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          python-version: '3.12'
+      - name: Install pinned native NATS server
+        run: |
+          curl --fail --location --retry 3 -o /tmp/nats-server.tar.gz https://github.com/nats-io/nats-server/releases/download/v2.14.7/nats-server-v2.14.7-linux-amd64.tar.gz
+          echo "e5c20b1cb2c0566b54c544312e91e011f9e130c5c80f16a14f4cf28ef30b8be2  /tmp/nats-server.tar.gz" | sha256sum --check
+          tar -xzf /tmp/nats-server.tar.gz -C /tmp
+          sudo install /tmp/nats-server-v2.14.7-linux-amd64/nats-server /usr/local/bin/nats-server
+          nats-server --version
+      - name: Install engine test dependencies
+        run: uv sync --project libs/naas-abi-core --all-extras --python 3.12
+      - name: The work service, its NATS client and its schedule job over a real broker
+        run: |
+          uv run --project libs/naas-abi-core --no-sync pytest --import-mode=importlib -q \
+            libs/naas-abi-core/naas_abi_core/services/work/tests \
+            libs/naas-abi-core/naas_abi_core/services/work/WorkScheduleJobs_test.py

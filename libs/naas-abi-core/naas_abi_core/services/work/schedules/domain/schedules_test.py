@@ -1077,6 +1077,7 @@ async def test_a_run_now_whose_outcome_could_not_be_saved_says_so_and_the_schedu
 # Runs that are slow, and edits made meanwhile
 
 
+@pytest.mark.alone
 async def test_a_slow_task_creation_holds_up_neither_edits_nor_the_workflow_guard(
     schedules, tasks, clock
 ):

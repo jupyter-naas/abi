@@ -821,6 +821,7 @@ async def test_git_never_moves_out_of_its_folder(master):
 # Writes, as requests an admin answers
 
 
+@pytest.mark.alone
 async def test_a_denial_runs_nothing_and_carries_the_admin_s_comment(master, parts):
     asked = asyncio.create_task(ask(master, "api", write(why="cleanup")))
     await master.deny((await until_pending(master)).id, "  not that way  ", by=ADA)
@@ -836,6 +837,7 @@ async def test_a_denial_runs_nothing_and_carries_the_admin_s_comment(master, par
     assert parts["api"].calls == []
 
 
+@pytest.mark.alone
 async def test_an_approved_api_call_runs_through_the_api_as_the_admin_who_approved_it(
     master, parts
 ):
@@ -866,6 +868,7 @@ async def test_an_approved_api_call_runs_through_the_api_as_the_admin_who_approv
     assert approved.finished_at is not None
 
 
+@pytest.mark.alone
 async def test_an_approved_call_the_api_refuses_records_its_failure(master, parts):
     asked = asyncio.create_task(
         ask(master, "api", write("/api/work/nowhere", method="POST", body={}))
@@ -897,6 +900,7 @@ async def test_an_api_body_with_a_number_json_can_t_hold_is_refused(master, numb
     assert await master.pending() == []
 
 
+@pytest.mark.alone
 async def test_an_api_body_with_a_big_integer_a_double_still_holds_is_asked_for(master):
     asked = asyncio.create_task(
         ask(
@@ -924,6 +928,7 @@ async def test_an_api_write_needs_a_reason(master):
         await ask(master, "api", write(why="  "))
 
 
+@pytest.mark.alone
 async def test_an_approved_git_write_runs_in_the_task_s_sandbox(master, parts):
     asked = asyncio.create_task(
         ask(
@@ -954,6 +959,7 @@ async def test_an_approved_git_write_runs_in_the_task_s_sandbox(master, parts):
     )
 
 
+@pytest.mark.alone
 async def test_an_approved_git_write_the_sandbox_can_t_run_records_why(master, parts):
     asked = asyncio.create_task(
         ask(master, "git", {"argv": ["branch", "-f", "x", "y"], "task": 45, "why": "x"})
@@ -966,6 +972,7 @@ async def test_an_approved_git_write_the_sandbox_can_t_run_records_why(master, p
     assert "can't run git now" in (await asked)["request"]["outcome"]["error"]
 
 
+@pytest.mark.alone
 async def test_a_request_is_answered_once(master):
     asked = asyncio.create_task(ask(master, "api", write()))
     pending = await until_pending(master)
@@ -1024,6 +1031,7 @@ async def test_with_no_answer_in_time_the_master_gets_the_id_and_waits_again(par
     assert (await waiting)["request"]["state"] == "approved"
 
 
+@pytest.mark.alone
 async def test_a_wait_hears_an_answer_another_process_gave(parts):
     master = build(parts, wait=5.0, poll=0.01)
     other = build(parts)
@@ -1053,6 +1061,7 @@ async def test_a_request_nobody_answers_expires_after_30_minutes(parts, clock):
     assert parts["api"].calls == []
 
 
+@pytest.mark.alone
 async def test_a_master_waiting_hears_of_the_expiry(parts, clock):
     master = build(parts, wait=5.0)
     asked = asyncio.create_task(ask(master, "api", write()))
@@ -1134,6 +1143,7 @@ class SlowApi(InMemoryApiDispatcher):
         return await super().call(method, path, body, as_actor)
 
 
+@pytest.mark.alone
 async def test_the_process_that_runs_a_request_holds_it_and_renews_its_hold(
     parts, clock
 ):
@@ -1164,6 +1174,7 @@ async def test_the_process_that_runs_a_request_holds_it_and_renews_its_hold(
     assert (await parts["requests"].get(asked["id"])).running_until is None
 
 
+@pytest.mark.alone
 async def test_a_request_another_process_stopped_as_it_ran_keeps_what_it_did(
     parts, clock
 ):
@@ -1210,6 +1221,7 @@ class LostRenewal(InMemoryRequestLog):
         return saved
 
 
+@pytest.mark.alone
 async def test_a_renewal_written_without_an_answer_keeps_what_the_request_did(
     parts,
 ):
@@ -1230,6 +1242,7 @@ async def test_a_renewal_written_without_an_answer_keeps_what_the_request_did(
     assert (stored.outcome.status, stored.finished_at is not None) == (204, True)
 
 
+@pytest.mark.alone
 async def test_the_log_keeps_every_request_newest_first(master):
     for n in (44, 45, 12):
         asked = asyncio.create_task(ask(master, "api", write(f"/api/work/tasks/{n}")))
@@ -1241,6 +1254,7 @@ async def test_the_log_keeps_every_request_newest_first(master):
     ]
 
 
+@pytest.mark.alone
 async def test_as_the_service_stops_a_master_waiting_hears_its_request_still_pending(
     parts,
 ):
@@ -1277,6 +1291,7 @@ class StaleRead(InMemoryRequestLog):
         return request
 
 
+@pytest.mark.alone
 async def test_an_answer_that_comes_while_the_wait_reads_the_request_ends_the_wait_at_once(
     parts,
 ):
@@ -1357,6 +1372,7 @@ async def test_the_overview_expires_what_fell_due_once_and_leaves_outputs_out(
     assert latest[1].outcome.output is None and latest[1].outcome.output_omitted
 
 
+@pytest.mark.alone
 async def test_what_an_approved_call_gives_is_kept_to_the_output_budget(parts):
     parts["api"].route(
         "POST /api/work/big", lambda body: (200, {"rows": ["é" * 200] * 3000})

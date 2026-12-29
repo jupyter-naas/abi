@@ -939,6 +939,7 @@ async def test_an_ask_during_an_approve_on_the_task_keeps_the_task_as_the_approv
 # The person's click doesn't wait on a coordinator's start (review round 1)
 
 
+@pytest.mark.alone
 async def test_settling_doesn_t_wait_for_the_coordinator_to_take_the_outcome(desk):
     started = asyncio.Event()
     finish = asyncio.Event()
@@ -964,6 +965,7 @@ async def test_settling_doesn_t_wait_for_the_coordinator_to_take_the_outcome(des
 # Final review, round 1
 
 
+@pytest.mark.alone
 async def test_settled_returns_once_every_wake_is_done_even_before_it_leaves_the_set(
     desk,
 ):
@@ -977,6 +979,7 @@ async def test_settled_returns_once_every_wake_is_done_even_before_it_leaves_the
     await asyncio.wait_for(desk.requests.settled(), 1)
 
 
+@pytest.mark.alone
 async def test_a_slow_approve_holds_up_only_its_own_task(desk):
     slow = await desk.ask(desk.review, ["move:done"])
     other = await desk.ask(desk.done, ["landing:off"])
