@@ -1855,7 +1855,9 @@ make test-work-core-parallel WORK_TESTS=tests      # tests/ only; `others`: all 
   `WorkScheduleJobs_test.py` with one, with no workers, and fails a skip.
 - The host also reads a session on its own, not only on a report, and `run_settled` does not wait for these reads:
   - Its first sweep comes about a second after its start. A test world with real runs starts its host with
-    `start_unswept` (`tests/unswept_host.py`), so that no sweep comes at a random point of the test.
+    `start_unswept` (`tests/unswept_host.py`), so that no sweep comes at a random point of the test. The landing's
+    world (`tests/landing_world.py`) does not: its host sweeps each second (`Times.sweep_every`), because only the
+    sweep tries an agent's stop again that missed its wait (`stop_wait`) on a loaded machine.
   - It reads a session whose request wait it took again, 0.25 s later (`_see_taken`). A test that loses the reports
     (`drop_from_now`) and checks that nothing read the session waits for these reads first (`_taken_reads_ended` in
     `tests/work_needs_you_test.py`).

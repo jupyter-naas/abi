@@ -95,7 +95,6 @@ from naas_abi_core.services.work.runs.adapters.secondary.source_control_heads im
 from naas_abi_core.services.work.runs.domain.landing import NOTHING_LANDED
 from naas_abi_core.services.work.runs.domain.models import RunStatus
 from naas_abi_core.services.work.runs.domain.service import BUILT_ANEW
-from naas_abi_core.services.work.tests.unswept_host import start_unswept
 from naas_abi_core.services.work.WorkPorts import (
     AgentClone,
     LineComment,
@@ -625,7 +624,7 @@ def landing_world(
         IEngine.Services(iam=iam, source_control=sc, agent_session=agent, **services)
     )
     AgentSessionRunEvents(bus).follow(host.session_reported)
-    start_unswept(host)
+    host.start()  # with its own short sweep (`Times.sweep_every`), which tries a missed stop again
     wait_for(lambda: host.serving, what="the work lease")
     try:
         world = World(
