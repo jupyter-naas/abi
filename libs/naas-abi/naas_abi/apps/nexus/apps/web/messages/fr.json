@@ -363,6 +363,19 @@
       "privateNoteWhat": "{what} : rien n’en est montré dans une vue.",
       "stopFailed": "Impossible d’arrêter la vue."
     },
+    "announcements": {
+      "label": "Annonce",
+      "types": {
+        "info": "Information",
+        "warning": "Avertissement",
+        "critical": "Critique"
+      },
+      "details": "Détails",
+      "next": "Annonce suivante",
+      "position": "{position} sur {total}",
+      "close": "Fermer cette annonce",
+      "closeFailed": "Impossible de fermer l’annonce."
+    },
     "sidebar": {
       "office": {
         "archived": "Archivés",
@@ -1328,6 +1341,7 @@
       },
       "items": {
         "general": "Général",
+        "announcements": "Annonces",
         "users": "Utilisateurs",
         "groups": "Groupes",
         "analytics": "Analytique",
@@ -7997,6 +8011,7 @@
         "sections": {
           "general": "Général",
           "branding": "Image de marque",
+          "announcements": "Annonces",
           "workspaces": "Espaces de travail",
           "users": "Utilisateurs",
           "groups": "Groupes",
@@ -10208,6 +10223,7 @@
           "general": "Général",
           "theme": "Thème",
           "language": "Langue",
+          "announcements": "Annonces",
           "organizations": "Organisations",
           "users": "Utilisateurs",
           "groups": "Groupes",
@@ -10998,7 +11014,8 @@
           "settings": {
             "workspace": "Paramètres de l’espace de travail",
             "organization": "Paramètres de l’organisation",
-            "platform": "Paramètres de la plateforme"
+            "platform": "Paramètres de la plateforme",
+            "announcements": "Annonces"
           },
           "access": "Accès",
           "people": "Personnes",
@@ -11007,6 +11024,44 @@
           "analytics": "Analytics",
           "requests": "Requêtes"
         }
+      }
+    },
+    "announcements": {
+      "title": "Annonces",
+      "subtitle": {
+        "platform": "Un bandeau en haut de toutes les pages, pour toutes les personnes connectées.",
+        "organization": "Un bandeau en haut des pages de l’organisation, pour ses membres.",
+        "workspace": "Un bandeau en haut des pages de l’espace de travail, pour ses membres."
+      },
+      "new": "Nouvelle annonce",
+      "search": "Rechercher une annonce",
+      "empty": "Aucune annonce pour le moment",
+      "emptyHint": "Maintenance prévue, nouveauté, incident : prévenez tout le monde en une fois.",
+      "starts": "Début",
+      "ends": "Fin",
+      "author": "Auteur",
+      "publish": "Publier",
+      "withdraw": "Retirer",
+      "states": {
+        "draft": "Brouillon",
+        "scheduled": "Programmée",
+        "live": "En cours",
+        "ended": "Terminée",
+        "withdrawn": "Retirée"
+      },
+      "loadFailed": "Impossible de charger les annonces.",
+      "saveFailed": "Impossible d’enregistrer l’annonce.",
+      "dialog": {
+        "editTitle": "Modifier l’annonce",
+        "titlePlaceholder": "Votre titre",
+        "message": "Message",
+        "messageHint": "Affiché dans Détails. **gras**, *italique*, [lien](https://example.com).",
+        "startsHint": "Vide : dès la publication.",
+        "closableHint": "Chaque personne peut la fermer.",
+        "staysHint": "Reste jusqu’à sa fin ou son retrait : personne ne peut la fermer.",
+        "saveDraft": "Enregistrer le brouillon",
+        "endBeforeStart": "La fin doit être après le début.",
+        "endPast": "La date de fin est passée : choisissez-en une plus tardive."
       }
     }
   },
@@ -11517,6 +11572,7 @@
       "pageDescriptions": {
         "workspace": {
           "general": "Nom, identifiant, groupe et fond d’écran de cet espace de travail",
+          "announcements": "Un bandeau pour les personnes de cet espace de travail",
           "users": "Les membres de cet espace de travail et leur rôle",
           "groups": "Des groupes de personnes, pour donner des droits à plusieurs à la fois",
           "analytics": "Comment les membres utilisent cet espace de travail",
@@ -11541,6 +11597,7 @@
         "organization": {
           "general": "Nom et identité de l’organisation",
           "branding": "Logos et couleurs de l’organisation",
+          "announcements": "Un bandeau pour les personnes de l’organisation",
           "workspaces": "Les espaces de travail de cette organisation",
           "users": "Les membres de l’organisation et leur rôle",
           "groups": "Des groupes de personnes, pour donner des droits à plusieurs à la fois",
@@ -11568,6 +11625,7 @@
           "general": "Nom et identité que toutes les organisations partagent",
           "theme": "Chaque composant du kit de design, dans ses états",
           "language": "Tous les textes de Nexus, dans chaque langue",
+          "announcements": "Un bandeau pour toutes les personnes de la plateforme",
           "organizations": "Toutes les organisations de la plateforme",
           "users": "Chaque compte, et ce qu’il détient à chaque niveau",
           "workflows": "Chaque workflow et pipeline des modules, en lecture seule",

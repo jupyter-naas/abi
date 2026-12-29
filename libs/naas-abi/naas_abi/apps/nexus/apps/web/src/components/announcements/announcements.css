@@ -1,0 +1,102 @@
+/* components/announcements — the banner of an announcement, its preview, its message */
+
+.announcement-bar {
+  --announcement-background: #e0f2fe;
+  --announcement-text: #0c4a6e;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 0.5rem);
+  height: 2.25rem;
+  padding-inline: var(--space-3, 0.75rem);
+  background-color: var(--announcement-background);
+  color: var(--announcement-text);
+  font-size: var(--font-size-sm, 0.875rem);
+  line-height: 1.25;
+}
+
+.dark .announcement-bar {
+  --announcement-background: #0c2f45;
+  --announcement-text: #bae6fd;
+}
+
+.announcement-bar[data-announcement-type='warning'] {
+  --announcement-background: #fde68a;
+  --announcement-text: #713f12;
+}
+
+.dark .announcement-bar[data-announcement-type='warning'] {
+  --announcement-background: #453209;
+  --announcement-text: #fde68a;
+}
+
+.announcement-bar[data-announcement-type='critical'],
+.dark .announcement-bar[data-announcement-type='critical'] {
+  --announcement-background: #b91c1c;
+  --announcement-text: #fff;
+}
+
+/* Under the banner of a view, when there is one (`globals.css`, "Banners"). */
+.announcement-banner {
+  position: fixed;
+  top: var(--view-banner-height, 0px);
+  left: 0;
+  right: 0;
+  z-index: 1999;
+  height: var(--announcement-banner-height, 2.25rem);
+  padding-top: var(--announcement-banner-inset, 0px);
+}
+
+.announcement-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--font-weight-medium, 500);
+}
+
+.announcement-action {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.125rem;
+  height: 1.75rem;
+  padding-inline: var(--space-1, 0.25rem);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.announcement-action:hover:not(:disabled) {
+  background-color: color-mix(in srgb, currentcolor 14%, transparent);
+}
+
+.announcement-action:focus-visible {
+  outline: 2px solid currentcolor;
+  outline-offset: -2px;
+}
+
+.announcement-details {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.announcement-message {
+  overflow-wrap: anywhere;
+  color: var(--foreground-hex, #18181b);
+}
+
+.announcement-message p {
+  white-space: pre-line;
+}
+
+.announcement-message p + p {
+  margin-top: var(--space-2, 0.5rem);
+}
+
+.announcement-message a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

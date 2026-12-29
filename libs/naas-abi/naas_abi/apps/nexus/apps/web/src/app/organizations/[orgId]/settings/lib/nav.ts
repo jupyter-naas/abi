@@ -4,6 +4,7 @@ import type { LucideIcon } from 'lucide-react';
 import {
   ServerCog,
   BarChart3,
+  Megaphone,
   Paintbrush,
   Users,
   Group,
@@ -52,6 +53,7 @@ export type OrgSettingsSection = Omit<OrgSettingsNavItem, 'slug' | 'label'> & { 
 export type OrgSettingsSlug =
   | 'general'
   | 'branding'
+  | 'announcements'
   | 'workspaces'
   | 'users'
   | 'groups'
@@ -87,6 +89,7 @@ export function useOrgSettingsNavLabel(): OrgSettingsNavLabel {
 export const orgSettingsNav: readonly OrgSettingsSection[] = [
   { slug: 'general', icon: Globe }, // Platform › General's icon
   { slug: 'branding', icon: Paintbrush, adminOnly: true },
+  { slug: 'announcements', icon: Megaphone, adminOnly: true },
   { slug: 'workspaces', icon: FolderKanban },
   { slug: 'users', icon: Users, adminOnly: true },
   // IAM decides (the access of the organization's scope), not the membership role. Groups of

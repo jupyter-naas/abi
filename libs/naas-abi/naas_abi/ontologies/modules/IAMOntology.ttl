@@ -409,7 +409,7 @@
 
 <http://ontology.naas.ai/abi/service/nexus> a owl:NamedIndividual , abi:Service ;
     rdfs:label "nexus"@en ;
-    skos:definition "The nexus service of the ABI platform (Nexus): the publisher of the nexus IAM action catalog, 229 actions."@en ;
+    skos:definition "The nexus service of the ABI platform (Nexus): the publisher of the nexus IAM action catalog, 232 actions."@en ;
     abi:hasAction <http://ontology.naas.ai/abi/action/nexus/AddOrganizationDomain> ,
         <http://ontology.naas.ai/abi/action/nexus/ApplyProjectTemplate> ,
         <http://ontology.naas.ai/abi/action/nexus/AssignOntology> ,
@@ -548,8 +548,11 @@
         <http://ontology.naas.ai/abi/action/nexus/ListWorkflowSettings> ,
         <http://ontology.naas.ai/abi/action/nexus/ListWorkspaceMembers> ,
         <http://ontology.naas.ai/abi/action/nexus/ListWorkspaces> ,
+        <http://ontology.naas.ai/abi/action/nexus/ManageOrganizationAnnouncements> ,
+        <http://ontology.naas.ai/abi/action/nexus/ManagePlatformAnnouncements> ,
         <http://ontology.naas.ai/abi/action/nexus/ManageSystem> ,
         <http://ontology.naas.ai/abi/action/nexus/ManageTasks> ,
+        <http://ontology.naas.ai/abi/action/nexus/ManageWorkspaceAnnouncements> ,
         <http://ontology.naas.ai/abi/action/nexus/MarkSkillUsed> ,
         <http://ontology.naas.ai/abi/action/nexus/PreviewAppProject> ,
         <http://ontology.naas.ai/abi/action/nexus/PreviewDataset> ,
@@ -778,8 +781,11 @@
 <http://ontology.naas.ai/abi/action/nexus/ListWorkflowSettings> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/ListWorkspaceMembers> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/ListWorkspaces> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ManageOrganizationAnnouncements> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ManagePlatformAnnouncements> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/ManageSystem> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/ManageTasks> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
+<http://ontology.naas.ai/abi/action/nexus/ManageWorkspaceAnnouncements> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/MarkSkillUsed> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/PreviewAppProject> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .
 <http://ontology.naas.ai/abi/action/nexus/PreviewDataset> abi:isActionOf <http://ontology.naas.ai/abi/service/nexus> .

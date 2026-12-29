@@ -86,7 +86,7 @@ describe('workspace settings nav', () => {
     ]);
     // Groups sit with the people, under Users.
     const general = visibleSettingsGroups(null, undefined, SETTINGS_GROUPS, { access: IAM }).find((g) => groupName(g) === 'General');
-    expect(general?.items.map((item) => name(item))).toEqual(['General', 'Users', 'Groups']);
+    expect(general?.items.map((item) => name(item))).toEqual(['General', 'Announcements', 'Users', 'Groups']);
     expect(labels(visibleSettingsGroups(resources(), undefined, SETTINGS_GROUPS, { access: IAM }))).not.toContain('Roles & permissions');
   });
 

@@ -4,8 +4,8 @@
   --org-settings-header-height: 56px;
   display: flex;
   flex-direction: row;
-  height: calc(100vh - var(--view-banner-height, 0px));
-  height: calc(100dvh - var(--view-banner-height, 0px));
+  height: calc(100vh - var(--top-banners-height, 0px));
+  height: calc(100dvh - var(--top-banners-height, 0px));
   background-color: var(--background-hex);
 }
 
@@ -24,7 +24,7 @@
   height: var(--org-settings-header-height);
   min-height: var(--org-settings-header-height);
   align-items: center;
-  padding: env(safe-area-inset-top, 0px) var(--space-4) 0;
+  padding: var(--shell-top-inset, env(safe-area-inset-top, 0px)) var(--space-4) 0;
   border-bottom: 1px solid var(--border-hex);
   background-color: var(--surface-subtle-hex);
 }

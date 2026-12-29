@@ -56,6 +56,7 @@ describe('org settings nav', () => {
     expect(slugs('owner', BOTH)).toEqual([
       'general',
       'branding',
+      'announcements',
       'workspaces',
       'users',
       'groups',
@@ -153,6 +154,7 @@ describe('org settings nav › Analytics', () => {
     ).toEqual([
       'general',
       'branding',
+      'announcements',
       'workspaces',
       'users',
       'groups',
