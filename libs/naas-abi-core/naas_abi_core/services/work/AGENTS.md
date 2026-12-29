@@ -1455,11 +1455,18 @@ announces no change. A comment with no side (proto3's empty string) is on the ne
 writes nothing and moves nothing.
 
 **The changes** (`Work.get_changes`, `GetTask`): the runs domain gives where they are (`changes_place`: the build's
-branch, or the family branch, and its base); the project's repository says which forge. `host/task_changes.py` reads
+branch, or the family branch, and the branches it was cut from, `builds.cut_from`, as the briefs of its reviewers have
+them); the project's repository says which forge. `host/task_changes.py` reads
 the branches and the diff through `source_control` in the caller's thread, as the caller (`source_control` checks
-`ListBranches` and `GetDiff`): from the head of the base branch now (an `origin/` before it is dropped; not the commit
+`ListBranches` and `GetDiff`). The base is the first of these branches that the forge has: for a subtask the family
+branch, else, while no subtask landed, the branch that one is cut from; for a new branch the one it is made from, never
+the new branch (the forge gets it only in QA, at the task's own head: the diff would be empty). `TaskDiff.base` names
+the one used. A failed read is an error and never selects the next one, but the forge's list hides a branch the caller
+may not list: a subtask is then compared with the next one, and its diff can show the siblings that landed. The diff
+goes from the head of the base branch now (an `origin/` before it is dropped; not the commit
 the task was cut at: the forge compares from the merge base, so the diff is the same until the branch merges its base
-again), or, with `since`, from that round's head, to the head of the task's branch. Since a round, the branch must
+again), or, with `since`, from that round's head (which needs none of the branches),
+to the head of the task's branch. Since a round, the branch must
 still hold that head (`holds_commit`: the reverse compare, from the branch's head to the old head, lists no file).
 Forges keep the commits a rebase leaves, so without that check a diff from the old head would succeed and show the
 base's changes as the round's. Each file gives its path, old path, status, additions,
@@ -1469,7 +1476,8 @@ UTF-8 bytes: a file past a limit has no patch and `too_large`. A binary file (gi
 binary patch" line, no hunk) has no patch and `binary`. GitHub's compare gives no patch at all for a binary file: there
 it has neither a patch nor `binary`, as a file whose patch GitHub left out. Nothing to show gives `nothing` with its reason: `NoChanges`'
 kinds (`nothing`, `landed` with its commit, `gone`, `no_repository` for a task that finished with nothing to land), `no_repository` (the project names none) and `unpushed` (the
-forge has no such branch). A repository the caller may not read, a missing base, a round with no head or one the
+forge has no such branch). A repository the caller may not read, a forge with none of the branches
+the work was cut from (the error names each), a round with no head or one the
 branch no longer holds (a rebase, or a branch made again) are `WorkInvalid`; a forge that does not answer is `WorkUnavailable`; a refused
 `GetDiff` is IAM's `PermissionDeniedError`.
 
@@ -1477,7 +1485,9 @@ branch no longer holds (a rebase, or a branch made again) are `WorkInvalid`; a f
 (the head read and told), `runs/domain/changes_test.py` (the limits), and `WorkService_changes_test.py` (the service on
 `InMemoryRuns` and the in-memory forges, both forges, SQLite and PostgreSQL: a diff, a diff since a round, a diff since
 a round the branch was rebased after, each limit, a send-back whose builder is told the note and the head, a repeat that
-records nothing, and the IAM checks).
+records nothing, and the IAM checks). `runs/domain/changes_place_test.py` has the branches each task was cut from,
+`host/task_changes_test.py` which of them is the base, and the scenarios of `tests/landing_world.py` read the changes of
+a subtask, a parent and a task on a new branch, in Review and in QA (`shows`).
 
 ## The coordinators' documents
 
@@ -1952,7 +1962,7 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
     In progress once its project names a repository. A new build clones it, and its work lands.
   - `a_review_compares_with_what_its_build_was_cut_from`: a subtask before any sibling landed, and a task that lands
     on a new branch: the Review agent is told to compare with what the build's sandbox was asked to cut from, in the
-    same order.
+    same order, and `get_changes` compares with the first of them that the forge has.
   - `a_branch_its_owner_may_not_list_stops_no_build`: the build's move goes on, with a note, when the person may not
     list its branch (`source_control:ListBranches`): the forge's list hides it without a word.
   - `a_build_moves_on_once_its_work_is_pushed`: the build's own move (`agent_task`, with its session's clone) is

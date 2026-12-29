@@ -352,7 +352,9 @@ class ChangedFile:
 @dataclass(frozen=True)
 class TaskDiff:
     """A task's changes on the forge: its branch (`branch`, at commit `head`) against the branch it was cut from
-    (`base`, from commit `base_commit`); with `since`, from that round's head instead. `truncated`: files are missing
+    (`base`, from commit `base_commit`): for a subtask the family branch, or the branch that one is cut from while no
+    subtask landed; for a task on a new branch the one that is made from. With `since`, from that round's head instead
+    (`base` is None when the forge has no branch it was cut from). `truncated`: files are missing
     (the forge cut its list, or the service's limit). With no changes to show, `files` is empty and `nothing` says why
     (`nothing`: no build yet; `landed`, with the commit it landed as in `commit`; `gone`: its work was discarded;
     `no_repository`; `unpushed`: the forge has no such branch), with `reason` for a reader."""

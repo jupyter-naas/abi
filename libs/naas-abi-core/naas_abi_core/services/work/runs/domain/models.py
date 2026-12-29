@@ -672,11 +672,12 @@ class SecretInfo:
 
 @dataclass(frozen=True)
 class ChangesPlace:
-    """Where a task's changes are: its branch in the task's sandbox, and the branch it was cut from (its remote branch,
-    `origin/main`, when it was cut from that)."""
+    """Where a task's changes are: its branch, and the branches of the project's repository that it was cut from, the
+    first one that the repository has (`builds.cut_from`). Empty: it was cut from the repository's default branch,
+    and the project names none."""
 
     branch: str
-    base: str
+    cut_from: tuple[str, ...]
 
 
 class LandingStatus(StrEnum):

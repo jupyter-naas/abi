@@ -3312,12 +3312,18 @@ class RunService:
         )
 
     async def changes_place(self, task_id: int) -> ChangesPlace:
-        """Where the task's changes are. Raises LookupError for an unknown task, NoChanges when there are none."""
+        """Where the task's changes are: on the branch and against the branches that its reviewers are told. Raises
+        LookupError for an unknown task, NoChanges when there are none."""
         task = await self._tasks.task(task_id)
+        project = await self._projects.project(task.project_id)
         sessions = await self._sessions_of(task)
         landing = await self._landings.get(task_id) if self._landings else None
         return changes_place(
-            task, _build_of(sessions), _opened(task, sessions), landing
+            task,
+            _build_of(sessions),
+            _opened(task, sessions),
+            landing,
+            await self._cut_on_forge(task, project),
         )
 
     async def came_back_to_build(self, task_id: int, previous: str, stage: str) -> bool:

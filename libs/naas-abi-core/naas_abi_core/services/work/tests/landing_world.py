@@ -777,6 +777,22 @@ def builds(
     return branch, head
 
 
+def shows(world: World, task_id: int, base: str, *files: str) -> None:
+    """The changes that a person reads on the task are these files, against the branch `base`. A parent has them once
+    the review of its family branch started."""
+
+    def read() -> Any:
+        with world.as_ada():
+            changes = world.work.get_changes(task_id)
+        return changes if changes.nothing is None else None
+
+    changes = world.wait(read, "the task's changes")
+    assert (changes.base, sorted(f.path for f in changes.files)) == (
+        base,
+        sorted(files),
+    )
+
+
 def in_qa(world: World, task_id: int) -> int:
     """Ada moves the task on from Review to QA: its pull request opens (or is updated), at the head that is reviewed
     then. Its number."""
@@ -1091,8 +1107,14 @@ def a_new_branch_task_with_a_push_after_the_review_merges_nothing(
     new = world.target(task_id)
     assert new is not None
     try:
+        # The forge gets the new branch only in QA, at the head of the task: its changes are against `main` always.
+        assert new not in world.forge.branches(repository)
+        shows(world, task_id, MAIN, world.path)
+
         # QA makes the new branch at the task's work and opens its pull request into main.
         number = in_qa(world, task_id)
+        assert new in world.forge.branches(repository)
+        shows(world, task_id, MAIN, world.path)
         proposal = world.forge.proposal(repository, number)
         assert (proposal.source_branch, proposal.target_branch) == (new, MAIN)
         assert proposal.head_sha == first
@@ -1210,7 +1232,8 @@ def a_review_compares_with_what_its_build_was_cut_from(
     world: World, repository: str
 ) -> None:
     """What a Review agent is told to compare with is what the sandbox of the build was asked to cut from, in the same
-    order: for a subtask whose family branch is not on the forge yet, and for a task that lands on a new branch."""
+    order: for a subtask whose family branch is not on the forge yet, and for a task that lands on a new branch. The
+    changes that a person reads are against the first of them that the forge has."""
     project_id = project_on(world, repository)
     with world.as_ada():
         world.sc.create_branch(repo_id=repository, name="develop", from_ref=MAIN)
@@ -1244,6 +1267,9 @@ def a_review_compares_with_what_its_build_was_cut_from(
         asked += re.findall(r"compare with `([^`]+)` instead", told)
         assert asked == [f"origin/{point}" for point in points]
         assert f"origin/{new}" not in told
+        # A person reads the changes against the same branch: the first of them that the forge has.
+        there = world.forge.branches(repository)
+        shows(world, task_id, next(p for p in points if p in there), world.path)
 
 
 def _review_told(world: World, task_id: int) -> str:
@@ -1324,7 +1350,8 @@ def a_split_task_lands_through_its_family_branch(
 ) -> None:
     """A task split in two. The first subtask that lands makes the family branch, from where the parent's work is cut;
     the second is cut from it and lands on it; then the parent lands both, on `main`, or with `new_branch` on the new
-    branch, whose pull request stays open for others. The family branch is deleted."""
+    branch, whose pull request stays open for others. The family branch is deleted. On the way, a person reads the
+    changes of each: a subtask's own files only, and all of them on the parent, in Review and in QA."""
     project_id = project_on(world, repository)
     whole, one, two = split_in_two(world, project_id, new_branch)
     first, second = files_of(world)
@@ -1340,6 +1367,8 @@ def a_split_task_lands_through_its_family_branch(
         branches.append(family)
         world.forge.clean(repository, family)
         branches.append(worked_on(world, one, repository, (family, MAIN), first))
+        assert family not in world.forge.branches(repository)
+        shows(world, one, MAIN, first)
 
         landed = to_done(world, one, "security")
 
@@ -1354,13 +1383,16 @@ def a_split_task_lands_through_its_family_branch(
         branch = worked_on(world, two, repository, (family, MAIN), second)
         branches.append(branch)
         assert world.forge.file(repository, branch, first) == FIRST
+        shows(world, two, family, second)
 
         assert to_done(world, two, "security").base == family
         assert world.forge.file(repository, family, second) == FIRST
 
         # The whole job, which a person moves on.
         world.move(whole, "review")
+        shows(world, whole, MAIN, first, second)
         number = in_qa(world, whole)
+        shows(world, whole, MAIN, first, second)
         world.move(whole, "done")
         landing = ended(world, whole, "landed")
 

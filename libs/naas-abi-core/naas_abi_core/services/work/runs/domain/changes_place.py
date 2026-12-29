@@ -1,5 +1,8 @@
-"""Where a task's changes are: the branch its reviewers read in the task's sandbox, from the runs' records. The same
-places as `Changes` tells a reviewer, and the QA helper's place: a build's branch, a parent's family branch."""
+"""Where a task's changes are: the branch its reviewers read, from the runs' records, and the branches that it was cut
+from. The same places as `Changes` tells a reviewer, and the QA helper's place: a build's branch, a parent's family
+branch."""
+
+from collections.abc import Iterable
 
 from naas_abi_core.services.work.runs.domain.builds import parent_family_branch
 from naas_abi_core.services.work.runs.domain.models import (
@@ -18,9 +21,13 @@ def changes_place(
     build: Run | None,
     opened: Run | None,
     landing: TaskLanding | None,
+    cut_from: Iterable[str | None],
 ) -> ChangesPlace:
-    """`build` is the task's latest build on a branch, `opened` the latest session on a parent's family branch. Raises
+    """`build` is the task's latest build on a branch, `opened` the latest session on a parent's family branch, and
+    `cut_from` the branches that `builds.cut_from` gives for the task. The recorded base only says that a branch was cut:
+    it is where the work lands, which the repository may not have yet, or has at the head of the task's own work. Raises
     NoChanges."""
+    points = tuple(point for point in cut_from if point)
     if landing is not None and landing.nothing == NO_REPOSITORY:
         raise NoChanges(
             "Nothing to land: the project named no repository when it finished. Its work is only in its sandbox and files.",
@@ -34,12 +41,8 @@ def changes_place(
         )
     if build is None:
         if parent_family_branch(task) and opened is not None and opened.branch:
-            base = opened.base or task.base
-            if base:
-                # Compared with the remote branch the family branch was cut from, when it was.
-                return ChangesPlace(
-                    opened.branch, remote_for(base, opened, task) or base
-                )
+            if opened.base or task.base:
+                return ChangesPlace(opened.branch, points)
         raise NoChanges(
             "Nothing to show yet: the work service never built this task, so it has no branch."
         )
@@ -49,13 +52,11 @@ def changes_place(
         and build.started_at <= landing.started_at
     ):
         raise NoChanges("Its work was discarded: its branch is gone.", "gone")
-    base = build.base or task.base
-    if not base or not build.branch:
+    if not (build.base or task.base) or not build.branch:
         raise NoChanges(
             "Nothing to compare: the work service didn't record the branch this task was cut from."
         )
-    # Compared with the remote branch the work was cut from, when it was: the local one may be behind.
-    return ChangesPlace(build.branch, remote_for(base, build, task) or base)
+    return ChangesPlace(build.branch, points)
 
 
 def remote_for(base: str | None, run: Run | None, task: TaskInfo) -> str | None:
