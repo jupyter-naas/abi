@@ -4564,9 +4564,15 @@
         "recorded": "Recorded or imported"
       },
       "recordedHint": "When the data was written, not when things happened.",
-      "showRecorded": "Show recorded dates",
-      "showRecordedHint": "Only for the instances with no other date.",
-      "noRecorded": "This graph carries none.",
+      "shownDates": "Dates shown",
+      "regions": "Temporal regions (BFO)",
+      "regionsHint": "Always shown: the first and last instants of the region an instance occupies.",
+      "own": "Dates in properties",
+      "ownHint": "The dates an instance holds itself, such as a hire date. Start or end is read from the property's name.",
+      "showOwn": "Show the dates in properties",
+      "noneByRegion": "No instance of this graph occupies a dated temporal region.",
+      "recordedOption": "Recorded dates",
+      "recordedOptionHint": "Only for the instances with no other date.",
       "recordedOn": "Recorded {date}",
       "undatedRecordedHint": "Nothing says when they took place. A hollow mark shows when the data was recorded.",
       "standing": {

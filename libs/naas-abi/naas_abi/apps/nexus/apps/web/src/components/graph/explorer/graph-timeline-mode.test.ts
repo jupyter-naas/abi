@@ -53,6 +53,7 @@ const OVERVIEW = {
   ],
   temporal: {
     dated: { 'urn:Work': 1 },
+    by_region: { 'urn:Work': 1 },
     properties: [
       { property: 'urn:began', label: 'began', kind: 'start', class: 'urn:Work', count: 1, first: '2019-10-01', last: '2019-10-01' },
       { property: 'urn:created', label: 'created', kind: 'recorded', class: 'urn:Person', count: 2, first: '2026-01-01', last: '2026-01-01' },
@@ -83,6 +84,7 @@ const show = async (timeline: Partial<TimelineState> = {}, overview: ExplorerOve
 };
 const groups = () => [...mounted.host.querySelectorAll('.graph-timeline-group')].map((group) => group.getAttribute('aria-label'));
 const rows = () => [...mounted.host.querySelectorAll('.graph-timeline-name')].map((name) => name.textContent);
+const option = (label: string) => [...mounted.host.querySelectorAll('.graph-workspace-left label')].find((found) => found.textContent === label)?.querySelector('input') ?? undefined;
 const click = async (label: string) => {
   const found = [...mounted.host.querySelectorAll('button')].find((button) => button.textContent === label);
   await act(async () => found?.click());
@@ -100,7 +102,7 @@ describe('Timeline', () => {
     await show();
     expect(reads.map((read) => read.endpoint)).toEqual(['admin/explorer/timeline', 'admin/explorer/timeline']);
     // Every class: the server is not told which. Undated: the classes a date could place only.
-    expect(reads[0].body).toEqual({ graph_uris: ['urn:g'], limit: 100, offset: 0 });
+    expect(reads[0].body).toEqual({ graph_uris: ['urn:g'], limit: 100, offset: 0, own_dates: false });
     expect(reads[1].body).toMatchObject({ undated: true, class_uris: ['urn:Work'] });
     expect(groups()).toEqual(['Work', 'No known date']);
     expect(rows()).toEqual(['Job', 'Undated']);
@@ -109,22 +111,24 @@ describe('Timeline', () => {
     expect(mounted.host.querySelector('[data-bar]')?.getAttribute('data-bar')).toBe('1 dated instance');
   });
 
-  it('says which dates the graph carries, the recorded ones apart', async () => {
+  it('says which dates it shows, the recorded ones apart and with their option only', async () => {
     await show();
-    const sections = [...mounted.host.querySelectorAll('.graph-workspace-left section')].map((section) => section.textContent);
-    expect(sections[1]).toContain('Work');
-    expect(sections[1]).not.toContain('Person');
-    expect(sections[2]).toBe('Process start and endhas first instant2019');
-    expect(sections[3]).toContain('not when things happened');
-    expect(sections[3]).toContain('created');
+    const sections = () => [...mounted.host.querySelectorAll('.graph-workspace-left section')].map((section) => section.textContent);
+    expect(sections()).toHaveLength(3);
+    expect(sections()[1]).toContain('Work');
+    expect(sections()[1]).not.toContain('Person');
+    expect(sections()[2]).toBe('Process start and endhas first instant2019');
+    await act(async () => option('Recorded dates')?.click());
+    await settle();
+    expect(sections()[3]).toContain('not when things happened');
+    expect(sections()[3]).toContain('created');
   });
 
   it('shows the recorded dates on demand only, for the rows without a date', async () => {
     const recorded = { value: '2026-01-01', kind: 'recorded' as const, property: 'urn:created', graph_uri: 'urn:g' };
     served.answer = (_, body) => (body.undated ? page([row('Undated', body.recorded ? { recorded } : {})]) : page([job]));
     await show();
-    const box = () => mounted.host.querySelector<HTMLInputElement>('.graph-workspace-left input[type="checkbox"]');
-    expect(box()?.closest('label')?.textContent).toBe('Show recorded dates');
+    const box = () => option('Recorded dates');
     expect(box()?.checked).toBe(false);
     expect(reads.some((read) => 'recorded' in read.body)).toBe(false);
     expect(mounted.host.querySelector('.is-recorded')).toBeNull();
@@ -139,10 +143,33 @@ describe('Timeline', () => {
     expect([...mounted.host.querySelectorAll('.graph-timeline-row')].at(-1)?.textContent).toContain('Recorded Jan 1, 2026');
   });
 
-  it('cannot show recorded dates a graph does not carry', async () => {
+  it('leads with the temporal regions, the other dates being options that are off', async () => {
+    await show();
+    const options = [...mounted.host.querySelectorAll('.graph-workspace-left section')][0];
+    expect([...options.querySelectorAll('label')].map((label) => [label.textContent, label.querySelector('input')?.checked])).toEqual([
+      ['Temporal regions (BFO)', true],
+      ['Dates in properties', false],
+      ['Recorded dates', false],
+    ]);
+    expect(option('Temporal regions (BFO)')?.disabled).toBe(true);
+    await act(async () => option('Dates in properties')?.click());
+    await settle();
+    expect(reads.filter((read) => read.body.own_dates === true)).toHaveLength(1);
+  });
+
+  it('has no option for recorded dates a graph does not carry', async () => {
     await show({}, { ...OVERVIEW, temporal: { ...OVERVIEW.temporal, properties: [] } } as unknown as ExplorerOverview);
-    expect(mounted.host.querySelector<HTMLInputElement>('.graph-workspace-left input')?.disabled).toBe(true);
-    expect(mounted.host.textContent).toContain('This graph carries none.');
+    expect(option('Dates in properties')).toBeDefined();
+    expect(option('Recorded dates')).toBeUndefined();
+  });
+
+  it('offers the dates in properties when no region dates the graph', async () => {
+    served.answer = (_, body) => page(body.own_dates ? [job] : []);
+    await show({}, { ...OVERVIEW, temporal: { ...OVERVIEW.temporal, by_region: {} } } as unknown as ExplorerOverview);
+    expect(mounted.host.textContent).toContain('No instance of this graph occupies a dated temporal region.');
+    await click('Show the dates in properties');
+    expect(option('Dates in properties')?.checked).toBe(true);
+    expect(rows()).toEqual(['Job']);
   });
 
   it('keeps what a period cannot decide on out of what it holds', async () => {
@@ -172,7 +199,7 @@ describe('Timeline', () => {
 
   it('says so when no date places anything, and when the dates were not counted', async () => {
     served.answer = () => page([]);
-    await show({}, { ...OVERVIEW, temporal: null } as ExplorerOverview);
+    await show({ own: true }, { ...OVERVIEW, temporal: null } as ExplorerOverview);
     expect(mounted.host.textContent).toContain('No instance of this graph carries a date');
     expect(mounted.host.textContent).toContain('were not counted yet');
   });

@@ -22,7 +22,7 @@ import calendar
 import logging
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, NamedTuple
 
@@ -241,6 +241,11 @@ class GraphDates:
         """The links to the regions and instants that date the graph."""
         return {link for way, _ in self.ways for link in way[:2]} - {""}
 
+    @property
+    def by_region(self) -> GraphDates:
+        """The ways through a temporal region alone, without the individuals' own dates."""
+        return replace(self, ways=tuple((way, kind) for way, kind in self.ways if way.occupies))
+
 
 # ── The properties and the inventory ─────────────────────────────────────────
 
@@ -406,7 +411,7 @@ def _lookups(dates: GraphDates) -> list[str]:
 def temporal_inventory(store: QueryStore, graph_uri: str, schema_uri: str) -> dict[str, Any]:
     """What dates one graph carries, for its snapshot: per property and class, how many
     individuals it dates and its first and last dates; per class, how many are placed in
-    time by any date but a recording one; and the ways that do date something, which the
+    time by any date but a recording one, and by the region they occupy alone; and the ways that do date something, which the
     pages then read. It scans the graph: the read model computes it in the background, a
     page never does."""
     candidates, literals = _candidates(store, [graph_uri], schema_uri)
@@ -450,24 +455,29 @@ def temporal_inventory(store: QueryStore, graph_uri: str, schema_uri: str) -> di
                     ?s {sparql_iri(prop)} ?raw . FILTER(isIRI(?s) && {_IS_DATE}) ?s a ?cls
                 }} }} GROUP BY ?cls""",
             )
-    placed = _every_date([GraphDates(graph_uri, tuple(ways))], "?s a ?cls .")
-    dated = (
-        rows(
-            store,
-            f"""{_XSD}SELECT ?cls (COUNT(DISTINCT ?s) AS ?n) WHERE {{ {placed} }}
-            GROUP BY ?cls""",
+
+    def placed(dates: GraphDates) -> dict[str, int]:
+        """Per class, how many individuals ``dates`` place in time."""
+        every_date = _every_date([dates], "?s a ?cls .")
+        if not every_date:
+            return {}
+        query = (
+            f"{_XSD}SELECT ?cls (COUNT(DISTINCT ?s) AS ?n) WHERE {{ {every_date} }} GROUP BY ?cls"
         )
-        if placed
-        else []
-    )
+        return {
+            str(row["cls"]): int(row["n"])
+            for row in rows(store, query)
+            if row.get("cls") is not None and str(row["cls"]) != NAMED
+        }
+
+    found_ways = GraphDates(graph_uri, tuple(ways))
+    dated = placed(found_ways)
+    by_region = found_ways.by_region
     return {
         "ways": [{"way": list(way), "kind": kind} for way, kind in ways],
         "properties": _ranked(found),
-        "dated": {
-            str(row["cls"]): int(row["n"])
-            for row in dated
-            if row.get("cls") is not None and str(row["cls"]) != NAMED
-        },
+        "dated": dated,
+        "by_region": dated if by_region == found_ways else placed(by_region),
     }
 
 
@@ -491,20 +501,24 @@ def _ranked(found: Mapping[Any, dict[str, Any]]) -> list[dict[str, Any]]:
 
 def merge_inventories(snapshots: list[dict[str, Any]]) -> dict[str, Any] | None:
     """The selection's inventory from its graphs' snapshots, ``None`` when none has one (each
-    was computed before it existed)."""
-    known = [snap for snap in snapshots if snap.get("temporal") is not None]
+    was computed before it existed, or before it told the temporal regions apart: the next start
+    counts it again)."""
+    known = [snap for snap in snapshots if "by_region" in (snap.get("temporal") or {})]
     if not known:
         return None
     merged: dict[tuple[str, str, str], dict[str, Any]] = {}
     dated: dict[str, int] = {}
+    by_region: dict[str, int] = {}
     for snap in known:
         for item in snap["temporal"]["properties"]:
             _add_entry(merged, {**item, "label": local_name(item["property"])})
-        for cls, count in snap["temporal"]["dated"].items():
-            dated[cls] = dated.get(cls, 0) + count
+        for part, total in (("dated", dated), ("by_region", by_region)):
+            for cls, count in snap["temporal"][part].items():
+                total[cls] = total.get(cls, 0) + count
     return {
         "properties": _ranked(merged),
         "dated": dated,
+        "by_region": by_region,
     }
 
 
@@ -566,6 +580,10 @@ class TimelineSearch:
     class_uris: tuple[str, ...] = ()
     since: date | None = None
     until: date | None = None
+    # With the dates the individuals hold themselves (``abi:hire_date``), whose kind is read from
+    # a name; without, those of the region they occupy alone. It narrows the dated page only: an
+    # individual with a date of its own is never said to have none.
+    own_dates: bool = True
     # The individuals without a date instead of those with one.
     undated: bool = False
     # With them, when each was recorded: a last resort, that places none of them.
@@ -737,8 +755,8 @@ def timeline(
     With a period, the individuals it rules out are left out and each other carries its
     ``status``; ``instance_uris`` asks for the status of those very individuals, the ones
     ruled out included. ``undated`` lists the individuals no date places, with ``recorded``
-    when each was. ``known`` are
-    the graphs whose dates an inventory already says; the others are looked into."""
+    when each was. ``known`` are the graphs whose dates an inventory already says; the others
+    are looked into."""
     _check(search)
     result: dict[str, Any] = {"items": [], "next_offset": None, "properties": {}}
     if not graphs:
@@ -754,6 +772,8 @@ def timeline(
         if search.undated:
             uris = _undated_page(store, graphs, dated, search)
         else:
+            if not search.own_dates:
+                dated = [dates.by_region for dates in dated]
             wanted = _dated_page(store, dated, search)
             uris = list(wanted)
         if len(uris) > search.limit:

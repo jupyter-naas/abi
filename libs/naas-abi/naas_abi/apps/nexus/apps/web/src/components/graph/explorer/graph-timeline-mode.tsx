@@ -4,8 +4,9 @@
  * Network › Timeline (#2028): the graph's individuals in time, from the dates it carries. Two
  * views of one selection: the process timeline (rows and intervals) and the network at a date or
  * over a period. The panel says which properties date the graph, each family apart; what was only
- * recorded or imported then is listed there and never placed in time; an option, off, shows it for
- * the individuals that have no other date.
+ * recorded or imported then is listed there and never placed in time. The temporal regions (BFO)
+ * lead: the dates the individuals hold themselves, then the recorded ones of those that have no
+ * other, are options, off.
  */
 import { useCallback, useMemo, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { useFormatter, useTranslations } from 'next-intl';
@@ -23,6 +24,7 @@ import {
   DATE_FAMILIES,
   dateSpan,
   emptyTimeline,
+  hasOwnDates,
   inventoryFamilies,
   readPeriod,
   timelineAxis,
@@ -70,7 +72,6 @@ export function GraphTimelineMode({
   onOpenIndividual?: (uri: string) => void;
 }) {
   const t = useTranslations('graph.timelineMode');
-  const te = useTranslations('graph.exploreMode');
   const text = useText();
   const format = useFormatter();
   const workspaceId = target.scope === 'workspace' ? target.workspaceId : '';
@@ -85,17 +86,18 @@ export function GraphTimelineMode({
   const read = useExplorerRead(target, graphUri);
 
   const inventory = overview?.temporal ?? null;
-  const classes = useMemo(() => timelineClasses(overview?.classes ?? [], inventory, labels, bucketOf, asked.recorded), [overview, inventory, labels, bucketOf, asked.recorded]);
+  const classes = useMemo(() => timelineClasses(overview?.classes ?? [], inventory, labels, bucketOf, asked), [overview, inventory, labels, bucketOf, asked]);
   const shown = useMemo(() => classes.filter((item) => !asked.hidden.includes(item.uri)).map((item) => item.uri), [classes, asked.hidden]);
   const all = shown.length === classes.length;
   const period = readPeriod(asked);
   const isNetwork = asked.view === 'network';
   // Every class ticked asks for no class: a class its graph dates and the figures miss still shows.
-  const wanted = overview && period && (all || shown.length) ? { ...period, ...(all ? {} : { class_uris: shown }) } : null;
+  const wanted = overview && period && (all || shown.length) ? { ...period, own_dates: !!asked.own, ...(all ? {} : { class_uris: shown }) } : null;
   const dated = useTimelinePages(read, wanted);
   const undated = useTimelinePages(read, wanted && !isNetwork && shown.length ? { undated: true, class_uris: shown, ...(asked.recorded ? { recorded: true } : {}) } : null);
   const axis = useMemo(() => timelineAxis([...dated.items, ...undated.items], asked.from, asked.to), [dated.items, undated.items, asked.from, asked.to]);
-  const families = useMemo(() => (inventory ? inventoryFamilies(inventory, bucketOf) : null), [inventory, bucketOf]);
+  const hasRecorded = useMemo(() => !!inventory && inventoryFamilies(inventory, bucketOf).recorded.length > 0, [inventory, bucketOf]);
+  const families = useMemo(() => (inventory ? inventoryFamilies(inventory, bucketOf, { own: asked.own, recorded: asked.recorded && !isNetwork }) : null), [inventory, bucketOf, asked.own, asked.recorded, isNetwork]);
   const names = { ...undated.properties, ...dated.properties };
 
   const count = dated.loading || !dated.items.length ? undefined : t(dated.hasMore ? 'countMore' : 'count', { count: dated.items.length });
@@ -117,7 +119,16 @@ export function GraphTimelineMode({
   else
     content = (
       <>
-        {dated.items.length ? null : <p className="ontology-dashboard-state graph-paths-empty">{asked.from || asked.to ? t('noneInPeriod') : t('none')}</p>}
+        {dated.items.length ? null : (
+          <div className="ontology-dashboard-state graph-paths-empty">
+            <p>{t(asked.from || asked.to ? 'noneInPeriod' : asked.own ? 'none' : 'noneByRegion')}</p>
+            {!asked.own && hasOwnDates(inventory) ? (
+              <button type="button" className="graph-link-row" onClick={() => set({ own: true })}>
+                {t('showOwn')}
+              </button>
+            ) : null}
+          </div>
+        )}
         {undated.error ? <Notice tone="error">{text(undated.error)}</Notice> : null}
         <GraphTimelineRows dated={dated} undated={undated} axis={axis} bucketOf={bucketOf} labels={labels} selected={selected?.uri ?? null} onSelect={toggle} />
       </>
@@ -136,16 +147,23 @@ export function GraphTimelineMode({
       <div className="graph-workspace-body" data-mode="timeline">
         {options ? (
           <aside className="graph-workspace-panel graph-workspace-left" aria-label={t('options')}>
-            {isNetwork || !families ? null : (
-              <section className="graph-workspace-section">
-                <h4>{te('display')}</h4>
-                <label className={families.recorded.length ? 'graph-check' : 'graph-check is-disabled'}>
-                  <input type="checkbox" checked={asked.recorded} disabled={!families.recorded.length} onChange={() => set({ recorded: !asked.recorded })} />
-                  <span className="graph-check-label">{t('showRecorded')}</span>
+            <section className="graph-workspace-section">
+              <h4>{t('shownDates')}</h4>
+              <label className="graph-check" title={t('regionsHint')}>
+                <input type="checkbox" checked disabled />
+                <span className="graph-check-label">{t('regions')}</span>
+              </label>
+              <label className="graph-check" title={t('ownHint')}>
+                <input type="checkbox" checked={!!asked.own} onChange={() => set({ own: !asked.own })} />
+                <span className="graph-check-label">{t('own')}</span>
+              </label>
+              {isNetwork || !hasRecorded ? null : (
+                <label className="graph-check" title={t('recordedOptionHint')}>
+                  <input type="checkbox" checked={!!asked.recorded} onChange={() => set({ recorded: !asked.recorded })} />
+                  <span className="graph-check-label">{t('recordedOption')}</span>
                 </label>
-                <p className="graph-browser-muted">{t(families.recorded.length ? 'showRecordedHint' : 'noRecorded')}</p>
-              </section>
-            )}
+              )}
+            </section>
             {classes.length ? (
               <section className="graph-workspace-section">
                 <FacetHead title={t('classes')} all={all} none={!shown.length} onAll={() => set({ hidden: [] })} onNone={() => set({ hidden: classes.map((item) => item.uri) })} />

@@ -84,9 +84,9 @@ class OntologyRecord:
     updated_at: datetime | None = None
 
 
-# Raised when a graph's snapshot gains a part (2: ``temporal``, #2028): the start counts again,
-# once, the graphs whose stats were written before.
-GRAPH_STATS_VERSION = 2
+# Raised when a graph's snapshot gains a part (3: ``temporal`` and its ``by_region``, #2028): the
+# start counts again, once, the graphs whose stats were written before.
+GRAPH_STATS_VERSION = 3
 
 
 @dataclass(frozen=True)

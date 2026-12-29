@@ -105,6 +105,7 @@ describe('what a graph carries', () => {
   const entry = (property: string, kind: TemporalInventory['properties'][number]['kind'], cls: string, first = '2020-01-01', last = '2021-01-01') => ({ property, label: property, kind, class: cls, count: 2, first, last });
   const inventory: TemporalInventory = {
     dated: { 'urn:Work': 2, 'urn:Record': 1 },
+    by_region: { 'urn:Work': 1 },
     properties: [
       entry('began', 'start', 'urn:Work'),
       entry('began', 'start', 'urn:Record', '2010-01-01'),
@@ -124,17 +125,24 @@ describe('what a graph carries', () => {
     expect(found.event.map((item) => item.property)).toEqual(['written']);
     // When a region was recorded says nothing of the graph's individuals.
     expect(found.recorded).toEqual([{ property: 'created', label: 'created', first: '2020-01-01', last: '2021-01-01', classes: [{ uri: 'urn:Work', count: 2 }] }]);
+
+    // Each option brings its own: with both off, only what the regions date.
+    const regions = inventoryFamilies(inventory, bucketOf, { own: false, recorded: false });
+    expect(Object.entries(regions).filter(([, entries]) => entries.length).map(([family]) => family)).toEqual(['process']);
+    expect(inventoryFamilies(inventory, bucketOf, { own: false, recorded: true }).recorded).toEqual(found.recorded);
   });
 
   it('lists the dated classes and every process, never the regions', () => {
     const cls = (uri: string, count = 3) => ({ uri, label: uri, count, parents: [] });
     const classes = [cls('urn:Person'), cls('urn:Record'), cls('urn:Region'), cls('urn:Work'), cls('urn:Empty', 0)];
-    expect(timelineClasses(classes, inventory, new Map([['urn:Work', 'Act of working']]), bucketOf).map((item) => [item.label, item.dated])).toEqual([
+    expect(timelineClasses(classes, inventory, new Map([['urn:Work', 'Act of working']]), bucketOf, { own: true, recorded: false }).map((item) => [item.label, item.dated])).toEqual([
       ['Act of working', 2],
       ['urn:Record', 1],
     ]);
+    // Without the dates the individuals hold themselves: what a region dates.
+    expect(timelineClasses(classes, inventory, new Map(), bucketOf, { own: false, recorded: false }).map((item) => [item.uri, item.dated])).toEqual([['urn:Work', 1]]);
     // Not counted yet: the processes, whose dates are read all the same.
-    expect(timelineClasses(classes, null, new Map(), bucketOf).map((item) => item.uri)).toEqual(['urn:Work']);
+    expect(timelineClasses(classes, null, new Map(), bucketOf, { own: false, recorded: false }).map((item) => item.uri)).toEqual(['urn:Work']);
   });
 });
 

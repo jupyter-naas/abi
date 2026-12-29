@@ -251,6 +251,20 @@ def test_the_undated_say_when_they_were_first_recorded_if_asked(store: Store) ->
     assert read(store, recorded=True)["items"][0]["recorded"] is None
 
 
+def test_the_dates_of_the_regions_alone(store: Store) -> None:
+    job = store.process("job", "2020-01-01")
+    store.add(job, ABI.review_date, Literal("2020-06-01", datatype=XSD.date))
+    store.individual("record", "Employment", hire_date="2022-01-01")
+    store.individual("bob", "Person")
+    result = read(store, own_dates=False)
+    assert names(result) == ["job"]
+    assert [d["property"] for d in result["items"][0]["dates"]] == [str(ABI.hasFirstInstant)]
+    assert names(read(store)) == ["record", "job"]
+    # A date left out is not a missing one.
+    assert names(read(store, own_dates=False, undated=True)) == ["bob"]
+    assert names(read(store, own_dates=False, graphs=[G2])) == []
+
+
 def test_an_instant_is_dated_by_its_iso_label_when_it_has_no_date(store: Store) -> None:
     """As Nexus writes its own processes: the instant's label is its timestamp."""
     made = store.individual("made", "GraphCreation")
@@ -422,6 +436,7 @@ def test_the_inventory_counts_each_kind_apart(store: Store) -> None:
     }
     # Placed in time by any date but a recording one: neither ``undated`` nor Alice.
     assert found["dated"] == {"urn:Working": 2, "urn:Employment": 1}
+    assert found["by_region"] == {"urn:Working": 2}
     # The ways that date something, which the pages read: no region is dated by itself.
     assert [item["way"] for item in found["ways"]] == [
         ["", "", str(ABI.hire_date)],
@@ -478,7 +493,7 @@ def test_the_overview_carries_the_inventory(store: Store) -> None:
         )
     ]
     found = overview(store, packs, [G1, G2], SCHEMA)["temporal"]
-    assert found["dated"] == {"urn:Working": 2}
+    assert found["dated"] == found["by_region"] == {"urn:Working": 2}
     assert found["properties"] == [
         {
             "property": str(ABI.hasFirstInstant),
@@ -500,6 +515,13 @@ def test_the_overview_carries_the_inventory(store: Store) -> None:
     assert partly["dated"] == {"urn:Working": 1}
     assert overview(store, packs, [G1], SCHEMA, snapshot=older)["temporal"] is None
     assert merge_inventories([]) is None
+
+    # An inventory that does not tell the regions apart waits for its recount too.
+    first = graph_snapshot(store, G1)
+    first["temporal"].pop("by_region")
+    assert merge_inventories([first]) is None
+    both = merge_inventories([first, graph_snapshot(store, G2)])
+    assert both is not None and both["dated"] == {"urn:Working": 1}
 
 
 def test_a_failed_inventory_leaves_the_figures(store: Store, monkeypatch) -> None:

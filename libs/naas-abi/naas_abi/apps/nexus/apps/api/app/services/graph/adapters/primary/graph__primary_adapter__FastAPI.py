@@ -242,6 +242,8 @@ class TimelineOptions(BaseModel):
     # The period, both days included; an absent one leaves its side open.
     from_date: datetime.date | None = None
     to_date: datetime.date | None = None
+    # Also the dates the individuals hold themselves, not only their temporal region's.
+    own_dates: bool = True
     # The individuals no date places, instead of the dated ones.
     undated: bool = False
     # With them, when each was recorded, apart from its dates.
@@ -256,6 +258,7 @@ class TimelineOptions(BaseModel):
             class_uris=tuple(self.class_uris),
             since=self.from_date,
             until=self.to_date,
+            own_dates=self.own_dates,
             undated=self.undated,
             recorded=self.recorded,
             instance_uris=tuple(self.instance_uris),

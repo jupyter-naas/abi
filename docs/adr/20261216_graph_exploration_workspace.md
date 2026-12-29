@@ -34,8 +34,13 @@ loading the whole graph, and with nothing simulated when the data is not there.
    - *Kinds kept apart.* A date is a `start`, an `end`, an `event`, or `recorded` (when the data was
      asserted, created or imported). A recorded date is listed in the inventory and never places
      anything on the timeline. The kind comes from the property's IRI (known ones, then its words).
-     As a last resort, an option that is off by default shows when the individuals without any other
-     date were recorded: a hollow mark, in the "No known date" group, that no period counts.
+   - *The temporal regions lead.* By default only the temporal region an individual occupies (BFO)
+     places it: its bounds are stated, not read from a name. Two options, off by default, add the
+     dates the individuals hold themselves (`abi:hire_date`), then, as a last resort, when those
+     without any other date were recorded (a hollow mark in "No known date", that no period counts).
+     The panel lists the properties of the options that are on.
+     An individual whose own dates are left out is never listed as undated, and a graph no region
+     dates offers its own dates in one click.
    - *Placed by the server.* `POST /explorer/timeline` (and its platform and organization twins)
      returns pages of individuals of the graphs the caller may read, latest first, with their dates
      and their place against a period: `in`, `maybe` or `out`. A date is every moment it may mean

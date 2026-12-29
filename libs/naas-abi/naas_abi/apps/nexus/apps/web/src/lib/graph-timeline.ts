@@ -42,6 +42,8 @@ export interface TemporalInventory {
   properties: Array<{ property: string; label: string; kind: DateKind; class: string; count: number; first: string; last: string }>;
   /** Class IRI -> its individuals placed in time. */
   dated: Record<string, number>;
+  /** Those placed by the temporal region they occupy (BFO), without the dates they hold themselves. */
+  by_region: Record<string, number>;
 }
 
 export type TimelineView = 'process' | 'network';
@@ -55,10 +57,12 @@ export interface TimelineState {
   at: string;
   /** Classes left out. */
   hidden: string[];
+  /** Show the dates the individuals hold themselves too, not only their temporal region's (BFO). */
+  own: boolean;
   /** Show when the individuals without a date were recorded. */
   recorded: boolean;
 }
-export const emptyTimeline = (): TimelineState => ({ view: 'process', from: '', to: '', span: 'date', at: '', hidden: [], recorded: false });
+export const emptyTimeline = (): TimelineState => ({ view: 'process', from: '', to: '', span: 'date', at: '', hidden: [], own: false, recorded: false });
 
 /** What one read asks for. */
 export const TIMELINE_PAGE = 100;
@@ -243,14 +247,18 @@ interface TimelineClass {
   bucket: BfoBucketDef;
 }
 /** The classes the timeline is about: those a date places in time, and every process; with `recorded`, those whose individuals were only recorded too. */
-export function timelineClasses(classes: ExplorerClass[], inventory: TemporalInventory | null | undefined, labels: Map<string, string>, bucketOf: (classUri: string) => BfoBucketDef, recorded = false): TimelineClass[] {
+export function timelineClasses(classes: ExplorerClass[], inventory: TemporalInventory | null | undefined, labels: Map<string, string>, bucketOf: (classUri: string) => BfoBucketDef, { own, recorded }: Pick<TimelineState, 'own' | 'recorded'>): TimelineClass[] {
+  const dated = own ? inventory?.dated : inventory?.by_region;
   const also = new Set(recorded ? inventory?.properties.filter((item) => item.kind === 'recorded').map((item) => item.class) : []);
   return classes
     .filter((item) => item.count > 0)
-    .map((item) => ({ uri: item.uri, label: labels.get(item.uri) ?? item.label, dated: inventory?.dated[item.uri] ?? 0, bucket: bucketOf(item.uri) }))
+    .map((item) => ({ uri: item.uri, label: labels.get(item.uri) ?? item.label, dated: dated?.[item.uri] ?? 0, bucket: bucketOf(item.uri) }))
     .filter((item) => !isTime(item.bucket) && (item.dated > 0 || isProcess(item.bucket) || also.has(item.uri)))
     .sort((a, b) => Number(isProcess(b.bucket)) - Number(isProcess(a.bucket)) || b.dated - a.dated || a.label.localeCompare(b.label));
 }
+
+/** Whether some individuals are dated by a property of their own alone; unknown is taken as yes. */
+export const hasOwnDates = (inventory: TemporalInventory | null) => !inventory || Object.entries(inventory.dated).some(([uri, count]) => count > (inventory.by_region[uri] ?? 0));
 
 /**
  * The families of dates, never mixed: how long a process ran is not how long a role was valid.
@@ -266,12 +274,18 @@ interface InventoryEntry {
   classes: Array<{ uri: string; count: number }>;
 }
 
-export function inventoryFamilies(inventory: TemporalInventory, bucketOf: (classUri: string) => BfoBucketDef): Record<DateFamily, InventoryEntry[]> {
+/** The dates a graph carries, by family; with `shown`, only those of the options that are on. */
+export function inventoryFamilies(
+  inventory: TemporalInventory,
+  bucketOf: (classUri: string) => BfoBucketDef,
+  shown: Pick<TimelineState, 'own' | 'recorded'> = { own: true, recorded: true },
+): Record<DateFamily, InventoryEntry[]> {
   const found = Object.fromEntries(DATE_FAMILIES.map((family) => [family, new Map()])) as Record<DateFamily, Map<string, InventoryEntry>>;
   for (const item of inventory.properties) {
     const bucket = bucketOf(item.class);
     // When a region or an instant was recorded says nothing of the graph's individuals.
     if (isTime(bucket)) continue;
+    if (item.kind === 'recorded' ? !shown.recorded : !shown.own && !inventory.by_region[item.class]) continue;
     const family: DateFamily = item.kind === 'event' || item.kind === 'recorded' ? item.kind : isProcess(bucket) ? 'process' : bucket.type === 'Unknown' ? 'interval' : 'validity';
     const entry = found[family].get(item.property);
     if (!entry) {
