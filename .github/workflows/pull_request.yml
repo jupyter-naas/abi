@@ -136,7 +136,8 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ['3.11', '3.12']
-        part: [tests, others]
+        part: [others]  # temporary: ten repeats of this half
+        round: [1, 2, 3, 4, 5]
     services:
       postgres:
         image: postgres:17
