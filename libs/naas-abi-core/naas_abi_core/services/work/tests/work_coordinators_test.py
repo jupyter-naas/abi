@@ -78,6 +78,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs impo
     AgentSessionRunEvents,
     AgentSessionRuns,
 )
+from naas_abi_core.services.work.tests.unswept_host import start_unswept
 from naas_abi_core.services.work.WorkPorts import NewProject, NewTask
 from naas_abi_core.services.work.WorkService import WorkService
 
@@ -270,7 +271,7 @@ def world(request, work_store, object_storage, tmp_path) -> Iterator[World]:
     )
     host.bind_organisations(work.organisation_binding(agent, runs))
     AgentSessionRunEvents(bus).follow(host.session_reported)
-    host.start()
+    start_unswept(host)
     wait_for(lambda: host.serving, what="the work lease")
     try:
         yield World(h, work, agent, history, people, notifications, bus, audit)
@@ -493,6 +494,11 @@ def test_a_suspended_persons_coordinator_and_its_threads_agents_all_stop(world):
     )
     ids = {s.id for s in sessions}
     wait_for(lambda: _live(world, ids) == ids, what="both sessions live")
+    # And both starts recorded: a halt during one stops its agent only once the start ends.
+    wait_for(
+        lambda: ids <= set(org.coordinators.live_sessions()),
+        what="both sessions recorded as live",
+    )
 
     # Who stops each agent, as whom.
     stopped: dict[str, str] = {}
@@ -553,7 +559,7 @@ def test_an_organisation_coordinator_whose_start_a_restart_cut_starts_again_at_a
 
     world.on_loop(cut)
     world.host.stop()
-    world.host.start()
+    start_unswept(world.host)
     wait_for(lambda: world.host.serving, what="the work lease again")
 
     # Adopted: asked again, in the home project, as Mia's organisation coordinator.

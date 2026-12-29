@@ -60,6 +60,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.in_memory_runs import (
 from naas_abi_core.services.work.runs.domain.models import SessionState
 from naas_abi_core.services.work.store.change_events import OutboxChangeEvents
 from naas_abi_core.services.work.store.documents import NAMESPACE, WorkStore
+from naas_abi_core.services.work.tests.unswept_host import start_unswept
 from naas_abi_core.services.work.WorkPorts import NewProject, NewTask
 from naas_abi_core.services.work.WorkService import WorkService
 
@@ -237,7 +238,7 @@ def held(host: WorkHost) -> dict[CoordinatorKey, int]:
 
 def test_a_wait_on_a_persons_run_wakes_their_coordinator(hosts, service):
     a, _ = hosts
-    a.start()
+    start_unswept(a)
     wait_for(lambda: a.serving)
     project_id, _, session_id = mias_run(a, service)
     key = project_key(project_id, MIA)
@@ -260,7 +261,7 @@ def test_an_adoption_after_a_restart_neither_wakes_again_nor_drops_the_wait(
     hosts, service
 ):
     a, b = hosts
-    a.start()
+    start_unswept(a)
     wait_for(lambda: a.serving)
     project_id, _, session_id = mias_run(a, service)
     key = project_key(project_id, MIA)
@@ -271,7 +272,7 @@ def test_an_adoption_after_a_restart_neither_wakes_again_nor_drops_the_wait(
     a.run_settled()
     briefs = list(service.coordinators.briefs)
 
-    b.start()
+    start_unswept(b)
     a.stop()
     wait_for(lambda: b.serving)
     wait_for(lambda: held(b).get(key) == 1)
@@ -288,7 +289,7 @@ def test_an_adoption_after_a_restart_neither_wakes_again_nor_drops_the_wait(
 
 def test_a_fence_stops_the_coordinators(hosts, service):
     a, _ = hosts
-    a.start()
+    start_unswept(a)
     wait_for(lambda: a.serving)
     project_id, _, session_id = mias_run(a, service)
     key = project_key(project_id, MIA)
@@ -341,12 +342,12 @@ def test_in_a_handover_two_hosts_never_run_the_coordinators_at_once(hosts, servi
     watcher = threading.Thread(target=watch, daemon=True)
     watcher.start()
     try:
-        a.start()
+        start_unswept(a)
         wait_for(lambda: a.serving)
         project_id, _, _ = mias_run(a, service)
         switch_on(a, project_key(project_id, MIA))
         wait_for(lambda: running(service, "a"))
-        b.start()
+        start_unswept(b)
         time.sleep(LEASE / 2)  # b tries for the lease, held by a, three times
         assert not running(service, "b")
         a.stop()
@@ -363,7 +364,7 @@ def test_a_coordinator_whose_person_lost_the_right_stops_with_the_reason(
     hosts, service
 ):
     a, _ = hosts
-    a.start()
+    start_unswept(a)
     wait_for(lambda: a.serving)
     project_id, _, session_id = mias_run(a, service)
     key = project_key(project_id, MIA)
@@ -378,7 +379,8 @@ def test_a_coordinator_whose_person_lost_the_right_stops_with_the_reason(
 
     service.lost[MIA] = "Mia is no longer a member of the workspace"
     wait_for(lambda: org.coordinators.halted(key) is not None)
-    wait_for(lambda: not on_loop(a, org.coordinators.state(key)).live)
+    # Its state gives the reason once its agent stopped: a moment after it is no longer live.
+    wait_for(lambda: on_loop(a, org.coordinators.state(key)).error is not None)
     state = on_loop(a, org.coordinators.state(key))
     assert not state.live
     assert state.error is not None
@@ -393,7 +395,7 @@ def test_a_coordinator_whose_person_lost_the_right_stops_with_the_reason(
 
 def test_a_halted_coordinator_stays_halted_after_a_restart(hosts, service):
     a, b = hosts
-    a.start()
+    start_unswept(a)
     wait_for(lambda: a.serving)
     project_id, _, session_id = mias_run(a, service)
     key = project_key(project_id, MIA)
@@ -406,7 +408,7 @@ def test_a_halted_coordinator_stays_halted_after_a_restart(hosts, service):
     a.run_settled()
 
     # b checks the rights each hour: its adoption alone keeps it halted, and what woke it (kept) starts nothing.
-    b.start()
+    start_unswept(b)
     a.stop()
     wait_for(lambda: b.serving)
     org = b.organisations[WORKSPACE]
@@ -473,7 +475,7 @@ def test_an_organisation_whose_composition_fails_is_composed_at_a_later_sweep(
 
 def test_a_run_session_the_waits_cannot_read_still_reaches_its_run(hosts, service):
     a, _ = hosts
-    a.start()
+    start_unswept(a)
     wait_for(lambda: a.serving)
     _, _, session_id = mias_run(a, service)
     reports: list[str] = []

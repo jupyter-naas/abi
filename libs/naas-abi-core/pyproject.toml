@@ -143,6 +143,8 @@ dev = [
     # The WebSocket listener's broker tests (nats_websocket_integration_test.py).
     "naas-abi-sdk[websocket]>=0.1.0",
     "pytest>=9.0.1",
+    # `make test-work-core-parallel`: the work tests with workers.
+    "pytest-xdist>=3.7.0",
     "python-semantic-release>=9.21.0",
     "testcontainers>=4.13.2",
     "types-protobuf",
@@ -207,6 +209,7 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 markers = [
     "integration: marks tests as integration tests (may require external services)",
+    "alone: runs with no other test at the same time (it measures short times)",
 ]
 
 [tool.uv.sources]

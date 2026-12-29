@@ -2373,6 +2373,7 @@ class SlowGit(Projects):
         return await super().is_git(project_id)
 
 
+@pytest.mark.alone
 @pytest.mark.parametrize("change", ["split", "add_subtask"])
 async def test_the_board_takes_other_changes_while_a_machine_checks_its_folder(
     clock, rules, settings, change
@@ -6266,6 +6267,7 @@ async def test_a_remote_s_name_for_the_branch_it_lands_on_changes_nothing(
     assert (sandbox.recorded, await moving_board.notes(task.id)) == ([], [])
 
 
+@pytest.mark.alone
 async def test_the_landing_follows_once_the_board_is_free(moving_board, sandbox):
     """The landing service holds a task's own lock while it reads the board (Retry, `work task land`, landing
     turned off): the board must not wait for that lock while it holds its own."""

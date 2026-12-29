@@ -10,7 +10,7 @@ from naas_abi_core.services.work.host.lease import LEASE_ID, LEASES, WorkLease
 from naas_abi_core.services.work.store.change_events import OutboxChangeEvents
 from naas_abi_core.services.work.store.documents import NAMESPACE, WorkStore
 
-pytestmark = pytest.mark.anyio
+pytestmark = [pytest.mark.anyio, pytest.mark.alone]
 
 
 class Clock:

@@ -202,6 +202,7 @@ def test_the_client_raises_what_the_schedules_raised(nats_url):  # noqa: F811 - 
         remote.stop()
 
 
+@pytest.mark.alone
 def test_an_engine_without_the_work_lease_is_unavailable_and_does_nothing(
     nats_url,  # noqa: F811 - the fixture
     served,  # noqa: F811 - the fixture
