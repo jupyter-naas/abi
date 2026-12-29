@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+
 from dotenv import dotenv_values
 from naas_abi_core.services.secret.adaptors.secondary.dotenv_secret_secondaryadaptor import (
     DotenvSecretSecondaryAdaptor,
@@ -336,3 +338,40 @@ def test_the_repair_gives_both_files_the_owner_of_the_env(tmp_path, monkeypatch)
 
     assert owners[str(path)] == user
     assert owners[str(tmp_path / ".env.sidecar")] == user
+
+
+def test_a_sidecar_key_another_process_writes_or_removes_is_seen(tmp_path):
+    path = tmp_path / ".env"
+    path.write_text("PLAIN=1\n")
+    first = DotenvSecretSecondaryAdaptor(str(path))
+    second = DotenvSecretSecondaryAdaptor(str(path))
+
+    first.set("some/key", "value")
+    assert second.get("some/key") == "value"
+    assert second.list() == {"PLAIN": "1", "some/key": "value"}
+
+    first.set("some/key", "other")
+    assert second.get("some/key") == "other"
+
+    second.remove("some/key")
+    assert first.get("some/key") is None
+    assert first.list() == {"PLAIN": "1"}
+
+
+def test_writers_at_the_same_time_lose_no_key(tmp_path):
+    path = tmp_path / ".env"
+    path.write_text("PLAIN=1\n")
+    # An adapter each, as in separate processes: they share no thread lock.
+    adapters = [DotenvSecretSecondaryAdaptor(str(path)) for _ in range(4)]
+
+    def write(number: int) -> None:
+        for index in range(15):
+            adapters[number].set(f"writer/{number}-{index}", "x")
+
+    with ThreadPoolExecutor(len(adapters)) as pool:
+        list(pool.map(write, range(len(adapters))))
+
+    expected = {f"writer/{n}-{i}" for n in range(4) for i in range(15)}
+    assert set(dotenv_values(tmp_path / ".env.sidecar")) == expected
+    for adapter in adapters:
+        assert set(adapter.list()) == expected | {"PLAIN"}
