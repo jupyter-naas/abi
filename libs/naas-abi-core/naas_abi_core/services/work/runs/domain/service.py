@@ -2220,9 +2220,9 @@ class RunService:
         self, task_id: int, agent_id: str, note: Callable[[Run], Awaitable[str]]
     ) -> None:
         """Resumes the agent's latest session the work service started, if what it runs is still what its recipe
-        resolves to, telling it `note`; or starts a new one, also when its sandbox has no clone of the repository that the
-        project names since (a session gets one only when it starts, and could push nothing). Nothing while the task is held, or while an agent you
-        linked or a session of that agent is live."""
+        resolves to, telling it `note`; or starts a new one, also when its sandbox has no clone of the repository that
+        the project names since (a session gets one only when it starts, and could push nothing). Nothing while the task
+        is held, or while an agent you linked or a session of that agent is live."""
         try:
             task = await self._tasks.task(task_id)
         except LookupError:

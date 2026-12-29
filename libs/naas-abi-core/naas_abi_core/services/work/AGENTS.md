@@ -840,16 +840,24 @@ later, the task can land there, with the rights of a first landing.
 **Decision: how long such a finish lasts.**
 - While the task stays in the column, it stays finished: what came after it goes on, also when the project names a
   repository later, so that naming one does not take back each task that finished before. But it is no longer done for
-  good (`builds.landed_for_good`, the one rule of the landing service): a Retry (`LandTask`) lands it, and with its
-  landing turned off its work is kept and can be discarded. A read of the project that fails changes nothing.
+  good (`builds.landed_for_good`, the one rule of the landing service): with its landing turned off its work is kept
+  and can be discarded. A Retry is refused, with what to do, and the finish stays: no build has a clone, so the landing
+  would only fail, and what waits for the task would no longer go on. When a build of it cloned the repository since,
+  the Retry (`LandTask`) lands it. A read of the project that fails changes nothing.
 - When it leaves the column, it is no longer finished: its landing record goes (`_left_done`, or `adopt` after a stop),
-  so no reader says "nothing to land" of a task that is worked on. The column that lands decides anew.
+  so no reader says "nothing to land" of a task that is worked on. It goes also while the note of the finish is still
+  written: the task is not `_at_work` once the finish is saved. The column that lands decides anew.
 - A repository named while a landing waits for the task's agents fails that landing (`NAMED_MEANWHILE`): its move asked
-  for no right to land, and the Retry does.
+  for no right to land, and the Retry does. With no clone behind the task, the reason says to have it built again.
 - A session gets its clone only when it starts. So once the project names a repository, an agent whose last session has
   no clone starts a new one, not a resume (`RunService._lacks_its_clone`), and a new build says it in a note
   (`BUILT_ANEW`): the old sandbox keeps what the last build made. A task that goes to the column that lands with no new
-  build fails, and the reason says to have it built again (`builds.no_clone`).
+  build fails, and the reason says to have it built again (`builds.has_no_clone`). It names the column where the
+  workflow builds, not the one of the run it lands: a parent with no build of its own lands its family branch, which a
+  reviewer or a helper opened, or no session.
+- `TaskLanding.nothing` alone does not tell if a sandbox may go: a landing that failed, or that was turned off, after
+  the project named a repository has none, and the old sandbox still holds the only copy. A build with `Run.cloned`
+  False says it.
 
 **Decision: who archives the only copy.** `ArchiveRules.auto_archivable` says no for such a task: the work service
 never archives it by itself, alone or with its parent. A person can. `ArchiveRules.finished` is the other question,
@@ -1876,6 +1884,9 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
   - `a_first_subtask_is_reviewed_before_its_branch_is_pushed`: the reviewer's sandbox starts with neither the branch
     nor the family branch on the forge. The sandbox double fails, as the real clone, when the forge has none of the
     branches it is given.
+  - `a_parent_whose_project_names_a_repository_later_is_built_again`: a family finishes with nothing to land, its
+    project names a repository, and Done fails with the column where the parent is built. A new build starts there, and
+    its work lands.
   - `a_repository_named_later_takes_the_work_of_a_new_build`: a task that finished with nothing to land goes back to
     In progress once its project names a repository. A new build clones it, and its work lands.
   - `a_review_compares_with_what_its_build_was_cut_from`: a subtask before any sibling landed, and a task that lands

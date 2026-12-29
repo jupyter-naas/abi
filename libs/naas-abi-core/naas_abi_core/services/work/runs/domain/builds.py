@@ -9,6 +9,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     Run,
     TaskInfo,
     TaskLanding,
+    Workflow,
 )
 
 
@@ -43,15 +44,44 @@ def landed_for_good(landing: TaskLanding | None, names_repository: bool) -> bool
     )
 
 
+def builders(workflow: Workflow, build: Run | None) -> str | None:
+    """Where a task goes back to its builder: the column its build worked for, while the workflow has it with a
+    builder there; else the first column with a builder."""
+    if build is not None and any(
+        a.role is Role.BUILDS for a in workflow.agents_in(build.column)
+    ):
+        return build.column
+    return next(
+        (
+            c.id
+            for c in workflow.columns
+            if any(a.role is Role.BUILDS for a in c.agents)
+        ),
+        None,
+    )
+
+
 def no_clone(task: TaskInfo, build: Run) -> str | None:
-    """What a person does about a build that can never push, as its session started when the project named no
-    repository and a session gets its clone only when it starts. None: it cloned one, or nobody recorded it."""
-    if build.cloned is not False:
-        return None
+    """`has_no_clone`, for a build whose session has none. None: it cloned one, or nobody recorded it."""
+    return has_no_clone(task, build) if build.cloned is False else None
+
+
+def has_no_clone(task: TaskInfo, build: Run) -> str:
+    """What a person does about a task whose work can never be pushed: its sessions started when the project named no
+    repository, and a session gets its clone only when it starts. `build`: `build_to_land`, or a parent's family branch
+    (`family_work`), which a reviewer opened, or nobody: only a column that builds starts a session that can push."""
+    column = builders(task.workflow, build)
+    then = (
+        f"Move the task to {task.workflow.label(column)}: a new build starts there, with a clone."
+        if column is not None
+        else "No column of its workflow builds, so nothing of it can land."
+    )
+    left = "What was made before is only in the task's sandbox and files"
+    if task.subtasks:
+        left += ", and in those of its subtasks"
     return (
-        f"The last build of #{task.id} has no clone of the repository, as the project named none when it started, so its "
-        f"work is not on the forge. Move the task to {task.workflow.label(build.column)}: a new build starts there, with "
-        "a clone. What the last one made is only in its sandbox and in the task's files: keep what you need of it."
+        f"#{task.id} has no clone of the repository, as the project named none when its agents started, so its work is "
+        f"not on the forge. {then} {left}: keep what you need of it."
     )
 
 

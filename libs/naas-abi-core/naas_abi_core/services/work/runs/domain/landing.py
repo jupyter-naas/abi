@@ -11,8 +11,10 @@ from typing import TYPE_CHECKING, Any
 
 from naas_abi_core.services.work.runs.domain.builds import (
     build_to_land,
+    builders,
     cloned,
     cut,
+    has_no_clone,
     landed_for_good,
     lands_on_new_branch,
     no_clone,
@@ -644,6 +646,13 @@ class LandingService:
             raise RunRefused(BUSY[landing.status])
         if await self._for_good(landing):
             raise RunRefused("It has landed already.")
+        if (
+            landing is not None
+            and landing.nothing is not None
+            and not await self._cloned(task)
+        ):
+            # It would fail, and end the finish that the tasks after it go on from: only a new build lands it.
+            raise RunRefused(has_no_clone(task, build))
         if discarded(landing, build):
             raise RunRefused("Its work was discarded: there is nothing left to land.")
         project = await self._projects.project(task.project_id)
@@ -769,9 +778,10 @@ class LandingService:
             # started it asked for no right to land there (`host.landing_rules.landable`): a Retry does.
             project = await self._projects.project(task.project_id)
             if project.forge is not None:
-                await self._end(landing, LandingStatus.FAILED, error=NAMED_MEANWHILE)
+                why = await self._no_clone(task, build) or NAMED_MEANWHILE
+                await self._end(landing, LandingStatus.FAILED, error=why)
                 return
-        elif build.base is None and (why := no_clone(task, build)):
+        elif build.base is None and (why := await self._no_clone(task, build)):
             # It was cut from no branch of the repository, so it lands on none: only a new build does.
             await self._end(landing, LandingStatus.FAILED, error=why)
             return
@@ -930,12 +940,20 @@ class LandingService:
         except LookupError:
             return False  # its parent is gone: a task of its own, whose builds recorded no base
 
+    async def _no_clone(self, task: TaskInfo, build: Run) -> str | None:
+        """`no_clone`, also for a build nobody recorded the clone of, and for a parent whose family branch no session
+        opened: they have none when no build of the task, or of a subtask of it, cloned one."""
+        if (why := no_clone(task, build)) or await self._cloned(task):
+            return why
+        return has_no_clone(task, build)
+
     async def _nothing_lands(self, landing: TaskLanding) -> None:
         """The task finishes with nothing on a branch: landed, so all that waits for it goes on, with the reason on its
         landing and in a note. One that left the column that lands while this was decided finishes nothing. The board
         is not told that it landed (`Task.landed`): that says that its work is on a branch for good, and nothing asks
         for the right to land it again (`host.landing_rules.landable`). This one can land later: once the project names
-        a repository (`landed_for_good`), or built again (`_left_done`)."""
+        a repository and a new build cloned it. Git has nothing to do for it, so it is not at work once this is saved: a
+        move out of the column ends the finish at once (`_left_done`), however slow the note is."""
         async with self._lock(landing.task_id):
             try:
                 task = await self._tasks.task(landing.task_id)
@@ -951,6 +969,9 @@ class LandingService:
             )
         if landed is None:
             return  # saved elsewhere meanwhile: what is stored stands, and the next event reads it
+        self._spawn(self._note_nothing_lands(landed))
+
+    async def _note_nothing_lands(self, landing: TaskLanding) -> None:
         try:
             notes = await self._tasks.notes(landing.task_id)
             if all(note.body != NOTHING_LANDED for note in notes):  # finished so before
@@ -1293,7 +1314,7 @@ class LandingService:
         try:
             task = await self._tasks.task(landing.task_id)
             build = await self._build_of(landing.task_id)
-            column = _builders(task.workflow, build)
+            column = builders(task.workflow, build)
             onward = next(
                 (
                     e.target
@@ -1412,7 +1433,7 @@ NAMED_MEANWHILE = (
     "there."
 )
 NOTHING_LANDED = (
-    "Nothing to land: the project names no repository, so nothing landed. The work is only in the task's sandbox and "
+    "Nothing to land: the project named no repository, so nothing landed. The work is only in the task's sandbox and "
     "files."
 )
 LAND_BROKE = "The landing failed without saying why: Retry, and ask for help when it fails again."
@@ -1577,23 +1598,6 @@ def _here(workflow: Workflow | None) -> str:
     """The label of the column that lands tasks on the workflow."""
     landing = workflow.landing if workflow else None
     return landing.label if landing else "the column that lands it"
-
-
-def _builders(workflow: Workflow, build: Run | None) -> str | None:
-    """Where a task goes back to its builder: the column its build worked for, while the workflow has it with a
-    builder there; else the first column with a builder."""
-    if build is not None and any(
-        a.role is Role.BUILDS for a in workflow.agents_in(build.column)
-    ):
-        return build.column
-    return next(
-        (
-            c.id
-            for c in workflow.columns
-            if any(a.role is Role.BUILDS for a in c.agents)
-        ),
-        None,
-    )
 
 
 def _branch(build: Run) -> str:

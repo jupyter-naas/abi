@@ -37,6 +37,7 @@ from naas_abi_core.services.work.tests.landing_world import (
     a_build_moves_on_once_its_work_is_pushed,
     a_first_subtask_is_reviewed_before_its_branch_is_pushed,
     a_new_branch_task_with_a_push_after_the_review_merges_nothing,
+    a_parent_whose_project_names_a_repository_later_is_built_again,
     a_push_after_the_read_merges_nothing,
     a_push_after_the_review_merges_nothing,
     a_repository_named_later_takes_the_work_of_a_new_build,
@@ -136,3 +137,9 @@ def test_a_repository_named_later_takes_the_work_of_a_new_build(
     world: World, repository: str
 ):
     a_repository_named_later_takes_the_work_of_a_new_build(world, repository)
+
+
+def test_a_parent_whose_project_names_a_repository_later_is_built_again(
+    world: World, repository: str
+):
+    a_parent_whose_project_names_a_repository_later_is_built_again(world, repository)

@@ -572,7 +572,10 @@ def landing_world(
         profiles=(profile,),
         credentials=credentials,
         clock=FakeClock(datetime.now(UTC)),
-        settings=RunnerSettings(idle_check_seconds=0, idle_stop_seconds=600),
+        # An idle agent keeps its place: a family's builds, reviewers and helpers are more than the default 8.
+        settings=RunnerSettings(
+            idle_check_seconds=0, idle_stop_seconds=600, max_live_agents=16
+        ),
     )
     agent.set_services(IEngine.Services(iam=iam, **services))
     agent.start_runner("engine-1")
@@ -1344,6 +1347,49 @@ def a_first_subtask_is_reviewed_before_its_branch_is_pushed(
     assert world.sandboxes.clones[review] == (repository, branch, (family, MAIN))
 
 
+def names_a_repository(world: World, project_id: int, repository: str) -> None:
+    project_on(world, repository)  # places it in the workspace
+    with world.as_ada():
+        world.work.update_project(
+            project_id, ProjectChanges(repository=repository, default_branch=MAIN)
+        )
+
+
+def a_parent_whose_project_names_a_repository_later_is_built_again(
+    world: World, repository: str
+) -> None:
+    """A parent and its two subtasks finish with nothing to land. No build opened the parent's family branch, only the
+    agents that read it. Its project names a repository, and the parent goes on to Done with no new build: the reason names
+    the column where one starts. It does start there, with a clone, and its work lands."""
+    with world.as_ada():
+        plain = world.work.create_project(WS, NewProject("plain"))
+    _for_the_fake_agent(world.work)
+    whole, one, two = split_in_two(world, plain.id)
+    for subtask in (one, two):
+        world.move(subtask, "in_progress")
+        worked_on(world, subtask, None, (), "")
+        assert to_done(world, subtask, "security").nothing == "no_repository"
+    assert to_done(world, whole, "review", "security", "qa").nothing == "no_repository"
+
+    names_a_repository(world, plain.id, repository)
+    world.move(whole, "qa")
+    world.host.run_settled()
+    world.quiet(whole, "qa")
+    world.move(whole, "done")
+    error = ended(world, whole, "failed").error
+    assert "Move the task to In progress: a new build starts there" in error
+
+    world.move(whole, "in_progress")
+    _, family, points = world.sandboxes.clones[world.working(whole)]
+    assert family is not None and MAIN in points
+    try:
+        worked_on(world, whole, repository, points, world.path)
+        assert to_done(world, whole, "security", "qa").nothing is None
+        assert world.forge.file(repository, MAIN, world.path) == FIRST
+    finally:
+        world.forge.clean(repository, family)
+
+
 def a_repository_named_later_takes_the_work_of_a_new_build(
     world: World, repository: str
 ) -> None:
@@ -1359,11 +1405,7 @@ def a_repository_named_later_takes_the_work_of_a_new_build(
     first = world.run_of(task)
     assert first is not None
 
-    project_on(world, repository)  # places it in the workspace
-    with world.as_ada():
-        world.work.update_project(
-            plain.id, ProjectChanges(repository=repository, default_branch=MAIN)
-        )
+    names_a_repository(world, plain.id, repository)
     world.move(task, "in_progress")
     world.wait(
         lambda: (run := world.run_of(task)) and run.session_id != first.session_id,
