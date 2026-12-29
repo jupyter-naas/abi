@@ -536,6 +536,13 @@
   color: var(--destructive-hex);
 }
 
+.work-panel-run-wait {
+  margin: 0;
+  padding: 0 var(--space-3) var(--space-2);
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground-hex);
+}
+
 .work-panel-run-session {
   display: flex;
   height: 480px;

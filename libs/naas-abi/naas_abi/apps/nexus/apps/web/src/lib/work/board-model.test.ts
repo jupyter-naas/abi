@@ -25,6 +25,7 @@ import {
   reorder,
   replaceTasks,
   rowOrder,
+  placeWait,
   runMark,
   runsHere,
   shownWorkflows,
@@ -292,7 +293,7 @@ describe('needsYou', () => {
   it('asks you to start an agent that starts by hand, until one works', () => {
     expect(needsYou(task(1, { stage: 'manual' }), STANDARD)).toEqual({ kind: 'by_hand', text: 'Start its agent in Manual.' });
     expect(needsYou(task(1, { stage: 'manual' }), STANDARD, { allowed: ['MoveTask'] })).toBeNull();
-    for (const status of ['starting', 'running', 'needs_you']) {
+    for (const status of ['waiting', 'starting', 'running', 'needs_you']) {
       expect(needsYou(task(1, { stage: 'manual' }), STANDARD, { state: state({ runs: [run('helper', 'manual', status)] }) })).toBeNull();
     }
     for (const status of ['failed', 'stopped', 'exited']) {
@@ -583,7 +584,16 @@ describe('the marks of a card', () => {
     expect(runMark('needs_you')).toEqual({ label: 'waits for an answer', tone: 'warning' });
     expect(runMark('failed')).toEqual({ label: 'failed', tone: 'destructive' });
     expect(runMark('stopped')).toEqual({ label: 'stopped', tone: 'neutral' });
+    expect(runMark('waiting')).toEqual({ label: 'waits for a place', tone: 'neutral' });
     expect(runMark('other')).toEqual({ label: 'other', tone: 'neutral' });
+  });
+
+  it('say how many starts are ahead of one that waits for a free place', () => {
+    expect(placeWait({ status: 'waiting', ahead: 2 })).toBe('2 agents are ahead. It starts by itself.');
+    expect(placeWait({ status: 'waiting', ahead: 1 })).toBe('1 agent is ahead. It starts by itself.');
+    expect(placeWait({ status: 'waiting', ahead: 0 })).toBe('It is next. It starts by itself.');
+    expect(placeWait({ status: 'waiting', ahead: null })).toBeNull();
+    expect(placeWait({ status: 'running', ahead: null })).toBeNull();
   });
 });
 

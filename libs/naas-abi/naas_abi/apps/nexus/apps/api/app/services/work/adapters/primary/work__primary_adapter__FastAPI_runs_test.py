@@ -10,6 +10,7 @@ writes its ``release`` file.
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -254,6 +255,41 @@ def test_a_stop_of_the_run_cancels_its_turn_and_ends_its_events(world):
     assert vera.status_code == 403
 
 
+def test_a_start_with_no_free_place_waits_and_a_stop_of_its_run_ends_the_wait(world):
+    task_id, _ = _started(world)
+    runner = world.agent.runner
+    runner.settings = dataclasses.replace(runner.settings, max_live_agents=1)
+    mia, runs = world.client("mia"), f"{PREFIX}/tasks/{{}}/runs"
+    project = world.client("ada").get(f"{PREFIX}/tasks/{task_id}").json()["task"]["project_id"]
+    waiting = []
+    for title in ("Second", "Third"):
+        made = world.client("ada").post(
+            f"{PREFIX}/projects/{project}/tasks", json={"title": title, "stage": "ready"}
+        )
+        other = made.json()["id"]
+        assert (
+            mia.post(f"{PREFIX}/tasks/{other}/move", json={"stage": "scoping"}).status_code == 200
+        )
+        world.work.host.run_settled()
+        [run] = mia.get(runs.format(other)).json()["items"]
+        waiting.append((other, run))
+
+    assert [(r["status"], r["ahead"], r["session_id"]) for _, r in waiting] == [
+        ("waiting", 0, None),
+        ("waiting", 1, None),
+    ]
+    first, run = waiting[0]
+    assert run["id"].startswith(f"{first}:")  # the board hears of it
+
+    stopped = mia.post(f"{runs.format(first)}/{run['id']}/stop")
+
+    assert (stopped.status_code, stopped.json()["status"]) == (200, "stopped")
+    world.work.host.run_settled()
+    assert mia.get(runs.format(first)).json()["items"] == []
+    [run] = mia.get(runs.format(waiting[1][0])).json()["items"]
+    assert (run["status"], run["ahead"]) == ("waiting", 0)
+
+
 def test_what_the_owner_does_with_the_session_after_the_run_is_not_given(world):
     """A stop ends the run, not the session: it stays its owner's. What she does with it then is hers."""
     task_id, run = _started(world)
@@ -261,7 +297,7 @@ def test_what_the_owner_does_with_the_session_after_the_run_is_not_given(world):
     stopped = world.client("max").post(f"{PREFIX}/tasks/{task_id}/runs/{run['id']}/stop")
     assert stopped.status_code == 200, stopped.text
     wait_for(lambda: world.turn_ends(session_id) == ["cancelled"], what="the cancel")
-    wait_for(lambda: world.state(session_id) == "idle", what="idle")
+    wait_for(lambda: world.state(session_id) == "stopped", what="its agent's stop")
     mia = world.client("mia")
     later = mia.post(f"{SESSIONS}/{session_id}/prompt", json={"content": "text"})
     assert later.status_code == 202, later.text

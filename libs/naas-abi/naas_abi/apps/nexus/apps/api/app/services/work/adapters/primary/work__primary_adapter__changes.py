@@ -50,7 +50,7 @@ routes do:
 * of a project (``TASK_COLLECTIONS``): a task's documents, each when the caller
   may list that task (``work:ListTasks`` on its own name); the task is the
   document's id, or its first part (``<task>:...``). A document whose id names no
-  task (a run with its own id, files, notes, ...) is not sent;
+  task (files, notes, a run of an older server, ...) is not sent;
 * of a project, its schedules (``SCHEDULES``, id ``<project>:<schedule>``), each
   when the caller may list that schedule (``work:ListSchedules`` on its own name);
   a schedule document of another project's id is not sent;
@@ -177,8 +177,9 @@ SSE_HEADERS = {
     "X-Accel-Buffering": "no",
 }
 # The documents of a project's partition that the board reads; each names its task in
-# its id: the task id, or ``<task>:...``. A run named so was written with a stage
-# change of its task (``<task>:<version>:<op>:run``); a run with its own id names none.
+# its id: the task id, or ``<task>:...``. Each run is named so (``<task>:<id>``, or
+# ``<task>:<version>:<op>:run`` when a stage change wrote it), but those that an older
+# server started: their id names no task.
 TASK_COLLECTIONS = frozenset(
     {
         "task_cards",

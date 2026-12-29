@@ -171,6 +171,11 @@ describe('the runs', () => {
     expect(runsSummary([fakeRun('n', { status: 'needs_you' })])).toEqual({ label: 'Needs you', tone: 'warning' });
     expect(runsSummary([fakeRun('f', { status: 'failed' })])).toEqual({ label: 'Last run: did not start', tone: 'destructive' });
     expect(runsSummary([])).toBeNull();
+    // One that waits for a free place starts by itself: it is live, and does not count as an agent that runs.
+    const waiting = fakeRun('w', { status: 'waiting', ahead: 2 });
+    expect(isLiveRun(waiting)).toBe(true);
+    expect(runsSummary([waiting])).toEqual({ label: 'Waiting for a free place', tone: 'neutral' });
+    expect(runsSummary([waiting, fakeRun('r', { status: 'running' })])).toEqual({ label: '1 agent runs', tone: 'info' });
   });
 });
 

@@ -21,6 +21,7 @@ vi.mock('@/lib/work/changes', async (importOriginal) => {
   };
 });
 
+import { currentToasts } from '@/components/ui/toast';
 import { useAuthStore, type User } from '@/stores/auth';
 import { WorkShortcutsProvider, useShortcuts } from '@/components/work/work-shortcuts';
 import { WorkspaceWorkProvider } from '@/components/work/workspace-work';
@@ -316,6 +317,22 @@ describe('TaskPanel: runs', () => {
     await mounted!.click(confirm ?? null);
     await mounted!.flush();
     expect(api.stopRun).toHaveBeenCalledWith(7, 'mine');
+  });
+
+  it('says how many starts are ahead of a run that waits for a free place, and Stop ends its wait', async () => {
+    const waiting = fakeRun('w', { status: 'waiting', session_id: null, ahead: 2 });
+    const { api } = fakeApi(fakeDetail(task(), { runs: [waiting] }));
+    api.stopRun.mockResolvedValue({ ...waiting, status: 'stopped', ahead: null });
+    await render(api);
+    expect($('work-run')?.textContent).toContain('Waiting for a free place');
+    expect($('work-run-wait')?.textContent).toBe('2 agents are ahead. It starts by itself.');
+    await mounted!.click($('work-run-stop'));
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog?.textContent).toContain('Stop this wait?');
+    await mounted!.click(Array.from(dialog?.querySelectorAll('button') ?? []).find((b) => b.textContent === 'Stop') ?? null);
+    await mounted!.flush();
+    expect(api.stopRun).toHaveBeenCalledWith(7, 'w');
+    expect(currentToasts().map((toast) => toast.title)).toContain('The agent no longer waits');
   });
 
   it('gives no Stop without StopRun', async () => {

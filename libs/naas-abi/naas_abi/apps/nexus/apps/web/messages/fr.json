@@ -13920,6 +13920,7 @@
     },
     "runs": {
       "mark": {
+        "waiting": "attend une place",
         "needsYou": "attend une réponse",
         "starting": "démarre",
         "running": "en cours",
@@ -13928,6 +13929,7 @@
         "exited": "terminé"
       },
       "status": {
+        "waiting": "En attente d’une place libre",
         "starting": "Démarrage",
         "running": "En cours",
         "needs_you": "En attente de vous",
@@ -13951,7 +13953,12 @@
       "openSession": "Ouvrir la session",
       "stop": "Arrêter",
       "stopTitle": "Arrêter cette exécution ?",
-      "stopDetail": "{agent} s’arrête définitivement. Sa session et ce qu’il a fait restent sur la tâche."
+      "stopDetail": "{agent} s’arrête définitivement. Sa session et ce qu’il a fait restent sur la tâche.",
+      "next": "C’est le prochain. Il démarre automatiquement.",
+      "ahead": "{count, plural, one {# agent passe avant lui.} other {# agents passent avant lui.}} Il démarre automatiquement.",
+      "waitEnded": "L’agent n’attend plus",
+      "endWaitTitle": "Arrêter cette attente ?",
+      "endWaitDetail": "{agent} ne démarrera plus automatiquement."
     },
     "author": {
       "agent": "Agent",

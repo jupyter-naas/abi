@@ -5,7 +5,8 @@
  * opens its agent session, read only, from the run's events route (anyone who may read the
  * task reads it). Its owner gets a link to the session's page, where they prompt and answer.
  * Stop (`StopRun`) says the true result: a stop that this server cannot do is refused, and
- * the refusal shows. Start (`StartRun`) starts an agent of the task's column that starts by hand.
+ * the refusal shows. A run that waits for a free place says how many starts are ahead, and Stop
+ * ends its wait. Start (`StartRun`) starts an agent of the task's column that starts by hand.
  */
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
@@ -28,6 +29,7 @@ import {
   runStateLabel,
   runStateTone,
 } from '@/lib/work/task-panel';
+import { placeWait } from '@/lib/work/board-model';
 import { may, type Run } from '@/lib/work/types';
 import type { PanelState } from './panel-state';
 
@@ -93,7 +95,7 @@ export function TaskRuns({ panel, sessionsApi }: { panel: PanelState; sessionsAp
         toast({ tone: 'error', title: t('notStopped'), detail: run.error ?? t('stillLive') });
         panel.reload();
       } else {
-        toast({ tone: 'success', title: t('stoppedNow') });
+        toast({ tone: 'success', title: stopping.status === 'waiting' ? t('waitEnded') : t('stoppedNow') });
         panel.done();
       }
     } catch (error) {
@@ -149,6 +151,7 @@ export function TaskRuns({ panel, sessionsApi }: { panel: PanelState; sessionsAp
             <ul className="work-panel-runs" aria-label={t('runsIn', { column: group.label })}>
               {group.runs.map((run) => {
                 const live = isLiveRun(run);
+                const wait = placeWait(run);
                 const expanded = open === run.id && run.session_id !== null;
                 const agent = agentLabel(definition, run.agent);
                 return (
@@ -193,6 +196,11 @@ export function TaskRuns({ panel, sessionsApi }: { panel: PanelState; sessionsAp
                         )}
                       </span>
                     </div>
+                    {wait && (
+                      <p className="work-panel-run-wait" data-testid="work-run-wait">
+                        {wait}
+                      </p>
+                    )}
                     {run.error && <p className="work-panel-run-error">{run.error}</p>}
                     {expanded && run.session_id && (
                       <div className="work-panel-run-session" data-testid="work-run-session">
@@ -219,10 +227,10 @@ export function TaskRuns({ panel, sessionsApi }: { panel: PanelState; sessionsAp
       )}
       <ConfirmDialog
         open={stopping !== null}
-        title={t('stopTitle')}
+        title={stopping?.status === 'waiting' ? t('endWaitTitle') : t('stopTitle')}
         description={
           stopping
-            ? t('stopDetail', { agent: agentLabel(definition, stopping.agent) })
+            ? t(stopping.status === 'waiting' ? 'endWaitDetail' : 'stopDetail', { agent: agentLabel(definition, stopping.agent) })
             : undefined
         }
         confirmLabel={t('stop')}
