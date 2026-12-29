@@ -128,6 +128,11 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.service import (
     _scope_cache_key,
 )
 from naas_abi.apps.nexus.apps.api.app.services.graph.sharing import share_new_graph
+from naas_abi.apps.nexus.apps.api.app.services.graph.timeline import (
+    MAX_ITEMS,
+    MAX_PICKED,
+    TimelineSearch,
+)
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares, guard
 from naas_abi.apps.nexus.apps.api.app.services.workspace_activity.recorder import (
@@ -227,6 +232,42 @@ class PathsOptions(BaseModel):
 
 
 class ExplorerPathsRequest(ExplorerRequest, PathsOptions):
+    pass
+
+
+class TimelineOptions(BaseModel):
+    """What one page of the timeline asks for (#2028)."""
+
+    class_uris: list[str] = Field(default_factory=list, max_length=500)
+    # The period, both days included; an absent one leaves its side open.
+    from_date: datetime.date | None = None
+    to_date: datetime.date | None = None
+    # Also the dates the individuals hold themselves, not only their temporal region's.
+    own_dates: bool = True
+    # The individuals no date places, instead of the dated ones.
+    undated: bool = False
+    # With them, when each was recorded, apart from its dates.
+    recorded: bool = False
+    # What the period says of these individuals, the ones it rules out included.
+    instance_uris: list[str] = Field(default_factory=list, max_length=MAX_PICKED)
+    offset: int = Field(default=0, ge=0)
+    limit: int = Field(default=TimelineSearch.limit, ge=1, le=MAX_ITEMS)
+
+    def timeline(self) -> TimelineSearch:
+        return TimelineSearch(
+            class_uris=tuple(self.class_uris),
+            since=self.from_date,
+            until=self.to_date,
+            own_dates=self.own_dates,
+            undated=self.undated,
+            recorded=self.recorded,
+            instance_uris=tuple(self.instance_uris),
+            offset=self.offset,
+            limit=self.limit,
+        )
+
+
+class ExplorerTimelineRequest(ExplorerRequest, TimelineOptions):
     pass
 
 
@@ -374,6 +415,21 @@ async def explorer_paths(
     )
 
 
+@router.post("/explorer/timeline", dependencies=READ)
+async def explorer_timeline(
+    request: ExplorerTimelineRequest,
+    user: User = Depends(get_current_user_required),
+    graph_service: GraphService = Depends(get_graph_service),
+) -> dict[str, Any]:
+    """The individuals with the dates that place them in time, page by page."""
+    graph_service = await graph_section_service(graph_service, user.id, request.workspace_id)
+    return await _scoped_read(
+        graph_service.explorer_timeline(
+            request.workspace_id, request.graph_uris, request.timeline()
+        )
+    )
+
+
 async def _workspace_names(workspace_ids: set[str]) -> dict[str, str]:
     """``{workspace id: name}`` of the workspaces given; none when the database is out."""
     if not workspace_ids:
@@ -451,6 +507,10 @@ class ScopedExplorerNeighborsRequest(ScopedExplorerRequest):
 
 
 class ScopedExplorerPathsRequest(ScopedExplorerRequest, PathsOptions):
+    pass
+
+
+class ScopedExplorerTimelineRequest(ScopedExplorerRequest, TimelineOptions):
     pass
 
 
@@ -585,6 +645,15 @@ def _explorer_routes(prefix: str, scoped: Any, dependencies: list[Any]) -> None:
         scope = service.access_scope.workspace_id
         return await _scoped_read(
             service.explorer_paths(scope, request.graph_uris, request.search())
+        )
+
+    @router.post(f"{prefix}/timeline", dependencies=dependencies)
+    async def scoped_explorer_timeline(
+        request: ScopedExplorerTimelineRequest, service: GraphService = Depends(scoped)
+    ) -> dict[str, Any]:
+        scope = service.access_scope.workspace_id
+        return await _scoped_read(
+            service.explorer_timeline(scope, request.graph_uris, request.timeline())
         )
 
 

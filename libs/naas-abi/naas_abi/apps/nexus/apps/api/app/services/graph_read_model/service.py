@@ -26,12 +26,14 @@ import logging
 import random
 from collections.abc import Awaitable, Callable, Iterable
 from concurrent.futures import Future
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any, TypeVar
 
 from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.debounce import Debouncer
 from naas_abi.apps.nexus.apps.api.app.services.graph_read_model.port import (
     GRAPH,
+    GRAPH_STATS_VERSION,
     ONTOLOGY,
     CatalogQuery,
     GraphRecord,
@@ -196,9 +198,14 @@ class GraphReadModelService(IGraphProjector, IGraphReadModelReader):
         key = f"{GRAPH}:{iri}"
         self.debouncer.cancel(key)
         self._changed_at.pop(key, None)
-        stats = await self._off_loop(self._graph_source().stats, iri)
-        await self.stats_store.write(stats)
+        stats = await self._write_graph_stats(iri)
         self.debouncer.schedule(f"{_TERMS}:{iri}", 0)
+        return stats
+
+    async def _write_graph_stats(self, iri: str) -> GraphStats:
+        stats = await self._off_loop(self._graph_source().stats, iri)
+        stats = replace(stats, data={**stats.data, "version": GRAPH_STATS_VERSION})
+        await self.stats_store.write(stats)
         return stats
 
     def ontology_written(self, path: str) -> None:
@@ -257,8 +264,7 @@ class GraphReadModelService(IGraphProjector, IGraphReadModelReader):
     async def count_graph(self, iri: str) -> GraphStats:
         """Count ``iri`` and index its terms, from the store. Raises."""
         source = self._graph_source()
-        stats = await self._off_loop(source.stats, iri)
-        await self.stats_store.write(stats)
+        stats = await self._write_graph_stats(iri)
         terms: list[GraphTerm] = await self._off_loop(source.terms, iri)
         await self.terms.index(iri, terms)
         return stats
@@ -416,7 +422,7 @@ class GraphReadModelService(IGraphProjector, IGraphReadModelReader):
             return full or subject not in current or subject in changed
 
         for iri in graph_iris:
-            if not due(iri):
+            if not due(iri) and current[iri].data.get("version") == GRAPH_STATS_VERSION:
                 continue
             try:
                 await self.count_graph(iri)

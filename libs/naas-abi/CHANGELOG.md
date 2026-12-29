@@ -121,6 +121,56 @@
 
 <!-- version list -->
 
+## v8.43.0 (2026-12-29)
+
+### Bug Fixes
+
+- **graph**: Keep an individual of several classes in Timeline's network, and count a graph once per
+  version ([#2028](https://github.com/jupyter-naas/abi/pull/2028),
+  [`6c7dbd5`](https://github.com/jupyter-naas/abi/commit/6c7dbd50db57380094b4cd4939962338713ea47d))
+
+- **graph**: Timeline says that its dates could not be read, the graph's figures there or not
+  ([#2028](https://github.com/jupyter-naas/abi/pull/2028),
+  [`0b1abf2`](https://github.com/jupyter-naas/abi/commit/0b1abf2938955cd86786c8e913117ae50edfa84e))
+
+### Features
+
+- **graph**: Read the dates graphs carry, and individuals in time
+  ([#2028](https://github.com/jupyter-naas/abi/pull/2028),
+  [`e6d00f5`](https://github.com/jupyter-naas/abi/commit/e6d00f564ae8b47ecb6b5d560d7675365099b8db))
+
+- **graph**: Timeline leads with the BFO temporal regions, other dates on demand
+  ([#2028](https://github.com/jupyter-naas/abi/pull/2028),
+  [`0d1fd21`](https://github.com/jupyter-naas/abi/commit/0d1fd2140074a999cd113f8618ce0fb9cfdd1894))
+
+- **graph**: Timeline places the individuals of a graph in time
+  ([#2028](https://github.com/jupyter-naas/abi/pull/2028),
+  [`88e646b`](https://github.com/jupyter-naas/abi/commit/88e646bdea47632cdcbcc5c64fc8e21a4bbe030d))
+
+- **graph**: Timeline shows recorded dates on demand, for the undated only
+  ([#2028](https://github.com/jupyter-naas/abi/pull/2028),
+  [`779301b`](https://github.com/jupyter-naas/abi/commit/779301b0caa13ecd65ecc153b35c6aef3c2f74ee))
+
+### Performance Improvements
+
+- **graph**: Shorter timeline queries, and class names from the catalog
+  ([#2028](https://github.com/jupyter-naas/abi/pull/2028),
+  [`f9ad20a`](https://github.com/jupyter-naas/abi/commit/f9ad20a230337350c6c189ca9f0a8e1705e343d2))
+
+### Refactoring
+
+- **graph**: One rule for the dates Timeline shows, and a faster first page
+  ([#2028](https://github.com/jupyter-naas/abi/pull/2028),
+  [`b8ea033`](https://github.com/jupyter-naas/abi/commit/b8ea0331f1239ed32d0130a819f3ec1b60f7df11))
+
+- **graph**: One selected-instance panel, simpler Timeline reads, whole tabs on narrow pages
+  ([#2028](https://github.com/jupyter-naas/abi/pull/2028),
+  [`1794b57`](https://github.com/jupyter-naas/abi/commit/1794b577d68a3ba5b39c5421b81ba624b7b0433c))
+
+
+## v8.42.0 (2026-12-29)
+
+
 ## v8.41.0 (2026-12-29)
 
 ### Bug Fixes

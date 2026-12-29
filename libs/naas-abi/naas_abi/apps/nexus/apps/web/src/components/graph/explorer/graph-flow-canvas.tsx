@@ -40,6 +40,8 @@ export type CanvasNode = {
   size?: number;
   pinned?: boolean;
   expanded?: boolean;
+  /** Its border says it is not a certainty (Timeline): `maybe` dashed, `undated` dotted. */
+  outline?: 'maybe' | 'undated';
 };
 export interface CanvasEdge {
   id: string;
@@ -74,6 +76,7 @@ const CardNode = memo(function CardNode({ data }: NodeProps<Node<CardData>>) {
     <div
       className={['graph-canvas-card', data.selected && 'is-selected', data.dimmed && 'is-dimmed', data.focus && 'is-focus'].filter(Boolean).join(' ')}
       style={{ borderColor: data.selected ? undefined : data.border }}
+      data-outline={data.outline}
       title={data.detail ? `${data.label}\n${data.detail}` : data.label}
     >
       <Handle type="target" position={Position.Top} style={CENTER} isConnectable={false} />

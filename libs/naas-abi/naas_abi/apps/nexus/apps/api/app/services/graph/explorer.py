@@ -19,7 +19,7 @@ from naas_abi.apps.nexus.apps.api.app.services.graph.query.sparql_safe import (
     sparql_is_permission,
     sparql_string_literal,
 )
-from naas_abi.apps.nexus.graph_policy_config import is_platform_graph
+from naas_abi.apps.nexus.graph_policy_config import SCHEMA_GRAPH, is_platform_graph
 from naas_abi_core.services.iam.action_types import is_permission
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError, ResourceNotFoundError
 from naas_abi_core.services.triple_store.TripleStorePorts import Exceptions as TripleStoreErrors
@@ -479,6 +479,8 @@ def graph_snapshot(store: QueryStore, graph_uri: str, skip: Iterable[str] = ()) 
         # links between classes. `None` until computed; never a KPI.
         "relation_counts": None,
         "class_links": None,
+        # What dates the graph carries (#2028, ``timeline.temporal_inventory``).
+        "temporal": None,
         "composition_unavailable": [],
         "unavailable": [],
         # Failed because the store was unreachable, not because of the data.
@@ -609,6 +611,12 @@ def graph_snapshot(store: QueryStore, graph_uri: str, skip: Iterable[str] = ()) 
     def class_links() -> None:
         snapshot["class_links"] = graph_class_links(store, graph_uri)
 
+    def temporal() -> None:
+        # ``timeline`` reads through this module: imported when used.
+        from naas_abi.apps.nexus.apps.api.app.services.graph import timeline
+
+        snapshot["temporal"] = timeline.temporal_inventory(store, graph_uri, SCHEMA_GRAPH)
+
     skipped = set(skip)
     for metric, compute, companion in (
         ("predicates", predicates, None),
@@ -627,16 +635,17 @@ def graph_snapshot(store: QueryStore, graph_uri: str, skip: Iterable[str] = ()) 
                 snapshot["transient"].append(companion)
     # The composition is a nicety of the Overview: a failure leaves it unknown, never
     # the graph's figures unavailable.
-    if "class_links" in skipped:
-        snapshot["composition_unavailable"].append("class_links")
-    else:
+    for part, compute in (("class_links", class_links), ("temporal", temporal)):
+        if part in skipped:
+            snapshot["composition_unavailable"].append(part)
+            continue
         try:
-            class_links()
+            compute()
         except Exception as exc:
             if _is_transient(exc):
                 raise
-            logger.warning("Explorer: class links unavailable for %s: %s", graph_uri, exc)
-            snapshot["composition_unavailable"].append("class_links")
+            logger.warning("Explorer: %s unavailable for %s: %s", part, graph_uri, exc)
+            snapshot["composition_unavailable"].append(part)
     return snapshot
 
 
@@ -851,8 +860,10 @@ RELATION_TYPE_LIMIT = 50
 
 def composition(snapshots: list[dict[str, Any]]) -> dict[str, Any]:
     """The selection's composition from its snapshots (#2024): relation types (IRI-object
-    triples per predicate, summed) and the links between classes (summed per pair).
-    `None` when no snapshot has computed it yet (one taken before it existed)."""
+    triples per predicate, summed), the links between classes (summed per pair) and the
+    dates (#2028). `None` when no snapshot has computed it yet (one taken before it existed)."""
+    from naas_abi.apps.nexus.apps.api.app.services.graph.timeline import merge_inventories
+
     counted = [s["relation_counts"] for s in snapshots if s.get("relation_counts") is not None]
     linked = [s["class_links"] for s in snapshots if s.get("class_links") is not None]
     predicates: dict[str, int] = {}
@@ -881,6 +892,7 @@ def composition(snapshots: list[dict[str, Any]]) -> dict[str, Any]:
         ]
         if linked
         else None,
+        "temporal": merge_inventories(snapshots),
     }
 
 

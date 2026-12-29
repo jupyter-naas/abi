@@ -74,6 +74,10 @@ READS_BY_POST: tuple[ReadByPost, ...] = (
         "/api/graph/explorer/paths",
         "reads graphs: the body names the workspace, graphs and the two instances to link",
     ),
+    _graph(
+        "/api/graph/explorer/timeline",
+        "reads graphs: the body names the workspace, graphs and the period to place dates in",
+    ),
     ReadByPost(
         "/api/graph/explorer/recount",
         "counts one graph's triples again; changes no triple, only its cached figures",

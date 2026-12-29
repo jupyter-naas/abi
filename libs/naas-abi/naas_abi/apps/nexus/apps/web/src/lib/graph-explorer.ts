@@ -1,6 +1,7 @@
 import { msg, type Text } from '@/i18n/message';
 import type { DictionaryTerm } from './ontology-dictionary-tree';
 import type { FeatureResource } from './feature-office-agents';
+import type { TemporalInventory } from './graph-timeline';
 
 export interface ExplorerGraph {
   id: string;
@@ -71,6 +72,8 @@ export interface ExplorerOverview {
   relation_types?: Array<{ uri: string; label: string; count: number }> | null;
   /** Relations aggregated by the classes of their ends (#2024); null until the counts are refreshed. */
   class_links?: Array<{ source: string; target: string; count: number }> | null;
+  /** The dates the graph carries, by property and class (#2028); null until the counts are refreshed. */
+  temporal?: TemporalInventory | null;
 }
 export type ExplorerCatalog = Pick<ExplorerOverview, 'permissions' | 'graphs' | 'selected_graphs' | 'classes' | 'pending'>;
 
@@ -288,7 +291,7 @@ export type KnowledgeGraphTarget =
 /** Where Explore reads: as the Knowledge graph page, or the caller's own graphs (Account › My graphs, #2347). */
 export type ExplorerTarget = KnowledgeGraphTarget | { scope: 'me' };
 
-export type ExplorerRead = 'catalog' | 'overview' | 'instances' | 'network' | 'neighbors' | 'paths' | 'recount' | 'opening';
+export type ExplorerRead = 'catalog' | 'overview' | 'instances' | 'network' | 'neighbors' | 'paths' | 'timeline' | 'recount' | 'opening';
 
 /** The Explorer route and body of a read: a workspace names itself, the platform reads the
  *  admin routes (`/api/graph/admin/explorer/…`), an organization its own

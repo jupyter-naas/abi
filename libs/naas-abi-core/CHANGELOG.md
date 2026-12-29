@@ -24,6 +24,15 @@
 
 <!-- version list -->
 
+## v7.16.0 (2026-12-29)
+
+### Refactoring
+
+- **naas-abi-core**: Remove the unused versionstore package
+  ([#865](https://github.com/jupyter-naas/abi/pull/865),
+  [`27df7ba`](https://github.com/jupyter-naas/abi/commit/27df7bac3c04d299cc8e241d08ba781b28dac80f))
+
+
 ## v7.15.0 (2026-12-28)
 
 

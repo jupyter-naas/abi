@@ -313,11 +313,13 @@ async def test_every_read_of_the_explorer_answers_over_the_organizations_graph(w
     assert paths["paths"][0]["nodes"] == [acme, linked]
     ends = {end["uri"]: end["class_label"] for end in paths["individuals"]}
     assert ends[acme] == "Nexus Organization"
+    undated = await read("timeline", undated=True, class_uris=[ORGANIZATION])
+    assert [row["label"] for row in undated["items"]] == ["Acme"]
     await read("recount", graph_uri=ACME)
     # Another organization's graph, or the platform's, through one's own organization.
     ends = {"source_uri": acme, "target_uri": linked}
     for other in (GLOBEX, PLATFORM_GRAPH):
-        for name, body in (("instances", {}), ("paths", ends)):
+        for name, body in (("instances", {}), ("paths", ends), ("timeline", {})):
             response = await world.post(
                 "alice", f"/organizations/acme/explorer/{name}", {"graph_uris": [other], **body}
             )

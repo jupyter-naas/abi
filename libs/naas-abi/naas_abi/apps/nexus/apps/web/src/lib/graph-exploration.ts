@@ -2,6 +2,7 @@ import { msg, type Message } from '@/i18n/message';
 import { BFO_BUCKET_BY_TYPE, BFO_BUCKET_DEFS, type BfoBucketDef } from './bfo-buckets';
 import type { ExplorerClass } from './graph-explorer';
 import type { PathsQuery } from './graph-paths';
+import type { TimelineState } from './graph-timeline';
 
 /**
  * The Network tab as an exploration workspace (#2023): four modes over one shared
@@ -12,18 +13,13 @@ import type { PathsQuery } from './graph-paths';
  */
 
 export type ExplorationMode = 'explore' | 'clusters' | 'paths' | 'timeline';
-/**
- * Each mode with what it is for (its tab's hover), as catalog messages (`graph.exploration.modes`);
- * `planned`: when a mode still to come is due.
- */
-export const EXPLORATION_MODES: Array<{ id: ExplorationMode; label: Message; description: Message; planned?: string }> = [
+/** Each mode with what it is for (its tab's hover), as catalog messages (`graph.exploration.modes`). */
+export const EXPLORATION_MODES: Array<{ id: ExplorationMode; label: Message; description: Message }> = [
   { id: 'explore', label: msg('graph.exploration.modes.explore.label'), description: msg('graph.exploration.modes.explore.description') },
   { id: 'clusters', label: msg('graph.exploration.modes.clusters.label'), description: msg('graph.exploration.modes.clusters.description') },
   { id: 'paths', label: msg('graph.exploration.modes.paths.label'), description: msg('graph.exploration.modes.paths.description') },
-  { id: 'timeline', label: msg('graph.exploration.modes.timeline.label'), description: msg('graph.exploration.modes.timeline.description'), planned: 'Jan 2027' },
+  { id: 'timeline', label: msg('graph.exploration.modes.timeline.label'), description: msg('graph.exploration.modes.timeline.description') },
 ];
-/** The modes a graph offers today: a planned one (Timeline) stays hidden until it lands. */
-export const SHOWN_EXPLORATION_MODES = EXPLORATION_MODES.filter((mode) => !mode.planned);
 export type ExploreLayout = 'zones' | 'force' | 'radial';
 /** The layouts of Explore; their names and hovers are the catalog's (`graph.exploration.layouts`). */
 export const EXPLORE_LAYOUTS: ExploreLayout[] = ['force', 'radial', 'zones'];
@@ -82,6 +78,8 @@ export interface ExplorationState {
   seed: string;
   /** What Paths searches (#2027): its ends and options, and the search last asked for. */
   paths?: PathsQuery;
+  /** What Timeline shows (#2028): its view, its period and the classes left out. */
+  timeline?: TimelineState;
   /** What the last step could not load (budget reached, page cut). */
   notice: Message | null;
 }

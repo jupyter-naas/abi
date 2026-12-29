@@ -4034,12 +4034,7 @@
       "mostLinked": "Most linked to",
       "composition": "Composition",
       "explore": "Explore",
-      "moreClasses": "And {count, plural, one {# more class} other {# more classes}}.",
-      "pending": {
-        "planned": "<strong>{title} is planned for {planned}</strong> (#{issue}); nothing here is simulated.",
-        "shows": "It will show",
-        "needs": "It waits for"
-      }
+      "moreClasses": "And {count, plural, one {# more class} other {# more classes}}."
     },
     "individualPage": {
       "saveFailed": "The change could not be saved. Please try again.",
@@ -4193,22 +4188,7 @@
       "unavailableDescription": "It does not exist, or you do not have access to it."
     },
     "networkBar": {
-      "modes": "Network modes",
-      "plannedFor": "Planned for {when}"
-    },
-    "networkWorkspace": {
-      "timeline": {
-        "title": "Timeline",
-        "shows": {
-          "process": "A process timeline: roles, mandates, projects, processes and events as rows and intervals",
-          "network": "A temporal network: the relations active at a date or over a period",
-          "undated": "Relations with no known date in a group of their own, never read as active or inactive"
-        },
-        "needs": {
-          "inventory": "An inventory of the temporal properties the ontologies and this graph carry (event dates, process start and end, validity of relations)",
-          "dates": "Keeping event dates apart from import and assertion dates, which the graph does not record yet"
-        }
-      }
+      "modes": "Network modes"
     },
     "pathsMode": {
       "options": "Search options",
@@ -4549,6 +4529,73 @@
       "loadingRelations": "Loading available relations…",
       "noObjectProperties": "No object properties found for this class.",
       "assignClassForRelations": "Assign a class to this instance to add relations."
+    },
+    "timelineMode": {
+      "options": "Timeline options",
+      "classes": "Classes",
+      "view": "View",
+      "when": "When",
+      "graph": "Timeline",
+      "views": {
+        "process": "Process timeline",
+        "network": "Temporal network"
+      },
+      "atDate": "At a date",
+      "overPeriod": "Over a period",
+      "date": "Date",
+      "from": "From",
+      "to": "To",
+      "clear": "Clear the period",
+      "count": "{count, plural, =1 {# dated instance} other {# dated instances}}",
+      "countMore": "{count, number}+ dated instances",
+      "loading": "Reading the dates…",
+      "failed": "Could not read the timeline.",
+      "badPeriod": "Pick a period that starts before it ends.",
+      "noClassPicked": "Select a class to place its instances in time.",
+      "none": "No instance of this graph carries a date that places it in time.",
+      "noneInPeriod": "No instance has dates in this period.",
+      "now": "Now",
+      "uncertain": "Not certain in this period",
+      "uncertainHint": "Their dates leave it open: an end or a start that is not stated, a date given by its year, or an end before the start.",
+      "undated": "No known date",
+      "undatedHint": "Nothing says when they took place, so nothing says whether they are in a period.",
+      "noDate": "No date",
+      "interval": "{start} – {end}",
+      "startUnknown": "start not stated",
+      "endUnknown": "end not stated",
+      "contradictory": "Ends before it starts",
+      "dates": "Dates",
+      "moreDates": "{count, plural, =1 {# more date} other {# more dates}}",
+      "close": "Back to the timeline",
+      "notCounted": "The dates of this graph were not counted yet: Recount lists the properties that carry them.",
+      "families": {
+        "process": "Process start and end",
+        "validity": "Validity",
+        "interval": "Start and end",
+        "event": "Events",
+        "recorded": "Recorded or imported"
+      },
+      "recordedHint": "When the data was written, not when things happened.",
+      "shownDates": "Dates shown",
+      "regions": "Temporal regions (BFO)",
+      "regionsHint": "Always shown: the first and last instants of the region an instance occupies.",
+      "own": "Dates in properties",
+      "ownHint": "The dates an instance holds itself, such as a hire date. Start or end is read from the property's name.",
+      "showOwn": "Show the dates in properties",
+      "noneByRegion": "No instance of this graph occupies a dated temporal region.",
+      "recordedOption": "Recorded dates",
+      "recordedOptionHint": "Only for the instances with no other date.",
+      "recordedOn": "Recorded {date}",
+      "undatedRecordedHint": "Nothing says when they took place. A hollow mark shows when the data was recorded.",
+      "standing": {
+        "in": "Certain",
+        "maybe": "Not certain",
+        "undated": "No known date",
+        "noRegion": "No dated temporal region"
+      },
+      "networkCut": "The network of the {count, plural, =1 {latest instance} other {# latest instances}} only: narrow the classes or the period to see the others.",
+      "relationsCut": "The first {count, plural, =1 {relation} other {# relations}} only.",
+      "leftOut": "{count, plural, =1 {# linked instance is left out: its dates rule it out.} other {# linked instances are left out: their dates rule them out.}}"
     }
   },
   "ontology": {
