@@ -83,7 +83,12 @@ class RunsTargetRules:
         latest = (
             await self._landings.get(task_id) if self._landings is not None else None
         )
-        return latest is not None and latest.status is LandingStatus.LANDED
+        # One that finished with nothing on a branch (`TaskLanding.nothing`) has its work still.
+        return (
+            latest is not None
+            and latest.status is LandingStatus.LANDED
+            and latest.nothing is None
+        )
 
     async def landing(self, task_id: int) -> str | None:
         """Its latest landing is landing or discarding, or one is on its way: it read the branch already."""

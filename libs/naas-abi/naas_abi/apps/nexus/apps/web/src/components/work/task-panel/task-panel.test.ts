@@ -27,9 +27,11 @@ import { WorkShortcutsProvider, useShortcuts } from '@/components/work/work-shor
 import { WorkspaceWorkProvider } from '@/components/work/workspace-work';
 import { WorkApiError, type WorkApi } from '@/lib/work/api';
 import type { AgentSessionsApi } from '@/lib/agent-sessions/api';
-import type { Project, Task, TaskDetail } from '@/lib/work/types';
-import { fakeDetail, fakeEvent, fakeRun, fakeTask, fakeWorkflow } from '@/lib/work/work.testkit';
+import { followChanges } from '@/lib/work/changes';
+import type { Project, Task, TaskDetail, TaskLandingState } from '@/lib/work/types';
+import { fakeDetail, fakeEvent, fakeLanding, fakeRun, fakeTask, fakeWorkflow } from '@/lib/work/work.testkit';
 import { MAX_FILE_BYTES } from '@/lib/work/task-panel';
+import { CHANGES_READ_DELAY_MS } from './use-changes';
 import { TaskPanel, type TaskPanelProps } from './task-panel';
 
 const PROJECT: Project = {
@@ -65,6 +67,12 @@ afterEach(async () => {
   document.body.innerHTML = '';
 });
 
+/** What `GET /landing` gives; with `nothing`, the task finished with nothing to land. */
+function landingState(id: number, nothing: string | null = null): TaskLandingState {
+  const landing = nothing === null ? null : fakeLanding(id, { status: 'landed', nothing });
+  return { task_id: id, landing, pull_request: null, opening: false, starting: false, lands: true };
+}
+
 /** A fake work API: `detail` is what the task read gives (change it to change the next read). */
 function fakeApi(start: TaskDetail) {
   const state = { detail: start };
@@ -77,6 +85,9 @@ function fakeApi(start: TaskDetail) {
     moveTask: vi.fn(async (_id: number, stage: string) => ({ ...state.detail.task, stage, allowed: null })),
     approveStage: vi.fn(async () => ({ ...state.detail.task, stage: 'done', allowed: null })),
     archiveTask: vi.fn(),
+    landing: vi.fn(async (id: number) => landingState(id)),
+    rounds: vi.fn(async () => ({ items: [] })),
+    changes: vi.fn(async () => ({ task_id: 7, files: [], nothing: 'no_repository', reason: 'Nothing to land.' })),
     unarchiveTask: vi.fn(),
     deleteTask: vi.fn(),
     addNote: vi.fn(),
@@ -443,6 +454,125 @@ describe('TaskPanel: delete', () => {
     expect(api.deleteTask).toHaveBeenCalledWith(7);
     expect(onClose).toHaveBeenCalledOnce();
     expect(api.task.mock.calls.length).toBe(reads);
+  });
+});
+
+describe('TaskPanel: a task with nothing to land', () => {
+  const NOTICE = "Nothing to land: the project named no repository when this task finished. The work is only in the task's sandbox and files.";
+  const dialog = () => document.querySelector('[role="dialog"]');
+  const inDialog = (label: string) => Array.from(dialog()?.querySelectorAll('button') ?? []).find((b) => b.textContent === label) ?? null;
+
+  /** `holds`: the tasks that hold the only copy of their work; `fails`: those whose landing is not read. */
+  async function open(holds: number[], subtasks: number[] = [], fails: number[] = []) {
+    const { api } = fakeApi(fakeDetail(task({ stage: 'done', subtask_ids: subtasks, allowed: [...MEMBER, 'DeleteTask'] })));
+    api.landing.mockImplementation(async (id: number) => {
+      if (fails.includes(id)) throw new WorkApiError('unavailable', 503, 'No answer');
+      return landingState(id, holds.includes(id) ? 'no_repository' : null);
+    });
+    api.archiveTask.mockResolvedValue(undefined);
+    await render(api);
+    return api;
+  }
+
+  async function askDelete() {
+    const trigger = $('work-task-menu') as HTMLElement;
+    await act(async () => {
+      trigger.focus();
+      trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    await mounted!.flush();
+    const item = Array.from(document.querySelectorAll('[role="menuitem"]')).find((el) => el.textContent?.includes('Delete the task'));
+    await mounted!.click(item ?? null);
+    await mounted!.flush();
+  }
+
+  it('says so at the top of the page, on each tab', async () => {
+    await open([7]);
+    expect($('work-nothing-to-land')?.textContent).toBe(NOTICE);
+    const changes = Array.from(document.querySelectorAll('[role="tab"]')).find((tab) => tab.textContent === 'Changes');
+    await mounted!.click(changes ?? null);
+    await mounted!.flush();
+    expect($('work-tab-task')?.hasAttribute('hidden')).toBe(true);
+    expect($('work-nothing-to-land')?.closest('[hidden]')).toBeNull();
+  });
+
+  it('says nothing more once the task is worked on again: its landing is gone', async () => {
+    const api = await open([7]);
+    expect($('work-nothing-to-land')).not.toBeNull();
+    api.landing.mockImplementation(async (id: number) => landingState(id));
+    const [{ onChange }] = vi.mocked(followChanges).mock.lastCall!;
+    await act(async () => {
+      onChange({ workspace: 'ws', project: 1, documents: [{ collection: 'task_landings', id: '7', deleted: true }] });
+      await new Promise((resolve) => setTimeout(resolve, CHANGES_READ_DELAY_MS + 50));
+    });
+    await mounted!.flush();
+    expect($('work-nothing-to-land')).toBeNull();
+    await askDelete();
+    expect(dialog()?.textContent).not.toContain('only copy');
+  });
+
+  it('says nothing for a task that landed, or whose landing was not read', async () => {
+    await open([]);
+    expect($('work-nothing-to-land')).toBeNull();
+    await mounted!.unmount();
+    await open([], [], [7]);
+    expect($('work-nothing-to-land')).toBeNull();
+  });
+
+  it('asks before Archive, and archives once the person confirms', async () => {
+    const api = await open([7]);
+    await mounted!.click($('work-archive'));
+    await mounted!.flush();
+    expect(dialog()?.textContent).toContain('The only copy of its work, in its sandbox and files, goes too.');
+    expect(api.archiveTask).not.toHaveBeenCalled();
+    await mounted!.click(inDialog('Archive'));
+    await mounted!.flush();
+    expect(api.archiveTask).toHaveBeenCalledExactlyOnceWith(7);
+    expect(dialog()).toBeNull();
+  });
+
+  it('archives nothing when the person cancels', async () => {
+    const api = await open([7]);
+    await mounted!.click($('work-archive'));
+    await mounted!.flush();
+    await mounted!.click(inDialog('Cancel'));
+    await mounted!.flush();
+    expect(api.archiveTask).not.toHaveBeenCalled();
+  });
+
+  it('archives any other task at once, as before', async () => {
+    const api = await open([], [8]);
+    await mounted!.click($('work-archive'));
+    await mounted!.flush();
+    expect(dialog()).toBeNull();
+    expect(api.archiveTask).toHaveBeenCalledExactlyOnceWith(7);
+  });
+
+  it("counts a parent's subtasks", async () => {
+    await open([7, 8, 9], [8, 9, 10]);
+    await mounted!.click($('work-archive'));
+    await mounted!.flush();
+    expect(dialog()?.textContent).toContain('The only copy of the work of 2 subtasks goes too.');
+  });
+
+  it('says that it could not check, never that nothing is lost', async () => {
+    const api = await open([], [], [7]);
+    await mounted!.click($('work-archive'));
+    await mounted!.flush();
+    expect(dialog()?.textContent).toContain('It could not be checked whether the only copy of its work goes too.');
+    expect(api.archiveTask).not.toHaveBeenCalled();
+    await mounted!.click(inDialog('Cancel'));
+    await askDelete();
+    expect(dialog()?.textContent).toContain('It could not be checked');
+    expect(dialog()?.textContent).not.toContain('Its agent sessions stay');
+  });
+
+  it('says it in the dialog of Delete, in place of what stays', async () => {
+    await open([7, 8], [8]);
+    await askDelete();
+    expect(dialog()?.textContent).toContain('The only copy of its work, in its sandbox and files, goes too.');
+    expect(dialog()?.textContent).toContain('The only copy of the work of 1 subtask goes too.');
+    expect(dialog()?.textContent).not.toContain('Its agent sessions stay');
   });
 });
 

@@ -594,6 +594,7 @@ async def test_show_prints_another_task_of_the_same_project_with_its_family_and_
             "pull_number": None,
             "waiting": None,
             "error": None,
+            "nothing": None,
         },
     }
     assert reply["pull_request"] is None

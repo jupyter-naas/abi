@@ -13,6 +13,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.in_memory_runs import (
 )
 from naas_abi_core.services.work.runs.domain.models import (
     Asker,
+    ForgeInfo,
     NotAsked,
     Recipient,
     RunRefused,
@@ -24,11 +25,13 @@ from naas_abi_core.services.work.runs.domain.models import (
 from naas_abi_core.services.work.runs.domain.places import StartQueue
 from naas_abi_core.services.work.runs.domain.service import (
     ASKER_NOT_READ,
+    BUILT_ANEW,
     RunService,
 )
 from naas_abi_core.services.work.runs.domain.service_test import (
     BRANCH,
     T0,
+    WEB,
     all_sessions,
     at_rest,
     brief_of,
@@ -644,6 +647,40 @@ async def test_a_round_whose_resume_fails_gets_a_new_agent_at_its_position():
     assert [r.status for r in runs] == [RunStatus.RUNNING, RunStatus.STOPPED]
     assert runs[1].id == before.id and runs[1].error.startswith("Couldn't resume it")
     assert runs[0].session_id != before.session_id
+
+
+async def test_a_builder_that_waited_starts_anew_once_its_project_names_a_repository():
+    """As with no wait: a session gets its clone only when it starts."""
+    w = await world(task(stage="ready"), task(**OTHER), places=2)
+    w.sessions.repository = False
+    first = await started(w, "build")
+    at_rest(w, first)
+    await moved(w, "review")
+    await rest(w)
+    for run in await all_sessions(w):
+        if run.live:
+            at_rest(w, run)
+            await w.service.stop(run.id)
+    w.holder = await started(w, "scoping", 7)
+    w.sessions.places = 1
+    await moved(w, "in_progress", since=T0 + timedelta(minutes=1))
+    await rest(w)
+    assert (await session(w, first.id)).status is RunStatus.WAITING
+    w.sessions.repository = True
+    w.projects.the_project = dataclasses.replace(
+        WEB, forge=ForgeInfo("acme/web"), default_branch="main"
+    )
+
+    await frees(w, w.holder)
+
+    old, new = sorted(
+        (r for r in await all_sessions(w) if r.agent == "build"),
+        key=lambda r: r.started_at,
+    )
+    assert (old.id, old.cloned, old.error) == (first.id, False, None)
+    assert not old.live and (new.status, new.cloned) == (RunStatus.RUNNING, True)
+    told = [note.body for note in await w.tasks.notes(12)]
+    assert told.count(BUILT_ANEW) == 1 and BUILT_ANEW in brief_of(w, new)
 
 
 async def restart(w):

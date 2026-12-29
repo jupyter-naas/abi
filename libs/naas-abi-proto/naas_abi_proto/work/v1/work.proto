@@ -257,6 +257,8 @@ message Landing {
   optional string waiting = 12;  // what it waits for: its checks
   optional string branch_note = 13;
   int64 version = 14;
+  // Why it is landed with nothing on a branch: no_repository (the project named none). Unset for any other landing.
+  optional string nothing = 15;
 }
 
 message PullRequestCheck {

@@ -3,7 +3,7 @@ an async function `given(task_id, landing)` that sets up the task's landing in t
 
 `landing` is the task's landing status ("landing", "landed", "failed", "conflict", and with its landing off
 "not_landed", "discarding" or "discarded"), "starting" for a landing on its way but not recorded yet (the task just
-entered Done), "unlanded" for a build in a checkout that never landed, "shared" for a build in the project's shared checkout, or
+entered Done), "no_repository" for one that landed with nothing to land as its project names no repository, "unlanded" for a build in a checkout that never landed, "shared" for a build in the project's shared checkout, or
 None for a task the work service never built."""
 
 import pytest
@@ -33,6 +33,7 @@ class ArchiveRulesContract:
             *NOTHING_TO_LAND,
             "unlanded",
             "landed",
+            "no_repository",
             "failed",
             "conflict",
             "not_landed",
@@ -51,6 +52,15 @@ class ArchiveRulesContract:
         await given(12, landing)
 
         assert await rules.auto_archivable(12)
+        assert await rules.finished(12)
+
+    async def test_a_task_that_holds_the_only_copy_of_its_work_is_finished_but_never_archived_automatically(
+        self, rules, given
+    ):
+        await given(12, "no_repository")
+
+        assert await rules.finished(12)
+        assert not await rules.auto_archivable(12)
 
     @pytest.mark.parametrize(
         "landing",
@@ -71,6 +81,7 @@ class ArchiveRulesContract:
         await given(12, landing)
 
         assert not await rules.auto_archivable(12)
+        assert not await rules.finished(12)
 
     async def test_each_task_has_its_own_landing(self, rules, given):
         await given(12, "landing")

@@ -42,6 +42,9 @@ from naas_abi_core.services.agent_session.SessionCredentials import (
     current_asked,
 )
 from naas_abi_core.services.iam.roles import WORK_ACCOUNT
+from naas_abi_core.services.work.runs.adapters.contracts.runs_contract import (
+    StartContract,
+)
 from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
     MAY_NOT_START_IT,
     AgentSessionRunEvents,
@@ -212,6 +215,22 @@ def _runs(
     )
 
 
+@pytest.mark.anyio
+class TestAgentSessionRunsStart(StartContract):
+    @pytest.fixture(autouse=True)
+    def called(self):
+        with use_call_context(CallContext(principal=user("u-1"))):
+            yield
+
+    @pytest.fixture
+    def runs(self):
+        return _runs(StartedSessions())
+
+    @pytest.fixture
+    def without_repository(self):
+        return _runs(StartedSessions(), None)
+
+
 def test_a_build_starts_with_the_project_s_repository_on_its_branch():
     sessions = StartedSessions()
     started = _start(_runs(sessions), _spec(base_remote="origin"))
@@ -219,15 +238,18 @@ def test_a_build_starts_with_the_project_s_repository_on_its_branch():
     assert start["repository"] == "github:acme/app"
     assert start["branch"] == "t/44-x"
     assert start["cut_from"] == ("main",)
-    assert started == SessionStarted("s1", base="main", base_remote="origin")
+    assert started == SessionStarted(
+        "s1", base="main", base_remote="origin", cloned=True
+    )
 
 
 def test_a_subtask_s_branch_is_cut_from_its_family_branch_then_from_the_base():
     sessions = StartedSessions()
     started = _start(_runs(sessions), _spec(family="family/7-job"))
     assert sessions.starts[0]["cut_from"] == ("family/7-job", "main")
-    # A subtask's base is its family branch's.
-    assert started == SessionStarted("s1", family_base="main")
+    assert started == SessionStarted(
+        "s1", base="family/7-job", family_base="main", cloned=True
+    )
 
 
 def test_a_new_branch_is_made_from_the_branch_the_task_names():
@@ -483,6 +505,16 @@ def test_keys_that_can_t_be_read_or_checked_are_not_known_and_the_person_is():
 
     assert _recipient(_checked(Read(fails=True))) == Recipient("u-1", None)
     assert _recipient(_checked(Slots(), fails)) == Recipient("u-1", None)
+
+
+def test_a_repository_that_can_t_be_read_counts_as_one_the_start_clones():
+    """The landing never takes work that may be on a branch for work that is nowhere else."""
+
+    def fails(workspace: str, project: int) -> str | None:
+        raise TimeoutError("no answer")
+
+    runs = AgentSessionRuns(Slots(), lambda w, p: f"c/{w}/{p}", repository_of=fails)
+    assert _recipient(runs) == Recipient("u-1", ("ORG_KEY", "GH_TOKEN"), clones=True)
 
 
 def test_a_call_for_no_person_has_no_recipient():

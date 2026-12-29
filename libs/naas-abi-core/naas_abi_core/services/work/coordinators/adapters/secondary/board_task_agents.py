@@ -184,6 +184,7 @@ class BoardTaskAgents:
             task.lands,
             landing.status.value if landing is not None else None,
             landing.started_at if landing is not None else None,
+            landing.nothing if landing is not None else None,
             parent_id=task.parent_id,
             owner_id=task.owner_id,
             linked_owners=tuple(owners.get(link.session_id) for link in task.agents),

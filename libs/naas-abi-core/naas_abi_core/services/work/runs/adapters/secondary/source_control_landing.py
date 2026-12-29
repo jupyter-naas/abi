@@ -60,6 +60,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     LandSpec,
     MergedResult,
     MergedSpec,
+    NotPushed,
     ProjectInfo,
     PullCheck,
     PullChecksFailed,
@@ -511,7 +512,7 @@ class SourceControlLands:
                 # Before "nothing to land": a branch put back onto its base after the review isn't what was reviewed.
                 raise HeadNotReviewed(None, spec.pin, head)
             if head is None:
-                raise GitRefused(not_pushed(spec.branch, repo))
+                raise NotPushed(not_pushed(spec.branch, repo))
             if (onto := branches.get(base)) is None:
                 onto = self._made(repo, base, spec.create_from, branches)
             origin = branches.get(spec.made_from) if spec.made_from else None

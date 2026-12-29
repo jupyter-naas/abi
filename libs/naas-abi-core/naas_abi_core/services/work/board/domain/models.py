@@ -599,6 +599,8 @@ class TaskWork:
     waiting: str | None = None
     landing_error: str | None = None
     agents: tuple[AgentAtWork, ...] = ()  # its live runs, newest first
+    # Why it landed with nothing on a branch: "no_repository", its project names none (`TaskLanding.nothing`).
+    nothing: str | None = None
 
 
 @dataclass(frozen=True)

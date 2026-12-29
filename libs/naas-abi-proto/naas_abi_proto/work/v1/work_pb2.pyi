@@ -351,7 +351,7 @@ class TaskDetail(_message.Message):
     def __init__(self, task: _Optional[_Union[Task, _Mapping]] = ..., notes: _Optional[_Iterable[_Union[TaskNote, _Mapping]]] = ..., files: _Optional[_Iterable[_Union[TaskFile, _Mapping]]] = ..., links: _Optional[_Iterable[_Union[TaskLink, _Mapping]]] = ..., history: _Optional[_Iterable[_Union[TaskEvent, _Mapping]]] = ..., runs: _Optional[_Iterable[_Union[TaskRun, _Mapping]]] = ...) -> None: ...
 
 class Landing(_message.Message):
-    __slots__ = ("task_id", "status", "branch", "started_at", "base", "commit", "error", "ended_at", "git_refused", "pull_request", "pull_number", "waiting", "branch_note", "version")
+    __slots__ = ("task_id", "status", "branch", "started_at", "base", "commit", "error", "ended_at", "git_refused", "pull_request", "pull_number", "waiting", "branch_note", "version", "nothing")
     TASK_ID_FIELD_NUMBER: _ClassVar[int]
     STATUS_FIELD_NUMBER: _ClassVar[int]
     BRANCH_FIELD_NUMBER: _ClassVar[int]
@@ -366,6 +366,7 @@ class Landing(_message.Message):
     WAITING_FIELD_NUMBER: _ClassVar[int]
     BRANCH_NOTE_FIELD_NUMBER: _ClassVar[int]
     VERSION_FIELD_NUMBER: _ClassVar[int]
+    NOTHING_FIELD_NUMBER: _ClassVar[int]
     task_id: int
     status: str
     branch: str
@@ -380,7 +381,8 @@ class Landing(_message.Message):
     waiting: str
     branch_note: str
     version: int
-    def __init__(self, task_id: _Optional[int] = ..., status: _Optional[str] = ..., branch: _Optional[str] = ..., started_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., base: _Optional[str] = ..., commit: _Optional[str] = ..., error: _Optional[str] = ..., ended_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., git_refused: bool = ..., pull_request: _Optional[str] = ..., pull_number: _Optional[int] = ..., waiting: _Optional[str] = ..., branch_note: _Optional[str] = ..., version: _Optional[int] = ...) -> None: ...
+    nothing: str
+    def __init__(self, task_id: _Optional[int] = ..., status: _Optional[str] = ..., branch: _Optional[str] = ..., started_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., base: _Optional[str] = ..., commit: _Optional[str] = ..., error: _Optional[str] = ..., ended_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., git_refused: bool = ..., pull_request: _Optional[str] = ..., pull_number: _Optional[int] = ..., waiting: _Optional[str] = ..., branch_note: _Optional[str] = ..., version: _Optional[int] = ..., nothing: _Optional[str] = ...) -> None: ...
 
 class PullRequestCheck(_message.Message):
     __slots__ = ("name", "state", "link")

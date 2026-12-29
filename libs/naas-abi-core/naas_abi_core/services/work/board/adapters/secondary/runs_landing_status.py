@@ -90,6 +90,7 @@ class RunsLandingStatus:
                 pull_number=landing.pull_number if landing else None,
                 waiting=landing.waiting if landing else None,
                 landing_error=landing.error if landing else None,
+                nothing=landing.nothing if landing and landed else None,
             )
         return work
 

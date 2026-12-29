@@ -55,6 +55,7 @@ def landing_data(landing: TaskLanding) -> dict[str, Value]:
         "pull_number": landing.pull_number,
         "waiting": landing.waiting,
         "acting_for": landing.acting_for,
+        "nothing": landing.nothing,
     }
 
 
@@ -79,6 +80,7 @@ def landing_of(stored: Stored) -> TaskLanding:
         pull_number=data["pull_number"],
         waiting=data["waiting"],
         acting_for=data.get("acting_for"),
+        nothing=data.get("nothing"),
         version=stored.version,
     )
 

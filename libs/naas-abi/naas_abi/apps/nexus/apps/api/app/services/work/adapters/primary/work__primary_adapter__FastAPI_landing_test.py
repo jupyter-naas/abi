@@ -29,13 +29,22 @@ from naas_abi_core.engine.call_context import as_service_account, call_subject
 from naas_abi_core.services.iam.tests.authorization_contract import nats_server
 from naas_abi_core.services.source_control.SourceControlService import repo_key
 from naas_abi_core.services.work.coordinators.domain.models import project_key
+from naas_abi_core.services.work.runs.adapters.secondary.document_landing_repository import (
+    DocumentLandingRepository,
+)
 from naas_abi_core.services.work.runs.adapters.secondary.document_run_repository import (
     DocumentRunRepository,
 )
 from naas_abi_core.services.work.runs.adapters.secondary.in_memory_source_control import (
     SourceControlWorld,
 )
-from naas_abi_core.services.work.runs.domain.models import Role, Run, RunStatus
+from naas_abi_core.services.work.runs.domain.models import (
+    LandingStatus,
+    Role,
+    Run,
+    RunStatus,
+    TaskLanding,
+)
 from naas_abi_core.services.work.runs.domain.providers import AgentPreset
 from naas_abi_core.services.work.tests.nats_support import Served
 from naas_abi_core.services.work.WorkService import WorkService
@@ -60,20 +69,7 @@ class Landed:
 
     def built(self, project: int, task: int) -> None:
         """The task's agent built its branch and pushed it."""
-        run = Run(
-            f"b{task}",
-            task,
-            project,
-            Role.BUILDS,
-            AgentPreset("claude"),
-            RunStatus.STOPPED,
-            T0,
-            "in_progress",
-            "build",
-            branch=branch(task),
-            base="main",
-            session_id=f"s{task}",
-        )
+        run = _build(project, task)
         runs = DocumentRunRepository(self.service.host._store)
 
         async def save(_work: Any) -> None:
@@ -81,6 +77,23 @@ class Landed:
 
         self.service._in("ws-1", save)
         self.forge.push(REPOSITORY, branch(task), {"app.py": "print('fixed')\n"})
+
+
+def _build(project: int, task: int, base: str | None = "main") -> Run:
+    return Run(
+        f"b{task}",
+        task,
+        project,
+        Role.BUILDS,
+        AgentPreset("claude"),
+        RunStatus.STOPPED,
+        T0,
+        "in_progress",
+        "build",
+        branch=branch(task),
+        base=base,
+        session_id=f"s{task}",
+    )
 
 
 def branch(task: int) -> str:
@@ -154,6 +167,46 @@ def test_qa_opens_the_pull_request_and_done_merges_it(world):
 
     wait_for(landed_now, timeout=30, what="the landing")
     assert landed.forge.proposal(REPOSITORY, proposal.number).state == "merged"
+
+
+def test_with_no_repository_a_task_finishes_with_the_reason_that_nothing_landed(world):
+    """At the move into Done, and on a Retry of a landing that failed before."""
+    landed, as_ = world
+    ada, vera = as_("ada"), as_("vera")
+    project = ada.post("/workspaces/ws-1/projects", json={"name": "plain"}).json()["id"]
+    tasks = [
+        ada.post(f"/projects/{project}/tasks", json={"title": title, "stage": stage}).json()["id"]
+        for title, stage in (("Moved", "qa"), ("Stuck", "done"))
+    ]
+    moved, stuck = tasks
+    store = landed.service.host._store
+
+    async def built(_work: Any) -> None:
+        for task in tasks:
+            await DocumentRunRepository(store).save(_build(project, task, base=None))
+        await DocumentLandingRepository(store).save(
+            TaskLanding(
+                stuck, project, LandingStatus.FAILED, branch(stuck), T0, error="No repository."
+            )
+        )
+
+    landed.service._in("ws-1", built)
+    assert vera.get(f"/tasks/{stuck}/landing").json()["landing"]["nothing"] is None
+
+    assert ada.post(f"/tasks/{moved}/move", json={"stage": "done"}).status_code == 200
+    retried = ada.post(f"/tasks/{stuck}/land", json={})
+    assert retried.status_code == 200, retried.text
+
+    for task in tasks:
+
+        def finished(task: int = task) -> Any:
+            landing = vera.get(f"/tasks/{task}/landing").json()["landing"]
+            return landing if landing and landing["status"] == "landed" else None
+
+        landing = wait_for(finished, timeout=30, what="the landing")
+        assert (landing["nothing"], landing["error"]) == ("no_repository", None)
+        changes = vera.get(f"/tasks/{task}/changes").json()
+        assert changes["nothing"] == "no_repository"
 
 
 def _ask(service: WorkService, person: str, project: int, task: int, steps: list[str]) -> int:

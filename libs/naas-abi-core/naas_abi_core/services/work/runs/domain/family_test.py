@@ -13,6 +13,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.workflow_view import se
 from naas_abi_core.services.work.runs.domain.briefs import Family, Member
 from naas_abi_core.services.work.runs.domain.family import family_of, unlanded
 from naas_abi_core.services.work.runs.domain.models import (
+    NO_REPOSITORY,
     LandingStatus,
     Role,
     Run,
@@ -169,3 +170,16 @@ async def test_a_build_of_a_move_that_never_saved_is_no_subtask_s_build():
     family = await family_of(PARENT, TASKS, runs, landings)
 
     assert family is not None and family.subtasks[2].branch is None
+
+
+async def test_a_subtask_that_finished_with_no_repository_carries_why_nothing_landed():
+    runs, landings = await world()
+    stored = await landings.get(32)
+    await landings.save(
+        dataclasses.replace(stored, commit=None, onto=None, nothing=NO_REPOSITORY)
+    )
+
+    family = await family_of(PARENT, TASKS, runs, landings)
+
+    assert family is not None
+    assert [m.nothing for m in family.subtasks] == [NO_REPOSITORY, None, None]

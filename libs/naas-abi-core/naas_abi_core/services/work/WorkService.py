@@ -3515,6 +3515,7 @@ def _landing(landing: run_models.TaskLanding) -> Landing:
         waiting=landing.waiting,
         branch_note=landing.branch_note,
         version=landing.version,
+        nothing=landing.nothing,
     )
 
 

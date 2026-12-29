@@ -25,6 +25,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.in_memory_run_repositor
     InMemoryRunRepository,
 )
 from naas_abi_core.services.work.runs.domain.models import (
+    NO_REPOSITORY,
     LandingStatus,
     Origin,
     PlaceWait,
@@ -257,3 +258,14 @@ async def test_without_the_cards_only_runs_marked_real_count():
     await runs.save(in_flight(12, new_op_id()))
 
     assert await RunsTargetRules(runs).refusal(12) is None
+
+
+async def test_work_on_no_branch_has_not_landed_for_its_target():
+    """A task that finished with nothing to land (its project named no repository): its branch may still change."""
+    landings = InMemoryLandingRepository()
+    rules = RunsTargetRules(InMemoryRunRepository(), landings)
+    landed = TaskLanding(12, 1, LandingStatus.LANDED, "work/12-t", T0)
+    await landings.save(dataclasses.replace(landed, nothing=NO_REPOSITORY))
+    await landings.save(dataclasses.replace(landed, task_id=13))
+
+    assert [await rules.landed(task_id) for task_id in (12, 13)] == [False, True]

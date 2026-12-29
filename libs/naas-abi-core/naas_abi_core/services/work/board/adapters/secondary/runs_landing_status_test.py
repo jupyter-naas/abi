@@ -84,7 +84,7 @@ class Harness:
 
     async def landing(
         self, task_id, status, onto=None, commit=None, at=None, *, pushed_to=None, pull_request=None, branch_note=None,
-        pull_number=None, waiting=None, error=None,
+        pull_number=None, waiting=None, error=None, nothing=None,
     ):  # fmt: skip
         build = next(r for r in await self.runs.of_task(task_id) if r.branch)
         there = await self.landings.get(task_id)
@@ -92,7 +92,7 @@ class Harness:
             TaskLanding(
                 task_id, PROJECT, LandingStatus(status), build.branch, T0, build.base, commit, pushed_to, onto=onto,
                 ended_at=at, pull_request=pull_request, branch_note=branch_note, pull_number=pull_number,
-                waiting=waiting, error=error, version=there.version if there else 0,
+                waiting=waiting, error=error, nothing=nothing, version=there.version if there else 0,
             )
         )  # fmt: skip
 

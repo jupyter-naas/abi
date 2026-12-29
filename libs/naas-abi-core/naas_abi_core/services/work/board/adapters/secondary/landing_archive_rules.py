@@ -8,7 +8,10 @@ from naas_abi_core.services.work.board.adapters.secondary.archive_refusals impor
     WORK_DISCARDING,
 )
 from naas_abi_core.services.work.runs.domain.landing import LandingService
-from naas_abi_core.services.work.runs.domain.models import LandingStatus
+from naas_abi_core.services.work.runs.domain.models import (
+    NO_REPOSITORY,
+    LandingStatus,
+)
 
 
 class LandingArchiveRules:
@@ -26,6 +29,13 @@ class LandingArchiveRules:
         return LANDING_STARTING if self._landings().landing_starting(task_id) else None
 
     async def auto_archivable(self, task_id: int) -> bool:
+        if not await self.finished(task_id):
+            return False
+        landing = await self._landings().landing(task_id)
+        # With no repository, the only copy of the work is in its sandbox and files: a person archives it.
+        return landing is None or landing.nothing != NO_REPOSITORY
+
+    async def finished(self, task_id: int) -> bool:
         if self._landings().landing_starting(task_id):
             return False
         landing = await self._landings().landing(task_id)

@@ -1,5 +1,6 @@
 /** Fixtures for the Work tests: a task, a workflow like Standard, runs, notes, a schedule. */
 import type {
+  Landing,
   Note,
   Run,
   Schedule,
@@ -181,6 +182,26 @@ export function fakeSchedule(id: number, extra: Partial<Schedule> = {}): Schedul
     files: [],
     version: 1,
     allowed: ['GetSchedule'],
+    ...extra,
+  };
+}
+
+export function fakeLanding(id: number, extra: Partial<Landing> = {}): Landing {
+  return {
+    task_id: id,
+    status: 'landing',
+    branch: `work/${id}-task`,
+    started_at: '2026-12-01T10:00:00Z',
+    base: null,
+    commit: null,
+    error: null,
+    ended_at: null,
+    git_refused: false,
+    pull_request: null,
+    pull_number: null,
+    waiting: null,
+    branch_note: null,
+    version: 1,
     ...extra,
   };
 }

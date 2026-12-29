@@ -431,6 +431,10 @@ class Run:
     person: str | None = None
     # Its wait for a free place, while it waits (and `person` is then whom it will start for).
     wait: PlaceWait | None = None
+    # Whether its session cloned a repository of the project, so its work may be on a branch there. It follows the start
+    # as `secret_keys` does: what the start would do from just before the start call, then what it did, and False once it
+    # is refused. None: no start call was made, or a run stored before the field (`builds.cloned` reads it).
+    cloned: bool | None = None
     version: int = field(
         default=0, compare=False
     )  # the stored version it was read at; 0: never saved
@@ -509,6 +513,9 @@ class SessionStart:
     new_from: str | None = None
     family: str | None = None
     parent_id: int | None = None
+    # An agent that reads a branch built before (a reviewer, a helper, the landing agent): the branches its sandbox cuts
+    # it from when the remote lacks it, the first one the remote has, as its build's did.
+    cut_from: tuple[str, ...] = ()
     setup: str = ""  # the project's setup, run once in a new checkout
     organisation_id: str | None = None  # an organisation coordinator's scope
     on_behalf_of: str | None = None  # the principal id a Master runs for
@@ -529,17 +536,20 @@ class MovedIn:
 @dataclass(frozen=True)
 class Recipient:
     """Whom an agent session starts for (`person`, a principal id), and the names (never a value) of the secrets it
-    could give them: those of its profile that they may use now. `secret_keys` None: they could not be read."""
+    could give them: those of its profile that they may use now. `secret_keys` None: they could not be read. `clones`:
+    its session would clone the project's repository; True also when the project's repository could not be read."""
 
     person: str | None
     secret_keys: tuple[str, ...] | None
+    clones: bool = False
 
 
 @dataclass(frozen=True)
 class SessionStarted:
     """An agent session started or resumed. `waiting`: it stopped at a request before it took its prompt. For a build,
-    the branch its sandbox cut the task's branch from (`base`, and `base_remote` when it was the remote's), the family
-    branch's (`family_base`), and the branch a new branch was made from (`made_from`)."""
+    the branch its sandbox cut the task's branch from (`base`, and `base_remote` when it was the remote's; a subtask's is
+    its family branch), what that family branch is cut from (`family_base`), and the branch a new branch was made from
+    (`made_from`). `cloned`: the project's repository was cloned into its sandbox."""
 
     session_id: str
     waiting: bool = False
@@ -550,6 +560,7 @@ class SessionStarted:
     made_from: str | None = None
     # The names (never a value) of the secrets the session got from its profile; None: not known.
     secret_keys: tuple[str, ...] | None = None
+    cloned: bool = False
 
 
 def is_real_run(run: Run, stage_ops: Iterable[str]) -> bool:
@@ -667,6 +678,11 @@ class LandingStatus(StrEnum):
     DISCARDED = "discarded"  # its checkout and branch are gone, without landing
 
 
+# A landing that is landed with nothing on a branch (`TaskLanding.nothing`): the project names no repository, and no
+# build cloned one. The only copy of the work is in the task's sandbox and files.
+NO_REPOSITORY = "no_repository"
+
+
 @dataclass(frozen=True)
 class TaskLanding:
     """The latest attempt to land a task's branch onto its base, or what became of its work when its landing is off. It
@@ -698,6 +714,9 @@ class TaskLanding:
     # The person the landing acts for (a principal id): who moved the task or asked for it. A landing that waits for
     # checks goes on for them after a restart (`Acting`); None: no person, and it does not go on.
     acting_for: str | None = None
+    # Why it is landed with nothing on a branch: `NO_REPOSITORY`. None: its work landed, its branch had no commits, or
+    # the landing was stored before the field.
+    nothing: str | None = None
     version: int = field(default=0, compare=False)
 
 
@@ -1555,7 +1574,8 @@ class SessionUnavailable(SessionFailed):
 
 
 class NoChanges(RunRefused):
-    """A task has no changes to show: `kind` says why (`nothing` built yet, `landed` with its `commit`, `gone` work)."""
+    """A task has no changes to show: `kind` says why (`nothing` built yet, `landed` with its `commit`, `gone` work,
+    `no_repository`: it finished with nothing to land)."""
 
     def __init__(
         self, message: str, kind: str = "nothing", commit: str | None = None
@@ -1639,6 +1659,10 @@ class GitRefused(LandingFailed):
     way, the base checked out in another checkout or not a fast-forward, a push the remote rejected. The landing agent
     can clear the way. Anything else that stops a landing (a checkout gone, its sandbox failing) is a plain
     LandingFailed."""
+
+
+class NotPushed(GitRefused):
+    """The forge has no such branch: the task's agent did not push it."""
 
 
 class NotLanded(GitRefused):

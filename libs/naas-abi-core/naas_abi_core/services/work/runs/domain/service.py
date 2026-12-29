@@ -160,6 +160,10 @@ NOT_STARTED = "Its agent did not start."
 NO_ANSWER = "The agent session service did not answer."
 ASKER_NOT_READ = "The work service could not read who asks for this start, so it started no agent: try again."
 NOT_RECORDED = "The work service could not record this start, so it started no agent: start it again."
+BUILT_ANEW = (
+    "The project names a repository now. The last build has no clone of it, so a new one starts from the repository. What "
+    "the last one made is only in its sandbox and in the task's files."
+)
 # How long a round's head is read on the forge before the builder is told without it.
 ROUND_HEAD_SECONDS = 20.0
 # How long an agent leaving its column may end its turn (a helper's wind-down included) before it is cancelled.
@@ -915,6 +919,11 @@ class RunService:
             instructions=instructions_text(project.instructions),
             branch=branch,
             base=base,
+            cut_from=tuple(
+                point for point in await self._cut_on_forge(task, project) if point
+            )
+            if branch and clone and run.role is not Role.BUILDS
+            else (),
             setup=project.setup if branch else "",
         )
 
@@ -964,8 +973,10 @@ class RunService:
                     asked_at=asked,
                     base=cut,
                     base_remote=cut_remote,
-                    # Refused before an agent ran: nothing was given. One that cut a branch had a sandbox.
+                    # Refused before an agent ran: nothing was given, nothing cloned. One that cut a branch had a
+                    # sandbox.
                     secret_keys=r.secret_keys if made_a_sandbox else (),
+                    cloned=made_a_sandbox,
                 ),
             )
             return Tried.FAILED
@@ -1026,6 +1037,7 @@ class RunService:
                     secret_keys=started.secret_keys
                     if started.secret_keys is not None
                     else r.secret_keys,
+                    cloned=started.cloned,
                 ),
             )
             await self._went_live(live, asked, wait.stage if wait.entry else None)
@@ -1037,10 +1049,11 @@ class RunService:
     async def _record_recipient(
         self, run: Run, spec: SessionStart, asked: datetime
     ) -> bool:
-        """Records on the run whom its session starts for and the secrets it could give them, just before the start
-        call: record first, then start, so a start whose result is never known (a timeout, a restart) keeps the keys
-        its session may have got, and a right or a profile changed later takes none from the scan. Whether it is
-        recorded: if not, no start call is made, and the run fails, or keeps its position in the queue."""
+        """Records on the run whom its session starts for, the secrets it could give them and whether it would clone a
+        repository, just before the start call: record first, then start, so a start whose result is never known (a
+        timeout, a restart) keeps the keys its session may have got and the clone it may have made, and a right, a
+        profile or a repository changed later takes none from the landing. Whether it is recorded: if not, no start
+        call is made, and the run fails, or keeps its position in the queue."""
         try:
             to = await self._sessions.recipient(spec)
             await self._update(
@@ -1050,6 +1063,7 @@ class RunService:
                     person=to.person,
                     secret_keys=to.secret_keys,
                     wait=dataclasses.replace(r.wait, calling=True) if r.wait else None,
+                    cloned=to.clones,
                 ),
             )
             return True
@@ -1252,7 +1266,12 @@ class RunService:
             if r.session_id is not None:
                 return waits
             return dataclasses.replace(
-                waits, branch=None, base=None, base_remote=None, secret_keys=()
+                waits,
+                branch=None,
+                base=None,
+                base_remote=None,
+                secret_keys=(),
+                cloned=None,
             )
 
         waits = await self._update(run.id, waiting)
@@ -1429,6 +1448,7 @@ class RunService:
         says why only when its session was asked and refused."""
         asked, ended = self._clock(), _back_to(run, end)
         instead: AgentPreset | None = None
+        no_clone = False
         async with self._task_lock(run.task_id):
             if await self._ended_as_over(run, wait):
                 return Tried.OVER
@@ -1441,7 +1461,10 @@ class RunService:
                     others = [
                         r for r in await self._sessions_of(task) if r.id != run.id
                     ]
-                    if not self._goes_on(ended, agent, instead, others, task):
+                    no_clone = await self._lacks_its_clone(ended, task)
+                    if no_clone or not self._goes_on(
+                        ended, agent, instead, others, task
+                    ):
                         raise RunRefused("its agent or its work changed meanwhile.")
                 task, project, helper_note = await self._check_resume(
                     ended, ignoring=run.id
@@ -1450,6 +1473,8 @@ class RunService:
                 if instead is not None:
                     log.info("a new agent starts instead of %s: %s", run.id, refusal)
                     await self._update(run.id, lambda r: _back_to(r, end))
+                    if no_clone and run.role is Role.BUILDS:
+                        await self._say_built_anew(run.task_id)
                     await self._start_instead(run, wait, instead)
                     return Tried.FAILED
                 why = f"Couldn't resume it: {refusal}"
@@ -2632,8 +2657,9 @@ class RunService:
 
     async def _resume_or_start(self, task_id: int, agent_id: str, tell: Tell) -> None:
         """Resumes the agent's latest session the work service started, if what it runs is still what its recipe
-        resolves to, telling it `tell`; or starts a new one. One that finds no free place waits. Nothing while the task is held, or while an agent you
-        linked or a session of that agent is live."""
+        resolves to, telling it `tell`; or starts a new one, also when its sandbox has no clone of the repository that
+        the project names since (a session gets one only when it starts, and could push nothing). One that finds no free
+        place waits. Nothing while the task is held, or while an agent you linked or a session of that agent is live."""
         try:
             task = await self._tasks.task(task_id)
         except LookupError:
@@ -2671,8 +2697,11 @@ class RunService:
             ),
             None,
         )
-        if latest is not None and self._goes_on(
-            latest, agent, recipe.preset, sessions, task
+        no_clone = latest is not None and await self._lacks_its_clone(latest, task)
+        if (
+            latest is not None
+            and not no_clone
+            and self._goes_on(latest, agent, recipe.preset, sessions, task)
         ):
             try:
                 resuming = await self._prepare_resume(
@@ -2692,7 +2721,25 @@ class RunService:
                 tried = await self._relaunch(resuming, resuming.wait.since)
                 if tried is not Tried.FAILED:
                     return
+        if no_clone and agent.role is Role.BUILDS:
+            await self._say_built_anew(task_id)
         await self._start_or_record(task_id, agent, column.id, recipe)
+
+    async def _lacks_its_clone(self, run: Run, task: TaskInfo) -> bool:
+        """Whether the run's session works on a branch with no clone, and the project names a repository now."""
+        if run.branch is None or run.cloned is not False:
+            return False
+        return _clones(await self._projects.project(task.project_id))
+
+    async def _say_built_anew(self, task_id: int) -> None:
+        """Said once, before the new build starts: its brief has the note. Advisory: the build starts without it."""
+        try:
+            if all(
+                note.body != BUILT_ANEW for note in await self._tasks.notes(task_id)
+            ):
+                await self._tasks.add_note(task_id, BUILT_ANEW)
+        except Exception:
+            log.exception("could not note that #%s is built anew", task_id)
 
     async def _end_sessions(self, task_id: int, reason: str) -> None:
         """The task left the board, deleted or archived."""

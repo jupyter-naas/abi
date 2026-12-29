@@ -434,7 +434,8 @@ class Landing:
     head. `error` says why it failed or was sent back; `git_refused`: the forge refused the branch in a way its landing
     agent can clear (a branch the agent did not push). `pull_request` and `pull_number` name the pull request it lands
     through; `waiting` says what it waits for (its checks); `branch_note`, what became of the task's branch when the
-    forge kept it."""
+    forge kept it. `nothing`: why it is `landed` with nothing on a branch (`no_repository`: the project names none, so
+    the work is only in the task's sandbox and files); None for any other landing."""
 
     task_id: int
     status: str
@@ -450,6 +451,7 @@ class Landing:
     waiting: str | None = None
     branch_note: str | None = None
     version: int = 0
+    nothing: str | None = None
 
 
 @dataclass(frozen=True)

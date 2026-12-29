@@ -21,6 +21,7 @@ class _Record:
     pull_number: int | None = None
     waiting: str | None = None
     error: str | None = None
+    nothing: str | None = None
 
 
 class InMemoryLandingStatus:
@@ -51,8 +52,10 @@ class InMemoryLandingStatus:
         pull_number: int | None = None,
         waiting: str | None = None,
         error: str | None = None,
+        nothing: str | None = None,
     ) -> None:
         record = self._records.setdefault(task_id, _Record())
+        record.nothing = nothing
         record.landing, record.onto, record.commit, record.at = status, onto, commit, at
         record.pushed_to, record.pull_request, record.branch_note = (
             pushed_to,
@@ -115,5 +118,6 @@ class InMemoryLandingStatus:
                 record.pull_number,
                 record.waiting,
                 record.error,
+                nothing=record.nothing,
             )
         return work

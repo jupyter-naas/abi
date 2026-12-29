@@ -9,6 +9,9 @@ import pytest
 
 from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.branches import branch_name
+from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
+    cut_points,
+)
 from naas_abi_core.services.work.runs.adapters.secondary.in_memory_landing_repository import (
     InMemoryLandingRepository,
 )
@@ -55,7 +58,11 @@ from naas_abi_core.services.work.runs.domain.models import (
     TaskLanding,
 )
 from naas_abi_core.services.work.runs.domain.providers import AgentPreset
-from naas_abi_core.services.work.runs.domain.service import NOT_RECORDED, RunService
+from naas_abi_core.services.work.runs.domain.service import (
+    BUILT_ANEW,
+    NOT_RECORDED,
+    RunService,
+)
 from naas_abi_core.services.work.store.ops import new_op_id, op_document_id, stage_op
 
 pytestmark = pytest.mark.anyio
@@ -913,6 +920,37 @@ async def test_with_nothing_to_resume_a_new_build_starts():
 
     assert w.sessions.resumed == [] and len(w.sessions.started) == 1
     assert len(await all_sessions(w)) == 2
+
+
+@pytest.mark.parametrize("named", [True, False])
+async def test_a_build_with_no_clone_starts_anew_once_its_project_names_a_repository(
+    named,
+):
+    """A session gets its clone only when it starts: resumed, it could push nothing."""
+    w = await setup(task(stage="in_progress"))
+    w.sessions.repository = False
+    first = await started(w)
+    assert first.cloned is False
+    at_rest(w, first)
+    await moved(w, "review")
+    if named:
+        w.sessions.repository = True
+        w.projects.the_project = dataclasses.replace(
+            WEB, forge=ForgeInfo("acme/web"), default_branch="main"
+        )
+
+    await moved(w, "in_progress", since=T0)
+
+    builds = [spec for spec in w.sessions.started if spec.phase is Phase.BUILD]
+    told = [note.body for note in await w.tasks.notes(12)]
+    if named:
+        assert len(builds) == 2 and w.sessions.resumed == []
+        assert told.count(BUILT_ANEW) == 1 and BUILT_ANEW in builds[1].brief
+        cloned = [r.cloned for r in w.runs._runs.values() if r.agent == "build"]
+        assert cloned == [False, True]
+    else:
+        assert len(builds) == 1 and BUILT_ANEW not in told
+        assert [resumed for resumed, _ in w.sessions.resumed] == [first.session_id]
 
 
 async def test_a_resume_that_fails_falls_back_to_a_new_build():
@@ -3737,6 +3775,42 @@ async def test_the_reviewers_of_a_subtask_compare_with_its_family_branch_else_wi
     assert session_id == review.session_id and compares_with(again) == asked
 
 
+@pytest.mark.parametrize(
+    "parent",
+    [
+        {"target": "develop"},
+        {"target": "big", "new_branch": True, "new_from": "develop"},
+    ],
+)
+async def test_each_agent_of_a_subtask_cuts_its_branch_where_its_build_did(parent):
+    """The forge lacks the branch when the build did not push it, and the family branch before the first subtask lands:
+    the sandbox of each agent starts all the same."""
+    w = await setup(*big_job(parent_stage="in_progress", **parent), project=ON_FORGE)
+    await moved(w, "in_progress", task_id=32)
+    build = phase_of(w, "build")
+    at_rest(w, build)
+    await moved(w, "review", task_id=32)
+    at_rest(w, phase_of(w, "review"))
+    w.tasks.put_in("done", 32)
+    failed = TaskLanding(
+        32,
+        10,
+        LandingStatus.FAILED,
+        build.branch,
+        T0,
+        "work/31-big-job",
+        error="did not push its branch",
+        git_refused=True,
+    )
+    await w.landings.save(failed)
+    w.service.landing_failed(failed)
+    await w.service.settled()
+
+    of_32 = [spec for spec in w.sessions.started if spec.task_id == 32]
+    assert [spec.phase for spec in of_32] == [Phase.BUILD, Phase.REVIEW, Phase.LANDING]
+    assert [cut_points(spec) for spec in of_32] == [("work/31-big-job", "develop")] * 3
+
+
 async def test_the_whole_job_on_a_new_branch_is_compared_with_the_branch_that_one_is_made_from():
     w = await setup(
         *big_job(
@@ -3788,3 +3862,42 @@ async def test_a_session_may_be_starting_only_until_its_run_links_it():
     build = phase_of(w, "build")
     assert build.live and build.session_id
     assert not await w.service.may_be_starting(WEB.id, build.session_id)
+
+
+# Whether a run's session cloned a repository
+
+
+@pytest.mark.parametrize("repository", [True, False], ids=["a repository", "none"])
+async def test_a_run_records_whether_its_session_cloned_a_repository(repository):
+    w = await setup(task(stage="in_progress"))
+    w.sessions.repository = repository
+    at_the_call: list[bool | None] = []
+    start = w.sessions.start
+
+    async def called(spec):
+        at_the_call.append((await w.runs.get(spec.run_id)).cloned)
+        return await start(spec)
+
+    w.sessions.start = called
+
+    run = await started(w)
+
+    assert (at_the_call, run.cloned) == ([repository], repository)
+
+
+async def test_a_refused_start_cloned_nothing_and_one_that_cut_a_branch_did():
+    for error, expected in (
+        ("This engine runs 4 live agents already", False),
+        (SessionFailed("setup failed", base="develop"), True),
+    ):
+        w = await setup(task(stage="in_progress", target="develop"))
+        w.sessions.fail("start", error)
+
+        assert (await started(w)).cloned is expected
+
+
+async def test_a_start_with_no_answer_may_have_cloned():
+    w = await setup(task(stage="in_progress"))
+    w.sessions.fail("start", TimeoutError("no answer"))
+
+    assert (await started(w)).cloned is True
