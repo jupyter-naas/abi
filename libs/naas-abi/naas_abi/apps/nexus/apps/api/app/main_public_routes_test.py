@@ -36,6 +36,13 @@ PUBLIC_ROUTES: dict[tuple[str, str], str] = {
         "/api/languages/{code}/texts",
     ): "the labels a platform admin changed, which every page shows (sign-in included)",
     ("POST", "/api/iam/token"): "OAuth2 token endpoint: a personal API key is the credential",
+    **{
+        ("GET", f"/api/odata/datasets/{{workspace_id}}/{{namespace}}/{{table}}{path}"): (
+            "a table's OData feed: a connection's password (HTTP Basic) is the credential, "
+            "checked by the route"
+        )
+        for path in ("", "/", "/$metadata", "/{entity_set}", "/{entity_set}/$count")
+    },
     ("GET", "/api/auth/avatar/{filename}"): "avatar images used in <img> tags",
     ("GET", "/api/auth/oidc/providers"): "the identity providers a login page offers",
     ("POST", "/api/auth/oidc/route"): "which identity provider an email signs in with",

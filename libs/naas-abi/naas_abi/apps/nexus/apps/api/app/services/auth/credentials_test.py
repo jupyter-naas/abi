@@ -9,6 +9,7 @@ from naas_abi.apps.nexus.apps.api.app.services.auth import credentials
 from naas_abi.apps.nexus.apps.api.app.services.auth.credentials import (
     API_KEY,
     CODING,
+    CONNECTION,
     RELYING_APP,
     SESSION,
     accepted_kinds,
@@ -91,6 +92,8 @@ def test_the_routes_take_the_kinds_they_were_made_for():
     assert accepted_kinds("/api/auth/me") == {SESSION}
     assert accepted_kinds("/api/auth/oidc/logout") == {SESSION}
     assert accepted_kinds("/api/iam/api-keys") == {SESSION}
+    # A table's feed takes a connection's password alone, and nothing else takes one.
+    assert accepted_kinds("/api/odata/datasets/ws-1/sales/orders", "GET") == {CONNECTION}
     # Anything that is not the API (the WebSocket, an app) takes a session only.
     assert accepted_kinds("/socket.io/") == {SESSION}
     assert accepted_kinds("/app-html/x") == {SESSION}

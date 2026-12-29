@@ -81,6 +81,10 @@ ANSWERED_WITHOUT_A_WORKSPACE: dict[tuple[str, str], str] = {
         "the account's keys page opens: the person's personal keys are private to them, "
         "answered empty in a view"
     ),
+    ("GET", "/api/iam/connections"): (
+        "the account's connections page opens: the person's connections are private to them, "
+        "answered empty in a view"
+    ),
     ("GET", "/api/iam/admin/groups/{group_id}"): (
         "the workspace's Roles & permissions page reads each of its groups by id: the request names no "
         "workspace, so the handler holds the group's owner to the viewed container (outside_this_view)"
