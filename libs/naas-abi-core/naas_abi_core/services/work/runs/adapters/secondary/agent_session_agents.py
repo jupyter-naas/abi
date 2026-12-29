@@ -138,6 +138,7 @@ class AgentSessionAgents(AgentSessionRuns):
                     profile_id=profile,
                     title=spec.label,
                     prompt=_first_prompt(spec),
+                    effort=spec.preset.effort or None,
                     **clone,
                 )
 

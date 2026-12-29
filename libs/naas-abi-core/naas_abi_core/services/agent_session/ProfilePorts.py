@@ -33,6 +33,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     InvalidProfileError,
     Profile,
     Session,
+    effort_ok,
 )
 from naas_abi_core.services.agent_session.LoginPorts import KINDS, LoginToken
 
@@ -390,6 +391,7 @@ SPEC_FIELDS = (
     "runs",
     "secrets",
     "env",
+    "effort",
 )
 # What a workspace profile never sets, and why (the refusal says it).
 _NOT_A_PROFILE_FIELD = {
@@ -420,6 +422,9 @@ class ProfileSpec:
     runs: Runs = "sandbox"
     secrets: Mapping[str, str] = field(default_factory=dict)  # slot -> key name
     env: Mapping[str, str] = field(default_factory=dict)
+    # The effort of its agents, a level of the program (``high``); None: the
+    # program's own default. A program that refuses it starts all the same.
+    effort: str | None = None
 
 
 def spec_from_input(data: Mapping[str, Any]) -> ProfileSpec:
@@ -448,6 +453,7 @@ def spec_from_input(data: Mapping[str, Any]) -> ProfileSpec:
                 str(k): str(v) for k, v in dict(data.get("secrets") or {}).items()
             },
             env={str(k): str(v) for k, v in dict(data.get("env") or {}).items()},
+            effort=None if data.get("effort") in (None, "") else str(data["effort"]),
         )
     except (TypeError, ValueError, AttributeError) as exc:
         raise InvalidProfileError(f"A profile's fields are not valid: {exc}") from None
@@ -563,6 +569,11 @@ def check_spec(
     if spec.mode is not None and program.modes and spec.mode not in program.modes:
         raise InvalidProfileError(
             f"The program {program.id} has no mode {spec.mode!r}: one of {list(program.modes)}"
+        )
+    if spec.effort is not None and not effort_ok(spec.effort):
+        raise InvalidProfileError(
+            "A profile's effort is a level of its program (low, high...): leave it "
+            "empty for the program's own default"
         )
     if spec.runs not in RUNS:
         raise InvalidProfileError(f"A profile runs in one of {list(RUNS)}")
@@ -685,6 +696,10 @@ def resolve(profile: AgentProfile, program: Program) -> Profile:
             else {}
         ),
         task_meta=json.loads(json.dumps(program.task_tools_meta)),
+        effort=spec.effort,
+        own_effort=spec.effort,
+        program_name=program.name or program.id,
+        model_id=own_model,
     )
 
 

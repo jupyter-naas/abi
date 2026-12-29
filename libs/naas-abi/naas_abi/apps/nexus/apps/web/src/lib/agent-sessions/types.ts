@@ -27,6 +27,23 @@ export interface TerminalLease {
   since: string;
 }
 
+/** A model or an effort: `value` is what the program reports (null: nothing), `source` says how
+ *  sure it is: `used` (its provider's answer), `option` (its own setting), `asked` (no report). */
+export interface AgentValue {
+  asked: string | null;
+  value: string | null;
+  source: 'used' | 'option' | 'asked' | null;
+  /** The program did not take the value asked for. */
+  refused: boolean;
+}
+
+/** What a session's agent works with. */
+export interface AgentSettings {
+  program: string;
+  model: AgentValue;
+  effort: AgentValue;
+}
+
 export interface AgentSession {
   id: string;
   owner: string;
@@ -53,6 +70,8 @@ export interface AgentSession {
   credential?: string | null;
   /** A usage limit: no login of its owner had room; it continues by itself at this time. */
   usage_wait_until?: string | null;
+  /** What its agent works with (null: not known; absent from an older API). */
+  settings?: AgentSettings | null;
 }
 
 export interface SessionPage {

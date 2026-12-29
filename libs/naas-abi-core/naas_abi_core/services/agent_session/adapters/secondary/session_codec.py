@@ -3,6 +3,7 @@ store adapters)."""
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any
 
@@ -15,6 +16,8 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SCHEMA,
     SESSION_SCHEMA,
     AgentInfo,
+    AgentSettings,
+    AgentValue,
     EventKind,
     ImportMark,
     McpKeyRef,
@@ -100,7 +103,33 @@ def session_to_data(session: Session) -> dict[str, Any]:
         "wait_until": None
         if session.usage_wait is None
         else _utc(session.usage_wait.until),
+        # What its agent works with, as its program reported it.
+        "settings": _settings_to_data(session.settings),
     }
+
+
+def _settings_to_data(settings: AgentSettings | None) -> dict[str, Any] | None:
+    return None if settings is None else asdict(settings)
+
+
+def _settings_from_data(data: Any) -> AgentSettings | None:
+    if not data:
+        return None
+
+    def value(name: str) -> AgentValue:
+        given = data.get(name) or {}
+        return AgentValue(
+            asked=given.get("asked"),
+            used=given.get("used"),
+            option=given.get("option"),
+            refused=bool(given.get("refused")),
+        )
+
+    return AgentSettings(
+        program=str(data.get("program") or ""),
+        model=value("model"),
+        effort=value("effort"),
+    )
 
 
 def _wait_to_data(wait: UsageWait | None) -> dict[str, Any] | None:
@@ -229,6 +258,8 @@ def session_from_data(data: dict[str, Any], version: int) -> Session:
         credential=data.get("credential"),
         # Absent in a session stored before usage waits: none.
         usage_wait=_wait_from_data(data.get("usage_wait")),
+        # Absent in a session stored before they were recorded: as asked for.
+        settings=_settings_from_data(data.get("settings")),
         version=version,
     )
 

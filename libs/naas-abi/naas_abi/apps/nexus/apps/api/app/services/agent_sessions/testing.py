@@ -286,12 +286,18 @@ class AsHeaderUser:
     """ASGI middleware: each request runs as ``api`` on behalf of the user its
     ``X-Test-User`` header names, in the workspace its query names (as Nexus's
     identity middleware does). ``groups``: the identity provider's groups of a
-    user, by name (the token's ``grp``)."""
+    user, by name (the token's ``grp``). The call names the user by their IAM
+    principal, as an invited user's does; ``by_nexus_id``: by their Nexus id, as the
+    call of a user of the old Nexus login does (``IAMService.user_name``)."""
 
     def __init__(
-        self, app: Any, nexus: NexusIam, groups: dict[str, frozenset[str]] | None = None
+        self,
+        app: Any,
+        nexus: NexusIam,
+        groups: dict[str, frozenset[str]] | None = None,
+        by_nexus_id: bool = False,
     ) -> None:
-        self.app, self.nexus = app, nexus
+        self.app, self.nexus, self.by_nexus_id = app, nexus, by_nexus_id
         self.groups = groups if groups is not None else {}
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
@@ -305,7 +311,7 @@ class AsHeaderUser:
         context = CallContext(
             principal=service_account("api"),
             on_behalf_of=replace(
-                user(principal_of(self.nexus, name)),
+                user(name if self.by_nexus_id else principal_of(self.nexus, name)),
                 groups=self.groups.get(name, frozenset()),
             ),
             container=self.nexus.iam.container(SERVICE, WORKSPACE, workspace)

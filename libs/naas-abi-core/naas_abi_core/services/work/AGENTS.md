@@ -1472,7 +1472,10 @@ and each document id that holds its key, holds the person: a principal id as `ca
   thread's end), and a halted coordinator's is never listed: its agent then gets no work tools.
 - **Requests.** `RequestApprovers` (`approvers.py`), asked per step, gives who may settle a request: its person, and
   the project's holders of `work:ApproveRequest` too when a step needs a right the person doesn't hold (then only they
-  approve it); the organisation's holders when the project has none. A request that nobody could approve is refused
+  approve it); the organisation's holders when the project has none. IAM lists the holders by their principal ids;
+  `WorkService.organisation_binding` gives each by the id that calls use (`IAMService.user_name`: the Nexus id of a user
+  of the old Nexus login), as they are compared with callers and name inboxes. A read of the records that fails raises.
+  A request that nobody could approve is refused
   when it is asked (`Approvers.nobody`), never left open until it goes stale. The request records `by`, and each step runs as the approver (`RequestTasks` gets their `Actor`), never
   as the coordinator. A request needs the rights of its person's own action: a move over a gate
   (`board.domain.workflow.crosses_a_gate`, QA to Done on Standard) needs `approve:<column>` (`work:ApproveStage`) as
@@ -1666,6 +1669,9 @@ in a worker thread. It never raises: a failure is a warning with the key alone, 
   themself have on the project's repository, by `source_control`'s one rule (`repo_access.grant_repository_access`:
   write, or read when they may only read, granted as `api`); a person who may not even read it gets no access, and
   the start fails saying so. Nothing takes the access away when the right is lost (see `source_control`'s AGENTS.md).
+  The forge user is bound to the id of the call, as the web app binds it: for a user of the old Nexus login, their
+  Nexus id (`user-…`). `IAMService.get_principal` finds principal ids alone, so read the record of a person that a call
+  names with `person_record` (`WorkCoordinatorsService.py`: `resolve_user`, else `get_principal`).
 - Approve, deny and expire are a CAS on the request's version: a request is answered once across processes. A save
   with an output writes the output, then the request, through `WorkStore.write`.
 - One `MasterAgent` per organisation writes its `master_sessions` (no CAS on them).
@@ -1869,7 +1875,8 @@ DOCUMENT_TEST_POSTGRES_DSN='postgresql://localhost/test' make test-work-core
   requests, a Master and its requests, the settings and their version), `tests/work_coordinator_operations_test.py`
   (IAM: a switch-on by its person alone, the keys, a recipe, the organisation coordinator and its reach of the home
   project, the Masters' requests behind 60 of another person, a request approver who settles only
-  a request that names them, the Masters' requests, the settings for an organisation admin and not a Member, the
+  a request that names them (also one whom calls name by a Nexus id), the Masters' requests, the
+  settings for an organisation admin and not a Member, the
   `service:work` cap at `read` on each write), `tests/work_nats_test.py` (their refusal codes; a Member who switches on
   their own coordinator alone, the settings of an organisation admin, the cap over NATS) and `tests/work_sdk_test.py`.
   The person each of their documents names in a change event: `coordinators/adapters/secondary/document_people_test.py`

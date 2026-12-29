@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import builtins
 import hmac
+import re
 import uuid
 from abc import ABC, abstractmethod
 from collections.abc import (
@@ -102,6 +103,9 @@ class EventKind(StrEnum):
     QUESTION_ANSWER = "question_answer"
     USAGE = "usage"
     MODE = "mode"
+    # What the agent works with changed: its program, its model, its effort
+    # (``AgentSettings.told``: all the values, each time).
+    AGENT_SETTINGS = "agent_settings"
     TURN_START = "turn_start"
     TURN_END = "turn_end"
     ERROR = "error"
@@ -166,6 +170,79 @@ class AgentInfo:
     version: str = ""
     protocol_version: int = 0
     load_session: bool = False
+
+
+class ValueSource(StrEnum):
+    """How sure a value of ``AgentSettings`` is, the surest first."""
+
+    USED = "used"  # the program says that it works with it (the provider's answer)
+    OPTION = "option"  # the program's own setting says it
+    ASKED = "asked"  # only asked for: the program reports nothing
+
+
+@dataclass(frozen=True)
+class AgentValue:
+    """The model, or the effort, that an agent works with: the value that was
+    ``asked`` for (the profile's, or the start's), and what the program
+    reports: the value that it ``used``, and the value of its ``option``.
+    ``refused``: the program did not take the value asked for."""
+
+    asked: str | None = None
+    used: str | None = None
+    option: str | None = None
+    refused: bool = False
+
+    @property
+    def value(self) -> str | None:
+        """The value that the program reports; None: it reports none."""
+        return self.used or self.option
+
+    @property
+    def source(self) -> ValueSource | None:
+        if self.used:
+            return ValueSource.USED
+        if self.option:
+            return ValueSource.OPTION
+        return ValueSource.ASKED if self.asked else None
+
+    def told(self) -> dict[str, Any]:
+        source = self.source
+        return {
+            "asked": self.asked,
+            "value": self.value,
+            "source": None if source is None else source.value,
+            "refused": self.refused and self.value != self.asked,
+        }
+
+
+@dataclass(frozen=True)
+class AgentSettings:
+    """What a session's agent works with: its program (its name), its model
+    and its effort."""
+
+    program: str = ""
+    model: AgentValue = AgentValue()
+    effort: AgentValue = AgentValue()
+
+    def told(self) -> dict[str, Any]:
+        """The ``agent_settings`` event's data, which the routes give too."""
+        return {
+            "program": self.program,
+            "model": self.model.told(),
+            "effort": self.effort.told(),
+        }
+
+    def reads_as(self, other: AgentSettings | None) -> bool:
+        """Whether a reader sees the same values: how sure they are may differ."""
+
+        def shown(settings: AgentSettings) -> tuple[Any, ...]:
+            values = (settings.model.told(), settings.effort.told())
+            return (
+                settings.program,
+                *((v["asked"], v["value"], v["refused"]) for v in values),
+            )
+
+        return other is not None and shown(self) == shown(other)
 
 
 @dataclass(frozen=True)
@@ -314,6 +391,18 @@ class Session:
     # earlier launch may have got any of them; or launched on an enrolled
     # machine, which gets its node's). A new session starts with ().
     keys_given: tuple[str, ...] | None = None
+    # What its agent works with, as its program last reported it (None: no
+    # report yet, or a session stored before they were recorded). Read
+    # ``agent_settings``, which then says what was asked for.
+    settings: AgentSettings | None = None
+
+    @property
+    def agent_settings(self) -> AgentSettings | None:
+        """What its agent works with: as reported, else as its profile asks.
+        None: neither is known (a session stored before profiles were copied)."""
+        if self.settings is not None or self.profile is None:
+            return self.settings
+        return asked_settings(self.profile)
 
     def but(self, **changes: Any) -> Session:
         return replace(self, **changes)
@@ -396,6 +485,34 @@ class Profile:
     # The same, in place of ``meta``, for a session with the Work tools of its
     # own task (a work's run): the program's ``task_tools_meta``.
     task_meta: dict[str, Any] = field(default_factory=dict)
+    # The effort to set at each start of the agent (the start's, else the
+    # profile's); None: the program keeps its own default.
+    effort: str | None = None
+    # The profile's own effort, whatever the start chose: a resume that takes
+    # the choice back returns to it.
+    own_effort: str | None = None
+    program_name: str = ""  # the program's name, as people read it
+    # The program's own id of ``model``: a report of it is ``model``.
+    model_id: str | None = None
+
+
+# An effort that may be asked for: a program's own level (``high``). Its word
+# for its own default is not one.
+EFFORT = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+NO_EFFORT = "default"
+
+
+def effort_ok(effort: str) -> bool:
+    return bool(EFFORT.fullmatch(effort)) and effort != NO_EFFORT
+
+
+def asked_settings(profile: Profile) -> AgentSettings:
+    """What ``profile`` asks for, with no report of its program."""
+    return AgentSettings(
+        program=profile.program_name or profile.program or profile.name,
+        model=AgentValue(asked=profile.model),
+        effort=AgentValue(asked=profile.effort),
+    )
 
 
 # The placeholder of the ACP session id in a profile's ``terminal``.
@@ -884,6 +1001,7 @@ class AgentSessions(ABC):
         branch: str | None = None,
         credential: str | None = None,
         cut_from: Sequence[str] = (),
+        effort: str | None = None,
     ) -> Session:
         """``machine_id``: on that enrolled machine of the caller; ``direct``:
         ask to run there as the user (see ``AGENTS.md``, "Sessions on
@@ -893,7 +1011,10 @@ class AgentSessions(ABC):
         ``AGENTS.md``, "Sandboxes".
         ``credential``: ``organisation`` or one of the caller's own login ids;
         None: the first entry of the caller's order that has room (see
-        ``AGENTS.md``, "The credential of a session")."""
+        ``AGENTS.md``, "The credential of a session").
+        ``effort``: set at each start of the agent, in place of the profile's;
+        a program that refuses it starts all the same (see ``AGENTS.md``,
+        "What the agent works with")."""
 
     @abstractmethod
     def prompt(self, session_id: str, content: str | list[dict[str, Any]]) -> str: ...
@@ -933,9 +1054,18 @@ class AgentSessions(ABC):
     def cancel(self, session_id: str) -> bool: ...
 
     @abstractmethod
-    def resume(self, session_id: str, *, credential: str | None = None) -> SessionState:
+    def resume(
+        self,
+        session_id: str,
+        *,
+        credential: str | None = None,
+        effort: str | None = None,
+    ) -> SessionState:
         """Start a stopped session's agent again. ``credential``: as at a
-        start; None: the session's own, else the owner's order."""
+        start; None: the session's own, else the owner's order. ``effort``:
+        the session's effort from now on, set on a live agent too; empty: its
+        profile's own, as at a start with none (a profile with none: the
+        program's default, from the agent's next start); None: no change."""
 
     @abstractmethod
     def close(self, session_id: str) -> Session: ...

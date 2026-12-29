@@ -10,7 +10,7 @@ import dataclasses
 from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -281,6 +281,30 @@ def test_a_repeated_start_gives_the_same_report_and_starts_nothing():
     assert len(sessions.starts) == 1
 
 
+def test_a_run_starts_with_its_recipe_s_effort():
+    sessions = StartedSessions()
+    _start(_runs(sessions), _spec(preset=AgentPreset("claude", effort="high")))
+    _start(_runs(sessions), _spec(run_id="r2", preset=AgentPreset("claude")))
+
+    assert [s["effort"] for s in sessions.starts] == ["high", None]
+
+
+@pytest.mark.anyio
+async def test_a_resume_gives_the_effort_only_when_it_names_one():
+    class Resuming:
+        given: ClassVar[list[dict[str, Any]]] = []
+
+        def resume(self, session_id: str, **options: Any) -> SessionState:
+            self.given.append(options)
+            return SessionState.STARTING
+
+    adapter = AgentSessionRuns(Resuming(), lambda w, p: f"{w}/{p}")
+    with use_call_context(CallContext(principal=user("usr_mia"))):
+        for effort in (None, "", "low"):
+            await adapter.resume("s1", "", effort=effort)
+    assert Resuming.given == [{}, {"effort": ""}, {"effort": "low"}]
+
+
 class Refusing:
     """An agent session service whose `resume` refuses as it is told; a read (the account's) gives `read`, or raises
     it when it is an error."""
@@ -290,7 +314,7 @@ class Refusing:
         self.read = read
         self.reads: list[str] = []
 
-    def resume(self, session_id: str) -> None:
+    def resume(self, session_id: str, *, effort: str | None = None) -> None:
         raise self.error
 
     def get(self, session_id: str) -> Any:

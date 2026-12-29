@@ -2,6 +2,7 @@
 import { createElement, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, type Mounted } from '@/lib/testing/mount';
+import type { AgentSessionsApi } from '@/lib/agent-sessions/api';
 import type { CoordinatorsApi, MasterRequest } from '@/lib/work/coordinators';
 
 vi.mock('@/lib/config', () => ({ getApiUrl: () => 'https://api.example.test' }));
@@ -48,6 +49,7 @@ function props(requests: MasterRequest[], api: Partial<CoordinatorsApi> = {}) {
   return {
     workspaceId: 'ws-1',
     api: api as CoordinatorsApi,
+    sessionsApi: {} as AgentSessionsApi,
     master: 'none' as const,
     error: null,
     requests,

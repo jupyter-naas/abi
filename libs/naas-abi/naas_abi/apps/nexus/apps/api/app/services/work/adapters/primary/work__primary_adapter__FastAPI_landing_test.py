@@ -252,7 +252,8 @@ def _member_asks_to_land(tmp_path: Any, asks: list[list[str]]) -> Iterator[Asked
     QA with its pull request open: a move into Done with landing on, or a ``land`` step on
     the task in Done (Ada approves the steps before it). The request needs the right to
     land, so it goes to the admins (in a workspace as Nexus makes it): Mia may not approve
-    it, Ada may."""
+    it, Ada may. Both are users of the old Nexus login: their calls name them by their Nexus
+    id."""
     forge = SourceControlWorld()
     with (
         grouped_iam() as grouped,
@@ -263,7 +264,7 @@ def _member_asks_to_land(tmp_path: Any, asks: list[list[str]]) -> Iterator[Asked
         activity(),
     ):
         nexus = grouped.nexus
-        as_ = Clients(build_app(nexus, service))
+        as_ = Clients(build_app(nexus, service, by_nexus_id=True))
         try:
             landed = Landed(nexus, service, forge)
             ada, mia = as_("ada"), as_("mia")
@@ -290,7 +291,7 @@ def _member_asks_to_land(tmp_path: Any, asks: list[list[str]]) -> Iterator[Asked
             key = f"project:{project}"
             assert mia.put(f"/coordinators/{key}", json={"enabled": True}).status_code == 200
             for steps in asks[:-1]:  # what comes before: no landing
-                before = _ask(service, nexus.principal("mia"), project, task, steps)
+                before = _ask(service, "mia", project, task, steps)
                 approved = ada.post(f"/coordinators/requests/{before}/approve", params=PARAMS)
                 assert approved.json()["state"] == "approved", approved.text
             if any("move:done" in steps for steps in asks[:-1]):
@@ -303,7 +304,7 @@ def _member_asks_to_land(tmp_path: Any, asks: list[list[str]]) -> Iterator[Asked
 
                 wait_for(kept, what="the work kept in Done")
             assert forge.proposal(REPOSITORY, proposal.number).state == "open"
-            asked = _ask(service, nexus.principal("mia"), project, task, asks[-1])
+            asked = _ask(service, "mia", project, task, asks[-1])
 
             [request] = [
                 r
@@ -348,7 +349,7 @@ def test_a_member_s_coordinator_asks_to_land_and_the_admin_who_approves_lands_it
 
         wait_for(landed_now, timeout=30, what="the landing")
         assert forge.proposal(REPOSITORY, asked.proposal).state == "merged"
-        assert merged_by and set(merged_by) == {asked.nexus.principal("ada")}
+        assert merged_by and set(merged_by) == {"ada"}
 
 
 @ASKS

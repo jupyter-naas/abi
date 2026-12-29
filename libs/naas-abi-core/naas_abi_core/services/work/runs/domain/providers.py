@@ -22,7 +22,9 @@ class Provider:
     id: str
     label: str
     executable: str
-    efforts: tuple[str, ...]  # empty: the agent has no effort setting
+    # Every level its program takes with some model (empty: it has no effort setting). A model may take fewer: the agent
+    # then starts with its own level, and its session says that the one asked for was refused.
+    efforts: tuple[str, ...]
     effort_needs_model: bool = False
     resumes: bool = True  # can pick a conversation up again from its session ID
 
@@ -33,7 +35,12 @@ PROVIDERS: dict[str, Provider] = {
         Provider(
             "claude", "Claude", "claude", ("low", "medium", "high", "xhigh", "max")
         ),
-        Provider("codex", "Codex", "codex", ("low", "medium", "high")),
+        Provider(
+            "codex",
+            "Codex",
+            "codex",
+            ("low", "medium", "high", "xhigh", "max", "ultra"),
+        ),
         Provider(
             "cursor",
             "Cursor",
@@ -41,7 +48,12 @@ PROVIDERS: dict[str, Provider] = {
             ("low", "medium", "high"),
             effort_needs_model=True,
         ),
-        Provider("opencode", "OpenCode", "opencode", ()),
+        Provider(
+            "opencode",
+            "OpenCode",
+            "opencode",
+            ("low", "medium", "high", "xhigh", "max"),
+        ),
     )
 }
 

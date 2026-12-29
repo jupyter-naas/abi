@@ -4,7 +4,8 @@
  * One session, followed live: `GET /{id}` (tried again after a 5xx or a network error, as the
  * stream is), then the stream from `seq` 0 (the stored events,
  * then the live ones) into the view model. A `status` event reads the session again, so its
- * state, its title and its open requests stay right in the header and in the sidebar.
+ * state, its title and its open requests stay right in the header and in the sidebar; so does
+ * an `agent_settings` event, for the model and the effort in the sidebar.
  *
  * With an `events` source (a work run's events), the session is not read (a person who does
  * not own it may not read it): only its events are followed, from the source's path, and its
@@ -80,7 +81,7 @@ export function useAgentSession(
           onState: setFollow,
           onEvent: (event) => {
             dispatch(event);
-            if (event.kind === 'status') {
+            if (event.kind === 'status' || event.kind === 'agent_settings') {
               if (readTimer.current) clearTimeout(readTimer.current);
               readTimer.current = setTimeout(() => void refresh(), STATUS_READ_DELAY_MS);
             }

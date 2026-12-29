@@ -100,6 +100,12 @@ function fakeApi(start: TaskDetail) {
   return { api, state };
 }
 
+const SETTINGS = {
+  program: 'Claude Code',
+  model: { asked: 'claude-sonnet-5', value: 'claude-sonnet-5', source: 'used', refused: false },
+  effort: { asked: 'high', value: 'high', source: 'used', refused: false },
+};
+
 /**
  * Sessions: the person (`u1` in Nexus, `principal-u1` in IAM) owns `session-mine`; `session-x`
  * is read (as a platform admin may) but is another's; the others' are refused, as the API does.
@@ -107,7 +113,7 @@ function fakeApi(start: TaskDetail) {
 function fakeSessions(): AgentSessionsApi {
   return {
     get: vi.fn(async (id: string) => {
-      if (id === 'session-mine') return { id, owner: 'principal-u1' };
+      if (id === 'session-mine') return { id, owner: 'principal-u1', settings: SETTINGS };
       if (id === 'session-x') return { id, owner: 'principal-u2' };
       throw new Error('not found');
     }),
@@ -312,6 +318,11 @@ describe('TaskPanel: runs', () => {
     expect(links).toHaveLength(1);
     expect(links[0].closest('[data-testid="work-run"]')?.getAttribute('data-run-id')).toBe('mine');
     expect(links[0].getAttribute('href')).toBe('/workspace/ws/agent-sessions/session-mine');
+    // What its agent works with, on the runs whose session they may read; the others say it once opened.
+    const line = (id: string) =>
+      document.querySelector(`[data-run-id="${id}"] [data-testid="agent-settings-line"]`)?.textContent ?? null;
+    expect(line('mine')).toBe('Claude Code · Sonnet 5 · High');
+    expect(line('old')).toBeNull();
   });
 
   it('shows Stop only on a live run, to a caller who holds StopRun, and says a refusal', async () => {

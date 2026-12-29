@@ -34,6 +34,7 @@ class InMemoryRuns:
         self.taken_sessions: set[str] = set()
         self.started: list[SessionStart] = []
         self.resumed: list[tuple[str, str]] = []
+        self.resumed_efforts: list[str | None] = []  # of each resume, in order
         self.prompted: list[tuple[str, str]] = []
         self.cancelled: list[str] = []
         self.stopped: list[str] = []
@@ -130,7 +131,11 @@ class InMemoryRuns:
         )
 
     async def resume(
-        self, session_id: str, prompt: str, task_id: int | None = None
+        self,
+        session_id: str,
+        prompt: str,
+        task_id: int | None = None,
+        effort: str | None = None,
     ) -> SessionStarted:
         session = self._session(session_id)
         self._raise("resume")
@@ -145,6 +150,7 @@ class InMemoryRuns:
         if prompt:
             session.prompts.append(prompt)
         self.resumed.append((session_id, prompt))
+        self.resumed_efforts.append(effort)
         return SessionStarted(session_id, session.state is SessionState.WAITING)
 
     async def prompt(self, session_id: str, text: str) -> None:

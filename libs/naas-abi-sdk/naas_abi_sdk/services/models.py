@@ -348,6 +348,21 @@ class TerminalLease:
 
 
 @dataclass
+class AgentValue:
+    asked: str | None = None
+    used: str | None = None
+    option: str | None = None
+    refused: bool = False
+
+
+@dataclass
+class AgentSettings:
+    program: str = ""
+    model: AgentValue | None = None
+    effort: AgentValue | None = None
+
+
+@dataclass
 class AgentSession:
     id: str = ""
     owner: str = ""
@@ -375,6 +390,7 @@ class AgentSession:
     lease: TerminalLease | None = None
     credential: str | None = None
     usage_wait_until: datetime | None = None
+    settings: AgentSettings | None = None
 
 
 @dataclass
@@ -399,6 +415,7 @@ class ProfileSpec:
     runs: str = ""
     secrets: dict[str, str] = field(default_factory=dict)
     env: dict[str, str] = field(default_factory=dict)
+    effort: str | None = None
 
 
 @dataclass
@@ -1131,6 +1148,8 @@ DTO_TYPES = {
     "abi.event.v1.StoredEvent": StoredEvent,
     "abi.agent_session.v1.AgentInfo": AgentInfo,
     "abi.agent_session.v1.RequestRef": RequestRef,
+    "abi.agent_session.v1.AgentSettings": AgentSettings,
+    "abi.agent_session.v1.AgentValue": AgentValue,
     "abi.agent_session.v1.TerminalLease": TerminalLease,
     "abi.agent_session.v1.AgentSession": AgentSession,
     "abi.agent_session.v1.AgentSessionEvent": AgentSessionEvent,
