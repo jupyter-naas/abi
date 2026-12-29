@@ -392,6 +392,8 @@ def test_a_request_and_the_end_of_a_session_reach_the_run(world: World, project)
 
 def test_a_lost_report_is_read_again_by_the_sweep(world: World, project):
     task_id, build = _started_task(world, project)
+    # The host's first sweep, one tick after it serves, would read the close too: it ends first.
+    wait_for(lambda: world.work.host._sweeps, what="the host's first sweep")
     world.bus.drop_from_now()
     world.work.host.run_settled()  # the reports given before are read, before the close
     with world.as_("mia"):
