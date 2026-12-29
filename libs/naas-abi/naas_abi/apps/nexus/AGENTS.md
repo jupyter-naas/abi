@@ -155,7 +155,8 @@ secrets (`secrets_encryption_key`, `NEXUS_SECRETS_KEY`).
 Every credential has a kind (its audience) and Nexus honours it only where it belongs
 (`services/auth/credentials.py`, `accepted_kinds(path, method)`): a **session** (the cookie, or an
 `abi:session` token the engine issued) everywhere and on the WebSocket; a **personal API key** (`abi_pk_...`)
-on `/api/*` except the session-only prefixes `/api/auth/` and `/api/iam/`; a **coding environment's key** at
+on `/api/*` except the session-only prefixes `/api/auth/` and `/api/iam/` and the feed `/api/odata/`; a **connection's password** (`abi:delegated:connection`, #2371) on
+`/api/odata/` alone, for the one table it was made for (`services/connections/AGENTS.md`); a **coding environment's key** at
 the OpenAI gateway (`/api/v1/*`) alone; a **relying app's token** of a person (`relying-app`,
 `abi:delegated:relying-app`, #2046) at the OpenAI gateway (`/api/v1/*`) and on the file reads only
 (`GET|HEAD /api/files/`, the list, and `/api/files/raw/*`, the download), never on another route nor the
@@ -460,7 +461,8 @@ src/app/account/
 │   └── account-section-card.tsx
 ├── profile/                   # page.tsx + profile.tsx + profile.css
 ├── appearance/                # Theme and Language (language-card.tsx, #2138)
-└── api-keys/
+├── api-keys/
+└── connections/               # Tables read from Excel and Power BI (#2371); drawn with api-keys.css
 ```
 
 ### Shared components
