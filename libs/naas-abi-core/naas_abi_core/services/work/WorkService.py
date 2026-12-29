@@ -58,7 +58,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from datetime import UTC, datetime
 from functools import partial
 from typing import TYPE_CHECKING, Any, TypeAlias, TypeVar
@@ -907,19 +907,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
         read), the person who moves the task: a key they may not use stops the scan by its name. No value is read."""
 
         def check(owner: str, container: str | None, keys: Sequence[str]) -> set[str]:
-            context = dataclasses.replace(
-                current_call_context(),
-                principal=service_account("engine"),
-                on_behalf_of=user(owner),
-                container=container,
-                audience=None,
-                token_id=None,
-                token_issued_at=None,
-                scope=None,
-                delegated_token=None,
-            )
-            with use_call_context(context):
-                return set(secrets.usable(list(keys)))
+            return _usable_by(secrets, owner, container, keys)
 
         def usable(
             session_id: str | None, keys: Sequence[str]
@@ -1060,7 +1048,8 @@ class WorkService(CoordinatorOperations, ServiceBase):
 
     def agent_sessions(self, sessions: Any) -> Any:
         """`Runs` on `sessions` (`AgentSessions`): the runs' sessions placed under their projects, each run on a
-        branch with its project's repository cloned (`_project_repository`)."""
+        branch with its project's repository cloned (`_project_repository`), and the keys each start could give its
+        person checked as the scan checks them (`_usable_by`)."""
         from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
             AgentSessionRuns,
         )
@@ -1071,7 +1060,18 @@ class WorkService(CoordinatorOperations, ServiceBase):
             self._profiles,
             repository_of=self._project_repository,
             forge_user=self._ensure_forge_user,
+            usable=self._usable_at_a_start,
         )
+
+    def _usable_at_a_start(
+        self, person: str, container: str, keys: Sequence[str]
+    ) -> Collection[str]:
+        """The keys of these the person may `Use` in the container now (`AgentSessionRuns.usable`); each without a
+        secret service, as nothing can say more."""
+        services = self.services
+        if not services.secret_available():
+            return keys
+        return _usable_by(services.secret, person, container, keys)
 
     def recipe_binding(self, sessions: Any | None) -> RecipeBinding:
         """How workflows' recipes are checked: on the agent profiles of `sessions` (`AgentSessions`), as the caller
@@ -3369,6 +3369,26 @@ def _agent_task_targets(
         ]
         return {"made": [t for t in subtasks if t not in kept]}
     return {}
+
+
+def _usable_by(
+    secrets: Any, person: str, container: str | None, keys: Sequence[str]
+) -> set[str]:
+    """The keys of these that `person` may `Use` in `container`, checked for them as their sandbox's delivery checks it
+    (the engine, on their behalf). No value is read."""
+    context = dataclasses.replace(
+        current_call_context(),
+        principal=service_account("engine"),
+        on_behalf_of=user(person),
+        container=container,
+        audience=None,
+        token_id=None,
+        token_issued_at=None,
+        scope=None,
+        delegated_token=None,
+    )
+    with use_call_context(context):
+        return set(secrets.usable(list(keys)))
 
 
 def _project_container(container: Any) -> tuple[str, int] | None:

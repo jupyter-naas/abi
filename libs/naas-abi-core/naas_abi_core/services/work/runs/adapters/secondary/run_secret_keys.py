@@ -11,8 +11,16 @@ count only for those its starter may `Use` (`usable`): a slot naming a key they 
 Names only, never a value. So the scan of a branch, the work service's own check, uses only keys that the people who
 started its runs could hand to a sandbox, and a profile deleted later, or a profile of another member, stops nothing.
 
-**A starter not known** (a run with no session, or a session that is not read): its keys are checked for the person
-who moves the task instead; a key they may not use either stops the scan by its name (`SecretsUnopened`), as nothing
+**A run with no session** does not prove that no key was given. The run says it (`Run.secret_keys`, `Run.person`):
+
+- `()`: nothing was given. Its start was refused, or no start call was made (yet). It adds no key.
+- Its person, with keys: the result of its start is not known (a timeout, a restart in the middle), and a sandbox may
+  hold the keys that person could use just before the start call. They are scanned as they were recorded, whoever moves
+  the task and whatever changed since (a right lost, a profile edited or deleted).
+- Any other (its keys could not be read, or it was stored before they were recorded): as for a starter not known.
+
+**A starter not known** (that run with no session, or a session that is not read): its keys are checked for the person
+who moves the task instead; a key they may not use either stops the scan by its name (`Unopened.NOT_YOURS`), as nothing
 lands unchecked and the work service scans no key for someone who could not use it.
 
 **The runs a branch holds the work of.** The runs of each task whose runs worked on the branch (`Run.branch`), with
@@ -22,7 +30,7 @@ counts.
 
 **A run with no keys recorded** (started before they were, or a start that could not read them) has the keys of its
 profile as it is now, read as the caller (in a worker thread, inside the workspace's IAM container). A profile that is
-not read (gone, or not the caller's to read) stops the scan by its name (`SecretsUnopened`): the secrets it gave are
+not read (gone, or not the caller's to read) stops the scan by its name (`Unopened.NOT_READ`): the secrets it gave are
 not known, and nothing lands unchecked. To recover, someone who may read the profile retries, or an admin makes a
 profile of that id again with the same secret slots.
 
@@ -35,7 +43,11 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Iterable, Mapping, Sequence
 
-from naas_abi_core.services.work.runs.domain.models import Run, SecretsUnopened
+from naas_abi_core.services.work.runs.domain.models import (
+    Run,
+    SecretsUnopened,
+    Unopened,
+)
 from naas_abi_core.services.work.runs.ports import RunRepository
 
 
@@ -101,7 +113,7 @@ class RunSecretKeys:
         if branch is not None:
             runs = runs_on(runs, branch)
         keys: list[str] = []
-        refused: list[str] = []
+        stops: dict[str, Unopened] = {}
         # Keys no launch recorded, by the session that may have got them (None: no session).
         unrecorded: dict[str | None, list[str]] = {}
         profiles: dict[str, Mapping[str, str] | None] = {}
@@ -116,6 +128,10 @@ class RunSecretKeys:
                     got
                 )  # recorded by its launches: only keys its owner may use
                 continue
+            if not run.session_id and run.secret_keys is not None:
+                if not run.secret_keys or run.person is not None:
+                    keys.extend(run.secret_keys)  # what its start could have given
+                    continue
             if run.secret_keys is not None:
                 slots: Sequence[str] = run.secret_keys
             else:
@@ -126,8 +142,7 @@ class RunSecretKeys:
                     )
                 read = profiles[profile]
                 if read is None:
-                    if unread(profile) not in refused:
-                        refused.append(unread(profile))
+                    stops[unread(profile)] = Unopened.NOT_READ
                     continue
                 slots = [key for key in read.values() if key]
             unrecorded.setdefault(run.session_id or None, []).extend(slots)
@@ -138,7 +153,7 @@ class RunSecretKeys:
                 continue
             scanned, stopped = await asyncio.to_thread(self._usable, session_id, wanted)
             keys.extend(scanned)
-            refused.extend(key for key in stopped if key not in refused)
-        if refused:
-            raise SecretsUnopened(tuple(refused))
+            stops.update(dict.fromkeys(stopped, Unopened.NOT_YOURS))
+        if stops:
+            raise SecretsUnopened(stops)
         return tuple(dict.fromkeys(key for key in keys if key))

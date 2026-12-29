@@ -17,7 +17,11 @@ from naas_abi_core.services.iam.tests.iam_harness import IAMHarness, statement
 from naas_abi_core.services.secret.Secret import Secret
 from naas_abi_core.services.secret.Secret_authorization_test import MemorySecrets
 from naas_abi_core.services.work.host.history import InMemoryHistory
-from naas_abi_core.services.work.runs.domain.models import SecretFound, SecretsUnopened
+from naas_abi_core.services.work.runs.domain.models import (
+    SecretFound,
+    SecretsUnopened,
+    Unopened,
+)
 from naas_abi_core.services.work.runs.domain.scan import SHORT, secrets_in_files
 from naas_abi_core.services.work.WorkService import WorkService
 
@@ -34,14 +38,17 @@ VALUE = "-".join(("sk", "test", "4f9c2a7e1b8d6053", "a1b2c3d4e5f60718"))  # noqa
 class Runs:
     """The record of a project's runs: one run, whose start recorded the slots of its profile (`Run.secret_keys`)."""
 
-    def __init__(self, session_id: str | None = "s1", keys=(ORG_KEY,)) -> None:
-        self.session_id, self.keys = session_id, keys
+    def __init__(
+        self, session_id: str | None = "s1", keys=(ORG_KEY,), person: str | None = None
+    ) -> None:
+        self.session_id, self.keys, self.person = session_id, keys, person
 
     async def of_project(self, project_id: int):
         return [
             types.SimpleNamespace(
                 session_id=self.session_id,
                 secret_keys=self.keys,
+                person=self.person,
                 preset=types.SimpleNamespace(provider="claude"),
             )
         ]
@@ -163,3 +170,33 @@ async def test_with_no_starter_known_a_key_the_mover_may_not_use_stops_the_scan(
     with world.h.as_(world.member), pytest.raises(SecretsUnopened) as stopped:
         await scan.held(4, ["+ print('hello')"])
     assert stopped.value.names == (ORG_KEY,)
+
+
+async def test_the_keys_a_start_with_no_known_result_recorded_are_scanned_for_any_mover(
+    world,
+):
+    """Its session may run with the keys: they are scanned as they were recorded, also once its person may not use them
+    any more (no right is asked), and the mover needs none."""
+    scan = world.work.landing_binding().scan("w1", Runs(None, (OTHER_KEY,), "ada"))
+
+    with world.h.as_(world.member):
+        assert await scan.held(4, ["+ print('hello')"]) == ()
+        assert await scan.held(4, [f"+ password = '{OTHER_VALUE}'"]) == (OTHER_KEY,)
+
+
+async def test_a_recorded_key_that_is_gone_from_the_secret_service_stops_the_scan(
+    world,
+):
+    scan = world.work.landing_binding().scan("w1", Runs(None, ("DELETED",), "ada"))
+
+    with world.h.as_(world.member), pytest.raises(SecretsUnopened) as stopped:
+        await scan.held(4, ["+ print('hello')"])
+    assert stopped.value.reasons == {"DELETED": Unopened.REFUSED}
+
+
+async def test_the_keys_a_start_could_give_are_those_its_person_may_use(world):
+    with world.h.as_(world.member):  # whoever calls: the person named is checked
+        usable = world.work._usable_at_a_start
+        starter = world.work.services.agent_session.owner
+        assert usable(starter, None, (ORG_KEY, OTHER_KEY)) == {ORG_KEY}
+        assert usable(world.member.id, None, (ORG_KEY, OTHER_KEY)) == set()

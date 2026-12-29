@@ -836,8 +836,28 @@ launched since, on an enrolled machine, read over NATS, whose message does not c
 run's names from its start (`Run.secret_keys`, from the session's copy of its profile, or the profile as its starter
 reads it) count only for the keys its starter (the session's owner) may `Use`, checked for them as the delivery checks
 it (`RunSecretKeys.usable`): a slot naming a key they may not use was refused, never sent, and the work service never
-scans it. With no starter known (no session, or one not read), the keys are checked for the person who moves the task,
-and a key they may not use stops the landing by its name. The runs of a branch: each task with a run on it, and the tasks
+scans it. With no starter known (a session not read, or a run with no session that recorded nothing), the keys are
+checked for the person who moves the task, and a key they may not use stops the landing by its name.
+
+A run with no session is not proof that no key was given, so each run records it (`Run.secret_keys`, `Run.person`), and
+the rule is the session's: record first, then start. A run is created with `()`: nothing was given. Immediately before
+the start call, and in the same call context, the stage engine records the person it starts for and the keys they could
+get (`Runs.recipient`: the filled slots of the profile, read as that person, that they may `Use` in the project's
+container); keys it cannot read are None. If that record is not saved, the start call is not made. Then:
+- The start is refused (`SessionFailed`, with no branch cut): back to `()`. The scan takes no key from that run, and
+  reads no profile for it, so a refused start blocks no landing.
+- The result is not known (any other error, such as a timeout over NATS, or a restart of the work service meanwhile):
+  the record stays. A session may run with those keys, so the scan takes them as recorded. It asks no right of the mover
+  or of the person, and does not read the profile again: a right lost or a profile edited since removes no key.
+- The start works: the keys its session got, as above.
+So an adapter of `Runs` raises `SessionFailed` for a start only when it knows that no agent was launched. A start that
+waits (in a queue, for a free place) keeps `()` while it waits: it records its person and their keys immediately before
+its start call, in the context of the same person. A run stored before the person was recorded keeps the rule of a
+starter not known.
+
+What stops the scan says who can go on, by reason (`Unopened`, `scan.unscannable`): the secret service cannot scan a key
+(an admin of the secret), it is not known whether a run got a key that the mover cannot use (a person who may use it),
+or the profile was not read (a person who may read it). The runs of a branch: each task with a run on it, and the tasks
 cut from those (a subtask lands onto its family branch). So a profile deleted later, or a personal profile of another
 member, stops no landing: the lander reads no profile. A run with no keys recorded (started before they were, or a
 start that could not read them) has its profile's as the lander reads it now; a profile not read then stops the

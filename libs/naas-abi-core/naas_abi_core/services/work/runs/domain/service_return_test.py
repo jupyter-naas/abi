@@ -8,6 +8,7 @@ import pytest
 
 from naas_abi_core.services.work.runs.domain.landing import LandingStatus
 from naas_abi_core.services.work.runs.domain.models import (
+    Recipient,
     RunRefused,
     RunStatus,
     SessionState,
@@ -95,6 +96,34 @@ async def test_an_agent_its_person_answers_goes_on_in_its_stay():
     await answered(w, ended)
 
     await goes_on(w, run)
+
+
+@pytest.mark.parametrize("interrupted", [False, True], ids=["at once", "interrupted"])
+async def test_a_run_that_comes_back_keeps_its_person_and_its_keys_as_recorded(
+    interrupted,
+):
+    """The secret scan of its branch reads them: a return is no new start, so it records nothing again, whatever the
+    person could get by now."""
+    recorded = Recipient("ada", ("ORG_KEY", "GH_TOKEN"))
+    w = await setup(task(stage="ready"))
+    w.sessions.starts_for = recorded
+    ended = await away(w, await building(w))
+    assert Recipient(ended.person, ended.secret_keys) == recorded
+    w.sessions.starts_for = Recipient("grace", ())
+
+    if interrupted:  # the board does not answer: the return is undone
+        fails(w, "link_agent", 1)
+        with pytest.raises(ConnectionError):
+            await answered(w, ended)
+        await w.service.settled()
+        undone = await session(w, ended.id)
+        assert undone.status is RunStatus.EXITED
+        assert Recipient(undone.person, undone.secret_keys) == recorded
+    await answered(w, ended)
+
+    await goes_on(w, ended)
+    back = await session(w, ended.id)
+    assert Recipient(back.person, back.secret_keys) == recorded
 
 
 # What a start of the agent is refused for

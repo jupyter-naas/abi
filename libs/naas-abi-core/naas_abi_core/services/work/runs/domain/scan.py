@@ -2,9 +2,9 @@
 secrets of the project's agents whose value they hold. No value is read here, and a finding names the secret and the
 file, never the value."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 
-from naas_abi_core.services.work.runs.domain.models import SecretFound
+from naas_abi_core.services.work.runs.domain.models import SecretFound, Unopened
 from naas_abi_core.services.work.runs.domain.moves import listed
 from naas_abi_core.services.work.runs.ports import SecretScan
 
@@ -72,10 +72,43 @@ async def secrets_in_files(
     return tuple(found)
 
 
-def unscannable(names: Sequence[str]) -> str:
-    """Why a branch can't be checked for some of the project's secrets, and what to do: by name, never a value."""
-    them = "them" if len(names) > 1 else "it"
+def unscannable(reasons: Mapping[str, Unopened]) -> str:
+    """Why a branch can't be checked for some of the project's secrets, and who can go on: one text for each reason
+    (`SecretsUnopened.reasons`), each secret by name, never a value."""
+    texts = []
+    for why, text in _UNSCANNABLE.items():
+        names = [name for name, reason in reasons.items() if reason is why]
+        if names:
+            texts.append(text(listed(names), len(names) > 1))
+    return " ".join((*texts, "Nothing lands unchecked."))
+
+
+def _refused(names: str, many: bool) -> str:
+    them, exist = ("them", "they exist") if many else ("it", "it exists")
     return (
-        f"The secret service couldn't scan the branch for {listed(list(names))}: check that {them} exist and that "
-        f"the work service may scan {them}, then Retry. Nothing lands unchecked."
+        f"The secret service couldn't scan the branch for {names}: an admin of {'these secrets' if many else 'this secret'} "
+        f"checks that {exist} and that the work service may scan {them}, then Retry."
     )
+
+
+def _not_yours(names: str, many: bool) -> str:
+    them = "them" if many else "it"
+    return (
+        f"It is not known whether an agent that worked on the branch got {names}, and the person who moved the task "
+        f"can't use {them}: a person who may use {them} and may land the task (a platform admin, for example) can Retry."
+    )
+
+
+def _not_read(names: str, many: bool) -> str:
+    profile = "these profiles" if many else "this profile"
+    return (
+        f"The scan couldn't read {names}, so it is not known what to scan the branch for: a person who may read "
+        f"{profile} and may land the task can Retry."
+    )
+
+
+_UNSCANNABLE: dict[Unopened, Callable[[str, bool], str]] = {
+    Unopened.REFUSED: _refused,
+    Unopened.NOT_YOURS: _not_yours,
+    Unopened.NOT_READ: _not_read,
+}

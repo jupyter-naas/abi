@@ -68,6 +68,7 @@ def run_data(run: Run) -> dict[str, Value]:
         "base": run.base,
         "base_remote": run.base_remote,
         "secret_keys": list(run.secret_keys) if run.secret_keys is not None else None,
+        "person": run.person,
         "asked_at": run.asked_at,
         "reminded_at": run.reminded_at,
         "stop_due": run.stop_due.reason if run.stop_due else None,
@@ -102,6 +103,7 @@ def run_of(stored: Stored) -> Run:
         secret_keys=tuple(data["secret_keys"])
         if data.get("secret_keys") is not None
         else None,
+        person=data.get("person"),
         asked_at=data["asked_at"],
         reminded_at=data["reminded_at"],
         stop_due=_stop_due(data),

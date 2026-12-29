@@ -140,6 +140,7 @@ log = logging.getLogger(__name__)
 
 ARCHIVED = "This task is archived: unarchive it first."
 UPDATE_ATTEMPTS = 10  # CAS attempts of a change to one run
+NOT_RECORDED = "The work service could not record this start, so it started no agent: start it again."
 # How long a round's head is read on the forge before the builder is told without it.
 ROUND_HEAD_SECONDS = 20.0
 # How long an agent leaving its column may end its turn (a helper's wind-down included) before it is cancelled.
@@ -375,6 +376,7 @@ class RunService:
                 self._clock(),
                 column.id,
                 agent.id,
+                secret_keys=(),
             )
             run, spec = await self._spec(
                 run, task, project, c.recipe, c.sessions, c.failed, c.qa
@@ -889,12 +891,15 @@ class RunService:
         """Starts the run's agent session. `in_column`: a start the work service decided on as the task entered that
         column (see `_went_live`)."""
         spec = dataclasses.replace(spec, run_id=run.id)
+        if not await self._record_recipient(run, spec, asked):
+            return False
         try:
             started = await self._sessions.start(spec)
         except SessionFailed as error:
             reason = str(error)
             builds = bool(spec.branch) and run.role is Role.BUILDS
-            if builds and (error.base or error.family_base or error.made_from):
+            made_a_sandbox = bool(error.base or error.family_base or error.made_from)
+            if builds and made_a_sandbox:
                 try:
                     await self._record_base(run.task_id, *_left_behind(error, spec))
                 except ValueError as refusal:
@@ -914,10 +919,13 @@ class RunService:
                     asked_at=asked,
                     base=cut,
                     base_remote=cut_remote,
+                    # Refused before an agent ran: nothing was given. One that cut a branch had a sandbox.
+                    secret_keys=r.secret_keys if made_a_sandbox else (),
                 ),
             )
             return False
         except Exception:
+            # Its result is not known (a timeout, say): a session may run, with what the run recorded it could get.
             log.exception("could not start the agent session of %s", run.id)
             await self._update(
                 run.id,
@@ -980,6 +988,40 @@ class RunService:
             self._linking.discard(run.id)
         await self._catch_up(live)
         return True
+
+    async def _record_recipient(
+        self, run: Run, spec: SessionStart, asked: datetime
+    ) -> bool:
+        """Records on the run whom its session starts for and the secrets it could give them, just before the start
+        call: record first, then start, so a start whose result is never known (a timeout, a restart) keeps the keys
+        its session may have got, and a right or a profile changed later takes none from the scan. Whether it is
+        recorded: if not, no start call is made and the run fails."""
+        try:
+            to = await self._sessions.recipient(spec)
+            await self._update(
+                run.id,
+                lambda r: dataclasses.replace(
+                    r, person=to.person, secret_keys=to.secret_keys
+                ),
+            )
+            return True
+        except Exception:
+            log.exception("could not record whom %s starts for", run.id)
+        try:
+            await self._update(
+                run.id,
+                lambda r: dataclasses.replace(
+                    r,
+                    status=RunStatus.FAILED,
+                    error=NOT_RECORDED,
+                    asked_at=asked,
+                    secret_keys=(),
+                ),
+            )
+        except Exception:
+            # Left as it is: `adopt` fails it at the next start of the work service.
+            log.exception("could not fail %s, which was not started", run.id)
+        return False
 
     async def _catch_up(self, run: Run) -> None:
         """What the agent session service reported while the run did not name its session yet (it was starting or
@@ -1116,6 +1158,7 @@ class RunService:
             column,
             agent.id,
             error=str(refusal),
+            secret_keys=(),
         )
         await self._save(run)
 

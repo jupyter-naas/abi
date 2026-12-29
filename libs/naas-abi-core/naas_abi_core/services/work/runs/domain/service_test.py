@@ -37,6 +37,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     Origin,
     Phase,
     ProjectInfo,
+    Recipient,
     Role,
     Run,
     RunRefused,
@@ -53,7 +54,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     TaskLanding,
 )
 from naas_abi_core.services.work.runs.domain.providers import AgentPreset
-from naas_abi_core.services.work.runs.domain.service import RunService
+from naas_abi_core.services.work.runs.domain.service import NOT_RECORDED, RunService
 from naas_abi_core.services.work.store.ops import new_op_id, op_document_id, stage_op
 
 pytestmark = pytest.mark.anyio
@@ -594,7 +595,7 @@ async def test_listeners_hear_each_session_change():
 
     await started(w, "scoping")
 
-    assert len(heard) == 2
+    assert len(heard) == 3  # written, whom it starts for recorded, then live
 
 
 async def test_the_sessions_of_a_project_by_task_newest_first():
@@ -1063,6 +1064,144 @@ async def test_a_build_that_failed_once_its_branch_was_cut_fixes_the_task_s_bran
 
     assert (failed.status, failed.base) == (RunStatus.FAILED, "develop")
     assert w.tasks.by_id[12].base == "develop"
+
+
+MAY_GET = Recipient("ada", ("ORG_KEY", "GH_TOKEN"))
+
+
+def recorded(run: Run) -> tuple[str | None, tuple[str, ...] | None]:
+    return run.person, run.secret_keys
+
+
+async def test_a_run_records_its_person_and_the_keys_they_could_get_before_its_start_call():
+    w = await setup(task(stage="in_progress"))
+    w.sessions.starts_for = MAY_GET
+    before: list[tuple[str | None, tuple[str, ...] | None]] = []
+    at_the_call: list[tuple[str | None, tuple[str, ...] | None]] = []
+    recipient, start = w.sessions.recipient, w.sessions.start
+
+    async def asked(spec):
+        before.append(recorded(await w.runs.get(spec.run_id)))
+        return await recipient(spec)
+
+    async def called(spec):
+        at_the_call.append(recorded(await w.runs.get(spec.run_id)))
+        return await start(spec)
+
+    w.sessions.recipient, w.sessions.start = asked, called
+
+    await started(w)
+
+    assert before == [(None, ())]  # nothing was given yet
+    assert at_the_call == [("ada", ("ORG_KEY", "GH_TOKEN"))]
+
+
+async def test_a_run_that_started_has_the_keys_its_session_got():
+    w = await setup(task(stage="in_progress"))
+    w.sessions.starts_for = MAY_GET
+    start = w.sessions.start
+
+    async def on_a_login(spec):
+        return dataclasses.replace(await start(spec), secret_keys=("GH_TOKEN",))
+
+    w.sessions.start = on_a_login
+
+    assert recorded(await started(w)) == ("ada", ("GH_TOKEN",))
+
+
+async def test_a_refused_start_gave_no_key():
+    w = await setup(task(stage="in_progress"))
+    w.sessions.starts_for = MAY_GET
+    w.sessions.fail("start", "This engine runs 4 live agents already")
+
+    failed = await started(w)
+
+    assert (failed.status, failed.session_id) == (RunStatus.FAILED, None)
+    assert failed.secret_keys == ()
+
+
+@pytest.mark.parametrize("cut", ["base", "family_base", "made_from"])
+async def test_a_start_refused_once_its_sandbox_cut_a_branch_keeps_the_keys(cut):
+    w = await setup(task(stage="in_progress", target="develop"))
+    w.sessions.starts_for = MAY_GET
+    w.sessions.fail("start", SessionFailed("setup failed", **{cut: "develop"}))
+
+    assert recorded(await started(w)) == ("ada", ("ORG_KEY", "GH_TOKEN"))
+
+
+async def test_a_start_with_no_answer_keeps_the_keys_its_session_may_have():
+    w = await setup(task(stage="in_progress"))
+    w.sessions.starts_for = MAY_GET
+    w.sessions.fail("start", TimeoutError("no answer"))
+
+    failed = await started(w)
+
+    assert (failed.status, failed.session_id) == (RunStatus.FAILED, None)
+    assert failed.error == "The agent session service did not answer."
+    assert recorded(failed) == ("ada", ("ORG_KEY", "GH_TOKEN"))
+
+
+@pytest.mark.parametrize("keys", [("ORG_KEY",), None, ()])
+async def test_a_start_cut_short_by_a_restart_keeps_what_it_recorded(keys):
+    w = await setup()
+    await w.runs.save(
+        stored("cut", 12, "build", RunStatus.STARTING, person="ada", secret_keys=keys)
+    )
+
+    await w.service.adopt()
+
+    cut = await session(w, "cut")
+    assert cut.status is RunStatus.FAILED
+    assert recorded(cut) == ("ada", keys)
+
+
+async def test_keys_that_can_t_be_read_are_recorded_as_not_known_and_the_agent_starts():
+    w = await setup(task(stage="in_progress"))
+    w.sessions.starts_for = Recipient("ada", None)
+
+    run = await started(w)
+
+    assert run.status is RunStatus.RUNNING
+    assert recorded(run) == ("ada", None)
+
+
+async def test_a_start_that_can_t_be_recorded_is_not_made_and_the_run_says_so():
+    w = await setup(task(stage="in_progress"))
+    w.sessions.starts_for = MAY_GET
+    save = w.runs.save
+
+    async def refuses(run):
+        if run.person is not None:
+            raise OSError("the store does not answer")
+        return await save(run)
+
+    w.runs.save = refuses
+
+    failed = await started(w)
+
+    assert w.sessions.started == []
+    assert (failed.status, failed.error) == (RunStatus.FAILED, NOT_RECORDED)
+    assert failed.asked_at == failed.started_at
+    assert recorded(failed) == (None, ())
+
+
+async def test_a_run_whose_start_the_work_service_refused_gave_no_key():
+    w = await setup(task(stage="ready", new_branch=True))  # it has no name: no build
+
+    await moved(w, "in_progress")
+
+    [refusal] = await all_sessions(w)
+    assert refusal.status is RunStatus.FAILED and "no name" in refusal.error
+    assert recorded(refusal) == (None, ())
+
+
+async def test_the_keys_of_an_agent_you_linked_are_not_known():
+    w = await setup(task(agents=("yours",)))
+
+    await w.service.adopt()
+
+    [linked] = await all_sessions(w)
+    assert (linked.session_id, linked.secret_keys) == ("yours", None)
 
 
 async def test_a_build_makes_the_task_s_new_branch_from_its_from_then_cuts_its_branch_from_it():
