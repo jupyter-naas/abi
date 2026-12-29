@@ -1,7 +1,7 @@
 # The graph of a person: what each one may do on the platform, for them alone
 
 - **Status:** Accepted
-- **Date:** 2026-12-27, completed 2026-12-28 (#2347: points 10 to 13)
+- **Date:** 2026-12-27, completed 2026-12-28 (#2347: points 10 to 13) and 2026-12-29 (point 14)
 - **Relates to:** #2236 (this), after #2235
   ([20261223_platform_graphs.md](20261223_platform_graphs.md), whose builder, terms, seal and sync
   it uses) and #2234 ([20261223_platform_ontology.md](20261223_platform_ontology.md)).
@@ -72,7 +72,7 @@ on one resource, `grantable` for what one may give to others.
    services each role opens, and expanding a role, a service or a feature loads them.
    *Not chosen:* a general limit on links per individual. Most services hold few permissions, so
    half of a member's would still be drawn, and every other graph would open differently.
-10. **Access and contents are separate graphs; "My graph" will be the view over them (#2347).**
+10. **Access and contents are separate graphs; "My graphs" is the view over them (#2347).**
    This graph is dropped and written whole when a right changes, sealed against every write, left
    out of the snapshots, and bounded by what the platform has, not by what the person does. What a
    person makes grows without limit: one graph for both would rewrite, on each change of role, all
@@ -81,7 +81,7 @@ on one resource, `grantable` for what one may give to others.
    already (`analytics_activity_events`), a graph of it would repeat it, and its events lead to the
    person and to little else. Measured on Fuseki with 150 people at 10 events a day over 400 days:
    4.2 M triples instead of 0.9 M, 1.6 GB instead of 0.3 GB, and a daily compaction, which holds
-   back the writes, of about 3 minutes instead of 17 s. "My graph" will read recent activity from the
+   back the writes, of about 3 minutes instead of 17 s. "My graphs" reads recent activity from the
    database. The contents will be written from the database too, so they stay out of the snapshots.
 11. **It says what the person can use** (#2347): of the agents, apps, ontologies, models and given
    graphs each workspace offers, the ones they may use there, linked from the workspace as its own
@@ -108,6 +108,24 @@ on one resource, `grantable` for what one may give to others.
    (`GrantableAction.everywhere`): everything is every resource of the action's types in the
    container, what is sealed aside. On which things is said only for what a workspace offers.
 
+14. **"My graphs" is a page of the person's account** (#2347), `/account/my-graphs`, beside Usage:
+   what it shows is about the person across the platform, not about a workspace, so it asks for no
+   workspace nor for the Graph feature. "My access" stays in the workspaces' Graph pages as it was.
+   - It reads **a list of graphs**, `graph_iam.own_graphs(user)`, which holds this one today. The
+     contents graph joins by being added there; a test joins a second graph that way. The scope
+     (`workspace_policy.person_scope`) is read only, and IAM still decides each read, so nobody
+     else's graph can be named through it, and a view as someone is refused.
+   - **The same IRI in two graphs is one card**, described by the first graph that types it.
+   - It **opens on the person** and two steps around them, 50 cards at most (`graph/opening.py`):
+     what they are linked to, some of each property, then the workspaces, organizations and groups
+     these lead to. Permissions, services, policies and dates are read when a card is opened.
+   - **No individual stands alone in the view either**: a card that a filter cuts from the person
+     is not drawn, and one found by the search comes with its path to them.
+   - Recent activity is read from the database when the person opens their own card: the last five
+     events of the year, by the read of the Usage page, with a link to it.
+   *Not chosen:* an entry in the Graph pages, which exist per workspace and only where the feature
+   is on; opening on everything, which grows with what the person makes.
+
 `user_feature_flags` stays as it is, and the sync calls it: it asks one `filter` for the features of
 every workspace listed, where `effective_actions` would be one call per workspace, and the graph
 then says exactly what the pages show.
@@ -126,6 +144,13 @@ then says exactly what the pages show.
   instead of 6,000); the first sync with everyone's graph takes 88 s instead of 72. IAM works the
   origins out once for all who hold the same, whichever groups they hold it through
   (`Holdings.seen_with_origins`).
+- "My graphs" opens in about 25 ms on this graph alone. With a second graph of 100,000
+  individuals linked to the person, made for the measure (in process, embedded Oxigraph on disk),
+  it opens in 0.6 s (1.6 s the first time), on 28 cards and 20 kB. Expanding the person's own card
+  is not as quick there: `explorer.neighbors` sorts all their links, which takes 17 s. No
+  person has as many links today; the contents graph has to deal with it before it is written.
+- A right given in a workspace the person is not a member of is not in the graph, so not in the
+  view.
 - "Every graph" is no longer true of a platform admin, so the triple store cannot skip its checks
   for them. A query that says its graphs by `FROM` is told apart without parsing (0.5 ms against
   0.3); one that says them by `GRAPH` or `VALUES` is parsed the first time (5 to 10 ms) and kept.
@@ -139,4 +164,5 @@ then says exactly what the pages show.
 - Tests: core `grant_contract.run_effective_actions` and
   `run_effective_actions_say_where_they_come_from` (in process and over NATS),
   `TripleStoreService_authorization_test.py`; Nexus `identity_graph/platform_graphs_test.py`,
-  `identity_graph__secondary_adapter__access_test.py`, `graph/platform_graphs_access_test.py`.
+  `identity_graph__secondary_adapter__access_test.py`, `graph/platform_graphs_access_test.py`,
+  `graph/opening_test.py`; web `account/my-graphs/my-graphs.test.ts`, `lib/graph-exploration.test.ts`.

@@ -285,13 +285,16 @@ export type KnowledgeGraphTarget =
   | { scope: 'platform' }
   | { scope: 'organization'; orgId: string };
 
-export type ExplorerRead = 'catalog' | 'overview' | 'instances' | 'network' | 'neighbors' | 'paths' | 'recount';
+/** Where Explore reads: as the Knowledge graph page, or the caller's own graphs (Account › My graphs, #2347). */
+export type ExplorerTarget = KnowledgeGraphTarget | { scope: 'me' };
+
+export type ExplorerRead = 'catalog' | 'overview' | 'instances' | 'network' | 'neighbors' | 'paths' | 'recount' | 'opening';
 
 /** The Explorer route and body of a read: a workspace names itself, the platform reads the
  *  admin routes (`/api/graph/admin/explorer/…`), an organization its own
- *  (`/api/graph/organizations/<id>/explorer/…`). */
+ *  (`/api/graph/organizations/<id>/explorer/…`), a person theirs (`/api/graph/me/explorer/…`). */
 export function explorerRequest(
-  target: KnowledgeGraphTarget,
+  target: ExplorerTarget,
   read: ExplorerRead,
   body: Record<string, unknown>,
 ): { endpoint: string; body: Record<string, unknown> } {
@@ -300,6 +303,8 @@ export function explorerRequest(
       return { endpoint: `admin/explorer/${read}`, body };
     case 'organization':
       return { endpoint: `organizations/${encodeURIComponent(target.orgId)}/explorer/${read}`, body };
+    case 'me':
+      return { endpoint: `me/explorer/${read}`, body };
     case 'workspace':
       return { endpoint: `explorer/${read}`, body: { workspace_id: target.workspaceId, ...body } };
   }

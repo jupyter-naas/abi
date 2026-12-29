@@ -13,49 +13,18 @@ import {
   ActivityFilterBar,
   DEFAULT_ACTIVITY_SELECTION,
   ShowMore,
-  activityParams,
   feedRows,
   type ActivitySelection,
 } from '@/components/analytics/activity';
 import { EmptyBlock, LoadingBlock } from '@/components/analytics/states';
-import { AnalyticsHttpError, readAnalyticsJson } from '@/components/analytics/api';
+import { AnalyticsHttpError } from '@/components/analytics/api';
 import { useAuthHydrated } from '@/components/analytics/use-analytics';
-import type { ActivityEvent, ActivityFacets, ActivityFeed, ActivityFilters } from '@/components/analytics/types';
+import type { ActivityEvent } from '@/components/analytics/types';
 import { LoadError } from '@/components/ui/notice';
-import { getApiUrl } from '@/lib/config';
-import { authFetch, useAuthStore } from '@/stores/auth';
+import { useAuthStore } from '@/stores/auth';
 import { AccountPageHeader } from '../components/account-page-header';
 import { ActivityCalendar } from './activity-calendar';
-import type { UsageDay } from './calendar';
-
-/** The periods, in order; their names are `account.usage.periods.<id>` in the catalog. */
-const PERIODS = ['this_week', 'this_month', 'this_year'] as const;
-type UsagePeriod = (typeof PERIODS)[number];
-
-interface UsageResponse {
-  timezone: string;
-  period_start: string;
-  total_events: number;
-  page_views: number;
-  top_page: { path: string; title: string; views: number } | null;
-  days: UsageDay[];
-  filters: ActivityFilters;
-  facets: ActivityFacets;
-  feed: ActivityFeed;
-  history_since: string | null;
-}
-
-function usageUrl(period: UsagePeriod, timeZone: string, selection: ActivitySelection, offset = 0): string {
-  const params = new URLSearchParams({ period, timezone: timeZone, ...activityParams(selection) });
-  if (offset) params.set('offset', String(offset));
-  return `${getApiUrl()}/api/auth/usage?${params}`;
-}
-
-function readUsage(url: string, signal?: AbortSignal): Promise<UsageResponse> {
-  return authFetch(url, { signal, cache: 'no-store' }, { settingsCache: false }).then((response) =>
-    readAnalyticsJson<UsageResponse>(response),
-  );
-}
+import { PERIODS, readUsage, usageUrl, type UsagePeriod, type UsageResponse } from './read-usage';
 
 /** "since 18 December 2026" when the record starts within the calendar's year. */
 function historyNote(format: Formatter, since: string | null, firstDay: string | undefined): Text | null {
@@ -123,7 +92,7 @@ export default function UsagePage() {
   const showMore = () => {
     if (!data || !timeZone) return;
     setMore({ key, events: extra, loading: true });
-    readUsage(usageUrl(period, timeZone, selection, read))
+    readUsage(usageUrl(period, timeZone, selection, { offset: read }))
       .then((page) => setMore({ key, events: [...extra, ...page.feed.events], loading: false }))
       .catch(() => setMore({ key, events: extra, loading: false }));
   };

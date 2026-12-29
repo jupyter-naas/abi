@@ -479,6 +479,19 @@ async def _organization_graph_service(
     return graph_service.for_scope(scope)
 
 
+async def _own_graph_service(
+    current_user: User = Depends(get_current_user_required),
+    graph_service: GraphService = Depends(get_graph_service),
+) -> GraphService:
+    """Over the caller's own graphs: no request says whose."""
+    from naas_abi.apps.nexus.apps.api.app.services.graph.adapters.secondary.workspace_policy import (
+        person_scope,
+    )
+
+    scope = await asyncio.to_thread(person_scope, user=current_user.id)
+    return graph_service.for_scope(scope)
+
+
 async def _scoped_read(read: Any) -> Any:
     """Await a scoped Explorer read, its refusals mapped as the workspace routes map them."""
     try:
@@ -584,6 +597,20 @@ _explorer_routes(
     _organization_graph_service,
     [guard("ListOrganizationCatalog", workspace=None, org="organization_id")],
 )
+# Account › My graphs (#2347): the caller's own, whatever they belong to.
+_explorer_routes("/me/explorer", _own_graph_service, [])
+
+
+@router.post("/me/explorer/opening")
+async def own_explorer_opening(
+    current_user: User = Depends(get_current_user_required),
+    service: GraphService = Depends(_own_graph_service),
+) -> dict[str, Any]:
+    """The caller and what stands around them in their graphs: what the page opens on."""
+    from naas_abi.apps.nexus.apps.api.app.services.identity_graph.iris import person_iri
+
+    scope = service.access_scope.workspace_id
+    return await _scoped_read(service.explorer_opening(scope, str(person_iri(current_user.id))))
 
 
 # Composer query result cache (page rows + count + column discovery). Prefer the engine's

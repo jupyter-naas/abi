@@ -214,6 +214,26 @@ export function seedExploration(
   return addToExploration(fresh, [...items, ...neighbors], relations);
 }
 
+/** What "My graphs" opens on (#2347): a person and what stands around them, in all their graphs. */
+export interface ExplorationOpening {
+  uri: string;
+  graph_uris: string[];
+  items: ReadIndividual[];
+  relations: ReadRelation[];
+  /** Something within two steps is not drawn. */
+  truncated: boolean;
+}
+
+/** The canvas opened on the person: them in the middle, what surrounds them in rings. */
+export function openExploration(state: ExplorationState, seed: string, opening: ExplorationOpening): ExplorationState {
+  return {
+    ...seedExploration(state, seed, opening.items, opening.relations),
+    layout: 'radial',
+    focus: opening.uri,
+    notice: opening.truncated ? msg('graph.exploration.opening') : null,
+  };
+}
+
 /**
  * A seed opened on one class (from Clusters) shows only that class: the other classes of the
  * canvas start filtered out. A BFO category shows itself with its neighbours. "Reset all
@@ -298,25 +318,45 @@ export function toggleIn(values: string[], value: string): string[] {
   return values.includes(value) ? values.filter((item) => item !== value) : [...values, value];
 }
 
+/** The individuals the links lead to from `start`, itself included. */
+export function reachedFrom(start: string, links: Array<{ source: string; target: string }>): Set<string> {
+  const next = new Map<string, string[]>();
+  const add = (from: string, to: string) => next.set(from, [...(next.get(from) ?? []), to]);
+  for (const { source, target } of links) {
+    add(source, target);
+    add(target, source);
+  }
+  const reached = new Set([start]);
+  for (const id of reached) for (const other of next.get(id) ?? []) reached.add(other);
+  return reached;
+}
+
 /**
  * What the canvas draws: the individuals not hidden whose BFO category is shown, and the
- * relations between them whose predicate is shown (none when relations are off).
+ * relations between them whose predicate is shown (none when relations are off). With an
+ * `anchor` (the person of "My graphs"), no individual stands alone: one that a filter cuts
+ * from the anchor goes with what is left out.
  */
 export function visibleExploration(
   state: ExplorationState,
   bucketOf: (classUri: string) => BfoBucketDef,
+  anchor?: string,
 ): { nodes: ExploreNode[]; edges: ExploreEdge[]; dense: boolean } {
   const hidden = new Set(state.hidden);
   const buckets = new Set(state.hiddenBuckets);
   const classes = new Set(state.hiddenClasses ?? []);
-  const nodes = Object.values(state.nodes).filter(
+  let nodes = Object.values(state.nodes).filter(
     (node) => !hidden.has(node.id) && !buckets.has(bucketOf(node.classUri).type) && !classes.has(node.classUri),
   );
-  const shown = new Set(nodes.map((node) => node.id));
+  let shown = new Set(nodes.map((node) => node.id));
   const predicates = new Set(state.hiddenPredicates);
-  const edges = state.showRelations
-    ? Object.values(state.edges).filter((edge) => shown.has(edge.source) && shown.has(edge.target) && !predicates.has(edge.predicate))
-    : [];
+  let linked = Object.values(state.edges).filter((edge) => shown.has(edge.source) && shown.has(edge.target) && !predicates.has(edge.predicate));
+  if (anchor && shown.has(anchor)) {
+    shown = reachedFrom(anchor, linked);
+    nodes = nodes.filter((node) => shown.has(node.id));
+    linked = linked.filter((edge) => shown.has(edge.source));
+  }
+  const edges = state.showRelations ? linked : [];
   return { nodes, edges, dense: edges.length > EXPLORE_BUDGET.labelledEdges };
 }
 
@@ -526,12 +566,15 @@ export function radialLayout(
   const unreached = ids.filter((id) => !depth.has(id)).sort();
   if (unreached.length) rings.push(unreached);
   const out: Record<string, Point> = { [root]: { x: 0, y: 0 } };
+  let last = 0;
   rings.forEach((ring, r) => {
     if (r === 0) return;
     // Wide rings get more room so their cards do not overlap. Cards are wide and low: the
     // rings are ellipses, flatter than wide, so the canvas is not mostly empty height.
-    const radius = Math.max(r * ringGap, (ring.length * 190) / (2 * Math.PI));
-    const height = Math.max(r * ringGap * RING_FLATTEN, (ring.length * 70) / (2 * Math.PI));
+    // Each ring goes around the one before, however many cards that one holds.
+    const radius = Math.max(last + ringGap, (ring.length * 190) / (2 * Math.PI));
+    const height = Math.max(radius * RING_FLATTEN, (ring.length * 70) / (2 * Math.PI));
+    last = radius;
     ring.forEach((id, i) => {
       const angle = (2 * Math.PI * i) / ring.length - Math.PI / 2;
       out[id] = { x: Math.round(Math.cos(angle) * radius), y: Math.round(Math.sin(angle) * height) };

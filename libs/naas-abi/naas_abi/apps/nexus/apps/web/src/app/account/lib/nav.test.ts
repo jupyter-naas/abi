@@ -11,6 +11,7 @@ describe('Account menu', () => {
       ['/account/appearance', 'Appearance'],
       ['/account/api-keys', 'API Keys'],
       ['/account/usage', 'Usage'],
+      ['/account/my-graphs', 'My graphs'],
     ]);
   });
 });

@@ -308,7 +308,7 @@ describe('who sees what in Settings', () => {
       tabs: [],
       opens: {},
       level: 'Account',
-      column: { Account: ['Profile', 'Appearance', 'API Keys', 'Usage'] },
+      column: { Account: ['Profile', 'Appearance', 'API Keys', 'Usage', 'My graphs'] },
     };
     expect(await seenBy(dave)).toEqual(expected);
     // A page they may not open: the layout refuses it, the column still lists their account.
@@ -324,7 +324,7 @@ describe('who sees what in Settings', () => {
       tabs: [],
       opens: {},
       level: 'Account',
-      column: { Account: ['Profile', 'Appearance', 'API Keys', 'Usage'] },
+      column: { Account: ['Profile', 'Appearance', 'API Keys', 'Usage', 'My graphs'] },
     });
   });
 

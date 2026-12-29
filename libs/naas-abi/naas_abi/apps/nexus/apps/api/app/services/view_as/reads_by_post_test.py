@@ -187,6 +187,13 @@ def test_a_portal_sign_in_for_an_app_is_refused_in_a_view(app) -> None:
     assert refusal.status == 403 and refusal.detail == "Read-only: you are viewing as Dave"
 
 
+def test_a_persons_graphs_are_not_shown_in_a_view(app) -> None:
+    """Account › My graphs is theirs alone (#2347): no read of it answers whoever views as them."""
+    for read in ("opening", "catalog", "neighbors", "instances", "paths"):
+        refusal = _judge(app, f"/api/graph/me/explorer/{read}", b'{"workspace_id": "alpha"}')
+        assert refusal is not None and refusal.status == 403, read
+
+
 def test_only_post_is_a_read_sent_by_post(app) -> None:
     for method in ("PUT", "PATCH", "DELETE"):
         scope = _scope(app, "/api/graph/query", method=method)

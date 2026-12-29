@@ -41,6 +41,12 @@ from naas_abi.apps.nexus.apps.api.app.services.identity_graph.adapters.secondary
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.adapters.secondary.identity_graph__secondary_adapter__triplestore import (  # noqa: E501
     IdentityGraphStoreSecondaryAdapterTripleStore,
 )
+from naas_abi.apps.nexus.apps.api.app.services.identity_graph.iris import (
+    person_iri,
+    user_account_iri,
+    workspace_iri,
+    workspace_membership_iri,
+)
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_graphs_service import (
     PlatformGraphsService,
 )
@@ -533,3 +539,108 @@ async def test_a_role_taken_away_leaves_the_persons_graph_at_the_next_sync(world
         )
     # It is still theirs to read.
     assert await _people_shown(world, "dora") == {"dora"}
+
+
+# --- My graphs: a person's graphs in one view (#2347) ---------------------------------------
+
+MINE = "/me/explorer"
+
+
+@pytest.mark.asyncio
+async def test_my_graphs_is_the_callers_own_and_opens_on_them(world) -> None:
+    for user in PEOPLE:
+        catalog = (await world.post(user, f"{MINE}/catalog", {"graph_uris": []})).json()
+        assert [(g["uri"], g["label"], g["can_write"]) for g in catalog["graphs"]] == [
+            (world.graph_of(user), "My access", False)
+        ]
+        response = await world.post(user, f"{MINE}/opening", {})
+        assert response.status_code == 200, response.text
+        found = response.json()
+        assert found["uri"] == found["items"][0]["uri"] == str(person_iri(user))
+        assert found["items"][0]["label"] == user.title()
+        assert found["graph_uris"] == [world.graph_of(user)]
+        assert _apart(found) == set() and len(found["items"]) <= 50
+    # Bob and the stranger belong to no workspace: their account at least.
+    erin = {c["label"] for c in (await world.post("erin", f"{MINE}/opening", {})).json()["items"]}
+    assert {"erin@example.org", "Acme", "Acme workspace"} < erin
+
+
+@pytest.mark.asyncio
+async def test_no_one_reads_another_persons_graph_through_my_graphs(world) -> None:
+    dora = world.graph_of("dora")
+    me = str(person_iri("dora"))
+    reads: dict[str, dict] = {
+        "catalog": {},
+        "overview": {},
+        "instances": {},
+        "network": {"instance_uris": [me]},
+        "neighbors": {"instance_uri": me},
+        "paths": {"source_uri": me, "target_uri": str(user_account_iri("dora"))},
+        "recount": {"graph_uri": dora},
+    }
+    for user in PEOPLE:
+        for name, body in reads.items():
+            found = await world.post(user, f"{MINE}/{name}", {"graph_uris": [dora], **body})
+            assert found.status_code == (200 if user == "dora" else 403), (user, name, found.text)
+        # Nothing the caller sends says whose graphs these are.
+        sent = {"graph_uris": [dora], "uri": me, "instance_uri": me, "user_id": "dora"}
+        found = (await world.post(user, f"{MINE}/opening", sent)).json()
+        assert found["uri"] == str(person_iri(user))
+
+
+@pytest.mark.asyncio
+async def test_another_graph_of_the_person_joins_the_view(world, monkeypatch) -> None:
+    """What the graph of their contents will do: added to the list, it shares the person and
+    the workspace by their IRIs, and nothing else changes."""
+    contents = "http://ontology.naas.ai/graph/contents-of-dora"
+    me, space = person_iri("dora"), workspace_iri("acme-ws")
+    talk = URIRef("http://ontology.naas.ai/nexus/conversation/budget")
+    with as_service_account("api"):
+        world.store.insert(
+            Graph().parse(
+                format="turtle",
+                data=f"""
+                @prefix nexus: <http://ontology.naas.ai/nexus/> .
+                <{talk}> a nexus:Conversation ;
+                    <http://www.w3.org/2000/01/rdf-schema#label> "Budget" ;
+                    nexus:hasHost <{me}> ; nexus:occursInWorkspace <{space}> .
+                """,
+            ),
+            URIRef(contents),
+        )
+    world.nexus.allow("dora", ["triple_store:*"], [graph_iam.graph_name(contents)], None)
+    before = (await world.post("dora", f"{MINE}/opening", {})).json()
+    listed = graph_iam.own_graphs
+    monkeypatch.setattr(
+        graph_iam, "own_graphs", lambda user: listed(user) + [contents] * (user == "dora")
+    )
+
+    after = (await world.post("dora", f"{MINE}/opening", {})).json()
+
+    assert _apart(after) == set()
+    uris = [card["uri"] for card in after["items"]]
+    assert len(uris) == len(set(uris))
+    assert set(uris) == {card["uri"] for card in before["items"]} | {str(talk)}
+    # The next reads follow both graphs from either side.
+    both = {"graph_uris": [world.graph_of("dora"), contents]}
+    found = await world.post("dora", f"{MINE}/neighbors", {**both, "instance_uri": str(space)})
+    around = {item["uri"] for item in found.json()["items"]}
+    assert str(talk) in around and str(workspace_membership_iri("acme-ws", "dora")) in around
+    # Read only here, whatever they may do to it elsewhere.
+    catalog = (await world.post("dora", f"{MINE}/catalog", {"graph_uris": []})).json()
+    assert {g["uri"]: g["can_write"] for g in catalog["graphs"]} == dict.fromkeys(
+        both["graph_uris"], False
+    )
+
+
+def _apart(found: dict) -> set[str]:
+    """The cards the links do not lead to from the person."""
+    reached, todo = set(), [found["uri"]]
+    while todo:
+        uri = todo.pop()
+        reached.add(uri)
+        for link in found["relations"]:
+            ends = {link["source"], link["target"]}
+            if uri in ends:
+                todo += ends - reached
+    return {card["uri"] for card in found["items"]} - reached

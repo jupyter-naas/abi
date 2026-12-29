@@ -130,6 +130,7 @@ export const ACCOUNT_PAGE_DESCRIPTIONS: Record<string, Message> = {
   '/account/appearance': dm('account.appearance'),
   '/account/api-keys': dm('account.api-keys'),
   '/account/usage': dm('account.usage'),
+  '/account/my-graphs': dm('account.my-graphs'),
 };
 
 /** The pickers atop the column: what each picks and what it drives (shown after a pause). */

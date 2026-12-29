@@ -17,7 +17,7 @@ import { Loading } from '@/components/ui/spinner';
 import { useFormatter, useTranslations } from 'next-intl';
 import { msg, useText, type Text, failureText } from '@/i18n/message';
 import { bfoBucketName, type BfoBucketDef } from '@/lib/bfo-buckets';
-import type { KnowledgeGraphTarget } from '@/lib/graph-explorer';
+import type { ExplorerTarget } from '@/lib/graph-explorer';
 import {
   CARD_BOX,
   EXPLORE_BUDGET,
@@ -25,6 +25,7 @@ import {
   addToExploration,
   collapseIndividual,
   explorationFacets,
+  openExploration,
   forceLayout,
   hideIndividual,
   separateBoxes,
@@ -37,11 +38,13 @@ import {
   toggleIn,
   togglePinned,
   visibleExploration,
+  type ExplorationOpening,
   type ExplorationState,
   type ExploreLayout,
   type ReadIndividual,
   type ReadRelation,
 } from '@/lib/graph-exploration';
+import { emptyPathsOptions, pathsBody, type PathsAnswer } from '@/lib/graph-paths';
 import { InstanceInspector } from '../instance-inspector';
 import { FacetHead } from './graph-facet-head';
 import { GraphFlowCanvas, type CanvasEdge, type CanvasNode } from './graph-flow-canvas';
@@ -104,7 +107,14 @@ export function GraphExploreMode({
   onOpenIndividual,
   filtersOpen = true,
   ctrlWheelZoom = false,
+  opening,
+  about,
 }: {
+  /** What the canvas opens on, already read (My graphs): its person stays, and everything drawn
+   *  is linked to them. Its reads are over all its graphs. */
+  opening?: ExplorationOpening;
+  /** What the page adds to the panel about the individual selected. */
+  about?: (uri: string) => ReactNode;
   /** Whether the filters show at first (an instance's page starts with them closed). */
   filtersOpen?: boolean;
   /** Ctrl + wheel zooms the canvas, the wheel alone scrolls the page (an instance's page). */
@@ -114,7 +124,7 @@ export function GraphExploreMode({
   /** The classes of the graph in a BFO category (a `bucket:` seed reads their individuals). */
   bucketClasses: (bucketType: string) => string[];
   bar: (slots?: NetworkBarSlots) => ReactNode;
-  target: KnowledgeGraphTarget;
+  target: ExplorerTarget;
   graphUri: string;
   graphLabel: string;
   bucketOf: (classUri: string) => BfoBucketDef;
@@ -141,12 +151,18 @@ export function GraphExploreMode({
   const [fitKey, setFitKey] = useState(0);
   const root = useRef<HTMLDivElement | null>(null);
 
-  const read = useExplorerRead(target, graphUri);
+  const read = useExplorerRead(target, opening?.graph_uris ?? graphUri);
+  const anchor = opening?.uri;
 
   // Seed the canvas when the page asks for another seed, or when it is empty.
   const seeded = state.seed === seed && Object.keys(state.nodes).length > 0;
   useEffect(() => {
     if (seeded) return;
+    if (opening) {
+      setState((current) => openExploration(current, seed, opening));
+      setFitKey((value) => value + 1);
+      return;
+    }
     const controller = new AbortController();
     setLoading('seed');
     setError(null);
@@ -251,7 +267,34 @@ export function GraphExploreMode({
     [hood, read, setState],
   );
 
-  const visible = useMemo(() => visibleExploration(state, bucketOf), [state, bucketOf]);
+  /** Draws an individual the search found, with the way that leads to it from the anchor. */
+  const drawFound = async (item: ReadIndividual) => {
+    const select = (current: ExplorationState) => ({ ...current, selected: item.uri, focus: anchor ?? item.uri });
+    if (!anchor || state.nodes[item.uri]) setState((current) => select(addToExploration(current, [item], [])));
+    else {
+      setLoading('neighbours');
+      setError(null);
+      try {
+        // Roles and workspaces are crossed, however many links they have.
+        const ends = { ...emptyPathsOptions({ uri: anchor }), target: item, depth: 5, skipHubs: false };
+        const { paths, individuals } = await read<PathsAnswer>('paths', { ...pathsBody(ends), max_paths: 1 }, new AbortController().signal);
+        if (!paths.length) {
+          setError(msg('graph.exploreMode.errors.path'));
+          return;
+        }
+        setState((current) => select(addToExploration(current, individuals, paths[0].hops.flat())));
+      } catch (reason) {
+        setError(failureText(reason, msg('graph.exploreMode.errors.path')));
+        return;
+      } finally {
+        setLoading(null);
+      }
+    }
+    setRight(true);
+    void expand(item.uri);
+  };
+
+  const visible = useMemo(() => visibleExploration(state, bucketOf, anchor), [state, bucketOf, anchor]);
   const facets = useMemo(() => explorationFacets(state, bucketOf), [state, bucketOf]);
   // Every category of the graph: those drawn, then those not drawn yet (unticked; ticking draws some).
   const bucketChoices = useMemo(() => {
@@ -283,8 +326,8 @@ export function GraphExploreMode({
   const links = visible.edges;
   const centre = state.focus || state.selected;
   const positions = useMemo(() => {
-    if (state.layout === 'radial') return radialLayout(ids, links, centre);
-    // Linked cards pull close, then any that overlap are moved apart.
+    // Cards that overlap are moved apart.
+    if (state.layout === 'radial') return separateBoxes(radialLayout(ids, links, centre), CARD_BOX);
     if (state.layout === 'force') return separateBoxes(forceLayout(ids, links, { spacing: 120 }), CARD_BOX);
     return {};
     // eslint-disable-next-line react-hooks/exhaustive-deps -- laid out again when the drawn set changes
@@ -368,11 +411,7 @@ export function GraphExploreMode({
     search: (
       <IndividualSearch
         read={read}
-        onPick={(item) => {
-          setState((current) => ({ ...addToExploration(current, [item], []), selected: item.uri, focus: item.uri }));
-          setRight(true);
-          void expand(item.uri);
-        }}
+        onPick={(item) => void drawFound(item)}
       />
     ),
     tools: (
@@ -451,18 +490,20 @@ export function GraphExploreMode({
               </button>
             ) : null}
           </section>
-          <section className="graph-workspace-section">
-            <h4>{tc('scope')}</h4>
-            <label className="graph-check">
-              <input type="radio" checked readOnly /> {t('currentGraph')}
-            </label>
-            <label className="graph-check is-disabled" title={t('scopesLater')}>
-              <input type="radio" disabled /> {t('connectedKnowledge')}
-            </label>
-            <label className="graph-check is-disabled" title={t('scopesLater')}>
-              <input type="radio" disabled /> {tc('workspace')}
-            </label>
-          </section>
+          {opening ? null : (
+            <section className="graph-workspace-section">
+              <h4>{tc('scope')}</h4>
+              <label className="graph-check">
+                <input type="radio" checked readOnly /> {t('currentGraph')}
+              </label>
+              <label className="graph-check is-disabled" title={t('scopesLater')}>
+                <input type="radio" disabled /> {t('connectedKnowledge')}
+              </label>
+              <label className="graph-check is-disabled" title={t('scopesLater')}>
+                <input type="radio" disabled /> {tc('workspace')}
+              </label>
+            </section>
+          )}
           <section className="graph-workspace-section">
             <FacetHead
               title={t('bfoCategories')}
@@ -657,10 +698,13 @@ export function GraphExploreMode({
             <button type="button" className="ontology-quick-filter" onClick={() => setState((current) => ({ ...current, focus: selected.id, layout: 'radial' }))}>
               <Crosshair size={12} aria-hidden /> {t('centre')}
             </button>
-            <button type="button" className="ontology-quick-filter" onClick={() => setState((current) => hideIndividual(current, selected.id))}>
-              <EyeOff size={12} aria-hidden /> {tc('hide')}
-            </button>
+            {selected.id === anchor ? null : (
+              <button type="button" className="ontology-quick-filter" onClick={() => setState((current) => hideIndividual(current, selected.id))}>
+                <EyeOff size={12} aria-hidden /> {tc('hide')}
+              </button>
+            )}
           </div>
+          {about?.(selected.id)}
           {hood && hood.uri === selected.id ? (
             <section className="graph-workspace-section" aria-label={t('neighbours')}>
               <h4>

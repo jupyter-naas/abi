@@ -1273,6 +1273,7 @@
       "appearance": "Apparence",
       "apiKeys": "Clés API",
       "usage": "Utilisation",
+      "myGraphs": "Mes graphes",
       "backToSettings": "Retour aux paramètres"
     },
     "accountMenu": {
@@ -1581,6 +1582,15 @@
         "saveFailed": "Impossible d’enregistrer votre langue sur votre compte",
         "notSet": "Non définie"
       }
+    },
+    "myGraphs": {
+      "title": "Mes graphes",
+      "subtitle": "Ce que vous pouvez faire sur la plateforme et d’où cela vient, autour de vous. Vous seul pouvez le voir.",
+      "loading": "Chargement de vos graphes…",
+      "empty": "Votre graphe est en préparation. Revenez dans quelques minutes.",
+      "recentActivity": "Activité récente",
+      "allActivity": "Tout voir dans Utilisation",
+      "noActivity": "Aucune activité cette année pour l’instant"
     },
     "usage": {
       "title": "Utilisation",
@@ -3610,6 +3620,7 @@
       }
     },
     "exploration": {
+      "opening": "Seules les cartes les plus proches sont affichées : ouvrez-en une pour voir tout ce à quoi elle mène.",
       "modes": {
         "explore": {
           "label": "Explorer",
@@ -3671,6 +3682,7 @@
       "errors": {
         "network": "Impossible de charger le réseau.",
         "neighbours": "Impossible de charger les voisins.",
+        "path": "Impossible de trouver comment cette instance est reliée à vous.",
         "category": "Impossible de charger la catégorie."
       },
       "allHidden": "Toutes les instances sont masquées ou filtrées.",
@@ -11681,7 +11693,8 @@
           "profile": "Votre nom, votre photo et vos coordonnées",
           "appearance": "Thème clair ou sombre",
           "api-keys": "Vos clés pour appeler l’API",
-          "usage": "Votre activité dans les organisations et les espaces de travail"
+          "usage": "Votre activité dans les organisations et les espaces de travail",
+          "my-graphs": "Ce que vous pouvez faire ici, en un réseau autour de vous"
         },
         "scope": {
           "workspaceOrganization": "L’organisation de l’espace de travail ci-dessous. Une autre ouvre son premier espace de travail",

@@ -101,6 +101,16 @@ def organization_scope(organization_id: str, *, user: Any) -> GraphAccessScope:
     )
 
 
+def person_scope(*, user: Any) -> GraphAccessScope:
+    """The graphs of ``user`` alone (#2347), read only, those IAM lets them read: what
+    Account › My graphs shows, whichever workspaces they belong to."""
+    return GraphAccessScope(
+        f"person:{AUTHZ.user_id(user)}",
+        frozenset(graph_iam.allowed("Query", graph_iam.own_graphs(user), user=user)),
+        frozenset(),
+    )
+
+
 def build_scope(
     workspace_id: str,
     config: WorkspaceGraphPolicyConfig,
@@ -121,8 +131,7 @@ def build_scope(
     offered |= set(config.organization)
     offered = without_system_graphs(offered)
     about = {workspace_graph(workspace_id)} if administers else set()
-    if (own := graph_iam.own_graph(user)) is not None:
-        about.add(own)
+    about.update(graph_iam.own_graphs(user))
     readable = graph_iam.allowed("Query", offered | about, user=user)
     # The schema graph is read-only whatever IAM would say; sharing never writes it.
     every = catalog if config.read_all and config.write_all else set()

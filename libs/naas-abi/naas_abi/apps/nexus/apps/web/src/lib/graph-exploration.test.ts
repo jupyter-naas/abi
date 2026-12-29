@@ -13,6 +13,7 @@ import {
   forceLayout,
   forceLayout3d,
   hideIndividual,
+  openExploration,
   radialLayout,
   resetFilters,
   seedExploration,
@@ -64,6 +65,23 @@ describe('exploration state', () => {
     let state = addToExploration(emptyExploration(G), [person(1)], []);
     state = addToExploration(state, [{ ...person(1), label: 'Other' }, person(2)], [rel('urn:p1', 'urn:p2')], { expanded: 'urn:p1' });
     expect(state.nodes['urn:p1']).toMatchObject({ label: 'P1', expanded: true });
+  });
+
+  it('opens on a person in the middle, and draws nothing that a filter cuts from them', () => {
+    const firm = { uri: 'urn:f1', label: 'F1', class_uri: 'urn:Firm', class_label: 'Firm' };
+    const mandate = { uri: 'urn:m1', label: 'M1', class_uri: 'urn:Mandate', class_label: 'Mandate' };
+    const relations = [rel('urn:m1', 'urn:p1', 'urn:of'), rel('urn:m1', 'urn:f1', 'urn:at'), rel('urn:p2', 'urn:p1')];
+    const opening = { uri: 'urn:p1', graph_uris: [G, 'urn:other'], items: [person(1), person(2), firm, mandate], relations, truncated: true };
+    const state = openExploration(emptyExploration(G), 'opening:urn:p1', opening);
+    expect([state.layout, state.focus, state.selected]).toEqual(['radial', 'urn:p1', null]);
+    expect(text(state.notice!)).toMatch(/closest cards/);
+    const drawn = (change: object) => visibleExploration({ ...state, ...change }, bucketOf, 'urn:p1').nodes.map((node) => node.id);
+    expect(drawn({})).toEqual(['urn:p1', 'urn:p2', 'urn:f1', 'urn:m1']);
+    // Without the mandate, the firm would stand alone.
+    expect(drawn({ hiddenClasses: ['urn:Mandate'] })).toEqual(['urn:p1', 'urn:p2']);
+    expect(drawn({ hiddenPredicates: ['urn:at'] })).toEqual(['urn:p1', 'urn:p2', 'urn:m1']);
+    // Links left undrawn still hold the cards together.
+    expect(drawn({ showRelations: false })).toHaveLength(4);
   });
 
   it('seeds again from scratch', () => {
