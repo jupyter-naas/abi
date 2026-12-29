@@ -37,6 +37,7 @@ from naas_abi_core.services.work.tests.landing_world import (
     in_qa,
     landing_world,
     project_on,
+    uses_the_features,
 )
 from naas_abi_core.services.work.WorkPorts import NewTask
 
@@ -59,7 +60,9 @@ def world(work_store, object_storage, tmp_path) -> Iterator[World]:
         given={KEY: VALUE},
     ) as world:
         grace = world.people["grace"] = world.h.user("grace")
-        world.h.attach("builtin.admin", grace.id, world.h.register(WS))
+        workspace = world.h.register(WS)
+        world.h.attach("builtin.admin", grace.id, workspace)
+        uses_the_features(world.h, grace.id, workspace)
         world.h.grant(
             grace.id, statement("Allow", ["secret:Use"], [f"abi:secret:secret/{KEY}"])
         )
