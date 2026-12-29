@@ -1272,6 +1272,7 @@
       "profile": "Profil",
       "appearance": "Apparence",
       "apiKeys": "Clés API",
+      "connections": "Connexions",
       "usage": "Utilisation",
       "backToSettings": "Retour aux paramètres"
     },
@@ -6098,7 +6099,9 @@
       "row": "Ligne",
       "sheetName": "Données",
       "rowsLabel": "Lignes",
-      "noun": "lignes"
+      "noun": "lignes",
+      "connect": "Connecter à Excel / Power BI",
+      "connectNote": "Reste à jour avec la table"
     },
     "csv": {
       "noHeader": "Commencez par une ligne d’en-tête qui nomme les colonnes, par exemple id,name.",
@@ -6148,6 +6151,56 @@
     "page": {
       "newTable": "Nouvelle table",
       "loadFailed": "Impossible de charger les jeux de données"
+    }
+  },
+  "connections": {
+    "title": "Connexions",
+    "subtitle": "Les tables que vous lisez depuis Excel et Power BI. Elles restent à jour à chaque actualisation.",
+    "loading": "Chargement de vos connexions…",
+    "empty": "Aucune table connectée pour l’instant",
+    "emptyHint": "Ouvrez une table dans Jeux de données, puis Exporter › Connecter à Excel / Power BI.",
+    "columns": {
+      "table": "Table",
+      "created": "Créée",
+      "expires": "Expiration",
+      "lastRead": "Dernière lecture"
+    },
+    "expired": "Expirée",
+    "regenerate": "Nouveau mot de passe",
+    "regenerateLabel": "Nouveau mot de passe pour {table}",
+    "deleteLabel": "Supprimer la connexion à {table}",
+    "dialog": {
+      "title": "Connecter <table>{name}</table> à Excel / Power BI",
+      "titleText": "Connecter {name} à Excel / Power BI",
+      "preparing": "Préparation de la connexion…",
+      "address": "Adresse",
+      "username": "Nom d’utilisateur",
+      "password": "Mot de passe",
+      "copy": "Copier : {what}",
+      "once": "Affiché une seule fois. Vous pourrez en générer un autre.",
+      "already": "Cette table est déjà connectée. Son mot de passe n’a été affiché qu’une fois : réutilisez-le ou générez-en un nouveau. Les fichiers qui utilisent l’actuel cesseront alors de s’actualiser.",
+      "generate": "Générer un nouveau mot de passe",
+      "generating": "Génération…",
+      "excel": "<b>Excel</b> : Données › Obtenir des données › À partir d’autres sources › À partir d’un flux OData",
+      "powerBi": "<b>Power BI</b> : Obtenir les données › Flux OData",
+      "signIn": "À la connexion, choisissez <b>De base</b>, puis l’adresse la plus longue dans la liste des niveaux.",
+      "whole": "La connexion donne toute la table : filtrez-la dans Excel ou Power BI.",
+      "manage": "Mes connexions"
+    },
+    "confirm": {
+      "regenerateTitle": "Générer un nouveau mot de passe ?",
+      "regenerate": "Les fichiers connectés à {table} cesseront de s’actualiser tant que vous n’y aurez pas saisi le nouveau mot de passe.",
+      "regenerateAction": "Générer",
+      "deleteTitle": "Supprimer cette connexion ?",
+      "delete": "Les fichiers connectés à {table} cesseront de s’actualiser. Les données qu’ils contiennent déjà y restent."
+    },
+    "errors": {
+      "load": "Impossible de charger vos connexions.",
+      "connect": "Impossible de connecter cette table.",
+      "regenerate": "Impossible de générer un nouveau mot de passe.",
+      "delete": "Impossible de supprimer la connexion.",
+      "tooMany": "Vous avez trop de connexions : supprimez-en une dans Mon compte › Connexions.",
+      "unavailable": "Les connexions ne sont pas disponibles sur ce serveur."
     }
   },
   "vectors": {
@@ -11009,6 +11062,7 @@
           "ontology": "Ontologie",
           "maps": "Cartes",
           "datasets": "Jeux de données",
+          "connections": "Connexions",
           "vectors": "Bases de données vectorielles",
           "code": "Code",
           "settings": {
@@ -11681,6 +11735,7 @@
           "profile": "Votre nom, votre photo et vos coordonnées",
           "appearance": "Thème clair ou sombre",
           "api-keys": "Vos clés pour appeler l’API",
+          "connections": "Vos tables lues depuis Excel et Power BI",
           "usage": "Votre activité dans les organisations et les espaces de travail"
         },
         "scope": {

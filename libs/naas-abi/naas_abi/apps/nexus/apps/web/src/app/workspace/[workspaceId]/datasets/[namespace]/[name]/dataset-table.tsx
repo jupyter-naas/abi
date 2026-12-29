@@ -10,6 +10,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { Header } from '@/components/shell/header';
 import { useNavText } from '@/components/shell/nav-registry';
 import { DatasetTablePage, type DatasetTablePageProps } from '@/components/datasets/dataset-table-page';
+import { usePrivateTo } from '@/components/view-as/private-to-person';
 import { useHistoryTab } from '@/components/datasets/dataset-history';
 import { useNamespaceJobs } from '@/components/datasets/use-namespace-jobs';
 import { useLineageTab } from '@/components/datasets/dataset-lineage';
@@ -82,6 +83,8 @@ function WorkspaceTablePage({
   api: DatasetsApi;
   workspaceId: string | null;
 }) {
+  // A view only reads: the person's connections are their own to make.
+  const inView = usePrivateTo() !== null;
   const history = useHistoryTab(api, props.namespace, props.name);
   const namespaceJobs = useNamespaceJobs({ scope: 'workspace', workspaceId });
   const { lineageFor } = namespaceJobs;
@@ -98,6 +101,7 @@ function WorkspaceTablePage({
       extraTabs={extraTabs}
       stats={stats}
       scheduleIntervals={lineageFor(props.namespace).intervalsMs}
+      connectFrom={inView ? null : workspaceId}
     />
   );
 }

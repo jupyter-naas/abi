@@ -79,6 +79,8 @@ export interface DatasetTablePageProps {
   /** The schedule intervals (ms) of the jobs of the module that publishes the namespace
    *  (`useNamespaceJobs`): Updated shows Fresh or Stale by them; none, no badge. */
   scheduleIntervals?: readonly number[] | null;
+  /** The workspace the table is connected to Excel and Power BI from; none, no such entry. */
+  connectFrom?: string | null;
 }
 
 function snapshotFrom(params: URLSearchParams): number | null {
@@ -143,6 +145,7 @@ export function DatasetTablePage({
   actions,
   extraTabs = [],
   scheduleIntervals = null,
+  connectFrom = null,
 }: DatasetTablePageProps) {
   const t = useTranslations('datasets.table');
   const text = useText();
@@ -281,6 +284,8 @@ export function DatasetTablePage({
   let panel: ReactNode;
   if (tab === 'data') {
     const grid = preview ? resultGrid(preview, info?.columns) : null;
+    // A connection reads the table as it is now, not as of a snapshot.
+    const connect = connectFrom && snapshotId === null ? { workspaceId: connectFrom, namespace, table: name } : null;
     panel = (
       <>
         {snapshotId !== null ? (
@@ -298,7 +303,13 @@ export function DatasetTablePage({
         ) : !grid || grid.rows.length === 0 ? (
           <EmptyState framed icon={<Rows3 size={20} />} title={t('noRows')} description={t('empty')} />
         ) : (
-          <DatasetDataTable columns={grid.columns} rows={grid.rows} total={stats.rows} exportName={`${namespace}_${name}`} />
+          <DatasetDataTable
+            columns={grid.columns}
+            rows={grid.rows}
+            total={stats.rows}
+            exportName={`${namespace}_${name}`}
+            connect={connect}
+          />
         )}
       </>
     );
