@@ -1,8 +1,17 @@
 import dataclasses
 from datetime import UTC, datetime
 
-from naas_abi_core.services.work.runs.domain.builds import build_to_land, has_landed
-from naas_abi_core.services.work.runs.domain.models import Role, Run, RunStatus
+from naas_abi_core.services.work.runs.domain.builds import (
+    build_to_land,
+    cut_from,
+    has_landed,
+)
+from naas_abi_core.services.work.runs.domain.models import (
+    Role,
+    Run,
+    RunStatus,
+    TaskInfo,
+)
 from naas_abi_core.services.work.runs.domain.providers import AgentPreset
 
 T0 = datetime(2026, 10, 13, 9, 0, tzinfo=UTC)
@@ -48,3 +57,41 @@ def test_a_task_whose_only_build_never_cut_its_branch_has_nothing_to_land_and_ha
     assert build_to_land([failed]) is None
     assert has_landed("done", None, [failed], "done")
     assert not has_landed("done", None, [build("ok")], "done")
+
+
+def info(**changes) -> TaskInfo:
+    return dataclasses.replace(TaskInfo(12, 10, "x", "", (), {}), **changes)
+
+
+def test_a_task_s_work_is_cut_from_its_base_its_target_or_the_default_branch():
+    assert cut_from(info(base="a", target="b"), None, "main") == ("a",)
+    assert cut_from(info(target="b"), None, "main") == ("b",)
+    assert cut_from(info(), None, "main") == ("main",)
+    assert cut_from(info(), None, None) == (None,)  # the repository's own default
+
+
+def test_a_new_branch_s_work_is_cut_from_the_branch_it_is_made_from():
+    """The new branch itself is not on the forge, or is there at the task's own head."""
+    new = info(new_branch=True, target="login", base="login")
+
+    assert cut_from(
+        dataclasses.replace(new, made_from="old", new_from="other"), None, "main"
+    ) == ("old",)
+    assert cut_from(dataclasses.replace(new, new_from="dev"), None, "main") == ("dev",)
+    assert cut_from(new, None, "main") == ("main",)
+
+
+def test_a_subtask_s_work_is_cut_from_its_family_branch_else_from_where_that_is_cut():
+    subtask = info(parent_id=31, base="work/31-x", family_branch="work/31-x")
+    parent = info(family_branch="work/31-x", target="develop")
+
+    assert cut_from(subtask, parent, "main") == ("work/31-x", "develop")
+    new = dataclasses.replace(
+        parent, target="big", base="big", new_branch=True, made_from="develop"
+    )
+    assert cut_from(subtask, new, "main") == ("work/31-x", "develop")
+    unknown = dataclasses.replace(parent, target=None)
+    assert cut_from(subtask, unknown, None) == ("work/31-x", None)
+    # A family from before family branches lands on its parent's base.
+    old = info(parent_id=31, base="develop")
+    assert cut_from(old, info(base="develop"), "main") == ("develop",)

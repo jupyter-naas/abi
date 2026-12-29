@@ -1,6 +1,7 @@
 import asyncio
 import dataclasses
 import itertools
+import re
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -27,6 +28,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     Column,
     Edge,
     FileInfo,
+    ForgeInfo,
     InstructionLayer,
     InstructionLevel,
     LandingStatus,
@@ -2128,7 +2130,8 @@ async def test_git_refusing_a_landing_starts_the_done_agent_on_the_task_s_branch
     )
     assert (
         f"Landing it failed: {PUSH_REJECTED}" in spec.brief
-        and "`task.land`" in spec.brief
+        and "I land the task again with Retry, or a workspace administrator does when I may not."
+        in spec.brief
     )
     assert spec.brief.index("Never touch main.") < spec.brief.index(INSTRUCTIONS)
     lander = phase_of(w, "landing")
@@ -3413,3 +3416,146 @@ async def test_the_parent_s_landing_agent_works_on_its_family_branch_with_no_bui
         "work/31-big-job",
         "main",
     )
+
+
+# A project with a repository: each session has a clone, made from what is on the forge
+
+ON_FORGE = dataclasses.replace(WEB, default_branch="main", forge=ForgeInfo("acme/web"))
+PUSH = "`git push -u origin HEAD`"
+FETCH = (
+    "`git fetch origin`, then `git reset --hard origin/work/12-fix-the-login-redirect`"
+)
+
+
+@pytest.mark.parametrize("project, pushes", [(ON_FORGE, True), (WEB, False)])
+async def test_a_build_pushes_its_branch_and_the_next_agents_fetch_it(project, pushes):
+    """Each session has its own sandbox and clone: what a build does not push, no other agent sees. A project with no
+    repository has no clone, so nobody pushes or fetches."""
+    w = await setup(task(stage="ready"), project=project)
+    await built(w)
+    build = phase_of(w, "build")
+    assert (PUSH in brief_of(w, build)) is pushes
+    await moved(w, "review")
+    review = phase_of(w, "review")
+    assert ("your own clone" in brief_of(w, review)) is pushes
+    assert FETCH not in brief_of(w, review)  # its clone is new
+    at_rest(w, review)
+
+    await moved(w, "in_progress", since=T0)
+    at_rest(w, phase_of(w, "build"))
+    await moved(w, "review", since=T0)
+
+    [(builder, back), (reviewer, again)] = w.sessions.resumed
+    assert (builder, reviewer) == (build.session_id, review.session_id)
+    assert (PUSH in back) is pushes
+    assert (FETCH in again) is pushes
+    if pushes:
+        assert again.index(FETCH) < again.index("Read its changes again")
+
+
+def compares_with(text: str) -> list[str]:
+    """The branches a text says to compare with, in order, each once."""
+    found = re.findall(r"git diff (\S+?)\.\.\.HEAD|compare with `([^`]+)`", text)
+    return list(dict.fromkeys(diff or other for diff, other in found))
+
+
+async def test_the_reviewers_of_a_new_branch_s_task_compare_with_the_branch_it_is_made_from():
+    """The forge has no such branch in Review, and has it at the task's own head from QA on."""
+    new = task(stage="ready", target="login", new_branch=True, new_from="develop")
+    w = await setup(new, project=ON_FORGE)
+    await built(w)
+    assert w.tasks.by_id[12].base == "login"
+    await moved(w, "review")
+    review = phase_of(w, "review")
+    assert compares_with(brief_of(w, review)) == ["origin/develop"]
+    at_rest(w, review)
+    await moved(w, "in_progress", since=T0)
+    at_rest(w, phase_of(w, "build"))
+    await moved(w, "review", since=T0)
+    assert compares_with(w.sessions.resumed[-1][1]) == ["origin/develop"]
+
+    at_rest(w, phase_of(w, "review"))
+    w.tasks.put_in("qa")
+    helper = await started(w, "qa")
+    assert compares_with(w.sessions.started[-1].brief) == ["origin/develop"]
+    assert (helper.branch, helper.base) == (review.branch, "login")
+
+
+@pytest.mark.parametrize(
+    "parent",
+    [
+        {"target": "develop"},
+        {"target": "big", "new_branch": True, "new_from": "develop"},
+    ],
+)
+async def test_the_reviewers_of_a_subtask_compare_with_its_family_branch_else_with_where_that_is_cut(
+    parent,
+):
+    w = await setup(*big_job(parent_stage="in_progress", **parent), project=ON_FORGE)
+    await moved(w, "in_progress", task_id=32)
+    at_rest(w, phase_of(w, "build"))
+    asked = ["origin/work/31-big-job", "origin/develop"]
+
+    await moved(w, "review", task_id=32)
+    review = phase_of(w, "review")
+    told = brief_of(w, review)
+    assert compares_with(told) == asked and "default branch" not in told
+    at_rest(w, review)
+    await moved(w, "in_progress", task_id=32, since=T0)
+    at_rest(w, phase_of(w, "build"))
+    await moved(w, "review", task_id=32, since=T0)
+    session_id, again = w.sessions.resumed[-1]
+    assert session_id == review.session_id and compares_with(again) == asked
+
+
+async def test_the_whole_job_on_a_new_branch_is_compared_with_the_branch_that_one_is_made_from():
+    w = await setup(
+        *big_job(
+            parent_stage="in_progress",
+            family_branch="work/31-big-job",
+            target="big",
+            base="big",
+            new_branch=True,
+            made_from="develop",
+        ),
+        project=ON_FORGE,
+    )
+    await landed(w, 32)
+    await landed(w, 33)
+
+    await moved(w, "review", task_id=31)
+    final = phase_of(w, "review")
+    assert compares_with(brief_of(w, final)) == ["origin/develop"]
+    at_rest(w, final)
+    w.tasks.put_in("qa", 31)
+    await started(w, "qa", task_id=31)
+    assert compares_with(w.sessions.started[-1].brief) == ["origin/develop"]
+    w.tasks.put_in("review", 31)
+    await moved(w, "in_progress", task_id=31)
+    assert compares_with(w.sessions.started[-1].brief) == ["origin/develop"]
+
+
+async def test_a_session_may_be_starting_only_until_its_run_links_it():
+    """A call of a session waits for its link while a run starts or resumes; a run that works on without its link never
+    gets it back, so nothing waits for it."""
+    w = await setup(task(stage="ready"))
+    seen = []
+    start, link = w.sessions.start, w.tasks.link_agent
+
+    async def starting(spec):
+        seen.append(await w.service.may_be_starting(WEB.id, "ses_any"))
+        return await start(spec)
+
+    async def linking(task_id, session_id, *rest):
+        # The run knows its session already: another one is not it.
+        seen.append(await w.service.may_be_starting(WEB.id, session_id))
+        seen.append(await w.service.may_be_starting(WEB.id, "ses_any"))
+        return await link(task_id, session_id, *rest)
+
+    w.sessions.start, w.tasks.link_agent = starting, linking
+    await built(w)
+
+    assert seen == [True, True, False]
+    build = phase_of(w, "build")
+    assert build.live and build.session_id
+    assert not await w.service.may_be_starting(WEB.id, build.session_id)

@@ -140,8 +140,8 @@ def parse_subtask(text: str) -> tuple[str, str, tuple[int, ...]]:
     title, lines, first = _single(
         text,
         "subtask",
-        "`work task subtask` adds one subtask at a time and this has {}: run it once for each. In Scoping, give the "
-        "whole plan to `work task split`.",
+        "`task_subtask` adds one subtask at a time and this has {}: run it once for each. In Scoping, give the "
+        "whole plan to `task_split`.",
         f"The plan starts with text outside any subtask: {HOW}.",
     )
     after: tuple[int, ...] = ()
@@ -151,7 +151,7 @@ def parse_subtask(text: str) -> tuple[str, str, tuple[int, ...]]:
     return title, _described("subtask", lines), after
 
 
-def parse_new_task(text: str, command: str = "work task new") -> tuple[str, str]:
+def parse_new_task(text: str, command: str = "task_new") -> tuple[str, str]:
     """The task `work task new` adds to the project's Incoming, or `work coordinator new` creates
     (`command`): its title and description, written as a late subtask is but without an `after:` line, since it waits for
     nothing but me. Raises InvalidTask saying what to fix."""

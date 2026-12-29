@@ -15,6 +15,7 @@ and the PostgreSQL document adapters.
   head.
 - A task that lands on a new branch, with a push after QA: Done merges nothing onto the new branch and says why; a
   Retry refuses again; once the task went through QA again, the new branch holds the new head, and Done lands it.
+- A build that moves on through its tool before it pushed: refused, with what to do; once it pushed, it moves on.
 """
 
 from __future__ import annotations
@@ -29,9 +30,12 @@ from naas_abi_core.services.work.runs.adapters.secondary.in_memory_source_contro
 from naas_abi_core.services.work.tests.landing_world import (
     InMemoryForge,
     World,
+    a_branch_its_owner_may_not_list_stops_no_build,
+    a_build_moves_on_once_its_work_is_pushed,
     a_new_branch_task_with_a_push_after_the_review_merges_nothing,
     a_push_after_the_read_merges_nothing,
     a_push_after_the_review_merges_nothing,
+    a_review_compares_with_what_its_build_was_cut_from,
     landing_world,
     lands_after_a_review_round,
     lands_once_the_qa_helper_stopped,
@@ -84,3 +88,19 @@ def test_a_new_branch_task_with_a_push_after_the_review_merges_nothing_until_it_
     world: World, repository: str
 ):
     a_new_branch_task_with_a_push_after_the_review_merges_nothing(world, repository)
+
+
+def test_a_build_moves_on_once_its_work_is_pushed(world: World, repository: str):
+    a_build_moves_on_once_its_work_is_pushed(world, repository)
+
+
+def test_a_branch_the_session_s_owner_may_not_list_stops_no_build(
+    world: World, repository: str
+):
+    a_branch_its_owner_may_not_list_stops_no_build(world, repository)
+
+
+def test_a_review_compares_with_what_its_build_was_cut_from(
+    world: World, repository: str
+):
+    a_review_compares_with_what_its_build_was_cut_from(world, repository)

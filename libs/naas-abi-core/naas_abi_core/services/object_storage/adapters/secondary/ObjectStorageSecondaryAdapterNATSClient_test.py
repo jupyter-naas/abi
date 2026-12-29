@@ -116,6 +116,63 @@ def test_get_object_stream_closes_after_partial_read(monkeypatch):
     assert calls == ["start", "read", "close"]
 
 
+def test_a_stream_of_a_service_s_own_storage_is_read_as_who_opened_it(monkeypatch):
+    """The transfer host refuses a read by another caller than the opener:
+    ``own_storage`` opens as the engine, and its caller reads the bytes."""
+    from naas_abi_core.engine.call_context import (
+        CallContext,
+        current_call_context,
+        service_account,
+        use_call_context,
+        user,
+    )
+    from naas_abi_core.services.iam.enforcement import own_storage
+    from naas_abi_proto.transfer.v1 import transfer_pb2 as pb
+
+    client = ObjectStorageSecondaryAdapterNATSClient(
+        "nats://unused", TEST_TOKENS.source("api")
+    )
+    callers = []
+    parts = [b"hello", b" world", b""]
+
+    def call(operation, request, response_type, transfer=None):
+        context = current_call_context()
+        callers.append((operation, context.principal.id, context.on_behalf_of))
+        if operation == "open":
+            return pb.OpenResponse(id="one", chunk_bytes=4096)
+        if operation == "read":
+            data = parts[request.sequence]
+            return pb.ReadResponse(
+                sequence=request.sequence, data=data, frame_end=True, done=not data
+            )
+        return response_type()
+
+    async def connected():
+        return AsyncMock(max_payload=1024 * 1024)
+
+    monkeypatch.setattr(client, "_ensure_connection_async", connected)
+    monkeypatch.setattr(client, "_transfer_call", call)
+    person = CallContext(principal=service_account("api"), on_behalf_of=user("u-1"))
+    with (
+        use_call_context(person),
+        own_storage(client).get_object_stream("prefix", "key") as stream,
+    ):
+        assert stream.read() == b"hello world"
+        assert current_call_context() == person
+    client.close()
+
+    assert [operation for operation, *_ in callers] == [
+        "open",
+        "start",
+        "read",
+        "read",
+        "read",
+        "close",
+    ]
+    engine = service_account("engine").id
+    assert {(who, whom) for _, who, whom in callers} == {(engine, None)}
+
+
 def test_incomplete_upload_closes_without_start(monkeypatch):
     from naas_abi_proto.transfer.v1 import transfer_pb2 as pb
 
@@ -268,7 +325,9 @@ def nats_url():
         # pattern in NATSJetStreamAdapter_test.py / ApacheJenaTDB2_integration_test.py.
         from testcontainers.core.container import DockerContainer
 
-        with DockerContainer("nats:2.14.7-alpine").with_exposed_ports(4222) as container:
+        with DockerContainer("nats:2.14.7-alpine").with_exposed_ports(
+            4222
+        ) as container:
             host = container.get_container_host_ip()
             port = container.get_exposed_port(4222)
             url = f"nats://{host}:{port}"

@@ -34,7 +34,7 @@ MAX_UPLOADS = 4
 NO_UPLOAD = (
     "No such upload of yours: it finished, was refused, or was dropped after 10 minutes without a chunk, when "
     f"The work service restarted, or when you started {MAX_UPLOADS} more after it. Nothing was attached: run "
-    "`work task attach` again."
+    "`task_attach` again."
 )
 
 

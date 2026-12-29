@@ -159,6 +159,7 @@ from naas_abi_core.services.agent_session.LoginPorts import (
 )
 from naas_abi_core.services.agent_session.McpKeyPorts import (
     MCP_SERVER_NAME,
+    WORK_TOOLS,
     McpKey,
     McpSessionKey,
     session_tools,
@@ -1905,7 +1906,7 @@ class AcpRunner:
                     cwd=connection.cwd,
                     session_id=session.acp_session_id,
                     mcp_servers=mcp_servers,
-                    **_prompt_meta(profile),
+                    **_prompt_meta(profile, live.session),
                 )
                 await _updates_handled(client, session.acp_session_id)
                 live.replaying = False  # what comes now is new
@@ -1922,7 +1923,7 @@ class AcpRunner:
                 created = await client.new_session(
                     cwd=connection.cwd,
                     mcp_servers=mcp_servers,
-                    **_prompt_meta(profile),
+                    **_prompt_meta(profile, live.session),
                 )
                 acp_session_id = created.session_id
                 live.prompt_pending = bool(
@@ -4265,7 +4266,7 @@ class AcpRunner:
                 cwd=connection.cwd,
                 session_id=acp_session_id,
                 mcp_servers=[],
-                **_prompt_meta(profile),
+                **_prompt_meta(profile, live.session),
             )
             await _updates_handled(client, acp_session_id)
             return list(updates)
@@ -4626,12 +4627,17 @@ def _declares_http_mcp(capabilities: Any) -> bool:
     return bool(mcp is not None and getattr(mcp, "http", False))
 
 
-def _prompt_meta(profile: Profile) -> dict[str, Any]:
+def _prompt_meta(profile: Profile, session: Session) -> dict[str, Any]:
     """The ``_meta`` of ``session/new`` and ``session/load``: the profile's
-    ``meta`` (its program's ``tools_meta``, for a work agent), and for a program
+    ``meta`` (its program's ``tools_meta``, for a work agent) or its
+    ``task_meta`` (for a session with the Work tools), and for a program
     whose prompt method is ``acp_meta``, ``systemPrompt`` with ``append``, so
     the agent keeps its own system prompt and adds the profile's."""
-    meta = json.loads(json.dumps(profile.meta)) if profile.meta else {}
+    has_task_tools = not session.machine_id and any(
+        tool in WORK_TOOLS for tool in session_tools(session, profile)
+    )
+    given = profile.task_meta if has_task_tools else profile.meta
+    meta = json.loads(json.dumps(given)) if given else {}
     if profile.prompt and profile.prompt_method == "acp_meta":
         meta["systemPrompt"] = {"append": profile.prompt}
     return meta

@@ -10,6 +10,7 @@ from naas_abi_core.services.work.runs.domain.briefs import (
     FROM_COORDINATOR,
     NEW_TASKS,
     NOTES_FIRST,
+    OPERATIONS_ARE_TOOLS,
     SCREENSHOTS,
     Changes,
     CoordinatorCommand,
@@ -171,7 +172,7 @@ ENDINGS = {
     "final review": RULE_TO_MOVE,
     "final security": RULE_TO_APPROVE,
     "qa": "`task.show` prints the task and its notes at any time. Start by bringing the app up, listening on 127.0.0.1 only, if it has one, then tell me what you'd check and wait for me.",
-    "join": "When the way is clear, run `task.land`.",
+    "join": "When the way is clear, write a note that says so with `task.note`, then stop: I land the task again with Retry, or a workspace administrator does when I may not.",
 }
 
 
@@ -458,7 +459,7 @@ def test_join_brief_carries_the_latest_notes():
             "done",
             (
                 "write what you found for the builder, then send it back:\n\n    task.note <your findings, as its text>\n"
-                "    task.move in_progress\n\nWhen the way is clear, run `task.land`."
+                "    task.move in_progress\n\nWhen the way is clear, write a note that says so with `task.note`, then stop: I land the task again with Retry, or a workspace administrator does when I may not."
             ),
         ),
     ],
@@ -585,10 +586,10 @@ def test_the_landing_agent_sends_work_back_waits_for_me_or_lands_again():
     )
     assert "then stop: the task waits in Done for me." in brief
     assert (
-        "When the way is clear, run `task.land`: the work service ends this session, then lands the task again."
+        "When the way is clear, write a note that says so with `task.note`, then stop: I land the task again with Retry, or a workspace administrator does when I may not."
         in brief
     )
-    assert brief.index("task.move in_progress") < brief.index("task.land`")
+    assert brief.index("task.move in_progress") < brief.index("When the way is clear")
 
 
 CONFLICT = FailedLanding(
@@ -608,7 +609,7 @@ def test_the_landing_agent_of_a_pull_request_rebases_onto_the_remote_s_target_th
         "merges the task's pull request #41 on its forge, with rebase, instead of fast-forwarding main with git"
         in brief
     )
-    assert "`task.land` pushes the branch work/12-fix-the-login-redirect again" in brief
+    assert "My Retry pushes the branch work/12-fix-the-login-redirect again" in brief
     allowed = brief[brief.index("You may only:") : brief.index("Never ")]
     assert "`git fetch`" in allowed and "`git rebase <remote>/main`" in allowed
     assert "`git rev-parse --abbrev-ref main@{upstream}` prints" in allowed
@@ -621,7 +622,7 @@ def test_the_landing_agent_of_a_pull_request_rebases_onto_the_remote_s_target_th
         and "merges it, then removes the branch" in brief
     )
     assert (
-        "When the way is clear, run `task.land`: the work service ends this session, then lands the task again."
+        "When the way is clear, write a note that says so with `task.note`, then stop: I land the task again with Retry, or a workspace administrator does when I may not."
         in brief
     )
 
@@ -679,7 +680,8 @@ def test_a_resumed_landing_agent_hears_why_landing_failed_again_and_what_was_wri
     assert "I pulled main in the shared checkout." in note
     assert (
         "Check git again before you decide." in note
-        and "When the way is clear, run `task.land`" in note
+        and "When the way is clear, write a note that says so with `task.note`, then stop: I land the task again with Retry, or a workspace administrator does when I may not."
+        in note
     )
     assert "Notes" not in landing_note(12, PUSH_REJECTED)
 
@@ -1429,7 +1431,7 @@ ATTACHED = (
 WITH_FILES = dataclasses.replace(TASK, files=ATTACHED)
 FILES_SECTION = (
     "Files attached to this task:\n- spec.pdf, 1.2 MB, attached by me\n- shot.png, 180 KB, attached by review\n\n"
-    "Run `task.files`: it downloads them into .work/attachments/12/ in the task's sandbox and prints where each one is. Read them."
+    "Run `task.files`: it puts them into this sandbox and says where each one is. Read them."
 )
 
 
@@ -1554,16 +1556,13 @@ SECRETS = (
     SecretInfo("TOKEN", "workspace", "The workspace's API token", T0),
 )
 WITH_SECRETS = dataclasses.replace(TASK, files=ATTACHED, secrets=SECRETS)
-SECRETS_SECTION = """Secrets this project's agents may use, by name. You never see their values:
+NO_TOOL = "No tool lets you use them yet. When your work needs one, ask me, and say which one by its name and what for. Never ask for a value, print one, write one to a file, commit one, or put one in a note or a description."
+SECRETS_SECTION = f"""Secrets of this project, by name. You never see their values:
 - STRIPE_KEY, for this project: Stripe test key
 - DATABASE_URL, for every project
 - TOKEN, for the workspace: The workspace's API token
 
-`secret.run NAME [NAME…] -- <command> [args…]` runs one command with the named secrets in its environment, as $NAME. Write $NAME inside single quotes, so your own shell doesn't expand it first:
-
-    secret.run STRIPE_KEY -- sh -c 'curl -H "Authorization: Bearer $STRIPE_KEY" https://…'
-
-Each value shows as *** in the command's output, and each use is recorded. `secret.list` lists them again. Never print a value, write one to a file, commit one, or put one in a note or a description: refer to a secret by its name."""
+{NO_TOOL}"""
 
 
 @pytest.mark.parametrize("kind", list(every_brief(TASK)))
@@ -1579,21 +1578,14 @@ def test_briefs_of_a_project_without_secrets_say_nothing_of_them(kind):
     assert "secret" not in every_brief(WITH_FILES)[kind].lower()
 
 
-def test_the_example_uses_one_of_the_project_s_own_secrets():
-    brief = scoping_brief(dataclasses.replace(TASK, secrets=SECRETS[1:2]), SCOPING)
-
-    assert (
-        "secret.run DATABASE_URL -- sh -c 'curl -H \"Authorization: Bearer $DATABASE_URL\" https://…'"
-        in brief
-    )
-
-
 def test_the_landing_brief_lists_no_secrets():
     assert "secret" not in landing_brief(WITH_SECRETS, REFUSED, LANDING, [], "").lower()
 
 
-ADDED = """Secrets added since then, for `secret.run NAME -- <command>` (your shell must not expand $NAME: single quotes). Never print a value or write one anywhere:
-- TOKEN, for the workspace: The workspace's API token"""
+ADDED = f"""Secrets added to the project since then:
+- TOKEN, for the workspace: The workspace's API token
+
+{NO_TOOL}"""
 
 
 def test_a_resumed_agent_hears_of_the_secrets_added_meanwhile():
@@ -2392,11 +2384,12 @@ def test_reviewers_are_told_how_to_pin_a_finding_to_code_and_others_are_not():
 
     assert pin in review_brief(TASK, ON_BRANCH, REVIEWING, [], prompt="")
     assert pin in review_brief(TASK, ON_BRANCH, SECURING, [], prompt="")
-    assert "`--old`" in review_brief(TASK, ON_BRANCH, REVIEWING, [], prompt="")
     assert pin not in build_brief(TASK, "work/12-x", BUILDING)
-    assert "task.note --at <path>:<line>[-<end>] [--old]" in join_brief(
+    assert "task.note --at <path>:<line>[-<end>] <text>" in join_brief(
         TASK, at("review")
     )
+    # No tool reads the lines a task removed: a reviewer quotes them.
+    assert not any("--old" in brief for brief in _every_brief(TASK).values())
 
 
 def test_every_brief_says_once_where_work_outside_the_task_goes():
@@ -2408,6 +2401,12 @@ def test_every_brief_says_once_where_work_outside_the_task_goes():
     assert "`task.new`" in NEW_TASKS and "Incoming" in NEW_TASKS
     assert max(len(new_tasks(role)) for role in (*Role, None)) < 450
     assert "task.new <text>" in join_brief(TASK, at("done"))
+
+
+def test_every_brief_says_once_that_its_operations_are_tools():
+    for kind, brief in _every_brief(TASK).items():
+        assert brief.count(OPERATIONS_ARE_TOOLS) == 1, kind
+    assert "`task_move`" in OPERATIONS_ARE_TOOLS and "`abi`" in OPERATIONS_ARE_TOOLS
 
 
 def test_only_a_builder_is_told_a_fix_stays_a_fix():
@@ -3621,3 +3620,102 @@ def test_the_brief_names_the_person_as_the_chat_marks_their_messages():
     assert f'"{from_sender(marked, "")[:-2]}"' in told
     assert "x" * (MAX_AUTHOR + 1) not in told
     assert me(" \n ") == ""
+
+
+# A project with a repository: each agent has a clone of its own
+
+CLONED = Changes("work/12-x", "main", clone=True, cut_from=("main",))
+
+
+def test_a_builder_with_a_clone_pushes_its_branch_before_the_move():
+    brief = build_brief(TASK, "work/12-x", dataclasses.replace(BUILDING, clone=True))
+
+    assert "then push the branch (`git push -u origin HEAD`) before you move" in brief
+    assert "Commit and push your work first: your session ends" in brief
+    assert brief.index("git push -u origin HEAD") < brief.index("task.move review")
+
+
+def test_a_builder_of_a_project_with_no_repository_is_asked_for_no_push():
+    brief = build_brief(TASK, "work/12-x", BUILDING)
+
+    assert "Commit your work on this branch." in brief and "git push" not in brief
+
+
+def test_a_reviewer_with_a_clone_reads_the_branch_as_it_was_pushed():
+    assert CLONED.how_to_see() == (
+        "This checkout is your own clone, on branch work/12-x as its builder pushed it, cut from origin/main: see the "
+        "changes with `git diff origin/main...HEAD` and `git log origin/main..HEAD`. No commit there means that the "
+        "builder did not push its work."
+    )
+    # A base that only the remote has: a clone knows it as `origin/<name>` only.
+    assert "`git diff origin/develop...HEAD`" in (
+        dataclasses.replace(CLONED, cut_from=("develop",)).how_to_see()
+    )
+    assert "`git diff origin/HEAD...HEAD`" in (
+        Changes("work/12-x", None, clone=True).how_to_see()
+    )
+    # A base named with its remote is named once.
+    assert "`git diff origin/develop...HEAD`" in (
+        dataclasses.replace(CLONED, cut_from=("origin/develop",)).how_to_see()
+    )
+
+
+def test_a_reviewer_of_a_subtask_with_a_clone_reads_what_to_compare_with_before_a_sibling_landed():
+    """Its family branch is on the forge only once a first subtask landed there."""
+    changes = dataclasses.replace(CLONED, cut_from=(FAMILY, "develop"))
+
+    assert changes.how_to_see() == (
+        "This checkout is your own clone, on branch work/12-x as its builder pushed it, cut from "
+        f"origin/{FAMILY}: see the changes with `git diff origin/{FAMILY}...HEAD` and `git log origin/{FAMILY}..HEAD`. "
+        f"If origin has no branch {FAMILY}, the work was cut from origin/develop: compare with `origin/develop` instead. "
+        "No commit there means that the builder did not push its work."
+    )
+    unknown = dataclasses.replace(CLONED, cut_from=(FAMILY, None)).how_to_see()
+    assert "cut from the repository's default branch: compare with `origin/HEAD`" in (
+        unknown
+    )
+
+
+def test_a_resumed_reviewer_with_a_clone_brings_it_to_the_pushed_branch():
+    assert "`git fetch origin`, then `git reset --hard origin/work/12-x`" in (
+        CLONED.fetched()
+    )
+    assert Changes("work/12-x", "main").fetched() == ""
+    assert Changes(None, clone=True).fetched() == ""
+
+
+def test_the_briefs_of_a_family_with_clones_name_the_remote_s_branches():
+    cloned = dataclasses.replace(ON_FAMILY, clone=True, cut_from="main")
+    whole = dataclasses.replace(FINAL_REVIEW, branch=True, clone=True)
+    final = final_review_brief(TASK, cloned, whole, [], "")
+    subtask = subtask_context(cloned, 33)
+    parent = parent_context(cloned, building=True)
+
+    assert (
+        f"your own clone, on #31's family branch {FAMILY}, cut from origin/main"
+        in final
+    )
+    assert "`git diff origin/main...HEAD`" in final
+    assert "lands from it" not in final
+    assert "starts a builder on it in its own sandbox" in final
+    assert "`git diff origin/main...HEAD`" in final_again(cloned)
+    assert f"`git diff origin/{FAMILY}...HEAD`" in subtask
+    assert "`git fetch origin` and `git log origin/<its branch>`" in subtask
+    assert "The whole job is `git diff origin/main...HEAD`." in parent
+    assert "`git diff origin/main...HEAD` while origin has no such branch" in subtask
+    # It lands on a new branch that the forge does not have: it was cut from the one that branch is made from.
+    new = dataclasses.replace(cloned, lands_on="big", cut_from="develop")
+    for text in (
+        final_review_brief(TASK, new, whole, [], ""),
+        final_again(new),
+        parent_context(new),
+        subtask_context(new, 33),
+    ):
+        assert "git diff origin/develop...HEAD" in text and "origin/big" not in text
+    family = Changes(
+        FAMILY, "main", family=True, clone=True, cut_from=("main",)
+    ).how_to_see()
+    assert "your own clone, on the task's family branch" in family
+    unknown = dataclasses.replace(cloned, lands_on=None, cut_from=None)
+    for text in (final_again(unknown), parent_context(unknown)):
+        assert "git diff origin/HEAD...HEAD" in text and "<that branch>" not in text

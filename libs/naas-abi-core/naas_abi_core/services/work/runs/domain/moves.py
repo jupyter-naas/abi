@@ -29,6 +29,8 @@ class Stay:
     agent_id: str | None = (
         None  # the column's agent it briefs; its first one without it
     )
+    # Its project has a repository: each agent session has a clone of its own, and the others see only what is pushed.
+    clone: bool = False
 
     @property
     def here(self) -> str:
@@ -119,7 +121,9 @@ def _sending_back(stay: Stay, edge: Edge) -> str:
     )
     if stay.whole_job and to_builder:
         where = (
-            "in this checkout, on this branch" if stay.branch else "in its own sandbox"
+            "in this checkout, on this branch"
+            if stay.branch and not stay.clone
+            else "in its own sandbox"
         )
         return (
             "If it needs changes, add a new note with this round's findings, saying what needs to change, then send it "
@@ -167,7 +171,7 @@ def late_subtasks(stay: Stay) -> str:
         else "carries the task on"
     )
     end = (
-        "Commit your work first: your session ends once the subtask is added."
+        f"{'Commit and push' if stay.clone else 'Commit'} your work first: your session ends once the subtask is added."
         if builds
         else "Your session ends once the subtask is added."
     )
@@ -201,7 +205,7 @@ def pinning(stay: Stay) -> str:
         return ""
     return (
         "To pin a finding to code, write it with `task.note --at <path>:<line>[-<end>]` instead (the path starts at "
-        "the repository's root; add `--old` for lines the task removed): the builder reads it as `path:line` with the code "
+        "the repository's root; quote lines the task removed in the text): the builder reads it as `path:line` with the code "
         "quoted, and it counts as this round's findings like any note."
     )
 
@@ -303,8 +307,13 @@ The `after:` line is optional: it lists the positions in the plan of the subtask
 Running `task.split` again gives the job a new plan, and replaces only the subtasks that haven't started. The ones that have started stay as they are, whether they landed, are in flight, are held, were moved back to Ready by hand or had a session: `task.family` lists the subtasks and where each stands. Write only the new subtasks. In `after:`, a bare number is a position in the plan and `#<id>` is a kept subtask, like `after: 1, #283`. A new subtask waits for a kept one only when its `after:` line names it. A subtask that hasn't started can't be named with `#`: give its position in the plan. A kept subtask that came after a replaced one loses that link, and a note on the task says so. A task has at most 20 subtasks, kept and new together. {then}"""
 
 
-def landing_again(stay: Stay, then: str = "") -> str:
-    """How the agent lands the task again, in the column that lands, and what `then` happens: empty elsewhere."""
-    if not stay.workflow.lands_in(stay.column):
-        return ""
-    return f"When the way is clear, run `task.land`{then}."
+# An agent has no tool that lands a task: a person does it, with Retry, and only an administrator may (`LandTask`).
+WAY_IS_CLEAR = (
+    "When the way is clear, write a note that says so with `task.note`, then stop: I land the task again "
+    "with Retry, or a workspace administrator does when I may not."
+)
+
+
+def landing_again(stay: Stay) -> str:
+    """What the agent does in the column that lands once the task can land again: empty elsewhere."""
+    return WAY_IS_CLEAR if stay.workflow.lands_in(stay.column) else ""
