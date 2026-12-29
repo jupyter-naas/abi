@@ -236,7 +236,8 @@ not take the file), `CAPACITY` 503, `PROFILE_NOT_FOUND` 404,
 built-in profile), `PROFILE_CONFLICT` 409 (a stale `version`),
 `MODEL_NOT_OFFERED` 403 (its message names the model), `FEATURE_NOT_OFFERED`
 403,
-`UNAVAILABLE` 503 (this engine does not run the runner), `NO_TURN` 409 (`ask`
+`UNAVAILABLE` 503 (this engine does not run the runner), `OFFER_NOT_READ` 503
+(the workspace's offer could not be read), `NO_TURN` 409 (`ask`
 with no turn), `MCP_KEY_REFUSED` 401 (a session key that is not the session's
 current one), `TAKEN_OVER` 409 (a prompt, a resume or a second takeover of a
 taken-over session), `TAKEOVER_UNSUPPORTED` 409 (no TUI in the profile's
@@ -1698,10 +1699,14 @@ session's container, never a request field):
   starts again), and at **each prompt**: an `error` event with code
   `offer_refused`, and no turn (`turn_start` is not written; the reserved
   turn is cleared).
-- **It fails closed.** No adapter registered, or an offer that cannot be
-  read: refused, as `UNAVAILABLE` (503, `ServiceNotRunningError`), which says
-  that nobody said no: the caller may try again. Nexus registers its adapter
-  some seconds after the engine starts. Only `offer_check: false`, which needs
+- **It fails closed.** No adapter registered: refused, as `UNAVAILABLE` (503,
+  `ServiceNotRunningError`), for the whole engine; Nexus registers its adapter
+  some seconds after the engine starts. An offer that cannot be read: refused,
+  as `OFFER_NOT_READ` (503, `OfferNotReadError`), for this workspace. Both say
+  that nobody said no: the caller may try again, and no refusal is audited. A
+  resume and a prompt read the offer before they are accepted, so the call
+  itself gives these two; when the runner's read just after fails, the yes of
+  that call counts. Only `offer_check: false`, which needs
   `single_user_development: true`, turns it off.
 - **The caller's own use of the feature** (`OfferCheck.caller_may_use`, in
   the caller's call): a level or a Deny can keep a person from the feature
@@ -1710,7 +1715,7 @@ session's container, never a request field):
   a give-back does not (it gives the agent back). It is asked whoever calls the service (a route, a work run, a call over NATS), with the
   session's container; a refusal is a `PermissionDeniedError` ("You may not
   use agent sessions in this workspace"), and nothing is done. A check that
-  cannot be made refuses as `UNAVAILABLE`. A work agent's account, and `engine`
+  cannot be made refuses as `UNAVAILABLE` or `OFFER_NOT_READ`. A work agent's account, and `engine`
   when it goes on for a person (a start that waited, a landing), are checked as
   that person: neither holds the feature itself. The runner's own checks (at a resume and at each
   prompt) read the offer only: they run for no caller. Without IAM, or with
@@ -2148,8 +2153,8 @@ is the operations' port: the service implements it, and so does the NATS client.
   outside a workspace, is `INVALID_REQUEST`. A spec's fields are checked as a
   Nexus request's are.
 - **Errors.** A refusal of the service goes as `CallError` with its `code`
-  (the table in "Operations") and `status`; `CAPACITY` and `UNAVAILABLE` are
-  `retryable`. A session the caller cannot see: `NOT_FOUND`; one it sees but
+  (the table in "Operations") and `status`; `CAPACITY`, `UNAVAILABLE` and
+  `OFFER_NOT_READ` are `retryable`. A session the caller cannot see: `NOT_FOUND`; one it sees but
   cannot act on: `PERMISSION_DENIED`. The client raises the same exceptions
   (`agent_session_nats_contract.raise_for_error`); no engine to answer is
   `ServiceNotRunningError` (`UNAVAILABLE`).

@@ -89,6 +89,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     CapacityError,
     EventKind,
     NotOwnerError,
+    OfferNotReadError,
     ServiceNotRunningError,
     SessionClosedError,
     SessionEventStream,
@@ -110,6 +111,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     Asker,
     NoPlace,
     NotAsked,
+    OfferNotRead,
     Recipient,
     SessionBlocked,
     SessionFailed,
@@ -670,6 +672,8 @@ def _failing(call: Callable[[], Any], not_the_owner: str | None = None) -> Any:
     """`not_the_owner`: what a refusal to a non-owner says (else the service's own text)."""
     try:
         return call()
+    except OfferNotReadError as exc:
+        raise OfferNotRead(str(exc)) from exc
     except ServiceNotRunningError as exc:
         raise SessionUnavailable(str(exc)) from exc
     except CapacityError as exc:

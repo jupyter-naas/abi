@@ -759,12 +759,20 @@ class FeatureNotOfferedError(AgentSessionError):
 
 
 class ServiceNotRunningError(AgentSessionError):
-    """This engine does not serve sessions now: its runner is not started, or it
-    cannot check the workspace's offer (yet). Nothing was done, and nobody said
-    no: the same call may work later."""
+    """This engine does not serve sessions now: its runner is not started, or no
+    offer check is registered (yet). Nothing was done, and nobody said no: the
+    same call may work later."""
 
     code = "UNAVAILABLE"
     status = 503
+
+
+class OfferNotReadError(ServiceNotRunningError):
+    """The offer of this one workspace, or whether the caller may use the feature
+    there, could not be read. As ``UNAVAILABLE``, nobody said no; a call in
+    another workspace may work now."""
+
+    code = "OFFER_NOT_READ"
 
 
 class McpKeyRefusedError(AgentSessionError):
@@ -859,6 +867,7 @@ ERRORS_BY_CODE: dict[str, type[AgentSessionError]] = {
         CapacityError,
         ProfileNotFoundError,
         ServiceNotRunningError,
+        OfferNotReadError,
         InvalidContentError,
         InvalidProfileError,
         ProfileExistsError,

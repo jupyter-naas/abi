@@ -95,6 +95,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     NoPlace,
     NotAsked,
     NoteInfo,
+    OfferNotRead,
     Origin,
     PlaceWait,
     ProjectInfo,
@@ -1223,17 +1224,18 @@ class RunService:
         workspace_id: str | None,
     ) -> Tried | None:
         """After a refused start or resume: the run waits when there is no free place. A try from the queue keeps its
-        position too when the service does not serve now, or when the work service made no call. None: it failed."""
+        position too when the service does not serve now, when it could not read the offer of this run's workspace, or
+        when the work service made no call. None: it failed."""
         trying = run.wait is not None
         if isinstance(error, NoPlace):
             return await self._wait(run, wait, workspace_id)
-        if trying and isinstance(error, SessionUnavailable):
-            await self._wait(run, wait)
-            return Tried.UNAVAILABLE
-        if trying and isinstance(error, NotAsked):
+        if trying and isinstance(error, (NotAsked, OfferNotRead)):
             log.warning("did not start %s yet: %s", run.id, error)
             await self._wait(run, wait)
             return Tried.UNREAD
+        if trying and isinstance(error, SessionUnavailable):
+            await self._wait(run, wait)
+            return Tried.UNAVAILABLE
         return None
 
     async def _wait(

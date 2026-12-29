@@ -55,6 +55,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     McpKeyRefusedError,
     ModelNotOfferedError,
     NotOwnerError,
+    OfferNotReadError,
     RandomIds,
     ServiceNotRunningError,
     Session,
@@ -802,8 +803,9 @@ class AgentSessionService(ServiceBase, AgentSessions):
     ) -> AgentSessionError | None:
         """Why the workspace of ``container`` refuses a session on ``model``
         (``FEATURE_NOT_OFFERED``, ``MODEL_NOT_OFFERED``), or None. Fails
-        closed: no adapter yet, or an offer that cannot be read, refuses too,
-        as ``UNAVAILABLE``: nobody said no, so the caller may try again."""
+        closed: no adapter yet (``UNAVAILABLE``), or an offer that cannot be read
+        (``OFFER_NOT_READ``), refuses too: nobody said no, so the caller may try
+        again."""
         if not self.offer_check:
             return None
         offers = self.offers
@@ -818,16 +820,27 @@ class AgentSessionService(ServiceBase, AgentSessions):
             logger.warning(
                 f"agent_session: the workspace's offer could not be read ({type(exc).__name__})"
             )
-            return ServiceNotRunningError(OFFER_NOT_READ)
+            return OfferNotReadError(OFFER_NOT_READ)
         return None
+
+    def _offered(self, session: Session) -> bool:
+        """Before a prompt or a resume is accepted: whether the workspace offers
+        ``session``. An offer that is not known (``ServiceNotRunningError``) refuses
+        the call, so that its caller can make it again. A no is the runner's to
+        say: an ``offer_refused`` event."""
+        model = session.profile.model if session.profile is not None else None
+        refusal = self.offer_refusal(session.container, model)
+        if isinstance(refusal, ServiceNotRunningError):
+            raise refusal
+        return refusal is None
 
     def _require_use(self, container: str | None) -> None:
         """The caller may use agent sessions in the workspace of ``container``
         (``OfferCheck.caller_may_use``, in this call), or
         ``PermissionDeniedError``. A start, a resume, a prompt and an answer ask
         it: whoever calls the service (a route, a work run, a call over NATS).
-        Fails closed: a check that cannot be made (no adapter yet, or one that
-        fails) refuses too, as ``UNAVAILABLE``. Nothing is checked
+        Fails closed: a check that cannot be made refuses too (no adapter yet:
+        ``UNAVAILABLE``; one that fails: ``OFFER_NOT_READ``). Nothing is checked
         without the offer check (single-user development) or without IAM."""
         if not self.offer_check or not self._guard.enforcing:
             return
@@ -857,7 +870,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
                 "agent_session: the caller's use of the feature could not be "
                 f"checked ({type(exc).__name__})"
             )
-            raise ServiceNotRunningError(USE_NOT_READ) from exc
+            raise OfferNotReadError(USE_NOT_READ) from exc
         if not allowed:
             raise PermissionDeniedError(
                 "UseFeature", "agent_session", message=FEATURE_NOT_USABLE
@@ -1453,8 +1466,9 @@ class AgentSessionService(ServiceBase, AgentSessions):
             max_files=self.max_prompt_files,
             max_bytes=self.max_file_bytes,
         )
+        offered = self._offered(session)
         direct_on = self._machine_ready(session)
-        turn_id = self.runner.prompt(session, blocks)
+        turn_id = self.runner.prompt(session, blocks, offered=offered)
         if direct_on is not None:
             self._audit_direct_start(principal, session, direct_on)
         self._emit(
@@ -1664,10 +1678,11 @@ class AgentSessionService(ServiceBase, AgentSessions):
                 machine_id=session.machine_id,
                 context=current_call_context(),
             )
+        offered = self._offered(session)
         direct_on = None
         if session.state not in FINAL_STATES:
             direct_on = self._machine_ready(session)
-        state = self.runner.resume(session, credential, effort)
+        state = self.runner.resume(session, credential, effort, offered=offered)
         self._emit(
             AgentSessionResumed(
                 user=principal,

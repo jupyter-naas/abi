@@ -32,9 +32,7 @@ from naas_abi_core.services.agent_session.SessionCredentials import LOGIN_GONE
 from naas_abi_core.services.agent_session.tests.own_logins import add_login
 from naas_abi_core.services.agent_session.tests.support import FAKE
 from naas_abi_core.services.iam import agent_accounts
-from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStoreMemory
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
-from naas_abi_core.services.iam.IAMService import IAMService
 from naas_abi_core.services.iam.tests.iam_harness import statement
 from naas_abi_core.services.work.host.agent_accounts import AgentAccounts
 from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
@@ -1036,39 +1034,50 @@ def test_a_person_who_may_no_longer_start_agents_gets_no_start_after_a_wait(
 
 
 class OffersAreAway(WorkspaceOffers):
+    """What can't be read: the workspaces' offers (`offer`), or whether a person may use the feature (`use`). `only`:
+    in the workspaces whose name holds it."""
+
+    def __init__(self, iam: Any, what: str = "offer", only: str = "") -> None:
+        super().__init__(iam)
+        self.what, self.only = what, only
+        self.failed = 0  # not `asked`: the base class has it
+
+    def _read(self, what: str, container: str | None) -> None:
+        if what == self.what and self.only in (container or ""):
+            self.failed += 1
+            raise TimeoutError("the offers did not answer")
+
+    def feature_offered(self, container: str | None) -> bool:
+        self._read("offer", container)
+        return super().feature_offered(container)
+
     def caller_may_use(self, container: str | None) -> bool:
-        raise TimeoutError("the offers did not answer")
+        self._read("use", container)
+        return super().caller_may_use(container)
 
 
-@pytest.mark.parametrize("away", ["not registered", "not read"])
+@pytest.mark.parametrize("away", ["not registered", "offer", "use"])
 def test_a_restart_keeps_every_wait_until_the_offers_are_known(engine, away):
     """The queue opens before the host of the engine registers its offers. A check that is not there yet, or that can't
-    be made, says no to nobody: each start keeps its position."""
+    be made, says no to nobody: each start, and a second round, keeps its position."""
     with engine(1, logins=True) as world:
         login = on_a_login(world)
-        asked, ahead = in_the_engine(world, "full")
-        with world.as_ada():
-            project_id = world.work.get_task(asked).task.project_id
-        queue = [asked, *(task(world, project_id, title) for title in ("Two", "Three"))]
+        project_id = project_on(world, REPOSITORY)
+        again = task(world, project_id, "Again")
+        first_round = second_round(world, again)
+        ahead = holds_the_place(world, project_id)
+        queue = [again, *(task(world, project_id, title) for title in ("Two", "Three"))]
         kept = []
         for position, task_id in enumerate(queue):
             world.move(task_id, "scoping")
             kept.append(waits(world, task_id, "scoping", position).id)
+        assert kept[0] == first_round.id
         offers = world.agent.offers
         world.host.stop()
         world.agent.offers = (
-            None
-            if away == "not registered"
-            else OffersAreAway(IAMService(IAMStoreMemory()))
+            None if away == "not registered" else OffersAreAway(world.h.iam, away)
         )
-        tries: list[str] = []
-        start = world.agent.start
-
-        def tried(**request: Any) -> Any:
-            tries.append(request["title"])
-            return start(**request)
-
-        world.agent.start = tried  # type: ignore[method-assign]
+        tries = tried(world)
         world.host.start()
         world.wait(lambda: world.host.serving, "the work lease")
         its_turn(world, ahead)
@@ -1083,4 +1092,93 @@ def test_a_restart_keeps_every_wait_until_the_offers_are_known(engine, away):
         for task_id, run_id in zip(queue, kept, strict=True):
             begins = running(world, task_id, "scoping")
             assert (begins.id, credential_of(world, begins)) == (run_id, login)
+            assert (begins.session_id == first_round.session_id) is (task_id == again)
             stops(world, begins)
+
+
+def second_round(world: World, task_id: int) -> Run:
+    """The first round of the scoping agent, ended: the next one resumes its session."""
+    world.move(task_id, "scoping")
+    first = running(world, task_id, "scoping")
+    session_id = first.session_id
+    assert session_id is not None
+    world.move(task_id, "ready")
+    world.wait(lambda: world.state(session_id) == "stopped", "the first round")
+    return first
+
+
+def holds_the_place(world: World, project_id: int) -> list[tuple[int, Run]]:
+    task_id = task(world, project_id, "Before")
+    world.move(task_id, "scoping")
+    return [(task_id, running(world, task_id, "scoping"))]
+
+
+def tried(world: World) -> list[str]:
+    """The starts and the resumes that the agent session service is asked for from now on."""
+    asked: list[str] = []
+    start, resume, prompt = world.agent.start, world.agent.resume, world.agent.prompt
+
+    def counted(name: str, call: Any) -> Any:
+        def do(*args: Any, **options: Any) -> Any:
+            asked.append(name)
+            return call(*args, **options)
+
+        return do
+
+    world.agent.start = counted("start", start)  # type: ignore[method-assign]
+    world.agent.resume = counted("resume", resume)  # type: ignore[method-assign]
+    world.agent.prompt = counted("prompt", prompt)  # type: ignore[method-assign]
+    return asked
+
+
+@pytest.mark.parametrize("away", ["offer", "use"])
+def test_a_workspace_whose_offer_can_not_be_read_stops_no_other(engine, away):
+    with engine(1) as world:
+        ada = world.people["ada"]
+        other = world.h.register("ws-2")
+        world.h.attach("builtin.admin", ada.id, other)
+        uses_the_features(world.h, ada.id, other)
+        here = project_on(world, REPOSITORY)
+        with world.as_ada():
+            there = world.work.create_project("ws-2", NewProject("app")).id
+        ahead = holds_the_place(world, here)
+        first, next_one = task(world, there, "Two"), task(world, here, "Three")
+        kept = []
+        for position, task_id in enumerate((first, next_one)):
+            world.move(task_id, "scoping")
+            kept.append(waits(world, task_id, "scoping", position).id)
+        offers = world.agent.offers
+        world.agent.offers = OffersAreAway(world.h.iam, away, only="workspace/ws-2")
+
+        its_turn(world, ahead)
+
+        begins = running(world, next_one, "scoping")
+        assert begins.id == kept[1]
+        assert waits(world, first, "scoping", ahead=0).id == kept[0]
+
+        world.agent.register_offer_check(offers)
+        stops(world, begins)
+        assert running(world, first, "scoping").id == kept[0]
+
+
+@pytest.mark.parametrize("away", ["offer", "use"])
+def test_a_second_round_that_waits_outlives_an_offer_that_can_not_be_read(engine, away):
+    with engine(1) as world:
+        project_id = project_on(world, REPOSITORY)
+        asked = task(world, project_id, "Again")
+        first = second_round(world, asked)
+        ahead = holds_the_place(world, project_id)
+        world.move(asked, "scoping")
+        waits(world, asked, "scoping", ahead=0)
+        offers = world.agent.offers
+        world.agent.offers = not_read = OffersAreAway(world.h.iam, away)
+
+        its_turn(world, ahead)
+        world.wait(lambda: not_read.failed, "a read of the offer")
+        world.host.run_settled()
+        assert waits(world, asked, "scoping", ahead=0).id == first.id
+
+        world.agent.register_offer_check(offers)
+        world.host.place_free()
+        begins = running(world, asked, "scoping")
+        assert (begins.id, begins.session_id) == (first.id, first.session_id)

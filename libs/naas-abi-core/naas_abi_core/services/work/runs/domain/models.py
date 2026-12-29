@@ -1587,6 +1587,11 @@ class SessionUnavailable(SessionFailed):
     the same call may work shortly."""
 
 
+class OfferNotRead(SessionUnavailable):
+    """The service could not read the offer of this one workspace, or whether the person may use agent sessions there:
+    nothing was done. A call for another workspace may work now."""
+
+
 class NoChanges(RunRefused):
     """A task has no changes to show: `kind` says why (`nothing` built yet, `landed` with its `commit`, `gone` work,
     `no_repository`: it finished with nothing to land)."""

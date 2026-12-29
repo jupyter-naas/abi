@@ -118,8 +118,9 @@ def read_terminal_control(data: bytes) -> dict[str, Any] | None:
     return value
 
 
-# Refusals a caller can try again later: no runner here, or no room for an agent.
-RETRYABLE = frozenset({"CAPACITY", "UNAVAILABLE"})
+# Refusals a caller can try again later: no runner here, no room for an agent, or
+# an offer that could not be read.
+RETRYABLE = frozenset({"CAPACITY", "UNAVAILABLE", "OFFER_NOT_READ"})
 
 
 def raise_for_error(code: str, message: str, session_id: str | None) -> None:

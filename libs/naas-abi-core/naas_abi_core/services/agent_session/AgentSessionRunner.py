@@ -344,6 +344,10 @@ class _Live:
     # The turn whose offer is checked already (at the start, or at the
     # bring-up that came with it): ``_turn`` does not ask again.
     offer_checked_turn: str | None = None
+    # The prompt or the resume that asked for this read the offer when it was
+    # accepted, and it said yes: when the runner's own read fails, that answer
+    # counts, once.
+    offered: bool = False
     # The profile's prompt goes in the next prompt sent to the agent (a
     # program whose prompt method is ``first_prompt``, after ``session/new``).
     prompt_pending: bool = False
@@ -1028,7 +1032,14 @@ class AcpRunner:
                 f"The agent of session {session.id} cannot load a session again"
             )
 
-    def prompt(self, session: Session, content: list[dict[str, Any]]) -> str:
+    def prompt(
+        self,
+        session: Session,
+        content: list[dict[str, Any]],
+        *,
+        offered: bool = False,
+    ) -> str:
+        """``offered``: the caller just read that the workspace offers it."""
         self._require_loop()
         with self._lock:
             live = self._usable(session.id)
@@ -1047,6 +1058,7 @@ class AcpRunner:
             turn_id = live.turn_id = self.ids.new("turn")
             live.turn_content = content
             live.turn_source = None  # a person's prompt
+            live.offered = offered
             load = _loads(live.session)
             live.recheck_offer = bring_up and not load
         if bring_up:
@@ -1059,10 +1071,13 @@ class AcpRunner:
         session: Session,
         credential: str | None = None,
         effort: str | None = None,
+        *,
+        offered: bool = False,
     ) -> SessionState:
         """Start a stopped session's agent again. ``credential``: the resume's
         explicit choice (an agent that is live keeps its own). ``effort``: the
-        session's from now on, for a live agent too."""
+        session's from now on, for a live agent too. ``offered``: as
+        ``prompt``'s."""
         self._require_loop()
         with self._lock:
             held = self._usable(session.id)
@@ -1080,6 +1095,7 @@ class AcpRunner:
             live = self._reserve(session, _current_context())
             live.credential_choice = credential
             live.effort_choice = effort
+            live.offered = offered
             load = _loads(session)
             live.recheck_offer = not load
         self._submit(live, lambda: self._run_bring_up(live, load=load))
@@ -2791,14 +2807,19 @@ class AcpRunner:
     async def _offer_refused(self, live: _Live, at: str) -> AgentSessionError | None:
         """The refusal of the session's workspace offer (the feature, the model
         of its profile copy), or None. It reads the container of the start
-        call, stored with the session. A refusal is audited."""
+        call, stored with the session. A refusal is audited; an offer that is not
+        known (``ServiceNotRunningError``) refused nothing."""
         check = self.offer_refusal
         if check is None:
             return None
         session = live.session
         model = session.profile.model if session.profile is not None else None
+        offered, live.offered = live.offered, False
         refusal = await asyncio.to_thread(check, session.container, model)
-        if refusal is not None and self.audit is not None:
+        not_known = isinstance(refusal, ServiceNotRunningError)
+        if not_known and offered:
+            return None
+        if refusal is not None and not not_known and self.audit is not None:
             from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOntology import (
                 AgentSessionOfferRefused,
             )

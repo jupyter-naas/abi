@@ -401,8 +401,9 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   - *A restart.* The adoption puts the waiting runs back in their order, and the queue opens once every workspace is
     adopted. A run whose start call was in flight (`PlaceWait.calling`) follows the rule of a start cut short. The queue
     opens before Nexus registers its offers (some seconds later): the `agent_session` service then answers `UNAVAILABLE`
-    (`SessionUnavailable`), as when it can't read them, and each start keeps its position. A check that says no is a
-    refusal.
+    (`SessionUnavailable`), and the pass ends: each start keeps its position. An offer that can't be read is of one
+    workspace (`OFFER_NOT_READ`, `OfferNotRead`): that start, or resume, keeps its position, and the pass goes on to the
+    next one (`Tried.UNREAD`). A check that says no is a refusal.
   - *The feature.* A try is a call of `engine` for the person, and `engine` holds no feature: the `agent_session` service
     checks `nexus:UseFeature` as the person. `tests/landing_world.py` asks IAM so too (`WorkspaceOffers`), as a real
     server does: a check that always says yes hides what the queue may not do.

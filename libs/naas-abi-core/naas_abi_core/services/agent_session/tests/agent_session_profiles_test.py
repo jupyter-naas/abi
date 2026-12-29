@@ -40,6 +40,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     InvalidContentError,
     InvalidProfileError,
     ModelNotOfferedError,
+    OfferNotReadError,
     Profile,
     ProfileConflictError,
     ProfileExistsError,
@@ -192,7 +193,7 @@ def test_with_no_offer_check_adapter_every_start_is_refused(tmp_path: Path):
 
 
 def test_an_offer_that_cannot_be_read_refuses(tmp_path: Path):
-    """As not ready: nobody said no, and no refusal is audited."""
+    """As not known: nobody said no."""
 
     class Broken(OfferCheckStaticAdapter):
         def model_offered(self, container: str | None, model: str) -> bool:
@@ -201,9 +202,112 @@ def test_an_offer_that_cannot_be_read_refuses(tmp_path: Path):
     service = build(tmp_path, offers=Broken())
     service.start_runner("engine-1")
     try:
-        with pytest.raises(ServiceNotRunningError, match="could not be read"):
+        with pytest.raises(OfferNotReadError, match="could not be read"):
             service.start(workspace_id="ws-1", profile_id="fake")
         assert service.store.list_sessions().items == []
+    finally:
+        service.stop_runner()
+
+
+class _Unread(OfferCheckStaticAdapter):
+    """An offer whose next ``fails`` reads fail, after ``good`` of them."""
+
+    good, fails = 0, 0
+
+    def feature_offered(self, container: str | None) -> bool:
+        if self.good:
+            self.good -= 1
+        elif self.fails:
+            self.fails -= 1
+            raise RuntimeError("the offer store is away")
+        return super().feature_offered(container)
+
+
+@pytest.mark.parametrize("known", ["not registered", "not read"])
+@pytest.mark.parametrize("call", ["resume", "prompt"])
+def test_a_resume_before_the_offer_is_known_is_refused_and_works_later(
+    tmp_path: Path, emitted: list[Any], call: str, known: str
+):
+    """The call itself says so: no error event, no refusal in the audit, and the
+    session is as it was."""
+    offers = _Unread()
+    service = _recording(build(tmp_path, offers=offers), emitted)
+    service.start_runner("engine-1")
+    try:
+        session = service.start(workspace_id="ws-1", profile_id="fake")
+        wait_state(service, session.id, "idle")
+        service.stop(session.id)
+        if known == "not registered":
+            service.offers = None
+        else:
+            offers.fails = 1
+
+        def again() -> Any:
+            if call == "resume":
+                return service.resume(session.id)
+            return service.prompt(session.id, "text")
+
+        with pytest.raises(ServiceNotRunningError) as refused:
+            again()
+        assert refused.value.status == 503
+        assert isinstance(refused.value, OfferNotReadError) is (known == "not read")
+        assert service.store.get_session(session.id).state == SessionState.STOPPED
+        service.register_offer_check(offers)
+        again()
+        wait_for(
+            lambda: service.store.get_session(session.id).state == SessionState.IDLE,
+            what="the agent again",
+        )
+        assert _offer_errors(service, session.id) == []
+        assert [e for e in emitted if isinstance(e, AgentSessionOfferRefused)] == []
+    finally:
+        service.stop_runner()
+
+
+@pytest.mark.parametrize("call", ["resume", "prompt"])
+def test_the_yes_of_an_accepted_call_counts_when_the_next_read_fails(
+    tmp_path: Path, call: str
+):
+    offers = _Unread()
+    service = build(tmp_path, offers=offers)
+    service.start_runner("engine-1")
+    try:
+        session = service.start(workspace_id="ws-1", profile_id="fake")
+        wait_state(service, session.id, "idle")
+        service.stop(session.id)
+        offers.good, offers.fails = 1, 1
+        if call == "resume":
+            service.resume(session.id)
+        else:
+            turn = service.prompt(session.id, "text")
+            ended = wait_turn_end(service, session.id, turn)
+            assert ended.data["stop_reason"] == "end_turn"
+        wait_for(
+            lambda: service.store.get_session(session.id).state == SessionState.IDLE,
+            what="the agent again",
+        )
+        assert offers.fails == 0
+        assert _offer_errors(service, session.id) == []
+    finally:
+        service.stop_runner()
+
+
+def test_a_read_of_the_runner_alone_that_fails_is_no_refusal_in_the_audit(
+    tmp_path: Path, emitted: list[Any]
+):
+    """A bring-up that no call asked for starts no agent, and nobody said no."""
+    offers = _Unread()
+    service = _recording(build(tmp_path, offers=offers), emitted)
+    service.start_runner("engine-1")
+    try:
+        session = service.start(workspace_id="ws-1", profile_id="fake")
+        wait_state(service, session.id, "idle")
+        service.stop(session.id)
+        offers.fails = 1
+        service.runner.resume(service.store.get_session(session.id))
+        error = wait_for(lambda: _offer_errors(service, session.id), what="error")[0]
+        assert error["reason"] == "OFFER_NOT_READ"
+        assert [e for e in emitted if isinstance(e, AgentSessionOfferRefused)] == []
     finally:
         service.stop_runner()
 
@@ -282,7 +386,8 @@ def test_an_offer_removed_refuses_a_resume_and_a_prompt_on_a_stopped_session(
 
 
 class _GatedOffers(OfferCheckStaticAdapter):
-    """Its answers wait while ``gate`` is clear: a prompt comes meanwhile."""
+    """Its answers to the runner wait while ``gate`` is clear: a prompt comes
+    meanwhile. The calls of the test, on its own thread, read it at once."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -291,7 +396,8 @@ class _GatedOffers(OfferCheckStaticAdapter):
         self.waiting = threading.Event()
 
     def feature_offered(self, container: str | None) -> bool:
-        if not self.gate.is_set():
+        runner = threading.current_thread() is not threading.main_thread()
+        if runner and not self.gate.is_set():
             self.waiting.set()
             assert self.gate.wait(10)
         return super().feature_offered(container)
@@ -979,7 +1085,7 @@ def test_a_use_check_that_fails_refuses(world):
             raise RuntimeError("IAM is away")
 
     service.register_offer_check(Failing())
-    with _in(h, ws_1, member), pytest.raises(ServiceNotRunningError):
+    with _in(h, ws_1, member), pytest.raises(OfferNotReadError):
         service.start(workspace_id="ws-1", profile_id="fake")
     assert service.store.list_sessions().items == []
 
