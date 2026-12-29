@@ -84,7 +84,10 @@ from naas_abi_core.services.work.host.organisation_adapters import (
 from naas_abi_core.services.work.projects.adapters.secondary.document_project_repository import (
     PROJECTS,
 )
-from naas_abi_core.services.work.runs.adapters.secondary.call_acting import CallActing
+from naas_abi_core.services.work.runs.adapters.secondary.call_acting import (
+    CallActing,
+    Delegation,
+)
 from naas_abi_core.services.work.runs.adapters.secondary.refusing_runs import (
     RefusingRuns,
 )
@@ -217,8 +220,10 @@ class WorkHost:
         landing: LandingBinding | None = None,
         heads: BranchHeads | None = None,
         places_every: float = EVERY_SECONDS,
+        delegation: Delegation | None = None,
     ) -> None:
-        """`places_every`: how often the starts that wait for a free place are tried with no report of one.
+        """`delegation`: the token of a service account for its person (`CallActing`), for a start that it asked for
+        and that waited. `places_every`: how often the starts that wait for a free place are tried with no report of one.
         `landing`: how tasks land (`source_control`); None: no task lands.
         `sessions`: the agent sessions of runs (`RefusingRuns` by default). `heads`: the branches of projects'
         repositories on the forge (`SourceControlBranchHeads`), read for the head of each review round (None: rounds
@@ -235,6 +240,7 @@ class WorkHost:
         self.landing = landing
         self._heads = heads
         self._places_every = places_every
+        self._acting = CallActing(delegation)
         self._store = store
         self._objects = objects
         self._sessions = sessions or RefusingRuns()
@@ -464,7 +470,7 @@ class WorkHost:
                     landing=self.landing,
                     heads=self._heads,
                     places=self._places,
-                    acting=CallActing(),
+                    acting=self._acting,
                 )
                 work.runs.on_back(partial(self._came_back, workspace))
                 await work.adopt()

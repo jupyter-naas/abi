@@ -369,6 +369,13 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
     coordinator asked for by hand (not `PlaceWait.entry`) also needs `work:StartRun` again at each try, with or without
     a login (`SessionStart.ask_right`, `may_start`, `MAY_NOT_START_IT`). One that follows a person's own move did not
     need it with no wait, and does not after one. A right that can't be read keeps the position (`NotAsked`).
+  - *With which limits.* A wait gives a start no more rights than its own call had (`Acting.caller`, `PlaceWait.caller`).
+    A call with a scope (a personal API key that allows some actions only) never joins the queue: its start is tried at
+    once in that call, also while others wait, and with no free place it is `failed` (a resume: ended as before) with
+    `NO_WAIT_FOR_A_KEY`. A start that a service account asked for (a coordinator) is tried as that account for its
+    person, with a new delegation (`WorkHost(delegation=)`), so what the account may never do (`NEVER_ACTIONS`) and a
+    coordinator switched off meanwhile count. Limits that can't be read start nothing (`CALLER_NOT_READ`). The move of a
+    task's own agent has no scope any more (`_past_the_key`): its starts wait.
   - *On which login or key.* As the call with no wait would have started it. A start that joins the queue keeps who
     asked for it (`Runs.asker`, `PlaceWait.asker`): the person themselves, with the kinds of login of their own that
     could run it, or the account of their coordinator. None: an agent of the task on the organisation's key, or the

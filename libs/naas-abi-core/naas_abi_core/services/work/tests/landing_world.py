@@ -84,6 +84,7 @@ from naas_abi_core.services.source_control.SourceControlService import (
     repo_key,
 )
 from naas_abi_core.services.work.board.domain.models import AgentLink
+from naas_abi_core.services.work.host.agent_accounts import AgentAccounts
 from naas_abi_core.services.work.host.composition import LandingBinding
 from naas_abi_core.services.work.host.history import InMemoryHistory
 from naas_abi_core.services.work.host.host import WorkHost
@@ -639,6 +640,7 @@ def landing_world(
         lease_seconds=10.0,  # one host: a short lease is lost on a loaded machine, and nothing here takes it over
         sweep_seconds=times.sweep_every,
         heads=SourceControlBranchHeads(sc),
+        delegation=AgentAccounts(iam, None).delegation,
         landing=LandingBinding(
             sc,
             scan=scan,

@@ -7,6 +7,7 @@ import pytest
 
 from naas_abi_core.services.work.runs.domain.models import (
     Asker,
+    Caller,
     Origin,
     PlaceWait,
     Role,
@@ -82,6 +83,7 @@ class RunRepositoryContract:
                 entry=True,
                 ahead=2,
                 asker=Asker(("a", "b"), "sa_1", "coordinator", "login-1"),
+                caller=Caller("sa_1", "coordinator"),
             ),
         )
         resume = dataclasses.replace(
@@ -107,7 +109,13 @@ class RunRepositoryContract:
             ),
         )
 
-        for waiting in (start, resume):
+        # The person themselves, whose start has no other limit, is not "not known" (`resume` has None).
+        assert start.wait is not None
+        alone = dataclasses.replace(
+            start, id="12:r3", wait=dataclasses.replace(start.wait, caller=Caller())
+        )
+
+        for waiting in (start, resume, alone):
             saved = await repository.save(waiting)
             got = await repository.get(waiting.id)
             assert (got, got.wait) == (waiting, waiting.wait)

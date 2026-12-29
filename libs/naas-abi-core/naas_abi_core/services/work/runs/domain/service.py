@@ -87,6 +87,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     NO_WORKFLOW,
     Availability,
     By,
+    Caller,
     ChangesPlace,
     Column,
     FileInfo,
@@ -159,6 +160,11 @@ UPDATE_ATTEMPTS = 10  # CAS attempts of a change to one run
 NOT_STARTED = "Its agent did not start."
 NO_ANSWER = "The agent session service did not answer."
 ASKER_NOT_READ = "The work service could not read who asks for this start, so it started no agent: try again."
+CALLER_NOT_READ = "The work service could not read the rights of who asked for this start, so it started no agent: start it again."
+NO_WAIT_FOR_A_KEY = (
+    "There is no free place, and a start that a limited key asks for does not wait for one: start it again, or ask for "
+    "it with your own sign-in."
+)
 NOT_RECORDED = "The work service could not record this start, so it started no agent: start it again."
 BUILT_ANEW = (
     "The project names a repository now. The last build has no clone of it, so a new one starts from the repository. What "
@@ -1203,9 +1209,10 @@ class RunService:
 
     def _others_wait(self) -> bool:
         """Whether a start made now goes behind others, with no try of its own. One for no person is tried: it is
-        refused, saying why."""
+        refused, saying why. One that can't wait (`Acting.caller`) is tried in its own call too."""
         return self._places.size > 0 and (
-            self._acting is None or self._acting.who() is not None
+            self._acting is None
+            or (self._acting.who() is not None and self._acting.caller() is not None)
         )
 
     async def _waits_again(
@@ -1236,13 +1243,20 @@ class RunService:
         which has none; with what its session got for a resume. One that joins the queue now is in the call of whom it
         waits for: it keeps who asks (`workspace_id`: the task's)."""
         trying = run.wait is not None
+        if not trying:
+            caller = self._acting.caller() if self._acting is not None else Caller()
+            if caller is None:
+                # Its key's limits end with this call: made later, the start would have all the rights of its person.
+                await self._not_queued(run, wait, NO_WAIT_FOR_A_KEY)
+                return Tried.FAILED
+            wait = dataclasses.replace(wait, caller=caller)
         if not trying and workspace_id is not None:
             try:
                 asker = await self._sessions.asker(workspace_id, run.project_id)
             except Exception:
                 # Never in the queue for nobody: it could then start on another key.
                 log.exception("could not read who asks for %s", run.id)
-                await self._not_queued(run, wait)
+                await self._not_queued(run, wait, ASKER_NOT_READ)
                 return Tried.FAILED
             wait = dataclasses.replace(wait, asker=asker)
         person = (
@@ -1279,19 +1293,20 @@ class RunService:
             self._places.join(run.id, wait.since, self)
         return Tried.NO_PLACE
 
-    async def _not_queued(self, run: Run, wait: PlaceWait) -> None:
+    async def _not_queued(self, run: Run, wait: PlaceWait, reason: str) -> None:
         """A start or a resume that found no place and can't wait for one either: it failed, and says why."""
 
         def failed(r: Run) -> Run:
             if wait.end is not None:
-                why = f"Couldn't resume it: {lower_first(ASKER_NOT_READ)}"
+                why = f"Couldn't resume it: {lower_first(reason)}"
                 return dataclasses.replace(_back_to(r, wait.end), error=why)
             return dataclasses.replace(
                 r,
                 status=RunStatus.FAILED,
-                error=ASKER_NOT_READ,
+                error=reason,
                 asked_at=wait.since,
                 secret_keys=(),
+                cloned=False,
             )
 
         await self._update(run.id, failed)
@@ -1388,8 +1403,15 @@ class RunService:
             run = await self._runs.get(run_id)
             if run is None or run.wait is None:
                 return Tried.OVER
+            if self._acting is not None and run.wait.caller is None:
+                log.error("the caller of %s was not read: it does not start", run_id)
+                await self._not_queued(run, run.wait, CALLER_NOT_READ)
+                return Tried.FAILED
             try:
-                with self._acting_for(run.person):
+                acting = await asyncio.to_thread(
+                    self._acting_for, run.person, run.wait.caller
+                )
+                with acting:
                     if run.wait.end is None:
                         return await self._try_start(run, run.wait)
                     return await self._try_resume(run, run.wait, run.wait.end)
@@ -1399,10 +1421,12 @@ class RunService:
                 now = await self._runs.get(run_id)
                 return Tried.UNREAD if now is not None and now.wait else Tried.OVER
 
-    def _acting_for(self, person: str | None) -> AbstractContextManager[object]:
+    def _acting_for(
+        self, person: str | None, caller: Caller | None
+    ) -> AbstractContextManager[object]:
         if self._acting is None or person is None:
             return contextlib.nullcontext()
-        return self._acting.acting_for(person)
+        return self._acting.acting_for(person, caller)
 
     async def _try_start(self, run: Run, wait: PlaceWait) -> Tried:
         """A first start that waited, made again from the task as it is now: its checks, its recipe and its brief."""
@@ -1526,6 +1550,7 @@ class RunService:
                     wait.entry,
                     max(ahead, 0),
                     asker=wait.asker,
+                    caller=wait.caller,
                 ),
             )
         )

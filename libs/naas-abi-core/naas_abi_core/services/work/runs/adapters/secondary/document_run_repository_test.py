@@ -11,10 +11,12 @@ from naas_abi_core.services.work.runs.adapters.contracts.run_repository_contract
 from naas_abi_core.services.work.runs.adapters.secondary.document_run_repository import (
     RUNS,
     DocumentRunRepository,
+    _caller,
     run_data,
     run_of,
 )
 from naas_abi_core.services.work.runs.domain.builds import cloned
+from naas_abi_core.services.work.runs.domain.models import Caller
 
 pytestmark = pytest.mark.anyio
 
@@ -66,3 +68,28 @@ async def test_a_run_stored_before_its_clone_was_recorded_cloned_when_it_has_a_b
     read = run_of(cast(Any, SimpleNamespace(id="r1", data=old, version=1)))
 
     assert read.cloned is None and cloned(read) is expected
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        None,
+        {},
+        [],
+        "sa_1",
+        {"account": "sa_1"},
+        {"account": None, "name": "coordinator"},
+        {"account": "", "name": None},
+        {"account": 7, "name": None},
+        {"account": "sa_1", "name": 7},
+        {"account": "sa_1", "name": None, "more": 1},
+    ],
+)
+def test_the_limits_of_a_wait_that_can_not_be_read_are_not_known(stored):
+    """Never read as those of the person alone, which are none."""
+    assert _caller(stored) is None
+
+
+def test_the_limits_of_a_wait_are_read_as_they_were_written():
+    for caller in (Caller(), Caller("sa_1"), Caller("sa_1", "coordinator")):
+        assert _caller(dataclasses.asdict(caller)) == caller

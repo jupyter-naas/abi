@@ -17,6 +17,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     BaseUpdate,
     BranchPush,
     Brief,
+    Caller,
     Checkout,
     CommitChange,
     DiscardResult,
@@ -857,8 +858,17 @@ class Acting(Protocol):
         """The person the current call acts for (a principal id); None for no person (the engine, an account)."""
         ...
 
-    def acting_for(self, person: str) -> AbstractContextManager[object]:
-        """A block in which each call acts for `person`, as their own calls do."""
+    def acting_for(
+        self, person: str, caller: Caller | None = None
+    ) -> AbstractContextManager[object]:
+        """A block in which each call acts for `person`, as their own calls do. With `caller`, no more than what the call
+        it names may do: the rights of its account limit it too. It may read IAM before the block: call it in a worker
+        thread then, and enter the block after."""
+        ...
+
+    def caller(self) -> Caller | None:
+        """What limits the current call besides its person, to make it later with the same limits. None: a call that can't
+        be made later, as the key or the token that makes it allows only some of its person's actions."""
         ...
 
 

@@ -20,6 +20,7 @@ from naas_abi_core.services.document.DocumentPort import (
 )
 from naas_abi_core.services.work.runs.domain.models import (
     Asker,
+    Caller,
     Origin,
     PlaceWait,
     Role,
@@ -111,7 +112,21 @@ def _wait_data(wait: PlaceWait | None) -> Value:
         "asker": {**dataclasses.asdict(wait.asker), "logins": list(wait.asker.logins)}
         if wait.asker is not None
         else None,
+        "caller": dataclasses.asdict(wait.caller) if wait.caller is not None else None,
     }
+
+
+def _caller(data: Any) -> Caller | None:
+    """None, not known, for anything but the two fields as they were written: a limit that can't be read is never
+    read as no limit."""
+    if not isinstance(data, dict) or set(data) != {"account", "name"}:
+        return None
+    account, name = data["account"], data["name"]
+    if account is None and name is None:
+        return Caller()
+    if not isinstance(account, str) or not account:
+        return None
+    return Caller(account, name) if name is None or isinstance(name, str) else None
 
 
 def _wait(data: dict[str, Any] | None) -> PlaceWait | None:
@@ -134,6 +149,7 @@ def _wait(data: dict[str, Any] | None) -> PlaceWait | None:
         Asker(**{**asker, "logins": tuple(asker["logins"])})
         if asker is not None
         else None,
+        _caller(data.get("caller")),
     )
 
 

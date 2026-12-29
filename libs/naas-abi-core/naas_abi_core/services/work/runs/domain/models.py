@@ -351,6 +351,16 @@ class Asker:
 
 
 @dataclass(frozen=True)
+class Caller:
+    """What a call may do less than its person, for a start made later for that call (`Acting.caller`): `account`, the
+    id of the service account that made it for them, and its `name`. A coordinator's account may do less than its
+    person. None: the person themselves, or a first-party service for them."""
+
+    account: str | None = None
+    name: str | None = None
+
+
+@dataclass(frozen=True)
 class PlaceWait:
     """The wait of a start or a resume for a free place (`places.StartQueue`). The run has it until it starts, fails or
     ends: also during a try, when its status is `STARTING`."""
@@ -369,6 +379,9 @@ class PlaceWait:
     # Who asked for it: it starts as that call would have started it. None: an agent of the task on the organisation's
     # key, or the service.
     asker: Asker | None = None
+    # Which call asked for it: each try has that call's limits. None: not known (it could not be read), so no try
+    # starts anything.
+    caller: Caller | None = None
 
 
 @dataclass(frozen=True)

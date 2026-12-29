@@ -420,6 +420,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
             ),
             landing=self.landing_binding(),
             heads=heads,
+            delegation=self._delegation,
         )
         if sessions is not None and services.bus_available():
             from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
@@ -430,6 +431,15 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 host.session_reported, freed=host.place_free
             )
         return host
+
+    def _delegation(self, account_id: str, person: str) -> str | None:
+        """For a start that a service account asked for and that waited (`CallActing`). None with no IAM here."""
+        from naas_abi_core.services.work.host.agent_accounts import AgentAccounts
+
+        iam = self._iam()
+        if iam is None or getattr(iam, "authorizer", None) is None:
+            return None
+        return AgentAccounts(iam, self._history).delegation(account_id, person)
 
     def organisation_binding(
         self, agent_sessions: Any | None = None, runs: Any | None = None

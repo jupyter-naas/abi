@@ -13,6 +13,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.in_memory_runs import (
 )
 from naas_abi_core.services.work.runs.domain.models import (
     Asker,
+    Caller,
     ForgeInfo,
     NotAsked,
     Recipient,
@@ -26,6 +27,7 @@ from naas_abi_core.services.work.runs.domain.places import StartQueue
 from naas_abi_core.services.work.runs.domain.service import (
     ASKER_NOT_READ,
     BUILT_ANEW,
+    NO_WAIT_FOR_A_KEY,
     RunService,
 )
 from naas_abi_core.services.work.runs.domain.service_test import (
@@ -49,19 +51,29 @@ pytestmark = pytest.mark.anyio
 _person = contextvars.ContextVar("person", default="ada")
 
 
+_caller: contextvars.ContextVar[Caller | None] = contextvars.ContextVar(
+    "caller",
+    default=Caller(),  # noqa: B039 - frozen
+)
+
+
 class Person:
-    """`Acting` on a person of the test's own; `starts` records whom each start was made for."""
+    """`Acting` on a person and a caller of the test's own."""
 
     def who(self):
         return _person.get()
 
+    def caller(self):
+        return _caller.get()
+
     @contextlib.contextmanager
-    def acting_for(self, person):
-        token = _person.set(person)
+    def acting_for(self, person, caller=None):
+        token, limits = _person.set(person), _caller.set(caller)
         try:
             yield
         finally:
             _person.reset(token)
+            _caller.reset(limits)
 
 
 class Sessions(InMemoryRuns):
@@ -72,6 +84,7 @@ class Sessions(InMemoryRuns):
         self.places = places
         self.refused = {}
         self.starts = []  # whom each start or resume that took place was for
+        self.callers = []  # and in whose call
         self.rights_asked = []  # whether it asked again for the right to start runs
 
     async def recipient(self, spec):
@@ -83,6 +96,7 @@ class Sessions(InMemoryRuns):
         given = await super().start(spec)
         self.rights_asked.append(spec.ask_right)
         self.starts.append((_person.get(), spec.task_id, spec.agent))
+        self.callers.append(_caller.get())
         return dataclasses.replace(given, secret_keys=("KEY",))
 
     async def resume(
@@ -91,6 +105,7 @@ class Sessions(InMemoryRuns):
         given = await super().resume(session_id, prompt, task_id, asker=asker)
         self.rights_asked.append(ask_right)
         self.starts.append((_person.get(), task_id, "resumed"))
+        self.callers.append(_caller.get())
         return given
 
 
@@ -647,6 +662,63 @@ async def test_a_round_whose_resume_fails_gets_a_new_agent_at_its_position():
     assert [r.status for r in runs] == [RunStatus.RUNNING, RunStatus.STOPPED]
     assert runs[1].id == before.id and runs[1].error.startswith("Couldn't resume it")
     assert runs[0].session_id != before.session_id
+
+
+@contextlib.contextmanager
+def made_by(caller):
+    token = _caller.set(caller)
+    try:
+        yield
+    finally:
+        _caller.reset(token)
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["resumed", "a new agent"])
+async def test_what_an_account_asked_for_is_tried_as_that_account(fails):
+    """Also the new agent in the place of one that could not be resumed."""
+    coordinator = Caller("sa_1", "coordinator")
+    with made_by(coordinator):
+        w, _ = await reviewed_once()
+        w.sessions.callers.clear()
+    if fails:
+        w.sessions.fail("resume", "The sandbox is gone.")
+
+    await frees(w, w.holder)
+
+    [review, *_] = [r for r in await all_sessions(w) if r.agent == "review"]
+    assert review.status is RunStatus.RUNNING
+    assert w.sessions.callers == [coordinator]
+
+
+@pytest.mark.parametrize("others", [False, True], ids=["no place", "others wait"])
+@pytest.mark.parametrize("resumes", [False, True], ids=["start", "resume"])
+async def test_a_call_whose_limits_end_with_it_never_waits(resumes, others):
+    w, before = await stopped_by_you(task(), task(id=8, title="Third"))
+    if others:
+        await started(w, "scoping", 8)
+        await rest(w)
+    waiting = w.queue.size
+    with made_by(None):
+        if resumes:
+            run = await w.service.resume(before.id)
+        else:
+            run = await started(w, "scoping")
+        await rest(w)
+
+    now = await session(w, run.id)
+    if resumes:
+        why = (
+            f"Couldn't resume it: {NO_WAIT_FOR_A_KEY[0].lower()}{NO_WAIT_FOR_A_KEY[1:]}"
+        )
+        assert now == dataclasses.replace(before, error=why, version=now.version)
+    else:
+        assert (now.status, now.error) == (RunStatus.FAILED, NO_WAIT_FOR_A_KEY)
+        assert (now.cloned, now.secret_keys) == (False, ())
+    assert w.queue.size == waiting == int(others)
+    # Another call may ask for it again.
+    again = await started(w, "scoping")
+    await rest(w)
+    assert (await session(w, again.id)).status is RunStatus.WAITING
 
 
 async def test_a_builder_that_waited_starts_anew_once_its_project_names_a_repository():

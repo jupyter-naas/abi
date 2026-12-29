@@ -3,33 +3,50 @@ with IAM and the `agent_session` service with the fake ACP agent (`tests/landing
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import dataclasses
 from collections.abc import Iterator
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from naas_abi_core.engine.call_context import (
     CallContext,
+    as_service_account,
+    current_call_context,
     inside,
     service_account,
     use_call_context,
     user,
 )
+from naas_abi_core.engine.nats_auth import API_KEY_AUDIENCE
 from naas_abi_core.services.agent_session.AgentSessionPorts import EventKind
 from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
 from naas_abi_core.services.agent_session.LoginPorts import ORGANISATION, LoginState
 from naas_abi_core.services.agent_session.SessionCredentials import LOGIN_GONE
 from naas_abi_core.services.agent_session.tests.own_logins import add_login
 from naas_abi_core.services.agent_session.tests.support import FAKE
+from naas_abi_core.services.iam import agent_accounts
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.iam.tests.iam_harness import statement
+from naas_abi_core.services.work.host.agent_accounts import AgentAccounts
 from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
     MAY_NOT_START,
     MAY_NOT_START_IT,
 )
+from naas_abi_core.services.work.runs.adapters.secondary.document_run_repository import (
+    RUNS,
+)
 from naas_abi_core.services.work.runs.adapters.secondary.in_memory_source_control import (
     SourceControlWorld,
 )
+from naas_abi_core.services.work.runs.domain.service import (
+    CALLER_NOT_READ,
+    NO_WAIT_FOR_A_KEY,
+)
+from naas_abi_core.services.work.store.documents import Partition
 from naas_abi_core.services.work.tests.landing_world import (
     WS,
     InMemoryForge,
@@ -48,7 +65,7 @@ def engine(work_store, object_storage, tmp_path):
     """`with engine(places) as world`: an engine that runs `places` agents at most, each idle one for 15 minutes."""
 
     @contextlib.contextmanager
-    def made(places: int, logins: bool = False) -> Iterator[World]:
+    def made(places: int, logins: bool = False, **options: Any) -> Iterator[World]:
         forges = SourceControlWorld()
         with landing_world(
             work_store,
@@ -58,6 +75,7 @@ def engine(work_store, object_storage, tmp_path):
             InMemoryForge(forges),
             settings=RunnerSettings(max_live_agents=places, idle_stop_seconds=900),
             logins=logins,
+            **options,
         ) as world:
             yield world
 
@@ -669,3 +687,318 @@ def test_an_agent_that_never_starts_fails_its_run_with_the_reason_of_its_session
             if event.kind is EventKind.ERROR
         ]
         assert run.error == said[-1]
+
+
+# A key that allows some actions only, and a coordinator: a wait gives a start no more rights than its own call had
+
+WORK_ONLY = ("work:*", "nexus:UseFeature")
+MOVES_ONLY = ("work:MoveTask", "work:GetTask")
+STARTS = (*WORK_ONLY, "agent_session:*")
+TEAM_KEY = "TEAM_KEY"
+GIVEN = {TEAM_KEY: "team-" + "value-123456"}
+
+
+def with_a_key(world: World, *actions: str) -> contextlib.AbstractContextManager[Any]:
+    """Calls with a personal API key of Ada's that allows `actions` only."""
+    return use_call_context(
+        CallContext(
+            principal=service_account("api"),
+            on_behalf_of=user(world.people["ada"].id),
+            audience=API_KEY_AUDIENCE,
+            scope=({"effect": "Allow", "actions": list(actions), "resources": ["*"]},),
+        )
+    )
+
+
+def in_the_engine(
+    world: World, situation: str, project_id: int | None = None
+) -> tuple[int, list[tuple[int, Run]]]:
+    """A task in Ready, in an engine that has free places, is `full`, or has a start that `waits` too; with the runs
+    to stop for the task's turn to come."""
+    project_id = project_id or project_on(world, REPOSITORY)
+    holding, behind, asked = (task(world, project_id, t) for t in ("H", "W", "One"))
+    if situation == "free":
+        return asked, []
+    world.move(holding, "scoping")
+    ahead = [(holding, running(world, holding, "scoping"))]
+    if situation == "waits":
+        world.move(behind, "scoping")
+        ahead.append((behind, waits(world, behind, "scoping", ahead=0)))
+    return asked, ahead
+
+
+def broken(work_store: Any, run: Run, stored: Any) -> None:
+    """The limits that the run's wait keeps are `stored` now ("missing": not there)."""
+
+    async def write() -> None:
+        found = await work_store.get(RUNS, run.id)
+        wait = {k: v for k, v in found.data["wait"].items() if k != "caller"}
+        if stored != "missing":
+            wait["caller"] = stored
+        partition = Partition.project(found.data["project"])
+        await work_store.put(RUNS, run.id, partition, {**found.data, "wait": wait})
+
+    asyncio.run(write())
+
+
+def its_turn(world: World, ahead: list[tuple[int, Run]]) -> None:
+    """Each place that the task may wait for gets free."""
+    for task_id, _ in ahead:
+        stops(world, running(world, task_id, "scoping"))
+    world.host.run_settled()
+
+
+def begun(world: World, task_id: int) -> Run:
+    """Its Scoping agent, once its start is decided."""
+
+    def found() -> Run | None:
+        run = world.run_of(task_id, "scoping")
+        return run if run and run.status not in ("starting", "waiting") else None
+
+    return world.wait(found, f"the start of #{task_id} to end")
+
+
+def no_secret_in_the_way(world: World) -> None:
+    """Ada may use the secret of the agents' profile herself."""
+    world.h.grant(
+        world.people["ada"].id,
+        statement("Allow", ["secret:Use"], [f"abi:secret:secret/{TEAM_KEY}"]),
+    )
+
+
+@pytest.mark.parametrize("situation", ["free", "full", "waits"])
+@pytest.mark.parametrize("actions", [WORK_ONLY, MOVES_ONLY])
+def test_a_key_that_may_start_no_agent_starts_none_after_a_wait_either(
+    engine, actions, situation
+):
+    with engine(4 if situation == "free" else 1) as world:
+        asked, ahead = in_the_engine(world, situation)
+
+        with with_a_key(world, *actions):
+            if actions == MOVES_ONLY:
+                with pytest.raises(PermissionDeniedError):
+                    world.work.start_run(asked, "scoping")
+            world.work.move_task(asked, "scoping")
+
+        run = failed(world, asked, "scoping")
+        before = len(sessions(world))
+        its_turn(world, ahead)
+        assert (run.session_id, len(sessions(world))) == (None, before + len(ahead[1:]))
+        assert [r.status for r in runs(world, asked)] == ["failed"]
+
+
+@pytest.mark.parametrize("situation", ["full", "waits"])
+def test_a_key_that_may_start_agents_and_use_no_secret_does_not_wait(engine, situation):
+    """Its start made later would have its person's right to use the profile's secrets."""
+    with engine(1, given=GIVEN) as world:
+        no_secret_in_the_way(world)
+        asked, ahead = in_the_engine(world, situation)
+
+        with with_a_key(world, *STARTS):
+            world.work.move_task(asked, "scoping")
+
+        assert failed(world, asked, "scoping").error == NO_WAIT_FOR_A_KEY
+        its_turn(world, ahead)
+        [run] = runs(world, asked)
+        assert (run.status, run.session_id) == ("failed", None)
+        assert len(sessions(world)) == len(ahead)
+
+        # Their own sign-in starts it.
+        with world.as_ada():
+            world.work.start_run(asked, "scoping")
+        running(world, asked, "scoping")
+
+
+@pytest.mark.parametrize("situation", ["full", "waits"])
+def test_a_second_round_that_a_limited_key_asks_for_does_not_wait(engine, situation):
+    with engine(1) as world:
+        project_id = project_on(world, REPOSITORY)
+        asked = task(world, project_id, "Two rounds")
+        world.move(asked, "scoping")
+        before = running(world, asked, "scoping")
+        world.move(asked, "ready")
+        world.wait(lambda: world.state(before.session_id) == "stopped", "its stop")
+        world.host.run_settled()
+        _, ahead = in_the_engine(world, situation, project_id)
+        prompts = world.told(before.session_id)
+
+        async def resumes() -> Any:
+            return await (await world.host.workspace(WS)).runs.resume(before.id)
+
+        with with_a_key(world, *STARTS):
+            world.host.run(resumes)
+        run = world.wait(
+            lambda: (now := world.run_of(asked, "scoping")) and now.error and now,
+            "the reason",
+        )
+
+        assert (run.id, run.status) == (before.id, "stopped")
+        assert "limited key" in run.error
+        assert run.error.startswith("Couldn't resume it: there is no free place")
+        its_turn(world, ahead)
+        assert world.state(before.session_id) == "stopped"
+        assert world.told(before.session_id) == prompts
+
+
+def test_a_restart_starts_nothing_for_a_limited_key(engine):
+    with engine(1) as world:
+        asked, ahead = in_the_engine(world, "waits")
+        with with_a_key(world, *STARTS):
+            world.work.move_task(asked, "scoping")
+        failed(world, asked, "scoping")
+
+        restarts(world)
+
+        its_turn(world, ahead)
+        [run] = runs(world, asked)
+        assert (run.status, run.session_id) == ("failed", None)
+
+
+def restarts(world: World) -> None:
+    world.host.stop()
+    world.host.start()
+    world.wait(lambda: world.host.serving, "the work lease")
+
+
+@dataclasses.dataclass
+class Coordinator:
+    """Ada's coordinator of a project, on its account in IAM: `acting` makes its calls, as the work host does."""
+
+    project_id: int
+    accounts: AgentAccounts
+    name: str
+    person: str
+
+    def acting(self) -> contextlib.AbstractContextManager[CallContext]:
+        return self.accounts.acting(self.name, SimpleNamespace(by=self.person))
+
+    def switched_off(self) -> None:
+        with as_service_account("engine"):
+            self.accounts.switch_off(self.name)
+
+
+def coordinator(world: World) -> Coordinator:
+    project_id = project_on(world, REPOSITORY)
+    ada = world.people["ada"].id
+    accounts = AgentAccounts(world.work._iam())
+    name = agent_accounts.coordinator_account_name(
+        "org-1", ada, f"project:{project_id}"
+    )
+    with use_call_context(
+        CallContext(principal=service_account("api"), on_behalf_of=user(ada))
+    ):
+        accounts.switch_on(name, [world.work._project_container(WS, project_id)])
+    return Coordinator(project_id, accounts, name, ada)
+
+
+def started_as(world: World, run: Run) -> tuple[str, str | None, str | None]:
+    assert run.session_id is not None, run.error
+    session = world.agent.store.get_session(run.session_id)
+    return session.owner, session.started_by_name, session.credential
+
+
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize("situation", ["free", "full", "waits"])
+def test_a_coordinator_s_start_is_the_same_with_and_without_a_wait(
+    engine, situation, restart
+):
+    with engine(4 if situation == "free" else 1, logins=True) as world:
+        login = on_a_login(world)
+        its = coordinator(world)
+        asked, ahead = in_the_engine(world, situation, its.project_id)
+        callers: list[CallContext] = []
+        start = world.agent.start
+
+        def called(**request: Any) -> Any:
+            callers.append(current_call_context())
+            return start(**request)
+
+        world.agent.start = called  # type: ignore[method-assign]
+        with its.acting() as call:
+            world.work.move_task(asked, "scoping")
+        if ahead:
+            waits(world, asked, "scoping", ahead=len(ahead) - 1)
+        if restart:
+            restarts(world)
+        its_turn(world, ahead)
+
+        run = running(world, asked, "scoping")
+        assert started_as(world, run) == (its.person, its.name, login)
+        made = callers[-1]
+        assert (made.principal, made.user) == (call.principal, call.user)
+        assert (made.audience, made.scope) == (call.audience, None)
+        assert (
+            made.delegated_token
+        )  # a new one: what a service in another process asks of it
+
+
+def test_a_start_by_hand_of_a_coordinator_that_waited_begins(engine):
+    """It asks for the right to start runs again, as the account for its person."""
+    with engine(1, logins=True) as world:
+        login = on_a_login(world)
+        its = coordinator(world)
+        asked, ahead = in_the_engine(world, "full", its.project_id)
+        with its.acting():
+            world.work.start_run(asked, "scoping")
+        waits(world, asked, "scoping", ahead=0)
+
+        its_turn(world, ahead)
+
+        run = running(world, asked, "scoping")
+        assert started_as(world, run) == (its.person, its.name, login)
+
+
+@pytest.mark.parametrize("situation", ["free", "waits"])
+def test_a_coordinator_whose_account_may_start_no_agent_starts_none(
+    engine, situation, monkeypatch
+):
+    """Ada may start agents: what the account may never do decides, now and after a wait."""
+    never = (*agent_accounts.NEVER_ACTIONS, "agent_session:StartSession")
+    monkeypatch.setattr(agent_accounts, "NEVER_ACTIONS", never)
+    with engine(4 if situation == "free" else 1, logins=True) as world:
+        on_a_login(world)
+        its = coordinator(world)
+        asked, ahead = in_the_engine(world, situation, its.project_id)
+        with its.acting():
+            world.work.move_task(asked, "scoping")
+        if ahead:
+            waits(world, asked, "scoping", ahead=1)
+        its_turn(world, ahead)
+
+        assert begun(world, asked).status == "failed"
+        assert len(sessions(world)) == len(ahead)
+
+
+def test_a_coordinator_switched_off_while_its_start_waits_starts_nothing(engine):
+    with engine(1, logins=True) as world:
+        on_a_login(world)
+        its = coordinator(world)
+        asked, ahead = in_the_engine(world, "waits", its.project_id)
+        with its.acting():
+            world.work.move_task(asked, "scoping")
+        waits(world, asked, "scoping", ahead=1)
+
+        its.switched_off()
+        its_turn(world, ahead)
+
+        assert begun(world, asked).status == "failed"
+        assert len(sessions(world)) == len(ahead)
+
+
+@pytest.mark.parametrize("stored", ["missing", None, {}, {"account": 7, "name": None}])
+def test_a_wait_whose_limits_can_not_be_read_starts_nothing(engine, work_store, stored):
+    with engine(1) as world:
+        asked, ahead = in_the_engine(world, "full")
+        world.move(asked, "scoping")
+        waiting = waits(world, asked, "scoping", ahead=0)
+        world.host.stop()
+        broken(work_store, waiting, stored)
+        world.host.start()
+        world.wait(lambda: world.host.serving, "the work lease")
+
+        its_turn(world, ahead)
+
+        run = begun(world, asked)
+        assert (run.id, run.status, run.session_id) == (waiting.id, "failed", None)
+        assert run.error == CALLER_NOT_READ
+        assert len(sessions(world)) == len(ahead)
