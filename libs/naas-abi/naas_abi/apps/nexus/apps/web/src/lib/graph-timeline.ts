@@ -28,6 +28,8 @@ export interface TimelineItem extends ReadIndividual {
   contradictory: boolean;
   dates: TimelineDate[];
   date_count: number;
+  /** When it was recorded, for an individual without a date and when asked: it places nothing. */
+  recorded?: TimelineDate | null;
 }
 export interface TimelineAnswer {
   items: TimelineItem[];
@@ -53,8 +55,10 @@ export interface TimelineState {
   at: string;
   /** Classes left out. */
   hidden: string[];
+  /** Show when the individuals without a date were recorded. */
+  recorded: boolean;
 }
-export const emptyTimeline = (): TimelineState => ({ view: 'process', from: '', to: '', span: 'date', at: '', hidden: [] });
+export const emptyTimeline = (): TimelineState => ({ view: 'process', from: '', to: '', span: 'date', at: '', hidden: [], recorded: false });
 
 /** What one read asks for. */
 export const TIMELINE_PAGE = 100;
@@ -164,7 +168,7 @@ function marksOf(low: number, high: number, { unit, by }: Step): number[] {
 
 /** From the first to the last date of the rows, or as far as the period says; `null` without a row. */
 export function timelineAxis(items: TimelineItem[], from: string, to: string): TimelineAxis | null {
-  const spans = items.flatMap((item) => item.dates.map((date) => dateSpan(date.value))).filter((span): span is Span => span !== null);
+  const spans = items.flatMap((item) => [...item.dates, ...(item.recorded ? [item.recorded] : [])].map((date) => dateSpan(date.value))).filter((span): span is Span => span !== null);
   const since = isDay(from) ? dateSpan(from) : null;
   const until = isDay(to) ? dateSpan(to) : null;
   if (!spans.length) return null;
@@ -191,6 +195,8 @@ interface RowShape {
   bar: { x: number; width: number; openStart: boolean; openEnd: boolean } | null;
   /** Its events, and the two dates of an interval that ends before it starts. */
   points: Array<{ x: number; width: number; value: string }>;
+  /** When it was recorded, if that is all there is. */
+  recorded: { x: number; width: number } | null;
 }
 
 export function rowShape(item: TimelineItem, axis: TimelineAxis): RowShape {
@@ -202,15 +208,14 @@ export function rowShape(item: TimelineItem, axis: TimelineAxis): RowShape {
     const until = end ? within(axisPosition(end.high, axis)) : 100;
     if (until > x) bar = { x, width: until - x, openStart: !start, openEnd: !end };
   }
-  const points = item.dates
-    .filter((date) => date.kind === 'event' || item.contradictory)
-    .flatMap(({ value }) => {
-      const span = dateSpan(value);
-      if (!span || span.high < axis.low || span.low > axis.high) return [];
-      const x = within(axisPosition(span.low, axis));
-      return [{ x, width: within(axisPosition(span.high, axis)) - x, value }];
-    });
-  return { bar, points };
+  const point = ({ value }: TimelineDate) => {
+    const span = dateSpan(value);
+    if (!span || span.high < axis.low || span.low > axis.high) return [];
+    const x = within(axisPosition(span.low, axis));
+    return [{ x, width: within(axisPosition(span.high, axis)) - x, value }];
+  };
+  const points = item.dates.filter((date) => date.kind === 'event' || item.contradictory).flatMap(point);
+  return { bar, points, recorded: (item.recorded && point(item.recorded)[0]) || null };
 }
 
 /** Rows by class, the processes' first, in the order they were read. */
@@ -237,12 +242,13 @@ interface TimelineClass {
   dated: number;
   bucket: BfoBucketDef;
 }
-/** The classes the timeline is about: those a date places in time, and every process. */
-export function timelineClasses(classes: ExplorerClass[], inventory: TemporalInventory | null | undefined, labels: Map<string, string>, bucketOf: (classUri: string) => BfoBucketDef): TimelineClass[] {
+/** The classes the timeline is about: those a date places in time, and every process; with `recorded`, those whose individuals were only recorded too. */
+export function timelineClasses(classes: ExplorerClass[], inventory: TemporalInventory | null | undefined, labels: Map<string, string>, bucketOf: (classUri: string) => BfoBucketDef, recorded = false): TimelineClass[] {
+  const also = new Set(recorded ? inventory?.properties.filter((item) => item.kind === 'recorded').map((item) => item.class) : []);
   return classes
     .filter((item) => item.count > 0)
     .map((item) => ({ uri: item.uri, label: labels.get(item.uri) ?? item.label, dated: inventory?.dated[item.uri] ?? 0, bucket: bucketOf(item.uri) }))
-    .filter((item) => !isTime(item.bucket) && (item.dated > 0 || isProcess(item.bucket)))
+    .filter((item) => !isTime(item.bucket) && (item.dated > 0 || isProcess(item.bucket) || also.has(item.uri)))
     .sort((a, b) => Number(isProcess(b.bucket)) - Number(isProcess(a.bucket)) || b.dated - a.dated || a.label.localeCompare(b.label));
 }
 

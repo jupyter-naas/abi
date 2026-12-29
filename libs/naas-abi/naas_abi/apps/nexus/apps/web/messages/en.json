@@ -4563,7 +4563,12 @@
         "event": "Events",
         "recorded": "Recorded or imported"
       },
-      "recordedHint": "When the data was written, not when things happened: never placed on the timeline.",
+      "recordedHint": "When the data was written, not when things happened.",
+      "showRecorded": "Show recorded dates",
+      "showRecordedHint": "Only for the instances with no other date.",
+      "noRecorded": "This graph carries none.",
+      "recordedOn": "Recorded {date}",
+      "undatedRecordedHint": "Nothing says when they took place. A hollow mark shows when the data was recorded.",
       "standing": {
         "in": "Certain",
         "maybe": "Not certain",

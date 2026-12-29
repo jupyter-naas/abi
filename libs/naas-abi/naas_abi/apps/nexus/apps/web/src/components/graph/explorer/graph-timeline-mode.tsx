@@ -4,7 +4,8 @@
  * Network › Timeline (#2028): the graph's individuals in time, from the dates it carries. Two
  * views of one selection: the process timeline (rows and intervals) and the network at a date or
  * over a period. The panel says which properties date the graph, each family apart; what was only
- * recorded or imported then is listed there and never placed in time.
+ * recorded or imported then is listed there and never placed in time; an option, off, shows it for
+ * the individuals that have no other date.
  */
 import { useCallback, useMemo, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { useFormatter, useTranslations } from 'next-intl';
@@ -69,6 +70,7 @@ export function GraphTimelineMode({
   onOpenIndividual?: (uri: string) => void;
 }) {
   const t = useTranslations('graph.timelineMode');
+  const te = useTranslations('graph.exploreMode');
   const text = useText();
   const format = useFormatter();
   const workspaceId = target.scope === 'workspace' ? target.workspaceId : '';
@@ -83,7 +85,7 @@ export function GraphTimelineMode({
   const read = useExplorerRead(target, graphUri);
 
   const inventory = overview?.temporal ?? null;
-  const classes = useMemo(() => timelineClasses(overview?.classes ?? [], inventory, labels, bucketOf), [overview, inventory, labels, bucketOf]);
+  const classes = useMemo(() => timelineClasses(overview?.classes ?? [], inventory, labels, bucketOf, asked.recorded), [overview, inventory, labels, bucketOf, asked.recorded]);
   const shown = useMemo(() => classes.filter((item) => !asked.hidden.includes(item.uri)).map((item) => item.uri), [classes, asked.hidden]);
   const all = shown.length === classes.length;
   const period = readPeriod(asked);
@@ -91,9 +93,10 @@ export function GraphTimelineMode({
   // Every class ticked asks for no class: a class its graph dates and the figures miss still shows.
   const wanted = overview && period && (all || shown.length) ? { ...period, ...(all ? {} : { class_uris: shown }) } : null;
   const dated = useTimelinePages(read, wanted);
-  const undated = useTimelinePages(read, wanted && !isNetwork && shown.length ? { undated: true, class_uris: shown } : null);
-  const axis = useMemo(() => timelineAxis(dated.items, asked.from, asked.to), [dated.items, asked.from, asked.to]);
+  const undated = useTimelinePages(read, wanted && !isNetwork && shown.length ? { undated: true, class_uris: shown, ...(asked.recorded ? { recorded: true } : {}) } : null);
+  const axis = useMemo(() => timelineAxis([...dated.items, ...undated.items], asked.from, asked.to), [dated.items, undated.items, asked.from, asked.to]);
   const families = useMemo(() => (inventory ? inventoryFamilies(inventory, bucketOf) : null), [inventory, bucketOf]);
+  const names = { ...undated.properties, ...dated.properties };
 
   const count = dated.loading || !dated.items.length ? undefined : t(dated.hasMore ? 'countMore' : 'count', { count: dated.items.length });
   const dateField = (label: string, value: string, onChange: (value: string) => void) => (
@@ -133,6 +136,16 @@ export function GraphTimelineMode({
       <div className="graph-workspace-body" data-mode="timeline">
         {options ? (
           <aside className="graph-workspace-panel graph-workspace-left" aria-label={t('options')}>
+            {isNetwork || !families ? null : (
+              <section className="graph-workspace-section">
+                <h4>{te('display')}</h4>
+                <label className={families.recorded.length ? 'graph-check' : 'graph-check is-disabled'}>
+                  <input type="checkbox" checked={asked.recorded} disabled={!families.recorded.length} onChange={() => set({ recorded: !asked.recorded })} />
+                  <span className="graph-check-label">{t('showRecorded')}</span>
+                </label>
+                <p className="graph-browser-muted">{t(families.recorded.length ? 'showRecordedHint' : 'noRecorded')}</p>
+              </section>
+            )}
             {classes.length ? (
               <section className="graph-workspace-section">
                 <FacetHead title={t('classes')} all={all} none={!shown.length} onAll={() => set({ hidden: [] })} onNone={() => set({ hidden: classes.map((item) => item.uri) })} />
@@ -141,7 +154,7 @@ export function GraphTimelineMode({
                     <input type="checkbox" checked={!asked.hidden.includes(item.uri)} onChange={() => set({ hidden: toggleIn(asked.hidden, item.uri) })} />
                     <span className="graph-check-swatch" style={{ background: item.bucket.color }} />
                     <span className="graph-check-label">{item.label}</span>
-                    {inventory ? <span className="graph-check-count">{format.number(item.dated)}</span> : null}
+                    {item.dated ? <span className="graph-check-count">{format.number(item.dated)}</span> : null}
                   </label>
                 ))}
               </section>
@@ -158,7 +171,7 @@ export function GraphTimelineMode({
                         className="graph-timeline-property"
                         title={[entry.property, ...entry.classes.map((item) => `${labels.get(item.uri) ?? item.uri}: ${format.number(item.count)}`)].join('\n')}
                       >
-                        <span className="graph-check-label">{dated.properties[entry.property] ?? entry.label}</span>
+                        <span className="graph-check-label">{names[entry.property] ?? entry.label}</span>
                         <span className="graph-check-count">{format.dateTimeRange(dayOf(entry.first), dayOf(entry.last), { year: 'numeric', timeZone: 'UTC' })}</span>
                       </div>
                     ))}
@@ -223,11 +236,11 @@ export function GraphTimelineMode({
           >
             <section className="graph-workspace-section">
               <h4>{t('dates')}</h4>
-              {selected.dates.length ? null : <p className="graph-browser-muted">{t('noDate')}</p>}
+              {selected.dates.length ? null : <p className="graph-browser-muted">{t('undated')}</p>}
               {selected.contradictory ? <p className="graph-browser-muted">{t('contradictory')}</p> : null}
-              {selected.dates.map((date) => (
+              {[...selected.dates, ...(selected.recorded ? [selected.recorded] : [])].map((date) => (
                 <div key={`${date.property}|${date.kind}|${date.value}|${date.graph_uri}`} className="graph-timeline-property" title={date.property}>
-                  <span className="graph-check-label">{dated.properties[date.property] ?? inventory?.properties.find((item) => item.property === date.property)?.label ?? date.property}</span>
+                  <span className="graph-check-label">{names[date.property] ?? inventory?.properties.find((item) => item.property === date.property)?.label ?? date.property}</span>
                   <span className="graph-check-count">{writtenDate(format, date.value)}</span>
                 </div>
               ))}

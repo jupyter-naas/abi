@@ -509,6 +509,8 @@
 .graph-timeline-bar.is-open-end { background: linear-gradient(to right, currentColor, transparent); }
 .graph-timeline-bar.is-open-start { background: linear-gradient(to left, currentColor, transparent); }
 .graph-timeline-point { position: absolute; top: 8px; height: 8px; min-width: 8px; margin-inline-start: -4px; background: currentColor; }
+/* When it was recorded, not when it took place: hollow, and of no class's colour. */
+.graph-timeline-point.is-recorded { border: 1px solid var(--muted-foreground-hex); background: var(--background-hex); }
 .graph-timeline-nodate { position: absolute; top: 4px; font-size: var(--font-size-caption); color: var(--muted-foreground-hex); }
 .graph-timeline-more { position: relative; padding: 6px 12px; }
 .graph-timeline-legend li > span { width: 16px; height: 10px; border: 1.5px solid var(--muted-foreground-hex); border-radius: 0; }

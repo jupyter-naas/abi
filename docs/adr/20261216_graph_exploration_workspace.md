@@ -34,6 +34,8 @@ loading the whole graph, and with nothing simulated when the data is not there.
    - *Kinds kept apart.* A date is a `start`, an `end`, an `event`, or `recorded` (when the data was
      asserted, created or imported). A recorded date is listed in the inventory and never places
      anything on the timeline. The kind comes from the property's IRI (known ones, then its words).
+     As a last resort, an option that is off by default shows when the individuals without any other
+     date were recorded: a hollow mark, in the "No known date" group, that no period counts.
    - *Placed by the server.* `POST /explorer/timeline` (and its platform and organization twins)
      returns pages of individuals of the graphs the caller may read, latest first, with their dates
      and their place against a period: `in`, `maybe` or `out`. A date is every moment it may mean

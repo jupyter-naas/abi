@@ -244,6 +244,8 @@ class TimelineOptions(BaseModel):
     to_date: datetime.date | None = None
     # The individuals no date places, instead of the dated ones.
     undated: bool = False
+    # With them, when each was recorded, apart from its dates.
+    recorded: bool = False
     # What the period says of these individuals, the ones it rules out included.
     instance_uris: list[str] = Field(default_factory=list, max_length=MAX_PICKED)
     offset: int = Field(default=0, ge=0)
@@ -255,6 +257,7 @@ class TimelineOptions(BaseModel):
             since=self.from_date,
             until=self.to_date,
             undated=self.undated,
+            recorded=self.recorded,
             instance_uris=tuple(self.instance_uris),
             offset=self.offset,
             limit=self.limit,

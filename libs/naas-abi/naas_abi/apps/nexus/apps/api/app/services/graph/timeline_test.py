@@ -213,6 +213,42 @@ def test_a_recording_date_never_places_an_individual(store: Store) -> None:
     assert read(store)["items"] == []
     assert names(read(store, undated=True)) == ["alice"]
     assert read(store, undated=True)["items"][0]["status"] is None
+    assert read(store, undated=True)["items"][0]["recorded"] is None
+
+
+def test_the_undated_say_when_they_were_first_recorded_if_asked(store: Store) -> None:
+    alice = store.individual("alice", "Person")
+    for prop, value in (
+        (DCT.modified, "2026-03-01T00:00:00"),
+        (DCT.created, "2026-01-01T00:00:00"),
+        (DCT.title, "2020-01-01"),
+    ):
+        store.add(alice, prop, Literal(value))
+    store.add(alice, DCT.created, Literal("2025-01-01"), graph=G2)
+    store.individual("bob", "Person")
+    job = store.process("job", "2020-01-01")
+    store.add(job, DCT.created, Literal("2026-01-01"))
+    result = read(store, undated=True, recorded=True, since="2020-01-01", until="2020-12-31")
+    # What was recorded is no date of theirs: the period says nothing of them.
+    assert [
+        (item["label"], item["status"], item["dates"], item["recorded"]) for item in result["items"]
+    ] == [
+        (
+            "alice",
+            None,
+            [],
+            {
+                "value": "2026-01-01T00:00:00",
+                "kind": "recorded",
+                "property": str(DCT.created),
+                "graph_uri": G1,
+            },
+        ),
+        ("bob", None, [], None),
+    ]
+    assert result["properties"] == {str(DCT.created): "created"}
+    # The dated ones have better.
+    assert read(store, recorded=True)["items"][0]["recorded"] is None
 
 
 def test_an_instant_is_dated_by_its_iso_label_when_it_has_no_date(store: Store) -> None:

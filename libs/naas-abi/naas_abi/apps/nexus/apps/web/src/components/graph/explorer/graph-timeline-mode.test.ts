@@ -60,12 +60,13 @@ const OVERVIEW = {
   },
 } as unknown as ExplorerOverview;
 
+const TARGET = { scope: 'platform' as const };
 let mounted: Mounted;
 function Harness({ timeline, overview }: { timeline: Partial<TimelineState>; overview: ExplorerOverview | null }) {
   const [state, setState] = useState<ExplorationState>({ ...emptyExploration('urn:g'), timeline: { ...emptyTimeline(), ...timeline } });
   return createElement(GraphTimelineMode, {
     bar: (slots) => createElement('div', { 'data-bar': slots?.count ?? '' }),
-    target: { scope: 'platform' },
+    target: TARGET,
     graphUri: 'urn:g',
     graphLabel: 'Sales',
     bucketOf: (uri: string) => (uri === 'urn:Work' ? process : entity),
@@ -111,11 +112,37 @@ describe('Timeline', () => {
   it('says which dates the graph carries, the recorded ones apart', async () => {
     await show();
     const sections = [...mounted.host.querySelectorAll('.graph-workspace-left section')].map((section) => section.textContent);
-    expect(sections[0]).toContain('Work');
-    expect(sections[0]).not.toContain('Person');
-    expect(sections[1]).toBe('Process start and endhas first instant2019');
-    expect(sections[2]).toContain('never placed on the timeline');
-    expect(sections[2]).toContain('created');
+    expect(sections[1]).toContain('Work');
+    expect(sections[1]).not.toContain('Person');
+    expect(sections[2]).toBe('Process start and endhas first instant2019');
+    expect(sections[3]).toContain('not when things happened');
+    expect(sections[3]).toContain('created');
+  });
+
+  it('shows the recorded dates on demand only, for the rows without a date', async () => {
+    const recorded = { value: '2026-01-01', kind: 'recorded' as const, property: 'urn:created', graph_uri: 'urn:g' };
+    served.answer = (_, body) => (body.undated ? page([row('Undated', body.recorded ? { recorded } : {})]) : page([job]));
+    await show();
+    const box = () => mounted.host.querySelector<HTMLInputElement>('.graph-workspace-left input[type="checkbox"]');
+    expect(box()?.closest('label')?.textContent).toBe('Show recorded dates');
+    expect(box()?.checked).toBe(false);
+    expect(reads.some((read) => 'recorded' in read.body)).toBe(false);
+    expect(mounted.host.querySelector('.is-recorded')).toBeNull();
+
+    await act(async () => box()?.click());
+    await settle();
+    expect(box()?.checked).toBe(true);
+    // The people, only ever recorded, come with it; the dated rows are not asked again.
+    expect(reads.slice(2).map((read) => read.body)).toEqual([expect.objectContaining({ undated: true, recorded: true, class_uris: ['urn:Work', 'urn:Person'] })]);
+    expect(groups()).toEqual(['Work', 'No known date']);
+    expect(mounted.host.querySelectorAll('.is-recorded')).toHaveLength(1);
+    expect([...mounted.host.querySelectorAll('.graph-timeline-row')].at(-1)?.textContent).toContain('Recorded Jan 1, 2026');
+  });
+
+  it('cannot show recorded dates a graph does not carry', async () => {
+    await show({}, { ...OVERVIEW, temporal: { ...OVERVIEW.temporal, properties: [] } } as unknown as ExplorerOverview);
+    expect(mounted.host.querySelector<HTMLInputElement>('.graph-workspace-left input')?.disabled).toBe(true);
+    expect(mounted.host.textContent).toContain('This graph carries none.');
   });
 
   it('keeps what a period cannot decide on out of what it holds', async () => {

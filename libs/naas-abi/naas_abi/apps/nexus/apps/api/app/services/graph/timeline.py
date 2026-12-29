@@ -3,7 +3,8 @@
 Four kinds of dates, never mixed: ``start`` and ``end`` bound an interval (a process, or how
 long a role or a certification is valid), ``event`` dates something that happened, and
 ``recorded`` says when a triple or a record was made, imported or changed. A recording date
-is counted in the inventory and never places an individual in time.
+is counted in the inventory and never places an individual in time; a page of undated ones
+gives it apart, on demand (``TimelineSearch.recorded``).
 
 An individual is dated in two ways: by a literal of its own (``abi:hire_date``), or by the
 temporal region it occupies (``abi:occupiesTemporalRegion``), itself dated or bounded by its
@@ -567,6 +568,8 @@ class TimelineSearch:
     until: date | None = None
     # The individuals without a date instead of those with one.
     undated: bool = False
+    # With them, when each was recorded: a last resort, that places none of them.
+    recorded: bool = False
     # These individuals, all of them, with what the period says of each.
     instance_uris: tuple[str, ...] = ()
     offset: int = 0
@@ -683,18 +686,36 @@ def _dates_of(
     return {uri: sorted(dates) for uri, dates in found.items()}
 
 
-def _graph_of(store: QueryStore, graphs: list[str], uris: list[str]) -> dict[str, str]:
-    """A graph that types each individual, for its name and its class."""
-    if not uris:
-        return {}
+def _of_each(graphs: list[str], uris: list[str], pattern: str) -> str:
+    """``pattern``, on ``?s``, for each individual in each graph."""
     individuals = [*map(sparql_iri, uris)]
     if len(graphs) * len(uris) <= MAX_PAIRS:
         # Listed as pairs, each is an index lookup (see ``paths.BATCH_PAIRS``).
         pairs = " ".join(f"({sparql_iri(graph)} {uri})" for graph in graphs for uri in individuals)
-        where = f"VALUES (?g ?s) {{ {pairs} }} GRAPH ?g {{ ?s a ?type }}"
-    else:
-        picked = " ".join(individuals)
-        where = f"{values(graphs)} GRAPH ?g {{ VALUES ?s {{ {picked} }} ?s a ?type }}"
+        return f"VALUES (?g ?s) {{ {pairs} }} GRAPH ?g {{ {pattern} }}"
+    return f"{values(graphs)} GRAPH ?g {{ VALUES ?s {{ {' '.join(individuals)} }} {pattern} }}"
+
+
+def _recorded_of(store: QueryStore, graphs: list[str], uris: list[str]) -> dict[str, PlacedDate]:
+    """When each individual was first recorded, for those that say it."""
+    if not uris:
+        return {}
+    where = _of_each(graphs, uris, f"?s ?p ?raw . FILTER({_IS_DATE})")
+    found: dict[str, list[tuple[Span, PlacedDate]]] = {}
+    for row in rows(
+        store, f"{_XSD}SELECT DISTINCT ?g ?s ?p (STR(?raw) AS ?value) WHERE {{ {where} }}"
+    ):
+        one = PlacedDate(str(row["value"]), RECORDED, str(row["p"]), str(row["g"]))
+        if date_kind(one.property) == RECORDED and (span := date_span(one.value)):
+            found.setdefault(str(row["s"]), []).append((span, one))
+    return {uri: min(dates)[1] for uri, dates in found.items()}
+
+
+def _graph_of(store: QueryStore, graphs: list[str], uris: list[str]) -> dict[str, str]:
+    """A graph that types each individual, for its name and its class."""
+    if not uris:
+        return {}
+    where = _of_each(graphs, uris, "?s a ?type")
     return {
         str(row["s"]): str(row["graph"])
         for row in rows(
@@ -715,7 +736,8 @@ def timeline(
 
     With a period, the individuals it rules out are left out and each other carries its
     ``status``; ``instance_uris`` asks for the status of those very individuals, the ones
-    ruled out included. ``undated`` lists the individuals no date places. ``known`` are
+    ruled out included. ``undated`` lists the individuals no date places, with ``recorded``
+    when each was. ``known`` are
     the graphs whose dates an inventory already says; the others are looked into."""
     _check(search)
     result: dict[str, Any] = {"items": [], "next_offset": None, "properties": {}}
@@ -739,6 +761,8 @@ def timeline(
             uris = uris[: search.limit]
             wanted = {uri: wanted[uri] for uri in uris if uri in wanted}
     dates = _dates_of(store, dated, wanted)
+    asked = search.undated and search.recorded and not search.instance_uris
+    recorded = _recorded_of(store, graphs, uris) if asked else {}
     if len(graphs) == 1 and not search.instance_uris:
         graph_of = dict.fromkeys(uris, graphs[0])
     else:
@@ -773,9 +797,15 @@ def timeline(
                 **asdict(placement),
                 "dates": [one._asdict() for one in shown],
                 "date_count": len(found),
+                "recorded": when._asdict() if (when := recorded.get(item["uri"])) else None,
             }
         )
-    used = {one["property"] for item in result["items"] for one in item["dates"]}
+    used = {
+        one["property"]
+        for item in result["items"]
+        for one in (*item["dates"], item["recorded"])
+        if one
+    }
     names = term_labels(store, used, graphs, schema_uri)
     result["properties"] = {uri: names.get(uri, local_name(uri)) for uri in sorted(used)}
     return result

@@ -4563,7 +4563,12 @@
         "event": "Événements",
         "recorded": "Enregistrement ou import"
       },
-      "recordedHint": "Quand la donnée a été écrite, pas quand les choses ont eu lieu : jamais placé sur la chronologie.",
+      "recordedHint": "Quand la donnée a été écrite, pas quand les choses ont eu lieu.",
+      "showRecorded": "Afficher les dates d’enregistrement",
+      "showRecordedHint": "Seulement pour les instances sans autre date.",
+      "noRecorded": "Ce graphe n’en contient pas.",
+      "recordedOn": "Enregistré le {date}",
+      "undatedRecordedHint": "Rien ne dit quand elles ont eu lieu. Un repère creux montre quand la donnée a été enregistrée.",
       "standing": {
         "in": "Certaine",
         "maybe": "Incertaine",

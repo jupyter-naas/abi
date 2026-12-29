@@ -157,7 +157,7 @@ rule of its own.
 - **Dates are read per graph and per way** (#2028, same ADR, decision 5). The snapshot's `temporal`
   (`temporal_inventory`) names the ways a graph's dates are reached; `POST /explorer/timeline` (same
   three scopes) reads pages through them. `date_kind` tells a start, an end, an event and a
-  `recorded` date apart; `recorded` never places anything, and `place` says `in`, `maybe` or `out`,
+  `recorded` date apart; `recorded` never places anything (`TimelineSearch.recorded` gives it apart, for the undated), and `place` says `in`, `maybe` or `out`,
   or nothing without a date: never read a missing date as active or inactive. Keep one flat `UNION`
   branch per graph and way, its graph and properties written out: with `GRAPH ?g`, a nested `UNION`
   or a join around it, Oxigraph's time is quadratic. Keep the queries short too: the scoped store
