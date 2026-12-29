@@ -14,6 +14,7 @@ the first is answered.
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -35,6 +36,7 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     project_key,
     workspace_key,
 )
+from naas_abi_core.services.work.host.host import WorkHost
 from naas_abi_core.services.work.runs.domain.models import SessionState
 from naas_abi_core.services.work.tests import work_coordinators_test as coordinators
 from naas_abi_core.services.work.tests.work_coordinators_test import (
@@ -150,6 +152,26 @@ def _taken(world: World, session: str, requests: tuple[str, ...]) -> None:
     )
 
 
+def _own_reads_ended(world: World) -> None:
+    """Waits for the reads of a session the host does on its own: its first sweep, which follows its start (the next
+    one is 5 minutes later), and those it started when it took a request's wait (`WorkHost._see_taken`).
+    `run_settled` does not wait for them: on a slow machine, one can come after what the test does next, and read
+    that."""
+    wait_for(lambda: world.host.sweeps, what="the host's first sweep")
+
+    async def ended() -> None:
+        reads = [
+            call
+            for call in world.host._calls
+            if getattr(call.get_coro(), "__qualname__", None)
+            == WorkHost._see_taken.__qualname__
+        ]
+        if reads:
+            await asyncio.wait(reads)
+
+    world.on_loop(ended)
+
+
 def _no_work_item(world: World) -> None:
     """A sync of the organisation's items, settled: no wait of it is the work service's item."""
 
@@ -228,6 +250,7 @@ def test_a_wait_whose_answer_s_report_is_lost_closes_at_the_sweep(world):
 
     assert world.bus is not None
     world.bus.drop_from_now()
+    _own_reads_ended(world)  # else a late one reads the answer, as a report does
     world.host.run_settled()  # the reports given before are read
     _answer(world, run, request_id)
     wait_for(
@@ -252,7 +275,6 @@ def test_a_sweep_s_read_older_than_a_report_never_writes_over_it(world, monkeypa
     """A sweep reads Mia's session while it waits at her request, and is slow to end its read: meanwhile she answers,
     and the report of the answer closes the wait and its item. The sweep's read began before that report's: it
     changes nothing, so the wait does not open again on a request that is answered."""
-    import asyncio
     import threading
 
     from naas_abi_core.services.work.waits.domain.models import WaitKind
@@ -266,6 +288,7 @@ def test_a_sweep_s_read_older_than_a_report_never_writes_over_it(world, monkeypa
     _taken(world, run, (request_id,))
     _escalate(world, _live(world, key), task.id)
     [item] = wait_for(lambda: _items(world, "mia"), what="Mia's item")
+    _own_reads_ended(world)  # else a late one is held in place of the sweep's
     world.host.run_settled()
 
     # The sweep's read of whether the request was taken (it was: the request is open) ends only once told.
