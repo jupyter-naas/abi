@@ -116,7 +116,7 @@ export function GraphTimelineMode({
   );
 
   let content;
-  if (!overview && !dated.items.length) content = <Loading label={t('loading')} />;
+  if (!overview && !dated.items.length && !dated.error) content = <Loading label={t('loading')} />;
   else if (!placed) content = <p className="ontology-dashboard-state graph-paths-empty">{t('badPeriod')}</p>;
   else if (!wanted) content = <p className="ontology-dashboard-state graph-paths-empty">{t('noClassPicked')}</p>;
   else if (isNetwork)

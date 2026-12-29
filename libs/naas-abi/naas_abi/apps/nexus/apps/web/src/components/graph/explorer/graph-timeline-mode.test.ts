@@ -167,6 +167,14 @@ describe('Timeline', () => {
     expect(reads).toEqual([]);
   });
 
+  it('says that the dates could not be read, the figures there or not', async () => {
+    served.answer = () => {
+      throw new Error('down');
+    };
+    await show({}, null);
+    expect(mounted.host.querySelector('.graph-timeline-content')?.textContent).toBe('down');
+  });
+
   it('has no recorded class left in the network, where the option does not apply', async () => {
     served.answer = (endpoint) => (endpoint.endsWith('/network') ? { items: [], neighbors: [], relations: [] } : page([job]));
     await show({ recorded: true });
