@@ -89,6 +89,18 @@ LIVE_STATES = frozenset(
 )
 FINAL_STATES = frozenset({SessionState.CLOSED, SessionState.FAILED})
 
+# The ``detail`` of a ``status`` event ``stopped`` for a stop that no error
+# caused: an ``error`` event before it (a prompt that the offer refused while
+# the agent stayed up) is not why the agent stopped.
+IDLE_STOP = "idle"
+ENGINE_RESTART = "engine restart"
+ENGINE_SHUTDOWN = "engine shutdown"
+TAKEN_OVER_STOP = "taken over"
+MACHINE_LOST = "machine offline"
+CLEAN_STOPS = frozenset(
+    {IDLE_STOP, ENGINE_RESTART, ENGINE_SHUTDOWN, TAKEN_OVER_STOP, MACHINE_LOST}
+)
+
 
 class EventKind(StrEnum):
     STATUS = "status"
@@ -391,6 +403,13 @@ class Session:
     # earlier launch may have got any of them; or launched on an enrolled
     # machine, which gets its node's). A new session starts with ().
     keys_given: tuple[str, ...] | None = None
+    # When its sandbox was made, as its backend says it (``SessionSandbox.
+    # created_at``), each time its agent or its terminal is up; a bring-up that
+    # fails does not change it. A conversation that is lost compares it with
+    # the sandbox of that bring-up: another time says that the sandbox was
+    # replaced, and its files with it. None: not recorded (a session stored
+    # before, one on an enrolled machine, a backend that gives no time).
+    sandbox_created_at: str | None = None
     # What its agent works with, as its program last reported it (None: no
     # report yet, or a session stored before they were recorded). Read
     # ``agent_settings``, which then says what was asked for.
@@ -1413,10 +1432,12 @@ PLACEMENT_WORKDIR = "workdir"
 @dataclass(frozen=True)
 class SessionSandbox:
     """The sandbox of one session: its environment id and the working folder
-    of its agent (the clone of the repository, else the sandbox's home)."""
+    of its agent (the clone of the repository, else the sandbox's home).
+    ``created_at``: when its backend made it (ISO 8601; None: not known)."""
 
     environment_id: str
     workdir: str
+    created_at: str | None = None
 
 
 class SessionSandboxes(ABC):

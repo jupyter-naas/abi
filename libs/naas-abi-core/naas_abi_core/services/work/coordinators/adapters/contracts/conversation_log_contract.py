@@ -6,6 +6,7 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     UNREAD_KINDS,
     EntryKind,
     LogTally,
+    LostSession,
     MasterNews,
     NewEntry,
     ProposalOutcome,
@@ -187,6 +188,20 @@ class ConversationLogContract:
         assert (await log.page(WEB, None, 50))[1].master == mine.master
         assert not mine.unread
         assert (await log.tallies([WEB]))[WEB].unread == 1
+
+    async def test_a_lost_entry_keeps_its_session_and_is_unread(self, log):
+        """It is news to its person, and nothing the coordinator has to answer."""
+        kept = LostSession("session-5", replaced=False)
+        gone = LostSession("session-6", replaced=True)
+        first = await log.add(entry(EntryKind.LOST, "It lost …", lost=kept))
+        await log.add(entry(EntryKind.LOST, "It lost …", lost=gone))
+        tally = (await log.tallies([WEB]))[WEB]
+        plain = await log.add(entry())
+
+        assert [e.lost for e in await log.page(WEB, None, 50)] == [kept, gone, None]
+        assert (first.lost, plain.lost) == (kept, None)
+        assert tally.unread == 2
+        assert not first.addressed
 
     async def test_a_message_keeps_whom_it_went_to(self, log):
         sent = await log.add(

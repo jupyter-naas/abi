@@ -161,7 +161,9 @@ its agent, or none), created, updated and last-activity times, and the
 machine it runs on (`machine_id`, none on ABI) with its mode (`direct`, the
 mode it got, not the one asked), its sandbox (`environment_id`, an
 environment of `coding_environment`, set at its first start and kept as a
-record after the sandbox goes), and the `repository` and `branch` cloned into
+record after the sandbox goes) with its creation time (`sandbox_created_at`,
+written each time its agent or its terminal is up, never by a start that
+fails; none in a session stored before the field), and the `repository` and `branch` cloned into
 that sandbox, `started_by` (the service account that started it on behalf of
 its owner, by id: a work agent's account; none when its owner started it, or
 a first-party service for them), and its `credential`: what its agent runs on, `organisation`
@@ -288,7 +290,7 @@ effort; the store is the truth.
 | `takeover` | `by`, `turn_cancelled` | the service |
 | `give_back` | `reason` (`button`, `tui_exit`, `no_browser`, `engine_stop`, `close`, `error`), `by`, `import` (`done`, `skipped`, `none`), `count` (the events imported) | the service |
 | `access_request` / `access_answer` | `request_id`, `host`, `port`, `binary`, `rule` (the rule the sandbox proposed: `name`, `host`, `port`, `protocol`, `access`, `binaries`), `container`, `sandbox` / `request_id`, `outcome` (`approved`, `rejected`, `closed`), `scope` (an approval's), `by` (null for `closed`), `reason` (`closed` only) | the service: a connection the sandbox denied ([Access requests](#access-requests)) |
-| `error` | `code` (`start_failed`, `resume_failed`, `agent_exit`, `acp_error`, `internal_error`, `offer_refused`, and the credential's: `usage_limit`, `no_credential`, `login_not_usable`, `login_not_in_person`, `login_not_offered`, `login_removed`), `message`, `stderr` (a short tail); for `offer_refused`, `reason` (`MODEL_NOT_OFFERED`, `FEATURE_NOT_OFFERED`) and the `turn_id` refused; for `usage_limit`, `resets_at` (the earliest reset, when known) and `continues_at` (the time the session continues by itself, see [The usage limit](#the-usage-limit)); for `login_removed`, `reason` (`removed`, `replaced`) | the service |
+| `error` | `code` (`start_failed`, `resume_failed`, `conversation_lost`, `agent_exit`, `acp_error`, `internal_error`, `offer_refused`, and the credential's: `usage_limit`, `no_credential`, `login_not_usable`, `login_not_in_person`, `login_not_offered`, `login_removed`), `message`, `stderr` (a short tail); for `conversation_lost`, `sandbox` (`replaced` or `kept`, see [Sandboxes](#sandboxes)); for `offer_refused`, `reason` (`MODEL_NOT_OFFERED`, `FEATURE_NOT_OFFERED`) and the `turn_id` refused; for `usage_limit`, `resets_at` (the earliest reset, when known) and `continues_at` (the time the session continues by itself, see [The usage limit](#the-usage-limit)); for `login_removed`, `reason` (`removed`, `replaced`) | the service |
 
 - `by` is the principal that answered, or `service` for what the service
   closed itself (a turn's end, a restart).
@@ -312,7 +314,8 @@ effort; the store is the truth.
   same configuration has no runner (its calls give `UNAVAILABLE`): a second
   runner would take the first one's sessions for a crash's leftovers.
 - **ACP methods.** To the agent, stable methods only: `initialize`,
-  `session/new`, `session/load`, `session/set_mode`, `session/prompt`,
+  `session/new`, `session/load`, `session/list` (after a failed load only,
+  see [Sandboxes](#sandboxes)), `session/set_mode`, `session/prompt`,
   `session/cancel`. From the agent: `session/update`,
   `session/request_permission`, and `elicitation/create` (unstable in schema
   v1.35.0) when the agent sends it. The client declares no `fs` and no
@@ -553,6 +556,25 @@ when the owner lost the right (no sandbox, a `start_failed` error).
 - **A close deletes it**, and so does a **failed first start** (the session
   is `failed`). A failed resume leaves the session `stopped` and keeps it. A
   delete that fails is a warning, never a failed close.
+- **A lost conversation is named.** When the sandbox is up and the agent
+  answers `session/load` with "resource not found" (JSON-RPC -32002, Claude
+  Code), it no longer has the conversation, and no later resume can bring it
+  back: the `error` event has the code `conversation_lost`. Codex and OpenCode
+  answer with an internal error (-32603). Codex's details say it ("no rollout
+  found for thread id"). OpenCode's say only that its session store failed, so
+  the runner asks its `session/list`: a whole list without the session is a
+  loss, a list that fails or has more pages is not (`_conversation_gone`).
+  Checked with the agents of the agent-sandbox image. Every other failure of a
+  resume (the gateway down, a sandbox not ready, a credential refused) keeps
+  its own code, and a later resume can work. The event says what the service
+  knows of the `sandbox`: `replaced` only when the creation time recorded at
+  the last start that worked and the one of now are both known and differ (the
+  sandbox was lost, and `ensure` made another one), `kept` in all other cases.
+  The session stays `stopped` and its sandbox stays: the service deletes
+  nothing by itself, since a kept sandbox can hold files that were not pushed.
+  Who drives the session decides. `kept` is no proof that the files are there:
+  a gateway can make a sandbox's container again, empty, with the old creation
+  time.
 - **A start that ends inside `ensure`** (a close during the provision or the
   ready wait, a ready wait that times out) has no `environment_id` yet: the
   delete finds the owner's marked sandbox of the session's name. A sandbox

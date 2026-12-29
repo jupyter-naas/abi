@@ -81,6 +81,8 @@ def session_to_data(session: Session) -> dict[str, Any]:
         # The key names its launches got (names, never a value); None: not recorded.
         "keys_given": None if session.keys_given is None else list(session.keys_given),
         "environment_id": session.environment_id,
+        # When that sandbox was made, at the last start that worked.
+        "sandbox_created_at": session.sandbox_created_at,
         "repository": session.repository,
         "branch": session.branch,
         "cut_from": list(session.cut_from),
@@ -244,6 +246,7 @@ def session_from_data(data: dict[str, Any], version: int) -> Session:
         else tuple(str(k) for k in data["keys_given"]),
         # Absent in a session stored before sandboxes: none.
         environment_id=data.get("environment_id"),
+        sandbox_created_at=data.get("sandbox_created_at"),
         repository=data.get("repository"),
         branch=data.get("branch"),
         # Absent in a session stored before branches were cut: the default.

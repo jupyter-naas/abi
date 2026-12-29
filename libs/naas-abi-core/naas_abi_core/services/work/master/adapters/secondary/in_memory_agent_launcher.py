@@ -8,6 +8,7 @@ from naas_abi_core.services.work.master.domain.models import (
     SeenAgent,
     StartRefused,
 )
+from naas_abi_core.services.work.runs.domain.models import SessionUnavailable
 
 
 class InMemoryAgentLauncher:
@@ -22,6 +23,10 @@ class InMemoryAgentLauncher:
     ) -> None:
         self.waiting = waiting  # a start stops at a request before it takes its brief
         self.answers = True  # False: the service doesn't answer
+        self.unreadable = False  # True: a read of a session (`seen`) fails
+        # What a fresh session reports first: STARTING, as the service does, for a start that fails later.
+        self.starts_as = AgentState.RUNNING
+        self.resumes_to = AgentState.IDLE  # and what a resumed one does
         self.failure: str | None = None  # what the service answers to the next start
         self.sends = True  # False: prompts wait at a request and take nothing
         self.launches: list[MasterLaunch] = []
@@ -42,11 +47,18 @@ class InMemoryAgentLauncher:
         since: float | None = None,
         error: str | None = None,
         lasting: bool = False,
+        lost: bool = False,
+        replaced: bool = False,
     ) -> None:
         """What the agent session service reports next: a turn ended (`IDLE`), a request opened (`WAITING`), a failure
-        and why (`FAILED`, `error`)..."""
+        and why (`FAILED`, `error`), a stop on an error (`CLOSED`, `error`), its conversation `lost` or not..."""
         self.states[session_id] = SeenAgent(
-            state, self._clock() if since is None else since, error, lasting
+            state,
+            self._clock() if since is None else since,
+            error,
+            lasting,
+            lost,
+            replaced,
         )
 
     def forget(self, session_id: str) -> None:
@@ -64,12 +76,12 @@ class InMemoryAgentLauncher:
         if launch.resume is not None:
             session_id = launch.resume
             self.report(
-                session_id, AgentState.WAITING if self.waiting else AgentState.IDLE
+                session_id, AgentState.WAITING if self.waiting else self.resumes_to
             )
         else:
             session_id = f"session-{next(self._ids)}"
             self.report(
-                session_id, AgentState.WAITING if self.waiting else AgentState.RUNNING
+                session_id, AgentState.WAITING if self.waiting else self.starts_as
             )
         self._by_run[launch.run_id] = session_id
         return Launched(session_id, self.waiting)
@@ -105,6 +117,8 @@ class InMemoryAgentLauncher:
         return True
 
     async def seen(self, session_id: str) -> SeenAgent | None:
+        if self.unreadable:
+            raise SessionUnavailable("The agent session service did not answer.")
         return self.states.get(session_id)
 
     def _answer(self) -> None:

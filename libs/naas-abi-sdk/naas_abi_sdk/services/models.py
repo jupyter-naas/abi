@@ -969,6 +969,8 @@ class MasterState:
     effort: str | None = None
     resumes: bool = False
     error: str | None = None
+    notice: str | None = None
+    kept_session_ids: list[str] = field(default_factory=list)
 
 
 @dataclass

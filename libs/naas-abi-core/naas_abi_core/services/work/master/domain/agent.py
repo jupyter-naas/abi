@@ -6,6 +6,14 @@ service's code), with the agent recipe Settings chose, both an Org Admin's. Its 
 conversation up again when there is one with the same provider and project; New stops it and starts a fresh one; Stop
 ends it. It never stops on its own.
 
+When its agent session stops on an error, its conversation is kept, the panel says why, and Start picks it up again.
+Only when the service says that the conversation itself is lost (`SeenAgent.lost`) does a fresh one start by itself, by
+the coordinators' rule: after a wait (`RETRY_FIRST`, doubled after each start that fails; at `RETRY_LIMIT` it stops
+trying and waits for its person's Start). That the fresh one is owed is saved (`AfterLoss`): an engine restart starts it
+all the same, and never one that its person stopped. A `notice` in the panel says what was lost, and stays until a Start
+after the fresh conversation ran. The lost session is closed only when its sandbox is known to be gone; else it stays, for its person to
+close. Its open write requests are treated as New treats them: they go by the Master, not by its session, and stay.
+
 Each coordinator may have one Master of its own too, keyed as the coordinator is, with no total cap. `start_for` starts
 it, always fresh, on the same project and recipe, for a request of its coordinator and with its reason, which its brief
 quotes. It acts for its coordinator's person. It ends with `finish` (its outcome), after the idle stop with none of its
@@ -23,13 +31,14 @@ import uuid
 from collections.abc import Callable, Coroutine, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.master.domain.models import (
     IDLE_STOP_MINUTES,
     MAX_OUTCOME,
     MAX_REASON,
+    AfterLoss,
     AgentState,
     CoordinatorMasterState,
     InvalidRequest,
@@ -44,6 +53,7 @@ from naas_abi_core.services.work.master.domain.models import (
     MasterSettings,
     MasterState,
     NotMaster,
+    SeenAgent,
     StartRefused,
     person_key,
 )
@@ -80,6 +90,32 @@ RETRY_FOR = "It couldn't start: {why} Ask again in {wait} or later."
 RETRY_FIRST = 30.0
 RETRY_LIMIT = 30 * 60.0
 FAILED_UNSAID = "its agent session failed."
+# A person's own Master that stopped on an error that is no loss.
+STOPPED = "It stopped: {why} Its conversation is kept: Start picks it up again."
+# The fresh start owed after a loss that failed: it is tried again by itself.
+RETRY_OWED = "{why} It tries again in {wait}, or when you press Start."
+# A second loss before its person closed the session of the first one: what the notice adds.
+EARLIER_KEPT = (
+    " The old session of an earlier loss was not deleted: close it too, if you did not yet, once you no longer need its "
+    "files."
+)
+# What the panel says of a lost conversation. Only a sandbox known to be another one is said to be gone. What comes next
+# is said after it (`_notice`), as it is now.
+LOST_REPLACED = (
+    "Your Master lost its conversation: the sandbox of its agent session is gone, and a new, empty one took its place. "
+    "Files that were not pushed went with the old sandbox."
+)
+LOST_KEPT = (
+    "Your Master lost its conversation: its agent no longer finds it in the sandbox of its agent session. The "
+    "old sandbox was not deleted, and files that were not pushed may still be in it: close the old session once you no "
+    "longer need them."
+)
+FRESH_OWED = " A fresh conversation starts by itself: send your last message again."
+FRESH_HELD = " Press Start, then send your last message again."
+FRESH_STARTING = (
+    " A fresh conversation starts now: send your last message again once it runs."
+)
+FRESH_STARTED = " A fresh conversation took its place: send your last message again."
 
 
 @dataclass
@@ -104,6 +140,9 @@ class _Runtime:
     lasting: bool = False
     failures: int = 0  # a coordinator's Master's starts that failed in a row
     retry_at: float = 0.0  # in epoch seconds: no coordinator's request starts it before
+    # Its live session is not settled: its agent was not seen up yet (a start may be refused with no report of it), or
+    # it could not be read, which decides nothing. `tick` looks again.
+    unsettled: bool = False
     # The session a start resumes, until the service answers: its agent may start and list its tools before that answer
     # comes back, and it is this Master's from the start (`sessions`).
     resuming: str | None = None
@@ -276,6 +315,8 @@ class MasterAgent:
             effort=shown.effort if shown else settings.effort,
             resumes=resumes,
             error=runtime.error,
+            notice=_notice(session, runtime.starting) if session is not None else None,
+            kept_session_ids=session.kept_sessions if session is not None else (),
         ), settings
 
     async def start(self, by: Actor) -> MasterState:
@@ -283,7 +324,9 @@ class MasterAgent:
         Master, or one starting, is returned as it is. Raises StartRefused before anything starts; a failure of the
         service shows in the state's `error`. It runs for `by`."""
         key = self.person(by.id)
-        async with self._runtime(key).lock:
+        runtime = self._runtime(key)
+        async with runtime.lock:
+            _clear_failures(runtime)  # its person's own act: it tries at once
             await self._start(key, fresh=False, by=by)
         return await self.state(by.id)
 
@@ -339,6 +382,9 @@ class MasterAgent:
             current = await self._sessions.get(key)
             if current is None:
                 return False
+            if (held := _held(current)) is not current:
+                current = held  # no fresh conversation is owed any more, after a restart either
+                await self._save(current)
             if current.live:
                 return await self._stop(
                     key, None if key.personal else MasterEnd.STOPPED, close=True
@@ -555,6 +601,14 @@ class MasterAgent:
             reason=reason,
             by=by,
         )
+        # What the panel says of a loss stays until a fresh conversation ran (seen up, and not stopped on an error).
+        loss = (
+            current
+            if not fresh
+            and current is not None
+            and current.after_loss in (AfterLoss.OWED, AfterLoss.HELD)
+            else None
+        )
         # Saved before the service is asked: if a restart cuts the start, `adopt` asks again with the same run id. It
         # has no live session yet, so nothing answers as the Master.
         session = MasterSession(
@@ -573,6 +627,9 @@ class MasterAgent:
             started_at=datetime.fromtimestamp(self._clock(), UTC),
             resume=launch.resume is not None,
             by=by,
+            notice=loss.notice if loss is not None else None,
+            kept_sessions=loss.kept_sessions if loss is not None else (),
+            after_loss=loss.after_loss if loss is not None else None,
         )
         await self._save(session)
         runtime.starting, runtime.launching, runtime.error = True, True, None
@@ -643,16 +700,19 @@ class MasterAgent:
             )
             async with runtime.lock:
                 current = await self._sessions.get(key)
-                if key.personal and before is not None:
-                    await self._save(
-                        before
-                    )  # back to the Master before this start, whose conversation Start resumes
-                elif current is not None:
-                    current = replace(
-                        current,
-                        launching=False,
-                        ended=None if key.personal else MasterEnd.FAILED,
+                if key.personal and (before is not None or current is not None):
+                    # Back to the Master before this start, whose conversation Start resumes.
+                    last = before or replace(
+                        cast(MasterSession, current), launching=False
                     )
+                    if last.after_loss is AfterLoss.OWED:
+                        again = self._owed_again(runtime, _sentence(said))
+                        if again is None:
+                            last = _held(last)
+                        said = again or said
+                    await self._save(last)
+                elif current is not None:
+                    current = replace(current, launching=False, ended=MasterEnd.FAILED)
                     await self._save(current)
                 runtime.starting = runtime.launching = False
                 runtime.error = said
@@ -682,6 +742,7 @@ class MasterAgent:
             finally:
                 runtime.resuming = None
             runtime.starting = runtime.launching = False
+            runtime.unsettled = True
         self._changed()
         self._tell_event(session, MasterLife.STARTED)
         # The service's reports during the start went unheard: what it says now.
@@ -698,11 +759,18 @@ class MasterAgent:
         )
         runtime.service_stopped = False
         current = await self._sessions.get(key)
-        if current is None or not current.live:
+        if current is None:
+            return False
+        if not current.live:
+            if (held := _held(current)) is not current:
+                # Its fresh one was owed, and its error may say when it tries again: only a Start now.
+                runtime.error = None
+                await self._save(held)
+                self._changed()
             return False
         # Saved first: from now on its session gets no answer from `master.*`.
         stopped = (
-            replace(current, live=False)
+            replace(_held(current), live=False)
             if key.personal
             else replace(current, live=False, ended=ended, outcome=None)
         )
@@ -737,17 +805,53 @@ class MasterAgent:
     async def tick(self) -> None:
         """One look at every coordinator's Master: one with nothing to do for the idle stop, and none of its write
         requests waiting for an answer, stops; one that ended but may still run is stopped again. A person's own never
-        stops on its own."""
+        stops on its own: one that lost its conversation starts its fresh one once its wait is over. Any live one not
+        seen up yet, or whose session could not be read, is read again."""
         for session in list(self._saved.values()):
-            if session.key.personal:
-                continue
             try:
-                if session.live:
+                if session.live and self._runtime(session.key).unsettled:
+                    await self._reconcile(session.key)
+                if session.key.personal:
+                    if session.after_loss is AfterLoss.OWED:
+                        await self._start_owed(session.key)
+                elif session.live:
                     await self._sleep_if_idle(session.key)
                 elif self._runtime(session.key).leftover:
                     await self._close_leftover(session.key)
             except Exception:
                 log.exception("looking at the Master of %s failed", session.label)
+
+    async def _start_owed(self, key: MasterKey) -> None:
+        """The fresh conversation of a person's own Master that lost its last one, once its wait is over."""
+        runtime = self._runtime(key)
+        async with runtime.lock:
+            current = await self._sessions.get(key)
+            if (
+                current is None
+                or current.after_loss is not AfterLoss.OWED
+                or runtime.starting
+                or self._clock() < runtime.retry_at
+                or current.live
+                or current.launching
+            ):
+                return
+            try:
+                await self._start(
+                    key, fresh=False, by=current.by or Actor(key.person, "")
+                )
+            except StartRefused as refused:
+                # No project to run in: only its settings, then its person's Start, change that.
+                await self._save(_held(current))
+                runtime.error = str(refused)
+                self._changed()
+
+    def _owed_again(self, runtime: _Runtime, why: str) -> str | None:
+        """The fresh start owed after a loss failed: what the panel says of the next one by itself, or None when there
+        is none, its last wait at the limit: its person's Start then."""
+        wait = self._failed_once(runtime)
+        if wait >= RETRY_LIMIT:
+            return None
+        return RETRY_OWED.format(why=why, wait=_duration(wait))
 
     async def _sleep_if_idle(self, key: MasterKey) -> None:
         runtime = self._runtime(key)
@@ -833,7 +937,9 @@ class MasterAgent:
             if not starts and not runtime.service_stopped:
                 return
             runtime.service_stopped = False
+            runtime.error = None  # why it stopped: it runs again
             runtime.unseen_until = asyncio.get_running_loop().time() + self._sight_grace
+            runtime.unsettled = True
             await self._save(replace(current, live=True, resume=True))
             log.info("the Master of %s runs again: its session was resumed", key)
         self._changed()
@@ -887,9 +993,17 @@ class MasterAgent:
             current = await self._sessions.get(key)
             if current is None or not current.live or not current.session_id:
                 return
-            seen = await self._launcher.seen(current.session_id)
+            try:
+                seen = await self._launcher.seen(current.session_id)
+            except Exception as error:  # noqa: BLE001 - decides nothing: `tick` reads again
+                log.warning("the session of %s's Master was not read: %r", key, error)
+                runtime.unsettled = True
+                return
+            runtime.unsettled = seen is not None and not seen.ended and not seen.up
             if seen is not None and not seen.ended:
                 if seen.up:
+                    if current.after_loss not in (None, AfterLoss.RAN):
+                        await self._save(replace(current, after_loss=AfterLoss.RAN))
                     # Its agent really started: the next failure waits the least again. Not one still starting,
                     # which may fail yet: the wait after each failure grows.
                     runtime.failures = 0
@@ -902,12 +1016,22 @@ class MasterAgent:
                 if runtime.recheck is None:
                     runtime.recheck = self._spawn(self._reconcile_later(key, left))
                 return
-            if seen is not None and seen.failed:
+            if seen is not None and seen.lost and key.personal:
+                await self._lost(current, runtime, seen)
+            elif seen is not None and seen.failed:
                 # Its agent never started (no login of its person can run it, …): that conversation never runs again,
                 # so Start starts a fresh one, and the panel says why.
                 why = _sentence(seen.error)
+                after_loss = current.after_loss
                 if key.personal:
                     said = FAILED.format(why=why)  # its person's Start always tries
+                    again = None
+                    if after_loss is AfterLoss.OWED and not seen.lasting:
+                        again = self._owed_again(runtime, f"It couldn't start: {why}")
+                    if again is not None:
+                        said = again
+                    elif after_loss is not None:
+                        after_loss = AfterLoss.HELD  # nothing by itself any more
                 elif seen.lasting:
                     runtime.lasting = True
                     runtime.retry_at = self._clock() + LASTING_RECHECK
@@ -923,22 +1047,71 @@ class MasterAgent:
                     session_id=None,
                     resume=False,
                     ended=None if key.personal else MasterEnd.FAILED,
+                    after_loss=after_loss,
                 )
                 await self._save(failed)
                 log.info("the Master of %s couldn't start: %s", failed.label, said)
             else:
+                # A fresh one that was owed has started: it is its person's Start that picks it up now.
                 gone = (
-                    replace(current, live=False)
+                    replace(_held(current), live=False)
                     if key.personal
                     else replace(current, live=False, ended=MasterEnd.GONE)
                 )
                 runtime.service_stopped = True
+                if key.personal and seen is not None and seen.error is not None:
+                    # It stopped on an error that is no loss: its conversation is kept, and so is what the panel says
+                    # of a loss before it, for the next Start.
+                    if gone.after_loss is not None:
+                        gone = replace(gone, after_loss=AfterLoss.HELD)
+                    runtime.error = STOPPED.format(why=_sentence(seen.error))
+                    log.info("the Master of %s stopped: %s", key, runtime.error)
                 await self._save(gone)
         self._changed()
         if failed is not None:
             self._tell_event(failed, MasterLife.FAILED, said)
         elif gone is not None:
             self._tell_event(gone, MasterLife.GONE)
+
+    async def _lost(
+        self, current: MasterSession, runtime: _Runtime, seen: SeenAgent
+    ) -> None:
+        """Under its lock: the agent of a person's own Master no longer has its conversation. It is forgotten, its panel
+        says so, and a fresh one is owed: `tick` starts it once the wait is over, or its person's Start does."""
+        if seen.replaced and current.session_id:
+            # Its sandbox is gone with its files. Closed before it is forgotten: its launcher reads whose session it is.
+            try:
+                await self._launcher.close(current.session_id)
+            except Exception:
+                log.warning(
+                    "the lost session of %s's Master was not closed",
+                    current.key,
+                    exc_info=True,
+                )
+        runtime.error = None
+        wait = self._failed_once(runtime)
+        # The session of an earlier loss stays named: its files may still be there.
+        earlier = current.kept_sessions
+        notice = LOST_REPLACED if seen.replaced else LOST_KEPT
+        kept = () if seen.replaced or not current.session_id else (current.session_id,)
+        await self._save(
+            replace(
+                current,
+                live=False,
+                session_id=None,
+                resume=False,
+                notice=notice + (EARLIER_KEPT if earlier else ""),
+                kept_sessions=(*earlier, *kept),
+                after_loss=AfterLoss.OWED,
+            )
+        )
+        log.warning(
+            "the Master of %s lost its conversation (session %s, its sandbox %s): a fresh one starts in %s",
+            current.key,
+            current.session_id,
+            "replaced" if seen.replaced else "kept",
+            _duration(wait),
+        )
 
     def logins_changed(self, person: str) -> None:
         """The person's logins changed: a refusal of their coordinators' Masters for want of a login no longer stands."""
@@ -1033,6 +1206,26 @@ class MasterAgent:
                 listener()
             except Exception:
                 log.exception("a Master listener failed")
+
+
+def _notice(session: MasterSession, starting: bool) -> str | None:
+    """What the panel says of a loss: what was lost, and what comes next as it is now, never a start that does not
+    come."""
+    if session.notice is None or session.after_loss is None:
+        return session.notice
+    if session.after_loss is AfterLoss.RAN:
+        return session.notice + FRESH_STARTED
+    if session.live or starting:
+        return session.notice + FRESH_STARTING
+    owed = session.after_loss is AfterLoss.OWED
+    return session.notice + (FRESH_OWED if owed else FRESH_HELD)
+
+
+def _held(session: MasterSession) -> MasterSession:
+    """No fresh conversation is owed after its loss any more: its person's Start starts it."""
+    if session.after_loss is not AfterLoss.OWED:
+        return session
+    return replace(session, after_loss=AfterLoss.HELD)
 
 
 def _resumable(session: MasterSession | None, settings: MasterSettings) -> str | None:

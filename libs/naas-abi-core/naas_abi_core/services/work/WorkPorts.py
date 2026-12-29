@@ -894,8 +894,9 @@ class Coordinator:
 class CoordinatorLogEntry:
     """One entry of a coordinator's chat, or of one of its threads (`thread_id`). `kind`: `you` (its person's message),
     `reply`, `woke`, `action`, `escalation`, `message` (from or to another coordinator, or its Master), `proposal`,
-    `request`, `master` or `thread`. `details`: the fields of a `proposal`, `request`, `master` or `thread` entry
-    (`settled`, `request`, `master`, `thread`), as JSON values."""
+    `request`, `master`, `thread`, or `lost` (its agent session lost its conversation, so the next one starts fresh).
+    `details`: the fields of a `proposal`, `request`, `master`, `thread` or `lost` entry (`settled`, `request`,
+    `master`, `thread`, `lost`), as JSON values."""
 
     id: int
     kind: str
@@ -994,7 +995,9 @@ class CoordinatorRequest:
 @dataclass(frozen=True)
 class MasterState:
     """The caller's own Master in an organisation: `live`, `starting`, its agent session, the project it runs in, its
-    recipe, whether a Start picks its last conversation up again (`resumes`), and why its last start failed."""
+    recipe, whether a Start picks its last conversation up again (`resumes`), and why its last start failed or it
+    stopped (`error`). `notice`: its last conversation was lost, and what to do; it stays while the fresh one runs.
+    `kept_session_ids`: the lost agent sessions that were kept with their sandbox, for its person to close."""
 
     live: bool
     starting: bool
@@ -1005,6 +1008,8 @@ class MasterState:
     effort: str | None = None
     resumes: bool = False
     error: str | None = None
+    notice: str | None = None
+    kept_session_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

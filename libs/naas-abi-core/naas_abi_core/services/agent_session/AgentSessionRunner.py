@@ -100,12 +100,17 @@ from naas_abi_core.services.agent_session.agent_reports import (
     reports_of,
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    ENGINE_RESTART,
+    ENGINE_SHUTDOWN,
     FINAL_STATES,
+    IDLE_STOP,
     LIVE_STATES,
+    MACHINE_LOST,
     ORGANISATION_CREDENTIAL,
     PLACEMENT_ENVIRONMENT,
     PLACEMENT_WORKDIR,
     SOURCE_TERMINAL,
+    TAKEN_OVER_STOP,
     TERMINAL_ENGINE_SECONDS,
     TERMINAL_SESSION_ID,
     AgentConnection,
@@ -202,8 +207,6 @@ CALL_TIMEOUT = 3 * CLOSE_TIMEOUT
 RENEW_RETRY_SECONDS = 60.0
 RENEW_RETRY_MAX_SECONDS = 1800.0
 SERVICE_ACTOR = "service"  # ``by`` of what the service closes itself
-# The status detail of a session whose machine went offline under its agent.
-MACHINE_LOST = "machine offline"
 # A TUI starts at this size; the first tab with the keyboard sets its own.
 TERMINAL_SIZE = TerminalSize(80, 24)
 # An ACP session id that goes into the TUI's command line.
@@ -252,6 +255,26 @@ class RunnerSettings:
     # A person's files: the size of one, and the links of one prompt.
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES
     max_prompt_files: int = DEFAULT_MAX_PROMPT_FILES
+
+
+# The code of ACP's "Resource not found": an agent's answer to a
+# ``session/load`` of a conversation that it does not have.
+CONVERSATION_NOT_FOUND = RequestError.resource_not_found().code
+INTERNAL_ERROR = RequestError.internal_error().code
+# Codex's words for it (``codex-acp`` 2.12.1), in an internal error's details.
+CODEX_NOT_FOUND = "no rollout found for thread id"
+LIST_SECONDS = 15.0  # the wait for the answer to ``session/list``
+
+
+class _ConversationLost(Exception):
+    """``session/load`` itself said that the agent does not have the
+    conversation. ``sandbox``: ``replaced`` when the sandbox is not the one
+    that held it (both creation times known, and they differ), else ``kept``
+    (its files may still be there, so nothing may delete it)."""
+
+    def __init__(self, message: str, sandbox: str) -> None:
+        super().__init__(message)
+        self.sandbox = sandbox
 
 
 class _Fenced(Exception):
@@ -340,6 +363,9 @@ class _Live:
     # The launch placement of this agent (its sandbox), once known: a file
     # goes there with no other ``ensure``.
     launch_placement: dict[str, str] | None = None
+    # When that sandbox was made (None: no sandbox, or not known): recorded on
+    # the session once its agent or its terminal is up.
+    sandbox_created_at: str | None = None
     # The credential a start or a resume named (``organisation`` or a login
     # id; None: the session's own, else the owner's order), and the one this
     # agent runs on, once chosen (``SessionCredentials``).
@@ -835,7 +861,7 @@ class AcpRunner:
             self._idle_task.cancel()
         try:
             with as_service_account("engine"):
-                self._call(self._interrupt_all("engine shutdown"), timeout=CALL_TIMEOUT)
+                self._call(self._interrupt_all(ENGINE_SHUTDOWN), timeout=CALL_TIMEOUT)
         except Exception as exc:  # noqa: BLE001 - shutdown goes on
             logger.warning(
                 f"agent_session: interrupting the live sessions failed: {exc}"
@@ -2073,12 +2099,21 @@ class AcpRunner:
                 mark = live.session.import_mark
                 live.capture = [] if mark is not None else None
                 live.replaying = True
-                loaded = await client.load_session(
-                    cwd=connection.cwd,
-                    session_id=session.acp_session_id,
-                    mcp_servers=mcp_servers,
-                    **meta,
-                )
+                try:
+                    loaded = await client.load_session(
+                        cwd=connection.cwd,
+                        session_id=session.acp_session_id,
+                        mcp_servers=mcp_servers,
+                        **meta,
+                    )
+                except RequestError as exc:
+                    if not await _conversation_gone(
+                        client, exc, session.acp_session_id, connection.cwd
+                    ):
+                        raise
+                    raise _ConversationLost(
+                        _message(exc), _sandbox_after_loss(live)
+                    ) from exc
                 await _updates_handled(client, session.acp_session_id)
                 live.replaying = False  # what comes now is new
                 captured, live.capture = live.capture, None
@@ -2125,6 +2160,7 @@ class AcpRunner:
                 acp_session_id=acp_session_id,
                 agent=agent,
                 mode=mode,
+                sandbox_created_at=live.sandbox_created_at,
             )
             return True
         except asyncio.CancelledError:
@@ -2294,6 +2330,7 @@ class AcpRunner:
         sandbox = await self._ensure_sandbox(session)
         if live.session.environment_id != sandbox.environment_id:
             self._save(live, environment_id=sandbox.environment_id)
+        live.sandbox_created_at = sandbox.created_at
         return {
             PLACEMENT_ENVIRONMENT: sandbox.environment_id,
             PLACEMENT_WORKDIR: sandbox.workdir,
@@ -2870,6 +2907,16 @@ class AcpRunner:
                 if exc.event_code == "usage_limit":
                     wait = self._usage_wait(live, exc.resets_at)
                     data["continues_at"] = wait.until.isoformat()
+            elif isinstance(exc, _ConversationLost):
+                # The one failure that no later resume can clear. The session
+                # stays ``stopped`` and its sandbox stays: who closes it reads
+                # ``sandbox`` first.
+                data = {
+                    "code": "conversation_lost",
+                    "message": _message(exc),
+                    "sandbox": exc.sandbox,
+                    "stderr": stderr[-STDERR_IN_ERRORS:],
+                }
             else:
                 data = {
                     "code": "resume_failed" if load else "start_failed",
@@ -3514,7 +3561,7 @@ class AcpRunner:
                 record = claimed.mcp_key
                 while record is not None:
                     # The crashed agent's session keys end with it.
-                    self._revoke_key(claimed, record.key_id, "engine restart")
+                    self._revoke_key(claimed, record.key_id, ENGINE_RESTART)
                     record = record.previous
                 newest = self.store.newest_seq(claimed)
                 live = _Live(
@@ -3535,7 +3582,7 @@ class AcpRunner:
                         self._status(
                             live,
                             final,
-                            "engine restart",
+                            ENGINE_RESTART,
                             runner=None,
                             current_turn_id=None,
                             open_requests=(),
@@ -3549,7 +3596,7 @@ class AcpRunner:
                         left,
                         StopReason.INTERRUPTED,
                         state=final,
-                        detail="engine restart",
+                        detail=ENGINE_RESTART,
                         runner=None,
                         **lease_end,
                     )
@@ -3559,7 +3606,7 @@ class AcpRunner:
                     self._status(
                         live,
                         final,
-                        "engine restart",
+                        ENGINE_RESTART,
                         runner=None,
                         current_turn_id=None,
                         **lease_end,
@@ -3659,7 +3706,7 @@ class AcpRunner:
         for live in stopping:
             try:
                 await self._stop_connection(live)
-                self._status(live, SessionState.STOPPED, "idle", runner=None)
+                self._status(live, SessionState.STOPPED, IDLE_STOP, runner=None)
             except _Fenced:
                 pass
             except Exception as exc:  # noqa: BLE001 - the other agents still stop
@@ -4338,6 +4385,7 @@ class AcpRunner:
                 taken_requests=(),
                 mcp_key=None,
                 lease=TerminalLease(holder=by, since=now, browser_at=now),
+                sandbox_created_at=live.sandbox_created_at,
             )
             self._emit(
                 live, EventKind.TAKEOVER, {"by": by, "turn_cancelled": turn_cancelled}
@@ -4388,7 +4436,7 @@ class AcpRunner:
                         left,
                         StopReason.CANCELLED,
                         state=SessionState.STOPPED,
-                        detail="taken over",
+                        detail=TAKEN_OVER_STOP,
                     )
                 elif left is not None:
                     self._end_unstarted_turn(old, StopReason.CANCELLED)
@@ -4850,6 +4898,43 @@ def _message(exc: BaseException) -> str:
     if isinstance(data, dict) and data.get("details"):
         text = f"{text}: {data['details']}"
     return text[:2000]
+
+
+async def _conversation_gone(
+    client: Any, exc: RequestError, acp_session_id: str, cwd: str
+) -> bool:
+    """Whether a ``session/load`` failed because the agent does not have the
+    conversation. ACP's code says so (Claude Code); Codex says it in the
+    details of an internal error. OpenCode (1.19.6) answers every failure of
+    its session store with one internal error, so its own ``session/list``
+    decides: only a whole list with no such session says that it is gone. A
+    list that fails, or that has more pages, says nothing: not gone."""
+    if exc.code == CONVERSATION_NOT_FOUND:
+        return True
+    data = exc.data if isinstance(exc.data, dict) else {}
+    if exc.code != INTERNAL_ERROR:
+        return False
+    if str(data.get("details") or "").startswith(CODEX_NOT_FOUND):
+        return True
+    if data.get("service") != "session":
+        return False
+    try:
+        listed = await asyncio.wait_for(client.list_sessions(cwd=cwd), LIST_SECONDS)
+    except Exception as failed:  # noqa: BLE001 - no proof of a loss
+        logger.warning(
+            f"agent_session: session/list after a failed load: {_message(failed)}"
+        )
+        return False
+    return not listed.next_cursor and all(
+        s.session_id != acp_session_id for s in listed.sessions
+    )
+
+
+def _sandbox_after_loss(live: _Live) -> str:
+    """What became of the sandbox of a lost conversation: see
+    ``_ConversationLost``."""
+    before, now = live.session.sandbox_created_at, live.sandbox_created_at
+    return "replaced" if before and now and before != now else "kept"
 
 
 def _loads(session: Session) -> bool:

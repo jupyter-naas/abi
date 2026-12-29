@@ -33,6 +33,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     Phase,
     SessionGone,
     SessionState,
+    SessionUnavailable,
 )
 
 pytestmark = pytest.mark.anyio
@@ -218,6 +219,41 @@ async def test_a_resume_of_a_session_that_is_gone_is_refused_as_such():
         await launcher.launch(
             CoordinatorLaunch("r2", PLACE, "claude", resume=first.session_id)
         )
+
+
+@pytest.mark.parametrize("sandbox", ["replaced", "kept"])
+async def test_a_stopped_session_is_seen_with_why_it_stopped(sandbox):
+    runs = InMemoryRuns()
+    launcher = RunsCoordinatorLauncher(runs)
+    launched = await launcher.launch(FRESH)
+
+    runs.stop_session(launched.session_id)  # idle: no reason
+    seen = await launcher.seen(launched.session_id)
+    assert seen is not None and seen.ended and not seen.failed
+    assert (seen.error, seen.lost) == (None, False)
+
+    runs.stop_session(launched.session_id, "No gateway", "resume_failed")
+    seen = await launcher.seen(launched.session_id)
+    assert seen is not None and seen.error == "No gateway"
+    assert (seen.lost, seen.replaced, seen.lasting) == (False, False, False)
+
+    runs.stop_session(launched.session_id, "Not found", "conversation_lost", sandbox)
+    seen = await launcher.seen(launched.session_id)
+    assert seen is not None and seen.lost
+    assert seen.replaced is (sandbox == "replaced")
+
+
+async def test_a_reason_that_is_not_read_is_raised_and_not_taken_for_none():
+    runs = InMemoryRuns()
+    launcher = RunsCoordinatorLauncher(runs)
+    launched = await launcher.launch(FRESH)
+    runs.stop_session(launched.session_id, "Not found", "conversation_lost", "replaced")
+    runs.fail("failure", SessionUnavailable("no answer"))
+
+    with pytest.raises(SessionUnavailable):
+        await launcher.seen(launched.session_id)
+    seen = await launcher.seen(launched.session_id)
+    assert seen is not None and seen.lost
 
 
 async def test_a_failed_session_is_seen_with_why_it_failed():
