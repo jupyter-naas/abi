@@ -5,6 +5,12 @@ on:
     # feat/work-platform is an integration branch: remove it when it merges into main.
     branches: [ main, master, feat/work-platform ]
 
+# A new push to a pull request cancels the run of the push before. No other event cancels a run: its
+# group is its own.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # The locks that run hold no package with an advisory that
   # .github/advisories-allowlist.txt does not record, with its reason.
@@ -86,11 +92,107 @@ jobs:
           UV_PYTHON: ${{ matrix.python-version }}
           DOCUMENT_TEST_POSTGRES_DSN: postgresql://document_test:document_test@localhost:5432/document_test
         run: make test-document-core
+      - name: Install pinned native NATS server
+        run: |
+          curl --fail --location --retry 3 -o /tmp/nats-server.tar.gz https://github.com/nats-io/nats-server/releases/download/v2.14.7/nats-server-v2.14.7-linux-amd64.tar.gz
+          echo "e5c20b1cb2c0566b54c544312e91e011f9e130c5c80f16a14f4cf28ef30b8be2  /tmp/nats-server.tar.gz" | sha256sum --check
+          tar -xzf /tmp/nats-server.tar.gz -C /tmp
+          sudo install /tmp/nats-server-v2.14.7-linux-amd64/nats-server /usr/local/bin/nats-server
+          nats-server --version
+      - name: Run the event log and activity log on PostgreSQL
+        env:
+          UV_PYTHON: ${{ matrix.python-version }}
+          DOCUMENT_TEST_POSTGRES_DSN: postgresql://document_test:document_test@localhost:5432/document_test
+          EVENT_TEST_POSTGRES_DSN: postgresql://document_test:document_test@localhost:5432/document_test
+        run: make test-event-core
+      - name: Run the agent memory migration from PostgreSQL
+        env:
+          UV_PYTHON: ${{ matrix.python-version }}
+          DOCUMENT_TEST_POSTGRES_DSN: postgresql://document_test:document_test@localhost:5432/document_test
+        run: make test-agent-memory-core
+      - name: Run Workspace Tasks' retirement at start on SQLite and PostgreSQL
+        env:
+          UV_PYTHON: ${{ matrix.python-version }}
+          NEXUS_TEST_POSTGRES_DSN: postgresql+asyncpg://document_test:document_test@localhost:5432/document_test
+          # A PostgreSQL test skipped for want of the DSN fails instead.
+          NEXUS_TEST_REQUIRE_POSTGRES: '1'
+        run: make test-nexus-tasks-retirement
+      - name: Nexus request sessions hold no transaction while they wait, on PostgreSQL
+        env:
+          UV_PYTHON: ${{ matrix.python-version }}
+          NEXUS_TEST_POSTGRES_DSN: postgresql+asyncpg://document_test:document_test@localhost:5432/document_test
+        run: |
+          uv run pytest -q -o asyncio_mode=auto -c /dev/null \
+            --rootdir libs/naas-abi/naas_abi/apps/nexus/apps/api \
+            libs/naas-abi/naas_abi/apps/nexus/apps/api/app/core/released_session_test.py
+
+  # The work service's own tests: the longest of the pull request, in a job of their own.
+  work-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.11', '3.12']
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: document_test
+          POSTGRES_PASSWORD: document_test
+          POSTGRES_DB: document_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U document_test -d document_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          enable-cache: true
+      # With workers. There is no nats-server here: the tests that need one skip, and the
+      # `Work service over real NATS` job of standalone_sdk.yml runs them.
       - name: Run the work service on SQLite and PostgreSQL
         env:
           UV_PYTHON: ${{ matrix.python-version }}
           DOCUMENT_TEST_POSTGRES_DSN: postgresql://document_test:document_test@localhost:5432/document_test
-        run: make test-work-core
+        run: make test-work-core-parallel WORK_TEST_WORKERS=4
+
+  # The Nexus routes of the work service and of the agent sessions. No workers: their times are
+  # sensitive to the load of the machine.
+  work-routes-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.11', '3.12']
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: document_test
+          POSTGRES_PASSWORD: document_test
+          POSTGRES_DB: document_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U document_test -d document_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          enable-cache: true
       - name: Install pinned native NATS server
         run: |
           curl --fail --location --retry 3 -o /tmp/nats-server.tar.gz https://github.com/nats-io/nats-server/releases/download/v2.14.7/nats-server-v2.14.7-linux-amd64.tar.gz
@@ -112,32 +214,6 @@ jobs:
           # A test skipped for want of nats-server fails instead.
           ABI_REQUIRE_NATS_SERVER: '1'
         run: make test-agent-sessions-nexus
-      - name: Run Workspace Tasks' retirement at start on SQLite and PostgreSQL
-        env:
-          UV_PYTHON: ${{ matrix.python-version }}
-          NEXUS_TEST_POSTGRES_DSN: postgresql+asyncpg://document_test:document_test@localhost:5432/document_test
-          # A PostgreSQL test skipped for want of the DSN fails instead.
-          NEXUS_TEST_REQUIRE_POSTGRES: '1'
-        run: make test-nexus-tasks-retirement
-      - name: Run the event log and activity log on PostgreSQL
-        env:
-          UV_PYTHON: ${{ matrix.python-version }}
-          DOCUMENT_TEST_POSTGRES_DSN: postgresql://document_test:document_test@localhost:5432/document_test
-          EVENT_TEST_POSTGRES_DSN: postgresql://document_test:document_test@localhost:5432/document_test
-        run: make test-event-core
-      - name: Run the agent memory migration from PostgreSQL
-        env:
-          UV_PYTHON: ${{ matrix.python-version }}
-          DOCUMENT_TEST_POSTGRES_DSN: postgresql://document_test:document_test@localhost:5432/document_test
-        run: make test-agent-memory-core
-      - name: Nexus request sessions hold no transaction while they wait, on PostgreSQL
-        env:
-          UV_PYTHON: ${{ matrix.python-version }}
-          NEXUS_TEST_POSTGRES_DSN: postgresql+asyncpg://document_test:document_test@localhost:5432/document_test
-        run: |
-          uv run pytest -q -o asyncio_mode=auto -c /dev/null \
-            --rootdir libs/naas-abi/naas_abi/apps/nexus/apps/api \
-            libs/naas-abi/naas_abi/apps/nexus/apps/api/app/core/released_session_test.py
 
   # The CLI's own suite, which includes the reference-completeness test: every
   # command and option has a row in https://docs.naas.ai/user-guide/reference/cli.
