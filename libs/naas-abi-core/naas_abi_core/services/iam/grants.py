@@ -555,6 +555,21 @@ def _breadth(pattern: str) -> tuple[int, int]:
     return (len(pattern) - wildcards, len(pattern))
 
 
+def _holds_in_order(grant: str, held: str) -> bool:
+    """``_embeds`` for a ``held`` whose only wildcards are ``*`` and whose two ends are
+    those of ``grant``: whether what it writes out between them is in ``grant``, in order.
+    A ``*`` or a ``?`` of ``grant`` is no literal of ``held``, so it is read as any other
+    character, and the first place each run is found leaves the most for the next."""
+    first, *runs, last = held.split("*")
+    at, end = len(first), len(grant) - len(last)
+    for run in runs:
+        found = grant.find(run, at, end)
+        if found < 0:
+            return False
+        at = found + len(run)
+    return at <= end
+
+
 @lru_cache(maxsize=16384)
 def _embeds(grant: str, held: str) -> bool:
     """Whether ``held`` matches every name ``grant`` does, shown without a
@@ -573,6 +588,8 @@ def _embeds(grant: str, held: str) -> bool:
         return False
     if not _suffix(grant).endswith(_suffix(held)):
         return False
+    if "?" not in held:
+        return _holds_in_order(grant, held)
     g, h = _glob(grant), _glob(held)
     # within[j]: whether grant[i:] embeds in held[j:], for i from the end.
     within = [all(kind == _RUN for kind, _ in h[j:]) for j in range(len(h) + 1)]
@@ -1286,6 +1303,41 @@ class Holdings:
         groups of its own that give the same (``renamed``)."""
         numbers: dict[ActionOrigin, int] = {}
         return self._seen_from(scope, numbers), tuple(numbers)
+
+    def at(self, scope: str) -> Holdings:
+        """These holdings less what their Allows name neither at ``scope`` nor under it:
+        ``grantable`` and ``with_origins`` say the same there, and who is in many
+        containers holds thousands of patterns elsewhere. The Denies are kept whole:
+        having one, even elsewhere, leaves the patterns of other types out of a list."""
+        scope = container_of_scope(validate_scope(scope))
+
+        def there(patterns: Iterable[str]) -> tuple[str, ...]:
+            return tuple(p for p in patterns if _seen_from(p, scope) is not None)
+
+        sides = []
+        for side in self.sides:
+            kept = []
+            for s in side.statements:
+                if s.effect == "Deny":
+                    kept.append(s)
+                    continue
+                named = (
+                    there(s.resources),
+                    there(s.containers_only),
+                    there(s.not_platform_own),
+                )
+                if any(named):
+                    resources, containers_only, not_platform_own = named
+                    kept.append(
+                        replace(
+                            s,
+                            resources=resources,
+                            containers_only=containers_only,
+                            not_platform_own=not_platform_own,
+                        )
+                    )
+            sides.append(replace(side, statements=tuple(kept)))
+        return Holdings(sides, self.catalogs)
 
     def _seen_from(
         self, scope: str, numbers: dict[ActionOrigin, int] | None

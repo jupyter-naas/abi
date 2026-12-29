@@ -905,6 +905,34 @@ def test_grantable_with_denies_stays_within_its_budget_for_many_workspaces(
                 assert refused is None or (action.excluded and "Deny" in refused.reason)
 
 
+_ELSEWHERE = {
+    "no Deny": [],
+    "a Deny elsewhere": [_deny(["*"], [f"{W2}/triple_store:*"])],
+    "a Deny there and elsewhere": [
+        _deny(["*"], [f"{O}/nexus:workspace/w1/triple_store:graph/g1", f"{W2}/*"])
+    ],
+    "a Deny everywhere": [_deny(["*"], ["abi:*/triple_store:graph/g1"])],
+}
+
+
+@pytest.mark.parametrize("denies", _ELSEWHERE.values(), ids=_ELSEWHERE)
+def test_at_a_container_what_is_allowed_elsewhere_changes_nothing(denies):
+    """Issue #2377: ``Holdings.at`` leaves out the Allows of other containers, and what is
+    listed there, with its origins, stays the same."""
+    everywhere = _allow(["triple_store:Query"], [*anywhere("triple_store:graph/*")])
+    several = _allow(["nexus:*"], [f"{O}/*", f"{W2}/*"], "pol_org")
+    whole = _admin_of_each_workspace(30, *denies, everywhere, several)
+    for scope in ("abi:", O, f"{O}/nexus:workspace/w1", W2):
+        there = whole.at(scope)
+        listed = whole.grantable(scope)
+        assert there.grantable(scope) == listed
+        assert there.with_origins(scope, listed) == whole.with_origins(scope, listed)
+    held = whole.at(f"{O}/nexus:workspace/w1").sides[0].statements
+    allows = [s for s in held if s.effect == "Allow"]
+    assert len(allows) == 3  # its own, and the two that reach it
+    assert [s for s in held if s.effect == "Deny"] == denies
+
+
 def test_with_no_user_a_user_variable_is_held_by_no_one():
     statement = _grant(
         ["triple_store:Query"],
@@ -1303,6 +1331,32 @@ def test_embeds_shortcuts_decide_as_the_alignment_does():
                 grant,
                 held,
             )
+
+
+def test_only_a_question_mark_held_needs_the_alignment(monkeypatch):
+    """Issue #2377: someone with many roles holds hundreds of patterns with a ``*`` inside
+    at one container, each compared with the others. What such a pattern writes out is
+    found in order in the other, without reading their tokens one by one."""
+    asked = [
+        (f"{W}/*/document:namespace/a/*", f"{W}/*/document:namespace/*", True),
+        (f"{W}/*/document:namespace/a/*", f"{W}/*/document:namespace/b/*", False),
+        (f"{W}/x/*/b/*/a/*", f"{W}/*/a/*/b/*", False),  # each there, not in order
+        ("a*a", "a*a*a", False),  # the ends do not count twice
+        ("aa", "a*a", True),
+        ("a", "a*a", False),
+        (f"{W}/*/a/?", f"{W}/*/a/*", True),
+        (f"{W}/*/{P}/a", f"{W}/*/{P}/*", True),
+    ]
+    for grant, held, embeds in asked:
+        assert _embeds_by_search(grant, held) is embeds, (grant, held)
+
+    def aligned(_pattern):
+        raise AssertionError("read token by token")
+
+    forget_proofs()
+    monkeypatch.setattr(grants, "_glob", aligned)
+    for grant, held, embeds in asked:
+        assert grants._embeds(grant, held) is embeds, (grant, held)
 
 
 def _names_and_patterns(count: int, seed: int) -> list[str]:

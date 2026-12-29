@@ -312,3 +312,56 @@ def test_what_is_held_is_shared_between_equal_holdings_only(h, monkeypatch):
             again = of(person, scope)
             h.iam._held.clear()
             assert of(person, scope) == again
+
+
+def test_a_person_s_statements_are_read_once_for_all_their_containers(h, monkeypatch):
+    """Issue #2377: what someone holds does not depend on the container asked at. It is
+    put in held form once, and again after a change of what they hold."""
+    from naas_abi_core.services.iam import grants
+
+    read: list[str | None] = []
+    held_statement = grants.held_statement
+
+    def counted(statement, scope, **who):
+        read.append(who["policy_id"])
+        return held_statement(statement, scope, **who)
+
+    monkeypatch.setattr(grants, "held_statement", counted)
+    t = contract.team(h.iam)
+    scopes = (WS1, contract.WS2, ORG_SCOPE)
+    with as_service_account("engine"):
+
+        def actions() -> list[set[str]]:
+            return [
+                {
+                    a.action
+                    for c in h.iam.effective_actions(
+                        scope, principal_id=t.member.id, origins=True
+                    )
+                    for a in c.actions
+                }
+                for scope in scopes
+            ]
+
+        before = actions()
+        once = len(read)
+        assert once
+        assert actions() == before
+        assert len(read) == once
+
+        policy = h.iam.create_policy(
+            "drop",
+            contract.document(
+                statement(
+                    "Allow",
+                    ["triple_store:DropGraph"],
+                    ["${scope}/triple_store:graph/*"],
+                )
+            ),
+        )
+        assert "triple_store:DropGraph" not in before[0]
+        attachment = h.iam.attach_policy(policy.id, t.member.id, WS1)
+        assert "triple_store:DropGraph" in actions()[0]
+        assert policy.id in read
+        h.iam.detach_policy(attachment.policy_id, t.member.id, WS1)
+        assert actions() == before
