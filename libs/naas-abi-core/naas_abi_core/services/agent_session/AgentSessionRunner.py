@@ -111,6 +111,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     PLACEMENT_ENVIRONMENT,
     PLACEMENT_WORKDIR,
     SOURCE_TERMINAL,
+    START_FAILED,
     TAKEN_OVER_STOP,
     TERMINAL_ENGINE_SECONDS,
     TERMINAL_SESSION_ID,
@@ -332,6 +333,9 @@ class _Live:
     text: tuple[str, str] | None = None  # (role, text) not yet written
     text_timer: asyncio.TimerHandle | None = None
     stopping: bool = False  # the runner stops it: its exit is expected
+    # A stop or a takeover was asked for and waits for its turn to end: a usage
+    # limit that the turn ends on starts no other agent, and sets no wait.
+    ending: bool = False
     fenced: bool = False
     recovering: bool = False  # one recovery only, whatever failed first
     # A new session on a machine: what its first ``status`` event says of
@@ -2998,7 +3002,7 @@ class AcpRunner:
             self._status(
                 live,
                 final,
-                "usage limit" if wait else "start failed",
+                "usage limit" if wait else START_FAILED,
                 runner=None,
                 current_turn_id=None,
                 usage_wait=wait,
@@ -3428,6 +3432,7 @@ class AcpRunner:
         ``cancelled``), so the agent's own history has its end; it gets
         ``takeover_cancel_seconds`` for that, then the caller ends it. True
         when there was a turn."""
+        live.ending = True
         cancelled = live.turn_id is not None
         if cancelled:
             await self._cancel_turn(live, by)
@@ -3555,6 +3560,14 @@ class AcpRunner:
             self._save(live, lease=None, import_mark=None)
 
     async def _stop_agent(self, session: Session, by: str) -> tuple[Session, bool]:
+        stopped, cancelled = await self._stop_live(session, by)
+        if stopped.usage_wait is not None and session.id not in self._lives:
+            # It met a usage limit just before: it must not start again by
+            # itself at the reset.
+            stopped = await self._stop_without_agent(session, by)
+        return stopped, cancelled
+
+    async def _stop_live(self, session: Session, by: str) -> tuple[Session, bool]:
         with self._lock:
             live = self._lives.get(session.id)
             going = live is not None and live.stopping
@@ -4139,8 +4152,8 @@ class AcpRunner:
         )
         if profile is None:
             return False
-        if live.stopping:
-            return True  # closed or interrupted meanwhile: that ends the turn
+        if live.stopping or live.ending:
+            return True  # closed, stopped or interrupted: that ends the turn
         try:
             target = await asyncio.to_thread(
                 lambda: chooser.choose(
@@ -4163,8 +4176,8 @@ class AcpRunner:
         goes), a new agent starts on ``target`` and loads the session, and a
         short prompt continues the turn."""
         with self._lock:
-            if live.stopping:
-                return
+            if live.stopping or live.ending:
+                return  # what stops it ends the turn
             live.stopping = True  # from now on, a prompt uses the new agent
             fresh = _Live(session=live.session, context=live.context, predecessor=live)
             fresh.bring_up_detail = "usage limit"
@@ -4195,6 +4208,8 @@ class AcpRunner:
         the runner starts it again and continues the turn. Any other refusal
         (the offer ended): its error, and no wait."""
         with self._lock:
+            if live.stopping or live.ending:
+                return  # what stops it ends the turn
             live.stopping = True
         wait: UsageWait | None = None
         data = refused.event_data()

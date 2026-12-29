@@ -1789,6 +1789,39 @@ async def test_a_resume_that_fails_in_its_session_says_so_and_can_be_made_again(
     assert (again.status, again.error) == (RunStatus.RUNNING, None)
 
 
+@pytest.mark.parametrize(
+    ("code", "at_start", "said"),
+    [
+        ("no_credential", True, True),
+        ("login_not_offered", True, True),
+        ("login_not_usable", True, True),
+        ("login_not_in_person", True, True),
+        ("offer_refused", True, True),
+        ("login_not_offered", False, False),  # its agent ran: nothing was resumed
+        ("usage_limit", True, False),  # it goes on by itself at the reset
+    ],
+)
+async def test_a_resume_with_no_login_or_key_to_run_on_says_why(code, at_start, said):
+    w = await setup()
+    run = await started(w, "scoping")
+    await w.service.stop(run.id)
+    await w.service.resume(run.id)
+    await w.service.settled()
+    w.sessions.set_state(run.session_id, SessionState.CLOSED)
+    w.sessions.reasons[run.session_id] = SessionFailure(
+        "You have no login.", code, at_start=at_start
+    )
+
+    await w.service.report(12, run.session_id)
+
+    ended = await session(w, run.id)
+    assert ended.status is RunStatus.EXITED
+    assert ended.error == ("Couldn't resume it: you have no login." if said else None)
+    await w.service.resume(run.id)
+    await w.service.settled()
+    assert (await session(w, run.id)).status is RunStatus.RUNNING
+
+
 async def test_an_agent_that_ended_after_it_ran_says_no_old_error():
     w = await setup()
     run = await started(w, "scoping")

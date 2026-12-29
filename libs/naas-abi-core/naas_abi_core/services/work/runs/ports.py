@@ -80,7 +80,8 @@ class Runs(Protocol):
     async def asker(self, workspace_id: str, project_id: int) -> Asker | None:
         """Who makes this call, for a start in the project that has to wait: None when an agent of a task on the
         organisation's key does, or no one. The start or the resume made later gives it back, and runs on the login or
-        the key that this call would have run on: never on another key in place of a login that is gone."""
+        the key that this call would have run on: never on another key in place of a login that is gone. Raises when
+        it can't tell: a start that waits for nobody could run on another key."""
         ...
 
     def follows(self, session_id: str) -> AbstractContextManager[None]:
@@ -97,11 +98,12 @@ class Runs(Protocol):
         task_id: int | None = None,
         effort: str | None = None,
         asker: Asker | None = None,
+        ask_right: bool = False,
     ) -> SessionStarted:
         """Starts the ended session's agent again with its conversation, then prompts it with `prompt` (none when
         empty). `task_id`: the task of the run it resumes, so that its reports are followed again. `effort`: the
         session's from now on (empty: its profile's own, as at a start with none; None: the one it has).
-        `asker`: who asked for it, when it waited. Raises
+        `asker`: who asked for it, when it waited. `ask_right`: as `SessionStart.ask_right`. Raises
         SessionFailed; `NoPlace` when the engine runs as many live agents as it may: the session is as it was."""
         ...
 

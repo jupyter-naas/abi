@@ -365,13 +365,17 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
     `failed` with its reason, also from the queue: the next one is then tried. An error of a read before the start
     call (`NotAsked`) decides nothing: the run keeps its position for the next pass.
   - *For whom.* The person of the start, kept on the run (`CallActing.acting_for`): their rights are checked at each
-    try, and a right they lost makes the run `failed` with the reason.
+    try, and a right they lost makes the run `failed` with the reason. A start or a resume that a person or their
+    coordinator asked for by hand (not `PlaceWait.entry`) also needs `work:StartRun` again at each try, with or without
+    a login (`SessionStart.ask_right`, `may_start`, `MAY_NOT_START_IT`). One that follows a person's own move did not
+    need it with no wait, and does not after one. A right that can't be read keeps the position (`NotAsked`).
   - *On which login or key.* As the call with no wait would have started it. A start that joins the queue keeps who
     asked for it (`Runs.asker`, `PlaceWait.asker`): the person themselves, with the kinds of login of their own that
     could run it, or the account of their coordinator. None: an agent of the task on the organisation's key, or the
     service. The call made later gives it back (`SessionStart.asker`, then `SessionCredentials.asked_by`). A login that
     is gone since makes the run `failed` with that reason, never a start on another key. Only an `agent_session`
-    service in this process can be told: with one in another process, such a start counts as the service's.
+    service in this process can be told: with one in another process, such a start counts as the service's. When who
+    asks can't be read, the start fails and says so (`ASKER_NOT_READ`): it never waits for nobody.
   - *After the move of a task's agent.* `agent_task` makes the change inside `Runs.follows(session)`: each start, resume
     and second round that follows, with or without a wait, is asked for by the person whose login that session runs on
     (`AgentSessionService.agent_asks`), and runs on that login (`Asker.login`). A chain of agents thus counts on the
@@ -382,15 +386,19 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
     it, nothing starts and the run says so (`MAY_NOT_START`).
   - *The end of a wait.* The task leaves the column, is held, archived or deleted, gets an open link or subtask
     that holds it, or you stop the run. A first start then leaves no run; a resume is the ended run that it was
-    (`RunEnd`), with its keys. The brief, the branch and the notes are read at the start, not before the wait.
+    (`RunEnd`), with its keys. A resume by hand is refused by its try only, as with no wait (`_check_resume`), and says
+    why: the builder of a split task and an agent that the workflow lost are resumed. A resume of the service whose
+    recipe or build changed meanwhile gives a new agent, and its old run gets no error. The brief, the branch and the notes are read at the start, not before the wait.
   - *What it shows.* `Run.ahead` is how many starts are before it (0: it is the next), saved on the run, so each
     change reaches the boards. A waiting resume keeps its `session_id` and its `ended_at`: read the status.
   - *A restart.* The adoption puts the waiting runs back in their order, and the queue opens once every workspace is
     adopted. A run whose start call was in flight (`PlaceWait.calling`) follows the rule of a start cut short.
   - A chat that a person starts, a coordinator and a Master do not wait here: they get the refusal.
 - **A session that fails before it works.** `Runs.failure` reads the session's last `error` event: the run is
-  `failed` with it. For a resume (`resume_failed`) the run goes back to its end, with "Couldn't resume it: ...", and
-  can be resumed again.
+  `failed` with it. For a resume (`SessionFailure.not_resumed`: `resume_failed`, a lost conversation, or no login or key
+  it may run on, `REFUSED_STARTS`) the run goes back to its end, with "Couldn't resume it: ...", and can be resumed
+  again. Not for `usage_limit`: that session goes on by itself at the reset, unless a stop ends its wait. A login taken
+  from an agent that runs is no failed resume (`at_start`).
 - **Profiles.** `services.work.profiles` (`EngineConfiguration_WorkService.py`) gives the `agent_session` profile of
   each agent provider; a provider it does not name is a profile id itself. The configuration always maps `claude` to
   `claude-code`, Claude Code's built-in profile, unless it names `claude` itself (`DEFAULT_PROFILES`,

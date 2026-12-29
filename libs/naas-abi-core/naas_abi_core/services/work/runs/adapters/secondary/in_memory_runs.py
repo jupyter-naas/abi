@@ -169,6 +169,7 @@ class InMemoryRuns:
         task_id: int | None = None,
         effort: str | None = None,
         asker: Asker | None = None,
+        ask_right: bool = False,
     ) -> SessionStarted:
         session = self._session(session_id)
         self._raise("resume")

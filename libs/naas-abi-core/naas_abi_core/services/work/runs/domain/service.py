@@ -85,7 +85,6 @@ from naas_abi_core.services.work.runs.domain.changes_place import (
 from naas_abi_core.services.work.runs.domain.family import family_of, unlanded
 from naas_abi_core.services.work.runs.domain.models import (
     NO_WORKFLOW,
-    RESUME_FAILED,
     Availability,
     By,
     ChangesPlace,
@@ -159,6 +158,7 @@ ARCHIVED = "This task is archived: unarchive it first."
 UPDATE_ATTEMPTS = 10  # CAS attempts of a change to one run
 NOT_STARTED = "Its agent did not start."
 NO_ANSWER = "The agent session service did not answer."
+ASKER_NOT_READ = "The work service could not read who asks for this start, so it started no agent: try again."
 NOT_RECORDED = "The work service could not record this start, so it started no agent: start it again."
 # How long a round's head is read on the forge before the builder is told without it.
 ROUND_HEAD_SECONDS = 20.0
@@ -925,7 +925,12 @@ class RunService:
         free place, the one it has when this is a try from the queue (`Run.wait`). `asked`: the stay its agent works on
         began by then."""
         trying = run.wait is not None
-        spec = dataclasses.replace(spec, run_id=run.id, asker=wait.asker)
+        spec = dataclasses.replace(
+            spec,
+            run_id=run.id,
+            asker=wait.asker,
+            ask_right=trying and not wait.entry,
+        )
         if not trying and self._others_wait():
             return await self._wait(run, wait, spec.workspace_id)
         if not await self._record_recipient(run, spec, asked):
@@ -1218,7 +1223,13 @@ class RunService:
         waits for: it keeps who asks (`workspace_id`: the task's)."""
         trying = run.wait is not None
         if not trying and workspace_id is not None:
-            asker = await self._sessions.asker(workspace_id, run.project_id)
+            try:
+                asker = await self._sessions.asker(workspace_id, run.project_id)
+            except Exception:
+                # Never in the queue for nobody: it could then start on another key.
+                log.exception("could not read who asks for %s", run.id)
+                await self._not_queued(run, wait)
+                return Tried.FAILED
             wait = dataclasses.replace(wait, asker=asker)
         person = (
             run.person
@@ -1248,6 +1259,23 @@ class RunService:
         if waits.wait is not None:
             self._places.join(run.id, wait.since, self)
         return Tried.NO_PLACE
+
+    async def _not_queued(self, run: Run, wait: PlaceWait) -> None:
+        """A start or a resume that found no place and can't wait for one either: it failed, and says why."""
+
+        def failed(r: Run) -> Run:
+            if wait.end is not None:
+                why = f"Couldn't resume it: {lower_first(ASKER_NOT_READ)}"
+                return dataclasses.replace(_back_to(r, wait.end), error=why)
+            return dataclasses.replace(
+                r,
+                status=RunStatus.FAILED,
+                error=ASKER_NOT_READ,
+                asked_at=wait.since,
+                secret_keys=(),
+            )
+
+        await self._update(run.id, failed)
 
     def ahead_changed(self, run_id: str) -> None:
         self._spawn(self._record_ahead(run_id))
@@ -1286,7 +1314,8 @@ class RunService:
 
     async def _over(self, run: Run, wait: PlaceWait) -> bool:
         """Whether a start that waits has nothing to start any more: what would have refused it, or stopped it, had it
-        run. Raises when the board can't be read: that decides nothing."""
+        run. Raises when the board can't be read: that decides nothing. A resume by hand is checked by its try, as one
+        with no wait is: what refuses it gives its reason (`_check_resume`)."""
         try:
             task = await self._tasks.task(run.task_id)
         except LookupError:
@@ -1300,6 +1329,8 @@ class RunService:
             or (task.stage_since is not None and task.stage_since > wait.since)
         ):
             return True
+        if wait.end is not None and not wait.entry:
+            return False
         column = task.workflow.column_of(run.agent)
         if column is None or column.id != run.column:
             return True
@@ -1394,7 +1425,8 @@ class RunService:
 
     async def _try_resume(self, run: Run, wait: PlaceWait, end: RunEnd) -> Tried:
         """A resume that waited. One that the work service made by itself and that can't take place any more, or fails,
-        gives a new start, as it does with no wait: the new start has the position of the resume."""
+        gives a new start, as it does with no wait: the new start has the position of the resume, and the ended run
+        says why only when its session was asked and refused."""
         asked, ended = self._clock(), _back_to(run, end)
         instead: AgentPreset | None = None
         async with self._task_lock(run.task_id):
@@ -1415,12 +1447,15 @@ class RunService:
                     ended, ignoring=run.id
                 )
             except RunRefused as refusal:
+                if instead is not None:
+                    log.info("a new agent starts instead of %s: %s", run.id, refusal)
+                    await self._update(run.id, lambda r: _back_to(r, end))
+                    await self._start_instead(run, wait, instead)
+                    return Tried.FAILED
                 why = f"Couldn't resume it: {refusal}"
                 await self._update(
                     run.id, lambda r: dataclasses.replace(_back_to(r, end), error=why)
                 )
-                if instead is not None:
-                    await self._start_instead(run, wait, instead)
                 return Tried.FAILED
             note = (
                 helper_note
@@ -1997,6 +2032,7 @@ class RunService:
                 resuming.note,
                 task_id=run.task_id,
                 asker=wait.asker,
+                ask_right=run.wait is not None and not wait.entry,
             )
         except Exception as error:
             if isinstance(error, SessionFailed):
@@ -2795,14 +2831,13 @@ class RunService:
 
     async def _exited(self, run: Run, state: SessionState) -> None:
         """The session ended by itself. A session is `FAILED` only when its agent never started: its run failed, and says
-        why. A resume that failed leaves its session stopped: its run ended, says why, and can be resumed again."""
+        why. A resume that failed, or that found no login or key it may run on, leaves its session stopped: its run
+        ended, says why, and can be resumed again."""
         assert run.session_id is not None
         failed = state is SessionState.FAILED
         why = await self._sessions.failure(run.session_id)
         reason = why.reason if why is not None else None
-        not_resumed = (
-            not failed and why is not None and (why.lost or why.code == RESUME_FAILED)
-        )
+        not_resumed = not failed and why is not None and why.not_resumed
 
         def ended(r: Run) -> Run:
             if not r.live or r.session_id != run.session_id:

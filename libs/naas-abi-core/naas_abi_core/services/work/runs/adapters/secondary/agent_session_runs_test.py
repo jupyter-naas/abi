@@ -26,6 +26,7 @@ from naas_abi_core.services.agent_session.adapters.secondary.LivePublisherAdapte
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     ASKED_STOP,
+    START_FAILED,
     CapacityError,
     EventKind,
     ServiceNotRunningError,
@@ -34,6 +35,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionEvent,
     SessionNotFoundError,
     SessionState,
+    UsageWait,
 )
 from naas_abi_core.services.agent_session.SessionCredentials import (
     AskedBy,
@@ -41,6 +43,7 @@ from naas_abi_core.services.agent_session.SessionCredentials import (
 )
 from naas_abi_core.services.iam.roles import WORK_ACCOUNT
 from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
+    MAY_NOT_START_IT,
     AgentSessionRunEvents,
     AgentSessionRuns,
     cut_points,
@@ -564,9 +567,27 @@ def _status(state: SessionState) -> tuple[EventKind, dict[str, Any]]:
     [
         (
             [_status(SessionState.STARTING), _error("No sandbox.", "start_failed")],
-            SessionFailure("No sandbox.", "start_failed"),
+            SessionFailure("No sandbox.", "start_failed", at_start=True),
         ),
-        ([_error("Old."), _error("New.")], SessionFailure("New.", None)),
+        (
+            [_error("Old."), _error("New.")],
+            SessionFailure("New.", None, at_start=True),
+        ),
+        # A resume with no login or key to run on, and a login taken from an agent that runs.
+        (
+            [
+                _error("No login.", "login_not_usable"),
+                (EventKind.STATUS, {"state": "stopped", "detail": START_FAILED}),
+            ],
+            SessionFailure("No login.", "login_not_usable", at_start=True),
+        ),
+        (
+            [
+                _error("Not offered.", "login_not_offered"),
+                (EventKind.STATUS, {"state": "stopped", "detail": "login not offered"}),
+            ],
+            SessionFailure("Not offered.", "login_not_offered"),
+        ),
         (
             [_error("No sandbox."), _status(SessionState.FAILED)],
             SessionFailure("No sandbox.", None),
@@ -613,6 +634,68 @@ async def test_a_stop_ends_the_agent_and_is_not_asked_for_one_that_ended(state):
 
     ended = (SessionState.STOPPED, SessionState.CLOSED, SessionState.FAILED)
     assert sessions.stops == ([] if state in ended else [("s1", WORK_ACCOUNT)])
+
+
+@pytest.mark.anyio
+async def test_a_stop_ends_the_wait_of_a_stopped_session_for_a_usage_limit():
+    """It would start again by itself at the reset."""
+    stops: list[str] = []
+
+    class Stopping(Sessions):
+        def stop(self, session_id: str) -> Session:
+            stops.append(session_id)
+            return self.get(session_id)
+
+    waits = replace(
+        a_session(), state=SessionState.STOPPED, usage_wait=UsageWait(until=NOW)
+    )
+
+    await AgentSessionRuns(Stopping(waits), lambda w, p: "c").stop("s1")
+
+    assert stops == ["s1"]
+
+
+@pytest.mark.anyio
+async def test_a_start_by_hand_that_waited_needs_its_persons_right_again():
+    sessions = Asked()
+    allowed = [False]
+
+    def unread(task_id: int) -> bool:
+        raise RuntimeError("the store is down")
+
+    with use_call_context(CallContext(principal=user("usr_mia"))):
+        adapter = AgentSessionRuns(
+            sessions, lambda w, p: "c", may_start=lambda task: allowed[0]
+        )
+        with pytest.raises(SessionFailed) as refused:
+            await adapter.resume("s1", "", task_id=7, ask_right=True)
+        assert str(refused.value) == MAY_NOT_START_IT
+        with pytest.raises(SessionFailed, match="may not start agents"):
+            await adapter.start(_spec(ask_right=True))
+        assert sessions.told == []
+        await adapter.resume("s1", "", task_id=7)  # checked before its call
+        allowed[0] = True
+        await adapter.resume("s1", "", task_id=7, ask_right=True)
+        assert len(sessions.told) == 2
+        adapter = AgentSessionRuns(sessions, lambda w, p: "c", may_start=unread)
+        with pytest.raises(NotAsked, match="the store is down"):
+            await adapter.resume("s1", "", task_id=7, ask_right=True)
+
+
+@pytest.mark.anyio
+async def test_who_asks_is_not_known_when_the_project_is_not_read():
+    """Its person's logins would count as not offered there, and the start would run on another key."""
+
+    def unread(workspace_id: str, project_id: int) -> str:
+        raise RuntimeError("the store is down")
+
+    sessions = Asked()
+    with (
+        use_call_context(CallContext(principal=user("usr_mia"))),
+        pytest.raises(NotAsked, match="the store is down"),
+    ):
+        await AgentSessionRuns(sessions, unread).asker("w", 1)
+    assert sessions.containers == []
 
 
 class Asked:
@@ -739,17 +822,6 @@ def test_a_start_that_waited_says_who_asked_for_it():
     _start(_runs(sessions), _spec(run_id="r2"))
 
     assert told == [AskedBy("u-1", ("a_kind",)), None]
-
-
-@pytest.mark.anyio
-async def test_who_asks_is_known_when_the_project_is_not_read():
-    def unread(workspace: str, project: int) -> str:
-        raise RuntimeError("down")
-
-    sessions = Asked()
-    with use_call_context(CallContext(principal=user("usr_mia"))):
-        assert await AgentSessionRuns(sessions, unread).asker("w", 1) is not None
-    assert sessions.containers == [None]
 
 
 @pytest.mark.anyio

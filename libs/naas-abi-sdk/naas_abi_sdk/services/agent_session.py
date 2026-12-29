@@ -83,7 +83,7 @@ Content = str | list[dict[str, Any]]
 
 # A terminal message, both ways, and a control message (agent_session.proto).
 TERMINAL_MESSAGE_BYTES = 1024 * 1024
-# How long ``take_over`` and ``give_back`` wait: more than the engine's own
+# How long ``take_over``, ``give_back`` and ``stop`` wait: more than the engine's own
 # bound (90 s, then ``TERMINAL_TIMEOUT``: the work goes on).
 TERMINAL_CALL_SECONDS = 120.0
 SUBJECT_PREFIX = "abi.svc.agent_session.v1"
@@ -408,7 +408,7 @@ class AgentSessionService:
         resume loads it again. An agent that its owner holds in a terminal
         goes on; an ended session does not change."""
         request = pb.StopRequest(session_id=session_id)
-        return decode((await self._call("stop", request)).session)
+        return decode((await self._long_call("stop", request, pb.StopResponse)).session)
 
     async def resume(
         self,

@@ -1650,6 +1650,7 @@ class _Followed:
         task_id: int | None = None,
         effort: str | None = None,
         asker: Asker | None = None,
+        ask_right: bool = False,
     ) -> SessionStarted:
         done = self._soon() if task_id is not None else (lambda: None)
         try:
@@ -1659,6 +1660,7 @@ class _Followed:
                 task_id=task_id,
                 effort=effort,
                 asker=asker,
+                ask_right=ask_right,
             )
             if task_id is not None:
                 # A sweep forgets a session once its run ended: the resumed run is followed again.

@@ -22,7 +22,10 @@ from naas_abi_core.services.work.runs.domain.models import (
     SessionUnavailable,
 )
 from naas_abi_core.services.work.runs.domain.places import StartQueue
-from naas_abi_core.services.work.runs.domain.service import RunService
+from naas_abi_core.services.work.runs.domain.service import (
+    ASKER_NOT_READ,
+    RunService,
+)
 from naas_abi_core.services.work.runs.domain.service_test import (
     BRANCH,
     T0,
@@ -66,6 +69,7 @@ class Sessions(InMemoryRuns):
         self.places = places
         self.refused = {}
         self.starts = []  # whom each start or resume that took place was for
+        self.rights_asked = []  # whether it asked again for the right to start runs
 
     async def recipient(self, spec):
         return Recipient(_person.get(), ("KEY",))
@@ -74,11 +78,15 @@ class Sessions(InMemoryRuns):
         if (why := self.refused.get(_person.get())) is not None:
             raise SessionFailed(why)
         given = await super().start(spec)
+        self.rights_asked.append(spec.ask_right)
         self.starts.append((_person.get(), spec.task_id, spec.agent))
         return dataclasses.replace(given, secret_keys=("KEY",))
 
-    async def resume(self, session_id, prompt, task_id=None, asker=None):
+    async def resume(
+        self, session_id, prompt, task_id=None, asker=None, ask_right=False
+    ):
         given = await super().resume(session_id, prompt, task_id, asker=asker)
+        self.rights_asked.append(ask_right)
         self.starts.append((_person.get(), task_id, "resumed"))
         return given
 
@@ -295,6 +303,137 @@ async def test_a_resume_that_waited_says_who_asked_for_it():
 
     assert (await session(w, before.id)).status is RunStatus.RUNNING
     assert w.sessions.resumed_for[-1] == MINE
+
+
+async def stopped_by_you(*tasks, agent="scoping", **settings):
+    """Task 12's agent, which you stopped, in an engine whose only place another agent has."""
+    w = await world(*tasks, task(**OTHER), places=2, **settings)
+    run = await started(w, agent)
+    await rest(w)
+    await w.service.stop(run.id)
+    w.sessions.places = 1
+    w.holder = await started(w, "scoping", 7)
+    assert w.holder.status is RunStatus.RUNNING
+    return w, await session(w, run.id)
+
+
+async def test_only_what_you_asked_for_by_hand_asks_for_your_right_again():
+    """A start or a resume by hand, once it waited. One of the service for a move did not need it with no wait."""
+    w = await full(task())
+    await started(w, "scoping")
+    await rest(w)
+    await frees(w, w.holder)
+    assert w.sessions.rights_asked == [False, True]
+
+    w, run = await stopped_by_you(task())
+    await w.service.resume(run.id)
+    await rest(w)
+    await frees(w, w.holder)
+    assert w.sessions.rights_asked == [False, False, True]
+
+    w, before = await reviewed_once()
+    await frees(w, w.holder)
+    assert (await session(w, before.id)).status is RunStatus.RUNNING
+    assert w.sessions.rights_asked[-1] is False
+
+
+@pytest.mark.parametrize("resumes", [False, True], ids=["start", "resume"])
+async def test_a_wait_for_someone_who_can_not_be_read_fails_and_says_so(resumes):
+    w, before = await stopped_by_you(task())
+    asker = w.sessions.asker
+
+    async def fails(workspace_id, project_id):
+        raise ConnectionError("no answer")
+
+    w.sessions.asker = fails
+    if resumes:
+        run = await w.service.resume(before.id)
+    else:
+        run = await started(w, "scoping")
+    await rest(w)
+
+    now = await session(w, run.id)
+    if resumes:
+        why = "Couldn't resume it: " + ASKER_NOT_READ[0].lower() + ASKER_NOT_READ[1:]
+        kept = dataclasses.replace(before, error=why, version=now.version)
+        assert now == kept
+    else:
+        assert (now.status, now.error) == (RunStatus.FAILED, ASKER_NOT_READ)
+    assert w.queue.size == 0
+    # It can be asked for again.
+    w.sessions.asker = asker
+    again = await started(w, "scoping")
+    await rest(w)
+    assert (await session(w, again.id)).status is RunStatus.WAITING
+
+
+@pytest.mark.parametrize("places", [2, 1], ids=["a place", "no place"])
+async def test_a_builder_of_a_split_task_that_you_resume_runs_also_after_a_wait(places):
+    w, build = await stopped_by_you(task(stage="ready"), agent="build")
+    w.tasks.by_id[13] = subtask(13)
+    change(w, subtasks=(13,))
+    w.sessions.places = places
+
+    await w.service.resume(build.id)
+    await rest(w)
+    w.service.board_changed()
+    await rest(w)
+    if places == 1:
+        assert (await shown(w))[0] == "waiting"
+        await frees(w, w.holder)
+
+    now = await session(w, build.id)
+    assert (now.status, now.error) == (RunStatus.RUNNING, None)
+
+
+@pytest.mark.parametrize("places", [2, 1], ids=["a place", "no place"])
+async def test_an_agent_its_workflow_lost_that_you_resume_runs_also_after_a_wait(
+    places,
+):
+    w, run = await stopped_by_you(task())
+    flow = w.tasks.by_id[12].workflow
+    columns = tuple(
+        dataclasses.replace(
+            column, agents=tuple(a for a in column.agents if a.id != "scoping")
+        )
+        for column in flow.columns
+    )
+    change(w, workflow=dataclasses.replace(flow, columns=columns))
+    w.sessions.places = places
+
+    await w.service.resume(run.id)
+    await rest(w)
+    if places == 1:
+        assert (await shown(w))[0] == "waiting"
+        await frees(w, w.holder)
+
+    assert (await session(w, run.id)).status is RunStatus.RUNNING
+
+
+async def test_a_resume_of_yours_that_a_link_refuses_after_its_wait_says_why():
+    w, build = await stopped_by_you(task(stage="ready"), agent="build")
+    await w.service.resume(build.id)
+    await rest(w)
+    await comes_after(w)
+    await rest(w)
+
+    await frees(w, w.holder)
+
+    now = await session(w, build.id)
+    assert now.status is RunStatus.STOPPED and w.queue.size == 0
+    assert now.error.startswith("Couldn't resume it: #12 waits for 9")
+
+
+async def test_a_round_that_gets_a_new_agent_after_its_wait_says_nothing_on_the_old_one():
+    """The builder built again meanwhile: a new reviewer starts, as with no wait, and nothing failed."""
+    w, before = await reviewed_once()
+    w.service._goes_on = lambda *args: False
+
+    await frees(w, w.holder)
+
+    runs = [r for r in await all_sessions(w) if r.agent == "review"]
+    assert [r.status for r in runs] == [RunStatus.RUNNING, RunStatus.STOPPED]
+    assert runs[1] == dataclasses.replace(before, version=runs[1].version)
 
 
 async def test_a_resume_that_waited_and_is_stopped_is_the_ended_run_it_was():

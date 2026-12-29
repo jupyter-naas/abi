@@ -25,6 +25,7 @@ from naas_abi_core.services.agent_session.tests.support import FAKE
 from naas_abi_core.services.iam.tests.iam_harness import statement
 from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
     MAY_NOT_START,
+    MAY_NOT_START_IT,
 )
 from naas_abi_core.services.work.runs.adapters.secondary.in_memory_source_control import (
     SourceControlWorld,
@@ -507,6 +508,90 @@ def test_a_person_who_lost_the_right_while_the_start_waited_gets_none(engine):
 
         assert failed(world, task_id, "review").error == MAY_NOT_START
         assert len(sessions(world)) == 2
+
+
+def loses_the_right(world: World) -> None:
+    lost = statement("Deny", ["work:StartRun"], ["*"])
+    world.h.grant(world.people["ada"].id, lost)
+
+
+def test_a_start_by_hand_that_waited_needs_the_right_to_start_agents_still(engine):
+    """With no login too. The start that a person's own move caused needs only the right to move, as with no wait."""
+    with engine(1) as world:
+        project_id = project_on(world, REPOSITORY)
+        first, second, third = (
+            task(world, project_id, title) for title in ("One", "Two", "Three")
+        )
+        world.move(first, "scoping")
+        holder = running(world, first, "scoping")
+        with world.as_ada():
+            world.work.start_run(second, "build")
+        waits(world, second, "build", ahead=0)
+        world.move(third, "scoping")
+        waits(world, third, "scoping", ahead=1)
+        loses_the_right(world)
+
+        stops(world, holder)
+
+        refused = failed(world, second, "build")
+        assert refused.error == MAY_NOT_START_IT and refused.session_id is None
+        running(world, third, "scoping")
+
+
+def not_resumed(world: World, task_id: int, agent: str, session_id: str | None) -> Run:
+    """The agent's run that ended with a reason, on its session, and that no other run took the place of."""
+
+    def found() -> Run | None:
+        run = world.run_of(task_id, agent)
+        return run if run is not None and run.status == "exited" else None
+
+    run = world.wait(found, f"the {agent} agent of #{task_id} that ended")
+    assert run.session_id == session_id
+    return run
+
+
+def test_a_second_round_that_waited_for_a_login_that_is_gone_says_so(engine):
+    with engine(1, logins=True) as world:
+        project_id = project_on(world, REPOSITORY)
+        with world.as_ada():
+            login = add_login(world.agent)
+        first, second = task(world, project_id, "One"), task(world, project_id, "Two")
+        world.move(second, "scoping")
+        begun = running(world, second, "scoping")
+        world.move(second, "ready")
+        world.wait(lambda: world.state(begun.session_id) == "stopped", "its stop")
+        world.move(first, "scoping")
+        running(world, first, "scoping")
+        world.move(second, "scoping")
+        waits(world, second, "scoping", ahead=0)
+
+        with world.as_ada():  # the agent that holds the place runs on it too: it stops
+            world.agent.logins.remove_login(login.id)
+
+        run = not_resumed(world, second, "scoping", begun.session_id)
+        assert (
+            run.error == f"Couldn't resume it: {LOGIN_GONE[0].lower()}{LOGIN_GONE[1:]}"
+        )
+        assert credential_of(world, run) == login.id  # on no other key
+
+
+def test_a_second_round_after_an_agent_s_move_says_that_its_login_can_not_run(engine):
+    with engine(4, logins=True) as world:
+        login = on_a_login(world)
+        task_id, build = building(world)
+        world.agent_calls(build.session_id or "", "move", stage="review")
+        review = running(world, task_id, "review")
+        world.wait(lambda: world.state(build.session_id) == "stopped", "its stop")
+        store = world.agent.logins.store
+        store.put_login(store.get_login(login).but(state=LoginState.REJECTED))
+
+        world.agent_calls(review.session_id or "", "note", body="Fix the check.")
+        world.agent_calls(review.session_id or "", "move", stage="in_progress")
+
+        run = not_resumed(world, task_id, "build", build.session_id)
+        assert (run.error or "").startswith("Couldn't resume it: ")
+        assert "paste a token again in Account › Logins" in (run.error or "")
+        assert credential_of(world, run) == login
 
 
 def test_a_start_that_waited_after_a_move_of_the_service_uses_no_login(engine):

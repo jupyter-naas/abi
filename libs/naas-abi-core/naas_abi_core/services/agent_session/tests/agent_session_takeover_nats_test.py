@@ -306,6 +306,15 @@ def test_take_over_and_give_back_wait_more_than_the_client_s_deadline(served):
     assert client.give_back(session.id).state == SessionState.IDLE
 
 
+def test_a_stop_waits_more_than_the_client_s_deadline(served):
+    """The engine gives the turn its time to end first."""
+    service = served.service
+    client = served.client(ANONYMOUS_PRINCIPAL.id, timeout_seconds=1.0)
+    session = with_a_turn(service)
+    _slowed(service.runner, "_cancel_and_halt", 1.5)
+    assert client.stop(session.id).state == SessionState.STOPPED
+
+
 def test_the_engine_s_bound_answers_terminal_timeout_over_nats(
     served, remote, monkeypatch
 ):

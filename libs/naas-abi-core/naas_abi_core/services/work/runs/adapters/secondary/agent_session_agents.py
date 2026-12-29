@@ -164,6 +164,7 @@ class AgentSessionAgents(AgentSessionRuns):
         task_id: int | None = None,
         effort: str | None = None,
         asker: Asker | None = None,
+        ask_right: bool = False,
     ) -> SessionStarted:
         try:
             before = await self._session(session_id)
@@ -172,7 +173,9 @@ class AgentSessionAgents(AgentSessionRuns):
         if before is not None and before.state == AgentState.STOPPED:
             self._resumed[session_id] = (before.last_seq, time.monotonic())
         try:
-            return await super().resume(session_id, prompt, task_id, effort, asker)
+            return await super().resume(
+                session_id, prompt, task_id, effort, asker, ask_right
+            )
         except SessionFailed:
             self._resumed.pop(session_id, None)
             raise

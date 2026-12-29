@@ -98,6 +98,9 @@ ENGINE_SHUTDOWN = "engine shutdown"
 TAKEN_OVER_STOP = "taken over"
 MACHINE_LOST = "machine offline"
 ASKED_STOP = "stopped"  # ``AgentSessions.stop``
+# The detail of the ``status`` event of an agent that did not come up, after its
+# ``error`` event (not a clean stop).
+START_FAILED = "start failed"
 CLEAN_STOPS = frozenset(
     {
         IDLE_STOP,
@@ -949,6 +952,7 @@ TERMINAL_MESSAGE_BYTES = 1024 * 1024
 # ``TERMINAL_TIMEOUT`` (the work goes on), and how long a client waits for
 # one: more, so that the engine's answer comes first. Both stop an agent and
 # start a process in its sandbox (the history's replay, the TUI, the agent).
+# A client waits as long for a ``stop``, which gives the turn its time to end.
 TERMINAL_ENGINE_SECONDS = 90.0
 TERMINAL_CALL_SECONDS = 120.0
 

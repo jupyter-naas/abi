@@ -513,6 +513,8 @@ class SessionStart:
     organisation_id: str | None = None  # an organisation coordinator's scope
     on_behalf_of: str | None = None  # the principal id a Master runs for
     asker: Asker | None = None  # of a start that waited (`PlaceWait.asker`)
+    # A start by hand that waited: its person's right to start runs on the task is read again before it.
+    ask_right: bool = False
 
 
 @dataclass(frozen=True)
@@ -1500,16 +1502,21 @@ SANDBOX_REPLACED = "replaced"
 
 # The code of a session whose resume failed: it stays stopped, and can be resumed again.
 RESUME_FAILED = "resume_failed"
+# The codes of a start that found no login or key it may run on, or that the workspace's offer refused. Not
+# `usage_limit`: that session goes on by itself at the reset.
+REFUSED_STARTS = LASTING_FAILURES | {"login_not_in_person", "offer_refused"}
 
 
 @dataclass(frozen=True)
 class SessionFailure:
     """Why an agent session failed or stopped, as the agent session service said it: its text, its code and, for a lost
-    conversation, what it says of its sandbox (`replaced`, `kept`)."""
+    conversation, what it says of its sandbox (`replaced`, `kept`). `at_start`: its agent did not come up (a login can
+    be refused to an agent that runs, too)."""
 
     reason: str | None = None
     code: str | None = None
     sandbox: str | None = None
+    at_start: bool = False
 
     @property
     def lost(self) -> bool:
@@ -1521,6 +1528,15 @@ class SessionFailure:
         """The sandbox that held the lost conversation is gone, and an empty one took its place. False in doubt: files
         that were not pushed may still be in it."""
         return self.lost and self.sandbox == SANDBOX_REPLACED
+
+    @property
+    def not_resumed(self) -> bool:
+        """The resume of an ended session did not bring its agent back."""
+        return (
+            self.lost
+            or self.code == RESUME_FAILED
+            or (self.at_start and self.code in REFUSED_STARTS)
+        )
 
     @property
     def said(self) -> str:

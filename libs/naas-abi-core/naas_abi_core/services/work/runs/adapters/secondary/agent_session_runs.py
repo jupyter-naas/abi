@@ -72,6 +72,7 @@ from naas_abi_core.services.agent_session.adapters.secondary.LivePublisherAdapte
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     CLEAN_STOPS,
+    START_FAILED,
     AgentSessionError,
     CapacityError,
     EventKind,
@@ -119,6 +120,7 @@ NOT_ASKED = "The work service could not read the task's project: {reason}"
 RIGHT_NOT_READ = (
     "The work service could not read whether you may start agents on the task: {reason}"
 )
+MAY_NOT_START_IT = "You may not start agents on this task any more, so the agent you asked for did not start."
 MAY_NOT_START = (
     "You may not start agents on this task any more. The next agent starts in your name and on your login, so it did "
     "not start."
@@ -174,7 +176,8 @@ class AgentSessionRuns:
     `usable(person, container, keys)`: the keys of these the person may `Use` in the container now (sync, in a worker
     thread; it raises when it can't tell); None: each counts (no secret service to ask). `may_start(task_id)`: whether
     the caller's person may start runs on the task now (sync, in a worker thread; it raises when it can't tell): asked
-    for a start that an agent's move caused on that person's login; None: not asked."""
+    for a start that an agent's move caused on that person's login, and for one by hand that waited (`ask_right`);
+    None: not asked."""
 
     def __init__(
         self,
@@ -231,7 +234,7 @@ class AgentSessionRuns:
             if repository:
                 self._ensure_forge_user(repository)
             with inside(container), _asked(spec.asker):
-                self._check_right(spec.task_id)
+                self._check_right(spec.task_id, spec.ask_right)
                 session = self._sessions.start(
                     workspace_id=workspace_id,
                     profile_id=profile,
@@ -277,7 +280,8 @@ class AgentSessionRuns:
             return Recipient(owner, None)
 
     async def asker(self, workspace_id: str, project_id: int) -> Asker | None:
-        """None too when the service runs in another process: a start that waited can't tell it who asked."""
+        """None too when the service runs in another process: a start that waited can't tell it who asked. A project
+        that can't be read is an error: its person's logins would count as not offered there."""
         read = getattr(self._sessions, "who_asks", None)
         if read is None:
             return None
@@ -285,12 +289,8 @@ class AgentSessionRuns:
         def asks() -> Asker | None:
             try:
                 container = self._project_container(workspace_id, project_id)
-            except Exception:
-                log.warning(
-                    "work: the project of a start that waits was not read",
-                    exc_info=True,
-                )
-                container = None
+            except Exception as error:
+                raise NotAsked(NOT_ASKED.format(reason=error)) from error
             asked = read(container)
             if asked is None:
                 return None
@@ -304,11 +304,12 @@ class AgentSessionRuns:
         read = getattr(self._sessions, "agent_asks", None)
         return follows(None if read is None else read(session_id))
 
-    def _check_right(self, task_id: int | None) -> None:
-        """A start that the move of a task's agent asked for, on its person's login, needs that person's right to start
-        runs on the task, as it is now (sync, in the call's context)."""
+    def _check_right(self, task_id: int | None, ask_right: bool) -> None:
+        """A start that the move of a task's agent asked for, on its person's login, and one by hand that waited
+        (`ask_right`) need that person's right to start runs on the task, as it is now (sync, in the call's context)."""
         asked = current_asked()
-        if asked is None or asked.login is None:
+        followed = asked is not None and asked.login is not None
+        if not (followed or ask_right):
             return
         if self._may_start is None or task_id is None:
             return
@@ -317,7 +318,7 @@ class AgentSessionRuns:
         except Exception as error:
             raise NotAsked(RIGHT_NOT_READ.format(reason=error)) from error
         if not allowed:
-            raise SessionFailed(MAY_NOT_START)
+            raise SessionFailed(MAY_NOT_START_IT if ask_right else MAY_NOT_START)
 
     def _ensure_forge_user(self, repository: str) -> None:
         """The caller's person's forge user and its access to `repository`, before their session clones it: its git
@@ -361,9 +362,10 @@ class AgentSessionRuns:
         task_id: int | None = None,
         effort: str | None = None,
         asker: Asker | None = None,
+        ask_right: bool = False,
     ) -> SessionStarted:
         with _asked(asker):
-            await asyncio.to_thread(self._check_right, task_id)
+            await asyncio.to_thread(self._check_right, task_id, ask_right)
             return await self._resume(session_id, prompt, effort)
 
     async def _resume(
@@ -428,8 +430,8 @@ class AgentSessionRuns:
             if isinstance(failed.__cause__, SessionNotFoundError):
                 raise SessionFailed(NOT_READ) from failed.__cause__
             raise
-        if run_state(session.state).ended:
-            return  # ended already: nothing to stop
+        if run_state(session.state).ended and session.usage_wait is None:
+            return  # ended already: nothing to stop. One that waits for a usage limit would start again by itself
         await _as_account(lambda: self._sessions.stop(session_id))
 
     async def state(self, session_id: str) -> SessionState | None:
@@ -489,17 +491,23 @@ def _last_failure(sessions: Any, session_id: str) -> SessionFailure | None:
         after_seq=max(0, session.last_seq - FAILURE_EVENTS),
         limit=FAILURE_EVENTS,
     )
+    # What the last status says: a start that failed writes one after its error.
+    ended_as: str | None = None
     for event in reversed(list(events)):
         if event.kind is EventKind.STATUS and (
             event.data.get("state") in UP_STATES
             or event.data.get("detail") in CLEAN_STOPS
         ):
             return None
+        if event.kind is EventKind.STATUS and ended_as is None:
+            ended_as = str(event.data.get("detail") or "")
         if event.kind is EventKind.ERROR:
             return SessionFailure(
                 str(event.data.get("message") or "").strip() or None,
                 str(event.data.get("code") or "") or None,
                 str(event.data.get("sandbox") or "") or None,
+                # An offer that refuses a stopped session's start writes no status after its error.
+                at_start=ended_as in (None, START_FAILED),
             )
     return None
 

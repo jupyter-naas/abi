@@ -37,6 +37,7 @@ class RefusingRuns:
         task_id: int | None = None,
         effort: str | None = None,
         asker: Asker | None = None,
+        ask_right: bool = False,
     ) -> SessionStarted:
         raise SessionFailed(NOT_AVAILABLE)
 
