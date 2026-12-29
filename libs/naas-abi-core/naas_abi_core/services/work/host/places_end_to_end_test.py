@@ -227,6 +227,42 @@ def test_a_second_round_that_finds_no_place_resumes_its_session_later(engine):
         assert [r.id for r in runs(world, task_id)] == [before.id]
 
 
+def test_a_start_and_a_resume_by_hand_from_ready_wait_in_the_next_column(engine):
+    """The task moves at once, and its build waits there: the move does not end the wait that it began."""
+    with engine(1) as world:
+        project_id = project_on(world, REPOSITORY)
+        first, second = task(world, project_id, "One"), task(world, project_id, "Two")
+        world.move(second, "scoping")
+        holder = running(world, second, "scoping")
+
+        with world.as_ada():
+            world.work.start_run(first, "build")
+        waits(world, first, "build", ahead=0)
+        assert world.stage(first) == "in_progress"
+        world.host.run_settled()
+        stops(world, holder)
+        begun = running(world, first, "build")
+
+        world.move(first, "ready")
+        world.wait(lambda: world.state(begun.session_id) == "stopped", "its stop")
+        world.move(second, "ready")
+        world.move(second, "scoping")
+        holder = running(world, second, "scoping")
+
+        async def resumes() -> Any:
+            return await (await world.host.workspace(WS)).runs.resume(begun.id)
+
+        with world.as_ada():
+            world.host.run(resumes)
+        waits(world, first, "build", ahead=0)
+        assert world.stage(first) == "in_progress"
+        world.host.run_settled()
+        stops(world, holder)
+
+        again = running(world, first, "build")
+        assert (again.id, again.session_id) == (begun.id, begun.session_id)
+
+
 def test_a_restart_keeps_a_wait_and_its_person(engine):
     with engine(1) as world:
         project_id = project_on(world, REPOSITORY)
