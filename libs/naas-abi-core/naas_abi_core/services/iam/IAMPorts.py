@@ -1327,15 +1327,30 @@ class PolicySource(ABC):
 
 
 @dataclass(frozen=True)
+class ActionOrigin:
+    """A policy that allows a principal an action by itself, and the group it reaches
+    them through: None when it is attached to them, or everyone's (``builtin.self``)."""
+
+    policy_id: str
+    group_id: str | None = None
+
+
+@dataclass(frozen=True)
 class GrantableAction:
     """An action held at a scope, on these resource patterns (``${scope}/…``):
     by the caller, who may grant it (``grantable``), or by a principal
     (``effective_actions``). ``excluded`` are the patterns a Deny of theirs takes
-    back, written as the resources are where they fall under the scope."""
+    back, written as the resources are where they fall under the scope.
+
+    Said by ``effective_actions(origins=True)`` alone: ``everywhere``, whether it is
+    held on every resource of the action's types in that container (not in those under
+    it), what is sealed aside, or on some only (also when the proof is too long), and ``origins``, where it comes from."""
 
     action: str
     resources: tuple[str, ...]
     excluded: tuple[str, ...] = ()
+    everywhere: bool | None = None
+    origins: tuple[ActionOrigin, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1483,7 +1498,7 @@ class IIAMService(ABC):
 
     @abstractmethod
     def effective_actions(
-        self, scope: str, *, principal_id: str | None = None
+        self, scope: str, *, principal_id: str | None = None, origins: bool = False
     ) -> list[GrantableCatalog]:
         """What the caller, or ``principal_id`` (IAM's id, or a user by the id
         Nexus names them), may do at ``scope`` (a container, or the platform):
@@ -1494,7 +1509,9 @@ class IIAMService(ABC):
         ``grantable``, it counts what was only given to the principal, which is
         theirs to use and not to grant. Asking about oneself needs no permission;
         about another, ``iam:ListAttachments`` on them at ``scope``, which its
-        admins hold."""
+        admins hold. With ``origins``, each action says the policies it comes from,
+        the group each is reached through, and whether it is held on everything
+        there (``GrantableAction``)."""
 
     @abstractmethod
     def list_resources(

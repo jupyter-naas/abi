@@ -85,6 +85,7 @@ from naas_abi_core.services.iam.iam_catalog import CATALOG, SEALS
 from naas_abi_core.services.iam.IAMPorts import (
     KIND_PREFIXES,
     MOVE_COUNTS,
+    ActionOrigin,
     Attachment,
     AuditEvent,
     Bound,
@@ -4243,25 +4244,39 @@ class IAMService(IIAMService, PolicySource):
         return holdings.grantable(scope, parents=chain)
 
     def _held_there(
-        self, holdings: grants.Holdings, scope: str
+        self, holdings: grants.Holdings, scope: str, *, origins: bool = False
     ) -> list[GrantableCatalog]:
         """``holdings.grantable(scope)``, kept for whoever holds the same at such a
         container: the graphs of what each person may do (#2236) ask it of every
-        membership of the platform."""
+        membership of the platform. With ``origins``, the same, whatever the policies
+        and groups each holds it through: theirs are named in the answer."""
         catalogs = tuple(self._registry.all())
-        key = holdings.seen_from(scope)
+        mine: tuple[ActionOrigin, ...] = ()
+        if origins:
+            seen, mine = holdings.seen_with_origins(scope)
+        else:
+            seen = holdings.seen_from(scope)
 
-        def read() -> tuple[tuple[ActionCatalog, ...], list[GrantableCatalog]]:
-            return catalogs, holdings.grantable(scope)
+        def read() -> tuple[
+            tuple[ActionCatalog, ...],
+            tuple[ActionOrigin, ...],
+            list[GrantableCatalog],
+        ]:
+            if origins:
+                held = self._held_there(holdings, scope)
+                return catalogs, mine, holdings.with_origins(scope, held)
+            return catalogs, (), holdings.grantable(scope)
 
-        of, found = self._held.get(key, read)
+        of, theirs, found = self._held.get((origins, seen), read)
         if of != catalogs:  # a catalog was registered since
             self._held.clear()
-            _of, found = self._held.get(key, read)
+            _of, theirs, found = self._held.get((origins, seen), read)
+        if theirs != mine:
+            return grants.renamed(found, dict(zip(theirs, mine)))
         return list(found)
 
     def effective_actions(
-        self, scope: str, *, principal_id: str | None = None
+        self, scope: str, *, principal_id: str | None = None, origins: bool = False
     ) -> list[GrantableCatalog]:
         """What the caller, or ``principal_id``, may do at ``scope``
         (``IIAMService.effective_actions``): ``grantable``'s reading of a
@@ -4289,7 +4304,9 @@ class IAMService(IIAMService, PolicySource):
                     "What a user or a service account may do is read, not a group"
                 )
             ctx = CallContext(principal=_call_principal(record))
-        return self._held_there(self._holdings(ctx, scope, given=True), scope)
+        return self._held_there(
+            self._holdings(ctx, scope, given=True), scope, origins=origins
+        )
 
     def _grantable_anywhere(self) -> list[GrantableCatalog]:
         """What the caller may grant at ``${my workspaces}``, which may reach any
@@ -4700,6 +4717,7 @@ class IAMService(IIAMService, PolicySource):
                 principal_id=subject.principal_id,
                 user_id=user_id,
                 policy_id=effective.policy_id,
+                group_id=effective.via_group,
             )
             for effective in subject.statements
             # What was given to a container's members is not theirs to give.

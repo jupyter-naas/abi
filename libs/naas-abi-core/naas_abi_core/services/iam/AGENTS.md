@@ -1876,6 +1876,11 @@ under-reports like `grantable`'s. About oneself it needs no action; about anothe
 `iam:ListAttachments` on them at the scope, else they are not found. Both share `_held_there`: the
 answer is kept for whoever holds the same at a container of the same type
 (`Holdings.seen_from`), so a workspace's members cost one computation, not one each.
+With `origins=True`, each action also says where it comes from, `origins`: the policies that each
+allow it there by themselves and the group each is reached through (`ActionOrigin`, ids only, those
+`explain` names), and `everywhere`: whether it is held on every resource of its types in that
+container (what is sealed, and what sits at the platform alone, aside) or on some only, one's own
+or a named one. Kept for whoever holds it through the same policies and groups.
 
 `iam.grantable("${my workspaces}")` is what may be granted there, which may be any
 container: per catalog, each action and the patterns a role writes for it
@@ -2009,6 +2014,7 @@ iam.explain(action, resource, principal_id=...)  # needs iam:Explain on the prin
 iam.grantable(scope)  # what the caller may grant there (needs no permission)
 iam.effective_actions(scope)  # what the caller may do there (needs no permission)
 iam.effective_actions(scope, principal_id=...)  # ... someone else: iam:ListAttachments
+iam.effective_actions(scope, origins=True)  # ... and from which policies and groups
 iam.grantable(scope, parent=policy_id)  # ... in a sub-policy of policy_id
 iam.grantable(
     scope, parent=policy_id, derive=True

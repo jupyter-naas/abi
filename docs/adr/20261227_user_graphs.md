@@ -1,7 +1,7 @@
 # The graph of a person: what each one may do on the platform, for them alone
 
 - **Status:** Accepted
-- **Date:** 2026-12-27
+- **Date:** 2026-12-27, completed 2026-12-28 (#2347: points 10 to 13)
 - **Relates to:** #2236 (this), after #2235
   ([20261223_platform_graphs.md](20261223_platform_graphs.md), whose builder, terms, seal and sync
   it uses) and #2234 ([20261223_platform_ontology.md](20261223_platform_ontology.md)).
@@ -29,9 +29,8 @@ on one resource, `grantable` for what one may give to others.
    workspace: their person and account, the organizations and workspaces they belong to, their role
    in each. From each role, `abi:grantsPermission` leads to the permissions IAM gives *them* there
    and `abi:opensService` to their services; from each workspace, `nexus:hasPart` leads to the
-   features they can use there. It names nobody else, and holds types, never an event. An action
-   allowed on some things only (one's own conversations) is listed: the graph says which actions,
-   not on what.
+   features they can use there. It names nobody else, and holds types, never an event. Points 11 to
+   13 complete it.
    `<id>` is the id Nexus's calls name the person by (`users.id`), as for My Drive.
 4. **IAM seals its reads to that person.** A seal could only name an owner; `Seal.person` leaves what
    a pattern names to the one person it is about. "Every graph", the platform admin's right, does not
@@ -73,12 +72,41 @@ on one resource, `grantable` for what one may give to others.
    services each role opens, and expanding a role, a service or a feature loads them.
    *Not chosen:* a general limit on links per individual. Most services hold few permissions, so
    half of a member's would still be drawn, and every other graph would open differently.
-10. **Access, activity and contents are separate graphs; "My graph" will be the view over them.**
+10. **Access and contents are separate graphs; "My graph" will be the view over them (#2347).**
    This graph is dropped and written whole when a right changes, sealed against every write, left
    out of the snapshots, and bounded by what the platform has, not by what the person does. What a
-   person does and makes has the opposite needs: it grows without limit, is appended to, and must
-   be in the snapshots. One graph for both would rewrite, on each change of role, all a person has.
-   The same IRI names the person in each, so a view joins them without copying: #2347.
+   person makes grows without limit: one graph for both would rewrite, on each change of role, all
+   a person has. The same IRI names the person in each, so a view joins them without copying.
+   What a person *does* is no graph (decided 2026-12-28): it is in Nexus's database for 400 days
+   already (`analytics_activity_events`), a graph of it would repeat it, and its events lead to the
+   person and to little else. Measured on Fuseki with 150 people at 10 events a day over 400 days:
+   4.2 M triples instead of 0.9 M, 1.6 GB instead of 0.3 GB, and a daily compaction, which holds
+   back the writes, of about 3 minutes instead of 17 s. "My graph" will read recent activity from the
+   database. The contents will be written from the database too, so they stay out of the snapshots.
+11. **It says what the person can use** (#2347): of the agents, apps, ontologies, models and given
+   graphs each workspace offers, the ones they may use there, linked from the workspace as its own
+   graph links them (`IdentityOffer`, `PlatformGraphBuilder.offer`). For agents, apps and
+   ontologies that is the offer met with the patterns `effective_actions` already gives
+   (`workspace_offer.usable_items`, `usable_ids`), which costs no other question to IAM; the models
+   are also those the person's model sets let them chat with, and the graphs those they may query.
+   A module or "every model" of which something is refused them is named item by item instead,
+   from what the deployment has (`container_defaults.deployment_known`).
+   The workspace's own graphs are one individual, "Every graph of <W>", for whoever reads them all.
+   *Not chosen:* naming each of them, which would write the graph of every member whole again each
+   time a graph is made. Not said: the agents built inside a workspace, which the workspace's own
+   graph does not name either.
+12. **It says where each right comes from** (#2347). `effective_actions(origins=True)` adds to each
+   action the policies that allow it there by themselves, and the group each is reached through: ids
+   only, those `explain` names. In the graph, the role `abi:isGrantedBy` each policy and
+   `abi:isGrantedThrough` each group (`abi:IAMGroup`), the group `abi:holdsPolicy` the policy, and
+   the policy `abi:grantsPermission` what it gives. So a person reads the names of the groups they
+   are in and of the policies that reach them; no other member is named. What a Deny takes away is
+   not there, and no Deny is said.
+   *Not chosen:* working it out in Nexus from the attachments, a second evaluator.
+13. **It tells a permission on everything from one on some things only** (#2347):
+   `abi:grantsPermission` or, instead, `abi:grantsPermissionOnSome`. IAM says which
+   (`GrantableAction.everywhere`): everything is every resource of the action's types in the
+   container, what is sealed aside. On which things is said only for what a workspace offers.
 
 `user_feature_flags` stays as it is, and the sync calls it: it asks one `filter` for the features of
 every workspace listed, where `effective_actions` would be one call per workspace, and the graph
@@ -91,6 +119,13 @@ then says exactly what the pages show.
   about 4,200 triples (6,100 at most) and writes in about 0.3 s; the first sync writes the 287 of
   them in about 80 s, on top of the 34 s of the other graphs; a sync where nothing changed takes
   0.2 s more than what asking IAM costs.
+- With what they can use and where it comes from (#2347), the same size of install (300 people,
+  1,000 memberships, 100 workspaces) with the groups, levels and offers Nexus makes, against the
+  code before on the same machine: asking IAM takes 14.9 s instead of 12.2 the first time, 10.5
+  instead of 8.5 after; a person's graph is about 4,600 triples instead of 3,700 (7,300 at most
+  instead of 6,000); the first sync with everyone's graph takes 88 s instead of 72. IAM works the
+  origins out once for all who hold the same, whichever groups they hold it through
+  (`Holdings.seen_with_origins`).
 - "Every graph" is no longer true of a platform admin, so the triple store cannot skip its checks
   for them. A query that says its graphs by `FROM` is told apart without parsing (0.5 ms against
   0.3); one that says them by `GRAPH` or `VALUES` is parsed the first time (5 to 10 ms) and kept.
@@ -101,6 +136,7 @@ then says exactly what the pages show.
 - A person an administrator suspends keeps their graph, and cannot sign in to read it.
 - Someone with direct access to the store's files or to Nexus's database reads everything in them,
   these graphs included: IAM guards what goes through the platform.
-- Tests: core `grant_contract.run_effective_actions` (in process and over NATS),
+- Tests: core `grant_contract.run_effective_actions` and
+  `run_effective_actions_say_where_they_come_from` (in process and over NATS),
   `TripleStoreService_authorization_test.py`; Nexus `identity_graph/platform_graphs_test.py`,
-  `graph/platform_graphs_access_test.py`.
+  `identity_graph__secondary_adapter__access_test.py`, `graph/platform_graphs_access_test.py`.

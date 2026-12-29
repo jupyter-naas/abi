@@ -360,6 +360,16 @@ message GrantableAction {
   repeated string resources = 2;
   // What a Deny of the caller takes back from resources.
   repeated string excluded = 3;
+  // EffectiveActionsRequest.origins only: whether it is held on every resource of
+  // the action's types there, and where it comes from.
+  optional bool everywhere = 4;
+  repeated ActionOrigin origins = 5;
+}
+// A policy that allows an action by itself, and the group it was reached through.
+message ActionOrigin {
+  string policy_id = 1;
+  // Empty: attached to the principal, or everyone's.
+  string group_id = 2;
 }
 message GrantableCatalog {
   string service = 1;
@@ -387,6 +397,8 @@ message EffectiveActionsRequest {
   // Whose. Empty: the caller, who needs no iam: action for it; about another,
   // iam:ListAttachments on them at the scope.
   string principal_id = 3;
+  // Say, for each action, everywhere and origins.
+  bool origins = 4;
 }
 message EffectiveActionsResponse {
   abi.common.v1.CallError error = 1;
