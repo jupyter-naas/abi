@@ -83,6 +83,8 @@ export const LEGACY_WORKSPACE_SETTINGS_SLUGS: readonly string[] = [
   'permissions',
   // Analytics of the workspace (Platform Settings' own is /settings/analytics, which wins).
   'analytics',
+  // Announcements of the workspace (Platform Settings' own is /settings/announcements, which wins).
+  'announcements',
   // Access of the workspace (Platform Settings' own is /settings/access).
   'policies',
   'groups',

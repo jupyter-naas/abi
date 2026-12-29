@@ -1563,6 +1563,42 @@ class WorkspaceHomeWidgetsModel(Base):
     updated_by = Column(String(255), nullable=True)
 
 
+class AnnouncementModel(Base):
+    """A message an administrator shows in a banner (migration 0093): at the platform when it
+    names neither an organization nor a workspace. Datetimes are naive UTC."""
+
+    __tablename__ = "announcements"
+    __table_args__ = (Index("idx_announcements_state_ends", "state", "ends_at"),)
+
+    id = Column(String(64), primary_key=True)
+    organization_id = Column(String, ForeignKey("organizations.id", ondelete="CASCADE"))
+    workspace_id = Column(String, ForeignKey("workspaces.id", ondelete="CASCADE"))
+    kind = Column(String(16), nullable=False)
+    title = Column(String(255), nullable=False)
+    message = Column(Text, nullable=False, default="")
+    starts_at = Column(DateTime, nullable=True)
+    ends_at = Column(DateTime, nullable=False)
+    state = Column(String(16), nullable=False)
+    revision = Column(Integer, nullable=False, default=1)
+    published_at = Column(DateTime, nullable=True)
+    # No foreign key: what a removed account announced stays as it was.
+    created_by = Column(String(255), nullable=True)
+    created_at = Column(DateTime, nullable=False)
+    updated_at = Column(DateTime, nullable=False)
+
+
+class AnnouncementClosingModel(Base):
+    """The last revision of an announcement a person closed (migration 0093)."""
+
+    __tablename__ = "announcement_closings"
+
+    announcement_id = Column(
+        String(64), ForeignKey("announcements.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id = Column(String, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    revision = Column(Integer, nullable=False)
+
+
 class FileArchiveJobModel(Base):
     """A folder archive a person asked for: built into object storage by a worker,
     downloaded by them until ``expires_at``. Datetimes are naive UTC."""

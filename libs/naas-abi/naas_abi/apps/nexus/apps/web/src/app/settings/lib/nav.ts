@@ -24,6 +24,7 @@ import {
   LayoutGrid,
   LockKeyhole,
   Mail,
+  Megaphone,
   MessagesSquare,
   Network,
   Workflow,
@@ -56,6 +57,7 @@ import {
   systemViewPath,
   type SystemView,
 } from '../system/system-tabs';
+import { MANAGE_PLATFORM_ANNOUNCEMENTS, PLATFORM_ANNOUNCEMENTS_PATH } from '../announcements/announcements-path';
 import { PLATFORM_ANALYTICS_PATH } from '../analytics/analytics-path';
 import { PLATFORM_WORKFLOWS_PATH } from '../resources/workflows/workflows-path';
 import { PLATFORM_DRIVES_PATH } from '../drives/drives-model';
@@ -228,6 +230,15 @@ export const LANGUAGE_ITEM: PlatformSettingsNavItem = {
   needs: { action: UPDATE_PLATFORM_LANGUAGES },
 };
 
+/** The banner everyone signed in sees: for whoever may write it. */
+export const ANNOUNCEMENTS_ITEM: PlatformSettingsNavItem = {
+  id: 'announcements',
+  labelKey: 'announcements',
+  href: PLATFORM_ANNOUNCEMENTS_PATH,
+  icon: Megaphone,
+  needs: { action: MANAGE_PLATFORM_ANNOUNCEMENTS },
+};
+
 export const ORGANIZATIONS_ITEM: PlatformSettingsNavItem = {
   id: 'organizations',
   labelKey: 'organizations',
@@ -365,6 +376,7 @@ const PADDED_ITEM_IDS: ReadonlySet<string> = new Set([
   GENERAL_ITEM.id,
   THEME_ITEM.id,
   LANGUAGE_ITEM.id,
+  ANNOUNCEMENTS_ITEM.id,
   ORGANIZATIONS_ITEM.id,
   USERS_ITEM.id,
   ANALYTICS_ITEM.id,
@@ -385,7 +397,16 @@ export const platformSettingsGroups: PlatformSettingsNavGroupDef[] = [
   {
     // No heading: the Platform tab names it, as an organization's first group.
     labelKey: null,
-    items: [GENERAL_ITEM, THEME_ITEM, LANGUAGE_ITEM, ORGANIZATIONS_ITEM, USERS_ITEM, GROUPS_ITEM, ANALYTICS_ITEM],
+    items: [
+      GENERAL_ITEM,
+      THEME_ITEM,
+      LANGUAGE_ITEM,
+      ANNOUNCEMENTS_ITEM,
+      ORGANIZATIONS_ITEM,
+      USERS_ITEM,
+      GROUPS_ITEM,
+      ANALYTICS_ITEM,
+    ],
   },
   {
     labelKey: 'access',

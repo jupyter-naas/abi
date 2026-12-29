@@ -251,6 +251,14 @@ def test_access_says_who_changes_the_languages(world):
         assert actions["nexus:UpdatePlatformLanguages"] is False, user
 
 
+def test_access_says_who_announces_to_the_platform(world):
+    """Platform Settings > Announcements shows for ``nexus:ManagePlatformAnnouncements``."""
+    name = "nexus:ManagePlatformAnnouncements"
+    assert get(world, "/access").json()["actions"][name] is True
+    for user in ("admin", "owner", "lister", "stranger"):
+        assert get(world, "/access", user).json()["actions"][name] is False, user
+
+
 PLATFORM_ONLY = (
     "iam:ListPrincipals",
     "iam:CreateServiceAccount",
