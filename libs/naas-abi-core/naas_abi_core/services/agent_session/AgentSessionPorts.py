@@ -759,7 +759,9 @@ class FeatureNotOfferedError(AgentSessionError):
 
 
 class ServiceNotRunningError(AgentSessionError):
-    """The runner is not started on this engine (it does not serve)."""
+    """This engine does not serve sessions now: its runner is not started, or it
+    cannot check the workspace's offer (yet). Nothing was done, and nobody said
+    no: the same call may work later."""
 
     code = "UNAVAILABLE"
     status = 503

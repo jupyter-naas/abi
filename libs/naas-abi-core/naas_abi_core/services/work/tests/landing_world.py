@@ -41,6 +41,7 @@ from naas_abi_core.services.agent_session.adapters.secondary.LivePublisherAdapte
 )
 from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
     FakeClock,
+    OfferCheckStaticAdapter,
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     EventKind,
@@ -233,6 +234,29 @@ FEATURES = dataclasses.replace(
     ),
     actions=(*NEXUS.actions, ActionSpec("UseFeature", "read", ("feature",))),
 )
+
+
+AGENT_SESSIONS = "agent_session"  # the feature
+
+
+def uses_the_features(h: IAMHarness, person: str, workspace: str) -> None:
+    """The person may use Work and the agent sessions in the workspace, as a level gives them on a real server."""
+    switches = [f"${{scope}}/nexus:feature/{key}" for key in ("work", AGENT_SESSIONS)]
+    h.grant(person, statement("Allow", ["nexus:UseFeature"], switches), scope=workspace)
+
+
+class WorkspaceOffers(OfferCheckStaticAdapter):
+    """Each workspace offers the agent sessions, and IAM says who may use them, asked in the call's own context as
+    Nexus asks it: the account that makes the call and its person each need the right."""
+
+    def __init__(self, iam: IAMService) -> None:
+        super().__init__()
+        self._iam = iam
+
+    def caller_may_use(self, container: str | None) -> bool:
+        workspace = (container or "").partition("/work:project/")[0]
+        switch = f"{workspace}/nexus:feature/{AGENT_SESSIONS}"
+        return self._iam.authorize("nexus:UseFeature", switch).allowed
 
 
 class LocalBus:
@@ -577,11 +601,7 @@ def landing_world(
     workspace = h.register(WS)
     people = {"ada": h.user("ada")}
     h.attach("builtin.admin", people["ada"].id, workspace)
-    h.grant(
-        people["ada"].id,
-        statement("Allow", ["nexus:UseFeature"], ["${scope}/nexus:feature/work"]),
-        scope=workspace,
-    )
+    uses_the_features(h, people["ada"].id, workspace)
     sc.set_services(IEngine.Services(iam=iam))
 
     profile, services = FAKE, {}
@@ -608,6 +628,7 @@ def landing_world(
         tmp_path,
         sandboxes=sandboxes,
         publisher=LivePublisherBusAdapter(bus),
+        offers=WorkspaceOffers(iam),
         clock=clock,
         settings=settings,
         **runs_on,

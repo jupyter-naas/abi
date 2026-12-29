@@ -56,6 +56,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     ModelNotOfferedError,
     NotOwnerError,
     RandomIds,
+    ServiceNotRunningError,
     Session,
     SessionClosedError,
     SessionEvent,
@@ -200,9 +201,14 @@ CANCELS_FOR_OWNERS = frozenset({WORK_ACCOUNT})
 # The actions an account of ``CANCELS_FOR_OWNERS`` takes on a session it does not own.
 FOR_OWNERS_ACTIONS = frozenset({"Cancel", "CloseSession"})
 NO_OFFER_CHECK = (
-    "Agent sessions are refused: no offer check is registered on this engine "
+    "Agent sessions do not start now: no offer check is registered on this engine "
     "(the host that knows the workspaces' offers registers it at its start; "
     "in NATS mode the Nexus API must be the serving engine)"
+)
+OFFER_NOT_READ = "The workspace's offer could not be read: try again later"
+USE_NOT_READ = (
+    "Whether you may use agent sessions in this workspace could not be read: try "
+    "again later"
 )
 FEATURE_NOT_USABLE = "You may not use agent sessions in this workspace"
 # The MCP tool ``ask``: a question of at most this many characters, and at
@@ -210,6 +216,13 @@ FEATURE_NOT_USABLE = "You may not use agent sessions in this workspace"
 QUESTION_CHARS = 4000
 MAX_CHOICES = 20
 CHOICE_CHARS = 200
+
+
+def _is_engine(principal: Any) -> bool:
+    return (
+        principal.kind == "service_account"
+        and (principal.name or principal.id) == "engine"
+    )
 
 
 def question_schema(choices: builtins.list[str] | None) -> dict[str, Any]:
@@ -780,7 +793,8 @@ class AgentSessionService(ServiceBase, AgentSessions):
 
     def register_offer_check(self, offers: OfferCheck) -> None:
         """The host that knows the workspaces' offers (Nexus) registers its
-        adapter at its start: until then, the check refuses."""
+        adapter at its start: until then, the check refuses, as
+        ``UNAVAILABLE``: the engine does not serve sessions yet."""
         self.offers = offers
 
     def offer_refusal(
@@ -788,12 +802,13 @@ class AgentSessionService(ServiceBase, AgentSessions):
     ) -> AgentSessionError | None:
         """Why the workspace of ``container`` refuses a session on ``model``
         (``FEATURE_NOT_OFFERED``, ``MODEL_NOT_OFFERED``), or None. Fails
-        closed: no adapter, or an offer that cannot be read, refuses."""
+        closed: no adapter yet, or an offer that cannot be read, refuses too,
+        as ``UNAVAILABLE``: nobody said no, so the caller may try again."""
         if not self.offer_check:
             return None
         offers = self.offers
         if offers is None:
-            return FeatureNotOfferedError(NO_OFFER_CHECK)
+            return ServiceNotRunningError(NO_OFFER_CHECK)
         try:
             if not offers.feature_offered(container):
                 return FeatureNotOfferedError()
@@ -803,9 +818,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
             logger.warning(
                 f"agent_session: the workspace's offer could not be read ({type(exc).__name__})"
             )
-            return FeatureNotOfferedError(
-                "The workspace's offer could not be read: try again later"
-            )
+            return ServiceNotRunningError(OFFER_NOT_READ)
         return None
 
     def _require_use(self, container: str | None) -> None:
@@ -813,19 +826,22 @@ class AgentSessionService(ServiceBase, AgentSessions):
         (``OfferCheck.caller_may_use``, in this call), or
         ``PermissionDeniedError``. A start, a resume, a prompt and an answer ask
         it: whoever calls the service (a route, a work run, a call over NATS).
-        Fails closed: a check that cannot be made refuses. Nothing is checked
+        Fails closed: a check that cannot be made (no adapter yet, or one that
+        fails) refuses too, as ``UNAVAILABLE``. Nothing is checked
         without the offer check (single-user development) or without IAM."""
         if not self.offer_check or not self._guard.enforcing:
             return
         offers = self.offers
         if offers is None:
-            raise FeatureNotOfferedError(NO_OFFER_CHECK)
+            raise ServiceNotRunningError(NO_OFFER_CHECK)
         context = current_call_context()
-        if context.on_behalf_of is not None and self._is_agent_account(
-            context.principal
+        if context.on_behalf_of is not None and (
+            self._is_agent_account(context.principal) or _is_engine(context.principal)
         ):
-            # A work agent's account uses the feature as its person: the person
-            # is checked (the account's own side is its policy, on the session).
+            # A work agent's account, and the engine that goes on for a person (a
+            # start that waited, a landing), use the feature as that person: the
+            # person is checked, as the account holds no feature itself (its own
+            # side is its policy, on the session). A scope still narrows.
             context = replace(
                 context,
                 principal=context.on_behalf_of,
@@ -836,12 +852,12 @@ class AgentSessionService(ServiceBase, AgentSessions):
         try:
             with use_call_context(context):
                 allowed = bool(offers.caller_may_use(container))
-        except Exception as exc:  # noqa: BLE001 - refused, never let through
+        except Exception as exc:
             logger.warning(
                 "agent_session: the caller's use of the feature could not be "
                 f"checked ({type(exc).__name__})"
             )
-            allowed = False
+            raise ServiceNotRunningError(USE_NOT_READ) from exc
         if not allowed:
             raise PermissionDeniedError(
                 "UseFeature", "agent_session", message=FEATURE_NOT_USABLE
@@ -1158,17 +1174,19 @@ class AgentSessionService(ServiceBase, AgentSessions):
         )
         refusal = self.offer_refusal(container, profile.model)
         if refusal is not None:
-            # At once: no session, no agent, no sandbox.
-            self._emit(
-                AgentSessionOfferRefused(
-                    user=principal,
-                    workspace_id=workspace,
-                    profile_id=profile_id,
-                    model=profile.model,
-                    reason=refusal.code.lower(),
-                    at="start",
+            # At once: no session, no agent, no sandbox. An offer that was not
+            # read refused nothing.
+            if not isinstance(refusal, ServiceNotRunningError):
+                self._emit(
+                    AgentSessionOfferRefused(
+                        user=principal,
+                        workspace_id=workspace,
+                        profile_id=profile_id,
+                        model=profile.model,
+                        reason=refusal.code.lower(),
+                        at="start",
+                    )
                 )
-            )
             raise refusal
         runner = self.runner
         now = self.clock.now()

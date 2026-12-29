@@ -54,10 +54,20 @@ reads then, not on the event's, and reads every live session again from time to 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import logging
+import re
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from contextlib import AbstractContextManager, nullcontext
 from typing import Any
 
@@ -66,6 +76,7 @@ from naas_abi_core.engine.call_context import (
     call_subject,
     current_call_context,
     inside,
+    vouched_by_first_party,
 )
 from naas_abi_core.services.agent_session.adapters.secondary.LivePublisherAdapters import (
     TOPIC,
@@ -126,6 +137,13 @@ MAY_NOT_START = (
     "You may not start agents on this task any more. The next agent starts in your name and on your login, so it did "
     "not start."
 )
+# The refusals of `agent_session:StartSession` say the action and a container, or that there is no such session.
+NO_RIGHT = "You may not start agents on this task, so its agent did not start: ask an administrator of the workspace."
+NO_RIGHT_OF_THE_KEY = (
+    "The key that asked for this start may not start agents, so the agent did not start: start it with your own "
+    "sign-in, or with a key that may."
+)
+NO_RIGHT_OF_AN_ACCOUNT = "You, or the coordinator that asked for this start, may not start agents on this task, so its agent did not start."
 # The last events of a session that ended, where the error it ended on is: an error that ends an agent is followed only
 # by the end of its turn, its closed requests and its last status.
 FAILURE_EVENTS = 50
@@ -232,14 +250,15 @@ class AgentSessionRuns:
                 self._ensure_forge_user(repository)
             with inside(container), _asked(spec.asker):
                 self._check_right(spec.task_id, spec.ask_right)
-                session = self._sessions.start(
-                    workspace_id=workspace_id,
-                    profile_id=profile,
-                    title=spec.label,
-                    prompt=_first_prompt(spec),
-                    effort=spec.preset.effort or None,
-                    **clone,
-                )
+                with _no_right_in_words():
+                    session = self._sessions.start(
+                        workspace_id=workspace_id,
+                        profile_id=profile,
+                        title=spec.label,
+                        prompt=_first_prompt(spec),
+                        effort=spec.preset.effort or None,
+                        **clone,
+                    )
                 keys = self._secret_keys(session, profile, workspace_id)
             return session, bool(clone), keys
 
@@ -412,6 +431,11 @@ class AgentSessionRuns:
                 session_id
             ):
                 raise SessionGone(str(failed)) from failed.__cause__
+            if _refuses(failed.__cause__) or (
+                isinstance(failed.__cause__, SessionNotFoundError)
+                and current_call_context().scope is not None
+            ):
+                raise SessionFailed(_no_right()) from failed.__cause__
             raise
         return SessionStarted(session_id, waiting=state == AgentState.WAITING)
 
@@ -590,6 +614,39 @@ async def _not_found(
         log.warning("A session was not read again", exc_info=True)
         return False
     return False
+
+
+def _no_right() -> str:
+    """Why the current call may not start agents, for the person who reads the run."""
+    context = current_call_context()
+    if context.scope is not None:
+        return NO_RIGHT_OF_THE_KEY
+    if context.principal.kind == "service_account" and not vouched_by_first_party(
+        context
+    ):
+        return NO_RIGHT_OF_AN_ACCOUNT
+    return NO_RIGHT
+
+
+def _refuses(error: BaseException | None) -> bool:
+    """Whether IAM refused an action on agent sessions, with no text of its own: "<action> is not allowed on <name>"."""
+    return isinstance(error, PermissionDeniedError) and bool(
+        re.match(r"agent_session:\w+ is not allowed on ", str(error))
+    )
+
+
+@contextlib.contextmanager
+def _no_right_in_words() -> Iterator[None]:
+    """A start that IAM refuses, in words a person can use. It answers "no such session" to a caller who may see none
+    there, and names the action and the container to another. The service's own texts stay."""
+    try:
+        yield
+    except SessionNotFoundError as exc:
+        raise SessionFailed(_no_right()) from exc
+    except PermissionDeniedError as exc:
+        if _refuses(exc):
+            raise SessionFailed(_no_right()) from exc
+        raise
 
 
 async def _as_caller(call: Callable[[], Any]) -> Any:

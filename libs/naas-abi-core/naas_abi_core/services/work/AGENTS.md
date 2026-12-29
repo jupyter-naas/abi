@@ -399,7 +399,13 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   - *What it shows.* `Run.ahead` is how many starts are before it (0: it is the next), saved on the run, so each
     change reaches the boards. A waiting resume keeps its `session_id` and its `ended_at`: read the status.
   - *A restart.* The adoption puts the waiting runs back in their order, and the queue opens once every workspace is
-    adopted. A run whose start call was in flight (`PlaceWait.calling`) follows the rule of a start cut short.
+    adopted. A run whose start call was in flight (`PlaceWait.calling`) follows the rule of a start cut short. The queue
+    opens before Nexus registers its offers (some seconds later): the `agent_session` service then answers `UNAVAILABLE`
+    (`SessionUnavailable`), as when it can't read them, and each start keeps its position. A check that says no is a
+    refusal.
+  - *The feature.* A try is a call of `engine` for the person, and `engine` holds no feature: the `agent_session` service
+    checks `nexus:UseFeature` as the person. `tests/landing_world.py` asks IAM so too (`WorkspaceOffers`), as a real
+    server does: a check that always says yes hides what the queue may not do.
   - A chat that a person starts, a coordinator and a Master do not wait here: they get the refusal.
 - **A session that fails before it works.** `Runs.failure` reads the session's last `error` event: the run is
   `failed` with it. For a resume (`SessionFailure.not_resumed`: `resume_failed`, a lost conversation, or no login or key

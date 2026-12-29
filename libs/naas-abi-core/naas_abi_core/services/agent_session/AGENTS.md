@@ -454,7 +454,7 @@ runner sends all this only to the program that answers
 | `WaitNotifier` | `WaitNotifierNotificationAdapter` (default: the engine's notification service, see [Waits](#waits)); `WaitNotifierNoopAdapter`; `WaitNotifierRecordingAdapter` for tests |
 | `ProfileResolver` | `ProfileCatalog` (`ProfileService.py`): the engine configuration's programs and built-in profiles, and the workspace profiles of a `ProfileStore` |
 | `ProfileStore` | `ProfileStoreDocumentAdapter` (the same namespace, collection `profiles`, id `<workspace id>:<profile id>`, index `workspace_id`; compare-and-set on `version`), `ProfileStoreInMemoryAdapter`. Contract: `tests/agent_session__profile_store__generic_test.py` |
-| `OfferCheck` | Registered by the host that knows the workspaces' offers (Nexus, at its start: `register_offer_check`); `OfferCheckStaticAdapter` for tests. No adapter: every check refuses |
+| `OfferCheck` | Registered by the host that knows the workspaces' offers (Nexus, at its start: `register_offer_check`); `OfferCheckStaticAdapter` for tests. No adapter: every check refuses (`UNAVAILABLE`) |
 | `CredentialDelivery` | How an agent gets its profile's secrets and its session key (`mcp_headers`, `rotate`; `rotates_live` says whether it can change the key under a live agent). Each adapter refuses `launch`, `mcp_headers` and `rotate` for a session on an enrolled machine (`refuse_on_machine`, `SecretToMachineError`) before it grants anything: `CredentialDeliveryInMemoryAdapter` (tests), `CredentialDeliveryLocalAdapter` (`single_user_development` only: the secret service's values, by name, into the local agent's environment; the real key in the header; no rotation), `CredentialDeliveryOpenShellAdapter` (credentials of the session's sandbox: placeholders only, the key rotates under the live agent; see [Sandboxes](#sandboxes)) |
 | `McpSessionKey` | `McpSessionKeyIAMAdapter` (default: personal keys of the session's owner, made and revoked by the engine's IAM as `engine`), `McpSessionKeyInMemoryAdapter` (tests) |
 | `SessionSandboxes` | `SessionSandboxesOpenShellAdapter`: one sandbox for each session, through `coding_environment` ([Sandboxes](#sandboxes)). None: no sandbox |
@@ -1699,7 +1699,9 @@ session's container, never a request field):
   `offer_refused`, and no turn (`turn_start` is not written; the reserved
   turn is cleared).
 - **It fails closed.** No adapter registered, or an offer that cannot be
-  read: refused. Only `offer_check: false`, which needs
+  read: refused, as `UNAVAILABLE` (503, `ServiceNotRunningError`), which says
+  that nobody said no: the caller may try again. Nexus registers its adapter
+  some seconds after the engine starts. Only `offer_check: false`, which needs
   `single_user_development: true`, turns it off.
 - **The caller's own use of the feature** (`OfferCheck.caller_may_use`, in
   the caller's call): a level or a Deny can keep a person from the feature
@@ -1708,7 +1710,9 @@ session's container, never a request field):
   a give-back does not (it gives the agent back). It is asked whoever calls the service (a route, a work run, a call over NATS), with the
   session's container; a refusal is a `PermissionDeniedError` ("You may not
   use agent sessions in this workspace"), and nothing is done. A check that
-  cannot be made refuses. The runner's own checks (at a resume and at each
+  cannot be made refuses as `UNAVAILABLE`. A work agent's account, and `engine`
+  when it goes on for a person (a start that waited, a landing), are checked as
+  that person: neither holds the feature itself. The runner's own checks (at a resume and at each
   prompt) read the offer only: they run for no caller. Without IAM, or with
   `offer_check: false`, nothing is checked; the base class allows everyone (a
   host with no grants of features). Nexus checks `nexus:UseFeature` on the
@@ -1720,7 +1724,7 @@ session's container, never a request field):
   load, so the check is there when it takes the lease. A Nexus API that is a
   NATS client of another engine refuses to start while `offer_check` is on.
   Another serving engine (a CLI with role `auto` when no engine serves)
-  refuses every start, prompt and resume (`NO_OFFER_CHECK`): there is no
+  refuses every start, prompt and resume (`UNAVAILABLE`, `NO_OFFER_CHECK`): there is no
   serving-engine adapter yet.
 - A prompt that comes while a resume reads the offer gets that resume's
   refusal: the reserved turn is read again after the check.

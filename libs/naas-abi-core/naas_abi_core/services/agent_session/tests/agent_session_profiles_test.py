@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import threading
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -14,6 +15,8 @@ import pytest
 
 from naas_abi_core.engine.call_context import (
     CallContext,
+    Principal,
+    current_call_context,
     service_account,
     use_call_context,
 )
@@ -42,6 +45,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     ProfileExistsError,
     ProfileNotFoundError,
     ProfileReadOnlyError,
+    ServiceNotRunningError,
     SessionNotFoundError,
     SessionState,
 )
@@ -177,8 +181,9 @@ def test_with_no_offer_check_adapter_every_start_is_refused(tmp_path: Path):
     service.offers = None  # no host registered its check: fail closed
     service.start_runner("engine-1")
     try:
-        with pytest.raises(FeatureNotOfferedError):
+        with pytest.raises(ServiceNotRunningError, match="no offer check") as refused:
             service.start(workspace_id="ws-1", profile_id="fake")
+        assert refused.value.status == 503  # not ready: nobody said no
         service.register_offer_check(OfferCheckStaticAdapter())
         session = service.start(workspace_id="ws-1", profile_id="fake")
         wait_state(service, session.id, "idle")
@@ -187,6 +192,8 @@ def test_with_no_offer_check_adapter_every_start_is_refused(tmp_path: Path):
 
 
 def test_an_offer_that_cannot_be_read_refuses(tmp_path: Path):
+    """As not ready: nobody said no, and no refusal is audited."""
+
     class Broken(OfferCheckStaticAdapter):
         def model_offered(self, container: str | None, model: str) -> bool:
             raise RuntimeError("the offer store is away")
@@ -194,8 +201,9 @@ def test_an_offer_that_cannot_be_read_refuses(tmp_path: Path):
     service = build(tmp_path, offers=Broken())
     service.start_runner("engine-1")
     try:
-        with pytest.raises((FeatureNotOfferedError, ModelNotOfferedError)):
+        with pytest.raises(ServiceNotRunningError, match="could not be read"):
             service.start(workspace_id="ws-1", profile_id="fake")
+        assert service.store.list_sessions().items == []
     finally:
         service.stop_runner()
 
@@ -971,6 +979,37 @@ def test_a_use_check_that_fails_refuses(world):
             raise RuntimeError("IAM is away")
 
     service.register_offer_check(Failing())
-    with _in(h, ws_1, member), pytest.raises(PermissionDeniedError):
+    with _in(h, ws_1, member), pytest.raises(ServiceNotRunningError):
         service.start(workspace_id="ws-1", profile_id="fake")
     assert service.store.list_sessions().items == []
+
+
+def test_the_engine_for_a_person_uses_the_feature_as_that_person(world):
+    """It goes on for a person, a start that waited say: it holds no right on the
+    feature itself, and one that the person lost is lost for it too. Alone, it
+    is refused, and a scope of its call still counts."""
+    service, h, ws_1, _ws_2 = world
+    member = h.user("max")
+    h.attach(MEMBER, member.id, scope=ws_1)
+    seen: list[CallContext] = []
+
+    class PeopleOnly(OfferCheckStaticAdapter):
+        def caller_may_use(self, container: str | None) -> bool:
+            seen.append(current_call_context())
+            principal = current_call_context().principal
+            return principal.kind == "user" and principal.id in allowed
+
+    allowed = {member.id}
+    service.register_offer_check(PeopleOnly())
+    scope = ({"effect": "Allow", "actions": ["*"], "resources": ["*"]},)
+    alone = CallContext(principal=service_account("engine"), container=ws_1)
+    for_max = replace(alone, on_behalf_of=Principal(member.id, "user"), scope=scope)
+    with use_call_context(for_max):
+        session = service.start(workspace_id="ws-1", profile_id="fake")
+        assert session.owner == member.id
+        assert (seen[-1].principal.id, seen[-1].scope) == (member.id, scope)
+        allowed.clear()
+        with pytest.raises(PermissionDeniedError, match="may not use"):
+            service.start(workspace_id="ws-1", profile_id="fake")
+    with use_call_context(alone), pytest.raises(PermissionDeniedError):
+        service.start(workspace_id="ws-1", profile_id="fake")

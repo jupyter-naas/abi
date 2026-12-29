@@ -24,17 +24,25 @@ from naas_abi_core.engine.call_context import (
 from naas_abi_core.engine.nats_auth import API_KEY_AUDIENCE
 from naas_abi_core.services.agent_session.AgentSessionPorts import EventKind
 from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
+from naas_abi_core.services.agent_session.AgentSessionService import (
+    FEATURE_NOT_USABLE,
+)
 from naas_abi_core.services.agent_session.LoginPorts import ORGANISATION, LoginState
 from naas_abi_core.services.agent_session.SessionCredentials import LOGIN_GONE
 from naas_abi_core.services.agent_session.tests.own_logins import add_login
 from naas_abi_core.services.agent_session.tests.support import FAKE
 from naas_abi_core.services.iam import agent_accounts
+from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStoreMemory
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+from naas_abi_core.services.iam.IAMService import IAMService
 from naas_abi_core.services.iam.tests.iam_harness import statement
 from naas_abi_core.services.work.host.agent_accounts import AgentAccounts
 from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
     MAY_NOT_START,
     MAY_NOT_START_IT,
+    NO_RIGHT,
+    NO_RIGHT_OF_AN_ACCOUNT,
+    NO_RIGHT_OF_THE_KEY,
 )
 from naas_abi_core.services.work.runs.adapters.secondary.document_run_repository import (
     RUNS,
@@ -50,9 +58,11 @@ from naas_abi_core.services.work.store.documents import Partition
 from naas_abi_core.services.work.tests.landing_world import (
     WS,
     InMemoryForge,
+    WorkspaceOffers,
     World,
     landing_world,
     project_on,
+    uses_the_features,
 )
 from naas_abi_core.services.work.WorkPorts import NewProject, NewTask, Run
 
@@ -204,10 +214,7 @@ def test_the_starts_of_two_workspaces_wait_in_one_queue(engine):
         ada = world.people["ada"].id
         other = world.h.register("ws-2")
         world.h.attach("builtin.admin", ada, other)
-        feature = statement(
-            "Allow", ["nexus:UseFeature"], ["${scope}/nexus:feature/work"]
-        )
-        world.h.grant(ada, feature, scope=other)
+        uses_the_features(world.h, ada, other)
         here = project_on(world, REPOSITORY)
         with world.as_ada():
             there = world.work.create_project("ws-2", NewProject("app")).id
@@ -482,10 +489,7 @@ def test_a_person_s_own_move_runs_on_their_own_login_and_not_on_the_agent_s(engi
         ben = world.h.user("ben")
         workspace = world.h.register(WS)
         world.h.attach("builtin.admin", ben.id, workspace)
-        feature = statement(
-            "Allow", ["nexus:UseFeature"], ["${scope}/nexus:feature/work"]
-        )
-        world.h.grant(ben.id, feature, scope=workspace)
+        uses_the_features(world.h, ben.id, workspace)
         with world.h.as_(ben):
             his = add_login(world.agent).id
             world.work.move_task(task_id, "review")
@@ -508,9 +512,7 @@ def test_a_person_who_lost_the_right_to_start_agents_gets_no_start_in_their_name
 
         assert moved["moved"] and world.stage(task_id) == "review"
         run = failed(world, task_id, "review")
-        assert run.error
-        if right == "work:StartRun":
-            assert run.error == MAY_NOT_START
+        assert run.error == (MAY_NOT_START if right == "work:StartRun" else NO_RIGHT)
         assert run.session_id is None and len(sessions(world)) == 1
 
 
@@ -781,6 +783,7 @@ def test_a_key_that_may_start_no_agent_starts_none_after_a_wait_either(
             world.work.move_task(asked, "scoping")
 
         run = failed(world, asked, "scoping")
+        assert run.error == NO_RIGHT_OF_THE_KEY
         before = len(sessions(world))
         its_turn(world, ahead)
         assert (run.session_id, len(sessions(world))) == (None, before + len(ahead[1:]))
@@ -981,7 +984,8 @@ def test_a_coordinator_switched_off_while_its_start_waits_starts_nothing(engine)
         its.switched_off()
         its_turn(world, ahead)
 
-        assert begun(world, asked).status == "failed"
+        run = begun(world, asked)
+        assert (run.status, run.error) == ("failed", NO_RIGHT_OF_AN_ACCOUNT)
         assert len(sessions(world)) == len(ahead)
 
 
@@ -1002,3 +1006,81 @@ def test_a_wait_whose_limits_can_not_be_read_starts_nothing(engine, work_store, 
         assert (run.id, run.status, run.session_id) == (waiting.id, "failed", None)
         assert run.error == CALLER_NOT_READ
         assert len(sessions(world)) == len(ahead)
+
+
+# The feature `agent_session`: a real server checks at each start that its person may use it, and it knows the
+# workspaces' offers only some seconds after it serves
+
+
+@pytest.mark.parametrize(
+    ("lost", "why"),
+    [
+        ("nexus:UseFeature", FEATURE_NOT_USABLE),
+        ("agent_session:StartSession", NO_RIGHT),
+    ],
+)
+def test_a_person_who_may_no_longer_start_agents_gets_no_start_after_a_wait(
+    engine, lost, why
+):
+    with engine(1) as world:
+        asked, ahead = in_the_engine(world, "full")
+        world.move(asked, "scoping")
+        waits(world, asked, "scoping", ahead=0)
+
+        world.h.grant(world.people["ada"].id, statement("Deny", [lost], ["*"]))
+        its_turn(world, ahead)
+
+        run = failed(world, asked, "scoping")
+        assert (run.error, run.session_id) == (why, None)
+        assert len(world.agent.store.list_sessions().items) == len(ahead)
+
+
+class OffersAreAway(WorkspaceOffers):
+    def caller_may_use(self, container: str | None) -> bool:
+        raise TimeoutError("the offers did not answer")
+
+
+@pytest.mark.parametrize("away", ["not registered", "not read"])
+def test_a_restart_keeps_every_wait_until_the_offers_are_known(engine, away):
+    """The queue opens before the host of the engine registers its offers. A check that is not there yet, or that can't
+    be made, says no to nobody: each start keeps its position."""
+    with engine(1, logins=True) as world:
+        login = on_a_login(world)
+        asked, ahead = in_the_engine(world, "full")
+        with world.as_ada():
+            project_id = world.work.get_task(asked).task.project_id
+        queue = [asked, *(task(world, project_id, title) for title in ("Two", "Three"))]
+        kept = []
+        for position, task_id in enumerate(queue):
+            world.move(task_id, "scoping")
+            kept.append(waits(world, task_id, "scoping", position).id)
+        offers = world.agent.offers
+        world.host.stop()
+        world.agent.offers = (
+            None
+            if away == "not registered"
+            else OffersAreAway(IAMService(IAMStoreMemory()))
+        )
+        tries: list[str] = []
+        start = world.agent.start
+
+        def tried(**request: Any) -> Any:
+            tries.append(request["title"])
+            return start(**request)
+
+        world.agent.start = tried  # type: ignore[method-assign]
+        world.host.start()
+        world.wait(lambda: world.host.serving, "the work lease")
+        its_turn(world, ahead)
+        world.wait(lambda: tries, "a try of the queue")
+        world.host.run_settled()
+        for position, task_id in enumerate(queue):
+            assert waits(world, task_id, "scoping", position).id == kept[position]
+
+        world.agent.register_offer_check(offers)
+        world.host.place_free()  # or its next look for a place, after 30 seconds at most
+
+        for task_id, run_id in zip(queue, kept, strict=True):
+            begins = running(world, task_id, "scoping")
+            assert (begins.id, credential_of(world, begins)) == (run_id, login)
+            stops(world, begins)

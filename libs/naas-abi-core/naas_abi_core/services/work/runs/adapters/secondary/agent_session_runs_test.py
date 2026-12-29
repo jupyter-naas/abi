@@ -17,7 +17,9 @@ import pytest
 from naas_abi_core.engine.call_context import (
     ANONYMOUS_PRINCIPAL,
     CallContext,
+    Principal,
     current_call_context,
+    service_account,
     use_call_context,
     user,
 )
@@ -41,12 +43,16 @@ from naas_abi_core.services.agent_session.SessionCredentials import (
     AskedBy,
     current_asked,
 )
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.iam.roles import WORK_ACCOUNT
 from naas_abi_core.services.work.runs.adapters.contracts.runs_contract import (
     StartContract,
 )
 from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
     MAY_NOT_START_IT,
+    NO_RIGHT,
+    NO_RIGHT_OF_AN_ACCOUNT,
+    NO_RIGHT_OF_THE_KEY,
     AgentSessionRunEvents,
     AgentSessionRuns,
     cut_points,
@@ -402,6 +408,43 @@ async def test_a_session_not_found_is_gone_only_when_the_account_finds_none_eith
         await adapter.resume("s1", "")
     assert isinstance(refused.value, SessionGone) is gone
     assert service.reads == ["s1"]
+
+
+KEY = CallContext(
+    principal=service_account("api"),
+    on_behalf_of=user("usr_mia"),
+    scope=({"effect": "Allow", "actions": ["work:*"], "resources": ["*"]},),
+)
+COORDINATOR = CallContext(
+    principal=Principal("sa_1", "service_account", name="coordinator/o/usr_mia/p"),
+    on_behalf_of=user("usr_mia"),
+)
+NOT_ALLOWED = PermissionDeniedError("agent_session:Prompt", "abi:nexus:organization/o")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("context", "error", "why"),
+    [
+        (CallContext(principal=user("usr_mia")), NOT_ALLOWED, NO_RIGHT),
+        (KEY, NOT_ALLOWED, NO_RIGHT_OF_THE_KEY),
+        (KEY, SessionNotFoundError("s1"), NO_RIGHT_OF_THE_KEY),
+        (COORDINATOR, NOT_ALLOWED, NO_RIGHT_OF_AN_ACCOUNT),
+        (
+            CallContext(principal=user("usr_mia")),
+            PermissionDeniedError(message="You may not use agent sessions"),
+            "You may not use agent sessions",
+        ),
+    ],
+)
+async def test_a_resume_that_iam_refuses_says_so_in_words(context, error, why):
+    """No action, no container, and no "no such session" for a key; the service's own texts stay."""
+    adapter = AgentSessionRuns(Refusing(error, "a session"), lambda w, p: f"{w}/{p}")
+
+    with use_call_context(context), pytest.raises(SessionFailed) as refused:
+        await adapter.resume("s1", "")
+
+    assert (str(refused.value), isinstance(refused.value, SessionGone)) == (why, False)
 
 
 class Copied(StartedSessions):
