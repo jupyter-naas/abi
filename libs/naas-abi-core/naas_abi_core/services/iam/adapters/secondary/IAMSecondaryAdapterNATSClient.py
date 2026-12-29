@@ -119,10 +119,13 @@ class IAMSecondaryAdapterNATSClient(NatsRPCClient, IIAMService):
         return [codec.grantable_from_pb(c) for c in response.catalogs]
 
     def effective_actions(
-        self, scope: str, *, principal_id: str | None = None
+        self, scope: str, *, principal_id: str | None = None, origins: bool = False
     ) -> list[GrantableCatalog]:
         response = self._request(
-            "effective_actions", scope=scope, principal_id=principal_id or ""
+            "effective_actions",
+            scope=scope,
+            principal_id=principal_id or "",
+            origins=origins,
         )
         return [codec.grantable_from_pb(c) for c in response.catalogs]
 

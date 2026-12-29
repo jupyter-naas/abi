@@ -221,11 +221,17 @@ class PlatformGraphBuilder(IdentityGraphBuilder):
         give(self._ontology(ref) for ref in offer.ontologies)
         give(self._model(model) for model in offer.models)
         give(self._thing(KnowledgeGraph, g, local_name(g)) for g in offer.graphs)
+
+        def give_every_graph(iri: URIRef, name: str) -> None:
+            give([self._thing(KnowledgeGraph, iri, f"Every graph of {name}")])
+
         organization = self.organization_of.get(offer.workspace_id)
         if offer.every_graph and organization is not None:
             name = self.organization_names.get(organization, organization)
-            every = iris.organization_graphs_iri(organization)
-            give([self._thing(KnowledgeGraph, every, f"Every graph of {name}")])
+            give_every_graph(iris.organization_graphs_iri(organization), name)
+        if offer.own_graphs:
+            name = self.workspace_names.get(offer.workspace_id, offer.workspace_id)
+            give_every_graph(iris.workspace_graphs_iri(offer.workspace_id), name)
 
     def _thing(self, cls: type, iri: str, label: str, **fields: Any) -> URIRef:
         thing = URIRef(iri)

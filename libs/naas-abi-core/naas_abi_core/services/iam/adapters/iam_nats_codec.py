@@ -19,6 +19,7 @@ from naas_abi_core.services.iam.catalog import (
     ResourceType,
 )
 from naas_abi_core.services.iam.IAMPorts import (
+    ActionOrigin,
     Attachment,
     BoundingStatement,
     ContainerRecord,
@@ -670,7 +671,15 @@ def grantable_to_pb(catalog: GrantableCatalog) -> pb.GrantableCatalog:
         service=catalog.service,
         actions=[
             pb.GrantableAction(
-                action=a.action, resources=list(a.resources), excluded=list(a.excluded)
+                action=a.action,
+                resources=list(a.resources),
+                excluded=list(a.excluded),
+                # None is unset, which the stubs do not say.
+                everywhere=a.everywhere,  # type: ignore[arg-type]
+                origins=[
+                    pb.ActionOrigin(policy_id=o.policy_id, group_id=o.group_id or "")
+                    for o in a.origins
+                ],
             )
             for a in catalog.actions
         ],
@@ -713,7 +722,13 @@ def grantable_from_pb(message: pb.GrantableCatalog) -> GrantableCatalog:
     return GrantableCatalog(
         service=message.service,
         actions=tuple(
-            GrantableAction(a.action, tuple(a.resources), tuple(a.excluded))
+            GrantableAction(
+                a.action,
+                tuple(a.resources),
+                tuple(a.excluded),
+                _optional(a, "everywhere"),
+                tuple(ActionOrigin(o.policy_id, o.group_id or None) for o in a.origins),
+            )
             for a in message.actions
         ),
     )

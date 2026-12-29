@@ -200,7 +200,9 @@ class IAMPrimaryAdapterNATS(ServicePrimary):
             catalogs=[
                 codec.grantable_to_pb(c)
                 for c in self._iam.effective_actions(
-                    req.scope, principal_id=req.principal_id or None
+                    req.scope,
+                    principal_id=req.principal_id or None,
+                    origins=req.origins,
                 )
             ]
         )

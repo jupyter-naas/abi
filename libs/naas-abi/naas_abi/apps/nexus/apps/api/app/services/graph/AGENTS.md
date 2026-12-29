@@ -21,6 +21,7 @@ document that says what a workspace shares.
 | `adapters/secondary/graph_placements.py` | `placement_source`: graphs that still carry a `graphWorkspaceId` triple in Nexus's application graph are placed in that workspace at startup |
 | `adapters/secondary/scoped_store.py` | Narrows every graph data query to the workspace's SPARQL dataset (its view), on top of the kernel's own checks |
 | `paths.py` | `find_paths`: the paths between two individuals, by a bounded search (#2027, below) |
+| `timeline.py` | `temporal_inventory`: the dates a graph carries, by kind; `timeline`: individuals placed in time (#2028, below) |
 | `service.py`, `explorer.py`, `query/` | The use cases; routes in `adapters/primary/` declare the kernel action they perform (`declares("triple_store:...")`) |
 
 ## Decision: a workspace's graphs are IAM placements, and what it shares is an Allow statement
@@ -85,7 +86,9 @@ rule of its own.
   (`explorer.network`).
 - The graph about a person (`graph/platform/user/<id>`, #2236, ADR `20261227_user_graphs`) is
   in every workspace's view, for that person (`graph_iam.own_graph`), and in no other list: IAM
-  seals its reads to them, so a platform administrator is refused it on every route.
+  seals its reads to them, so a platform administrator is refused it on every route. It says
+  where they belong, what IAM allows them there, on everything or on some things only, from which
+  policies and groups, and what they can use of what each workspace offers (#2347).
 - Dropping or clearing a graph shared for writing is the owning workspace's alone.
 - Strings that reach SPARQL are escaped (`query/sparql_safe.py`): Nexus reads every
   graph as itself when it consults its application graph.
@@ -153,6 +156,15 @@ rule of its own.
   graphs and individuals in two `VALUES`, Oxigraph scans the whole graph. Tests:
   `paths_test.py`, and `graph_authorization_test.py` (no path through a graph the workspace
   does not read).
+- **Dates are read per graph and per way** (#2028, same ADR, decision 5). The snapshot's `temporal`
+  (`temporal_inventory`) names the ways a graph's dates are reached; `POST /explorer/timeline` (same
+  three scopes) reads pages through them. `date_kind` tells a start, an end, an event and a
+  `recorded` date apart; `recorded` never places anything (`TimelineSearch.recorded` gives it apart, for the undated; the web asks for the regions' dates alone first, `own_dates=False`), and `place` says `in`, `maybe` or `out`,
+  or nothing without a date: never read a missing date as active or inactive. Keep one flat `UNION`
+  branch per graph and way, its graph and properties written out: with `GRAPH ?g`, a nested `UNION`
+  or a join around it, Oxigraph's time is quadratic. Keep the queries short too: the scoped store
+  parses each one with RDFLib first (about 10 ms a branch, `MAX_WAYS` at most). Tests: `timeline_test.py`, and
+  `graph_authorization_test.py` (no date from a graph the workspace does not read).
 
 ## Tests
 

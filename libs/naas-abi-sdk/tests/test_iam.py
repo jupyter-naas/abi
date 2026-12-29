@@ -342,6 +342,9 @@ def test_what_someone_may_do_is_asked_of_them_or_of_another():
     assert (asked.scope, asked.principal_id) == (WORKSPACE, "")
     run(IAMService(client).effective_actions(WORKSPACE, principal_id="usr_bob"))
     assert client.effective_actions.call_args.args[0].principal_id == "usr_bob"
+    assert not client.effective_actions.call_args.args[0].origins
+    run(IAMService(client).effective_actions(WORKSPACE, origins=True))
+    assert client.effective_actions.call_args.args[0].origins
 
 
 def test_what_may_be_granted_and_its_refusal():
@@ -369,6 +372,9 @@ def test_what_may_be_granted_and_its_refusal():
                     "action": "triple_store:Query",
                     "resources": ["${scope}/triple_store:graph/*"],
                     "excluded": ["${scope}/triple_store:graph/hr*"],
+                    # Said by ``effective_actions(origins=True)`` alone.
+                    "everywhere": None,
+                    "origins": [],
                 }
             ],
         }

@@ -2,7 +2,7 @@ import { msg, type Message, type Text } from '@/i18n/message';
 import { BFO_BUCKET_BY_TYPE, BFO_BUCKET_BY_URI, type BfoBucketDef } from './bfo-buckets';
 import { bfoBucketResolver } from './detail-network';
 import { classTerms, explorerQuery, type ExplorerClass } from './graph-explorer';
-import { SHOWN_EXPLORATION_MODES, type ExplorationMode } from './graph-exploration';
+import { EXPLORATION_MODES, type ExplorationMode } from './graph-exploration';
 import { groupClassesByBfoBucket, type BfoBucketGroup } from './ontology-bfo-groups';
 import type { DictionaryTerm } from './ontology-dictionary-tree';
 import type { GraphEdge, GraphNode } from '@/stores/knowledge-graph';
@@ -48,7 +48,7 @@ export const DATABASE_VIEWS = ['table', 'gallery'] as const;
 export function individualsView(query: string): IndividualsView {
   const mode = new URLSearchParams(query).get('mode');
   if ((DATABASE_VIEWS as readonly string[]).includes(mode ?? '')) return mode as IndividualsView;
-  return SHOWN_EXPLORATION_MODES.some((item) => item.id === mode) ? (mode as ExplorationMode) : 'explore';
+  return EXPLORATION_MODES.some((item) => item.id === mode) ? (mode as ExplorationMode) : 'explore';
 }
 
 /** The query of a tab: an individual's page, its origin and the network's pick are left behind. */

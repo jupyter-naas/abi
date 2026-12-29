@@ -123,18 +123,24 @@ def permission(qualified: str) -> URIRef:
     return URIRef(permission_iri(*split_action(qualified)))
 
 
-def grant(graph: Graph, holder: URIRef, actions: Iterable[str]) -> None:
+def grant(
+    graph: Graph, holder: URIRef, actions: Iterable[str], how: URIRef = ABI.grantsPermission
+) -> None:
     """The permissions to run ``actions`` a role or a policy gives, and their services."""
     services = set()
     for qualified in actions:
-        graph.add((holder, ABI.grantsPermission, permission(qualified)))
+        graph.add((holder, how, permission(qualified)))
         services.add(split_action(qualified)[0])
     for service in services:
         graph.add((holder, ABI.opensService, URIRef(iam_ontology.service_iri(service))))
 
 
-def describe_policy(graph: Graph, policy: str) -> URIRef:
-    return _individual(graph, iam_ontology.policy_iri(policy), ABI.IAMPolicy, policy)
+def describe_policy(graph: Graph, policy: str, name: str | None = None) -> URIRef:
+    return _individual(graph, iam_ontology.policy_iri(policy), ABI.IAMPolicy, name or policy)
+
+
+def describe_group(graph: Graph, group: str, name: str) -> URIRef:
+    return _individual(graph, iam_ontology.group_iri(group), ABI.IAMGroup, name)
 
 
 def gate_of(qualified: str) -> str | None:

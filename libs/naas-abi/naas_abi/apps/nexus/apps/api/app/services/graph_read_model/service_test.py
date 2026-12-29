@@ -318,6 +318,28 @@ async def test_a_rebuild_counts_only_what_is_missing_unless_full():
 
 
 @pytest.mark.asyncio
+async def test_a_rebuild_counts_once_the_graphs_counted_by_an_older_version():
+    graphs = Graphs()
+    graphs.add(G1, "Sales")
+    service = _service(graphs)
+    await service.rebuild()
+    stats = (await service.stats_store.read([G1]))[G1]
+    older = {key: value for key, value in stats.data.items() if key != "version"}
+    await service.stats_store.write(replace(stats, data=older))
+    graphs.counted.clear()
+
+    await service.rebuild()
+    await service.rebuild()
+    assert graphs.counted == [G1]
+
+    # Counted by hand (the page's Recount): up to date too.
+    await service.recount_graph(G1)
+    graphs.counted.clear()
+    await service.rebuild()
+    assert graphs.counted == []
+
+
+@pytest.mark.asyncio
 async def test_a_rebuild_counts_an_ontology_again_once_its_file_changed_after_its_count():
     ontologies = Ontologies()
     path = "/modules/sales/ontologies/SalesOntology.ttl"

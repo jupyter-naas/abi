@@ -10,6 +10,7 @@ from dataclasses import replace
 import pytest
 from naas_abi.apps.nexus.apps.api.app.services.event_log.bridge import platform_catalogs
 from naas_abi.apps.nexus.apps.api.app.services.graph.explorer import network
+from naas_abi.apps.nexus.apps.api.app.services.iam import iam_ontology
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import FEATURE_OF
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph import iris
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.person_graphs import (
@@ -34,6 +35,8 @@ from naas_abi.apps.nexus.apps.api.app.services.identity_graph.platform_vocabular
     platform_vocabulary,
 )
 from naas_abi.apps.nexus.apps.api.app.services.identity_graph.port import (
+    AccessSource,
+    HeldAccess,
     IdentityGraphStorePort,
     IdentityMembership,
     IdentityOffer,
@@ -609,24 +612,50 @@ ALICE = URIRef(f"{PLATFORM}/user/usr-alice")
 
 
 def _bob() -> PersonAccess:
-    """A member of Sales, where a Deny takes the files away, and a viewer of Ops."""
+    """A member of Sales, where a Deny takes the files away and a policy of his own lets him
+    export, and a viewer of Ops."""
     return PersonAccess(
         user_id="usr-bob",
         workspaces={
-            "ws-sales": ("nexus:CreateConversation", "nexus:UseFeature", "acme_crm:Export"),
-            "ws-ops": ("nexus:UseFeature",),
+            "ws-sales": HeldAccess(
+                everywhere=("acme_crm:Export", "nexus:ListFiles"),
+                on_some=("nexus:CreateConversation", "nexus:UseFeature"),
+                sources=(
+                    AccessSource(
+                        "builtin.member",
+                        "builtin.member",
+                        "grp_members",
+                        "Members",
+                        ("nexus:CreateConversation", "nexus:ListFiles"),
+                    ),
+                    AccessSource(
+                        "pol_1", "Member access", "grp_members", "Members", ("nexus:UseFeature",)
+                    ),
+                    AccessSource("pol_2", "Exports", actions=("acme_crm:Export",)),
+                ),
+            ),
+            "ws-ops": HeldAccess(on_some=("nexus:UseFeature",)),
         },
-        features={"ws-sales": ("chat",), "ws-ops": ()},
+        usable=(
+            IdentityOffer(
+                workspace_id="ws-sales",
+                features=("chat",),
+                agents=(("naas_abi", "AbiAgent"),),
+                models=("acme-large",),
+                own_graphs=True,
+            ),
+            IdentityOffer(workspace_id="ws-ops"),
+        ),
     )
 
 
 def _alice() -> PersonAccess:
     return PersonAccess(
         user_id="usr-alice",
-        workspaces={"ws-sales": ("nexus:UpdateWorkspace",)},
-        organizations={"org-acme": ("nexus:UpdateOrganization",)},
-        platform=("nexus:ReadSystem",),
-        features={"ws-sales": ("chat", "files", "settings")},
+        workspaces={"ws-sales": HeldAccess(everywhere=("nexus:UpdateWorkspace",))},
+        organizations={"org-acme": HeldAccess(everywhere=("nexus:UpdateOrganization",))},
+        platform=HeldAccess(everywhere=("nexus:ReadSystem",)),
+        usable=(replace(ACME_OFFER, features=("chat", "files", "settings")),),
     )
 
 
@@ -634,8 +663,12 @@ def _of(snapshot: IdentitySnapshot, person: PersonAccess) -> Graph:
     return PersonGraphBuilder(PeopleSnapshots(snapshot).of(person), person).build()
 
 
-def _granted(graph: Graph, role: URIRef) -> set[str]:
-    return {str(graph.value(p, RDFS.label)) for p in graph.objects(role, ABI.grantsPermission)}
+def _granted(graph: Graph, role: URIRef, how: URIRef = ABI.grantsPermission) -> set[str]:
+    return _named(graph, role, how)
+
+
+def _named(graph: Graph, subject: URIRef, prop: URIRef) -> set[str]:
+    return {str(graph.value(o, RDFS.label)) for o in graph.objects(subject, prop)}
 
 
 def test_a_persons_graph_says_where_they_belong_and_what_they_may_do_there(snapshot) -> None:
@@ -653,14 +686,54 @@ def test_a_persons_graph_says_where_they_belong_and_what_they_may_do_there(snaps
     assert (sales, RDF.type, NEXUS.WorkspaceMemberRole) in graph
     assert (ops, RDF.type, NEXUS.WorkspaceViewerRole) in graph
     # A module's own action too.
-    assert _granted(graph, sales) == {
-        "nexus:CreateConversation",
-        "nexus:UseFeature",
-        "acme_crm:Export",
-    }
-    assert _granted(graph, ops) == {"nexus:UseFeature"}
+    assert _granted(graph, sales) == {"nexus:ListFiles", "acme_crm:Export"}
     # The features they can use there, not all the workspace offers.
     assert _labels(graph, NEXUS.Feature) == {"chat"}
+
+
+def test_a_permission_on_some_things_only_is_told_apart(snapshot) -> None:
+    graph = _of(snapshot, _bob())
+    sales = iris.workspace_role_iri("ws-sales", "usr-bob")
+    ops = iris.workspace_role_iri("ws-ops", "usr-bob")
+
+    on_some = ABI.grantsPermissionOnSome
+    assert _granted(graph, sales, on_some) == {"nexus:CreateConversation", "nexus:UseFeature"}
+    assert (_granted(graph, ops), _granted(graph, ops, on_some)) == (set(), {"nexus:UseFeature"})
+
+
+def test_a_persons_graph_says_where_each_right_comes_from(snapshot) -> None:
+    """The role leads to the policies that give it something there, each to what it gives,
+    and to the groups that bring them; a policy of one's own comes through none."""
+    graph = _of(snapshot, _bob())
+    sales = iris.workspace_role_iri("ws-sales", "usr-bob")
+    group = URIRef(iam_ontology.group_iri("grp_members"))
+
+    assert _named(graph, sales, ABI.isGrantedBy) == {"builtin.member", "Member access", "Exports"}
+    assert _named(graph, sales, ABI.isGrantedThrough) == {"Members"}
+    assert _named(graph, group, ABI.holdsPolicy) == {"builtin.member", "Member access"}
+    gives = {
+        str(graph.value(policy, RDFS.label)): _granted(graph, policy)
+        for policy in graph.objects(sales, ABI.isGrantedBy)
+    }
+    assert gives == {
+        "builtin.member": {"nexus:CreateConversation", "nexus:ListFiles"},
+        "Member access": {"nexus:UseFeature"},
+        "Exports": {"acme_crm:Export"},
+    }
+
+
+def test_a_persons_graph_says_what_they_can_use_of_what_a_workspace_offers(snapshot) -> None:
+    graph = _of(snapshot, _bob())
+
+    sales, ops = iris.workspace_iri("ws-sales"), iris.workspace_iri("ws-ops")
+    assert _named(graph, sales, NEXUS.hasPart) == {
+        "chat",
+        "AbiAgent",
+        "acme-large",
+        "Every graph of Sales",
+    }
+    assert not list(graph.objects(sales, NEXUS.hasMarketplaceApps))
+    assert not list(graph.objects(ops, NEXUS.hasPart))
 
 
 def test_an_admins_graph_says_what_they_may_do_at_each_level(snapshot) -> None:
@@ -678,7 +751,10 @@ def test_an_admins_graph_says_what_they_may_do_at_each_level(snapshot) -> None:
 @pytest.mark.parametrize("person", [_bob, _alice])
 def test_a_persons_graph_describes_only_what_it_names(snapshot, person) -> None:
     graph = _of(snapshot, person())
-    permissions = set(graph.objects(None, ABI.grantsPermission))
+    permissions = {
+        *graph.objects(None, ABI.grantsPermission),
+        *graph.objects(None, ABI.grantsPermissionOnSome),
+    }
     actions = set(graph.objects(None, ABI.permitsAction))
 
     assert set(graph.subjects(RDF.type, ABI.Permission)) == permissions
@@ -771,6 +847,46 @@ def test_explore_opens_on_one_network_however_many_people(people) -> None:
     assert page["relations_truncated"] == (people == 60)
 
 
+@pytest.mark.parametrize("workspaces", [1, 10, 30])
+def test_explore_opens_a_persons_graph_on_one_network(workspaces) -> None:
+    """Theirs too, with what they can use in each and where each right comes from."""
+    ids = [f"w{i:02}" for i in range(workspaces)]
+    held = tuple(
+        sorted(platform_catalogs()[0].qualified(a.name) for a in platform_catalogs()[0].actions)
+    )
+    person = PersonAccess(
+        user_id="usr-bob",
+        workspaces={
+            f"ws-{w}": HeldAccess(
+                everywhere=held,
+                on_some=("module:UseAgent",),
+                sources=(
+                    AccessSource("builtin.member", "builtin.member", "grp", "Members", held),
+                    AccessSource(f"pol_{w}", f"{w} access", f"grp_{w}", w, ("module:UseAgent",)),
+                ),
+            )
+            for w in ids
+        },
+        usable=tuple(replace(ACME_OFFER, workspace_id=f"ws-{w}", own_graphs=True) for w in ids),
+    )
+    snapshot = IdentitySnapshot(
+        users=[_user("bob")],
+        organizations=[_org("acme")],
+        workspaces=[_ws(w, "acme") for w in ids],
+        memberships=[_in_ws(w, "bob", "member") for w in ids],
+    )
+    store = Dataset()
+    opened = store.graph(BOB)
+    opened += _of(snapshot, person)
+
+    page = network(store, [str(BOB)], [], "", 0, 50, "urn:schema")
+    drawn = [item["uri"] for item in (*page["items"], *page["neighbors"])]
+    links = [(link["source"], link["target"]) for link in page["relations"]]
+    assert _apart(drawn, links) == set()
+    assert not any(is_permission(uri) for uri in drawn)
+    assert str(iris.person_iri("usr-bob")) in drawn
+
+
 def test_what_nobody_offers_and_nothing_needs_is_not_said(snapshot) -> None:
     gating = set(FEATURE_OF.values())
     offered = {"chat", "files"}
@@ -791,12 +907,12 @@ async def test_each_persons_graph_follows_their_access_alone(snapshot) -> None:
     assert await world.sync(snapshot) == set()
 
     # An action taken from Bob by a policy: no other graph says it.
-    people.found = [_alice(), replace(_bob(), workspaces={"ws-sales": (), "ws-ops": ()})]
+    people.found = [_alice(), replace(_bob(), workspaces={"ws-sales": HeldAccess()})]
     assert await world.sync(snapshot) == {BOB}
 
     # Bob leaves Ops: the graphs it is in, not Alice's.
     snapshot.memberships = [m for m in snapshot.memberships if m.id != "m-ops-bob"]
-    people.found = [_alice(), replace(_bob(), workspaces={"ws-sales": ()}, features={})]
+    people.found = [_alice(), replace(_bob(), workspaces={"ws-sales": HeldAccess()}, usable=())]
     assert await world.sync(snapshot) == {PLATFORM, ACME, OPS, BOB}
     assert _labels(world.store.graphs[BOB][0], NEXUS.Workspace) == {"Sales"}
 

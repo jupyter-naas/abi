@@ -157,6 +157,13 @@ def routes(g: str) -> dict[str, tuple]:
             {**ws, "graph_uris": [g], "source_uri": THING, "target_uri": "urn:other"},
             None,
         ),
+        "explorer-timeline": (
+            "POST",
+            "/explorer/timeline",
+            None,
+            {**ws, "graph_uris": [g], "from_date": "2020-01-01"},
+            None,
+        ),
         "relation-targets": ("POST", "/discovery/relation-targets", None, body, None),
         "properties": ("POST", "/discovery/properties", None, body, None),
         "instances": ("POST", "/discovery/instances", None, body, None),
@@ -442,6 +449,7 @@ PLATFORM_ROUTES = {
     "network": "/admin/explorer/network",
     "neighbors": "/admin/explorer/neighbors",
     "paths": "/admin/explorer/paths",
+    "timeline": "/admin/explorer/timeline",
     "recount": "/admin/explorer/recount",
 }
 
