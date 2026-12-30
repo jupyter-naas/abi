@@ -532,7 +532,23 @@ def _chunk(
     )
 
 
-API = {"host": "api.example.com", "port": 443, "protocol": "rest"}
+# As OpenShell 0.1.10 writes them: a denied host whose endpoint is known to
+# speak HTTP, and any other denied connection.
+API = {
+    "host": "api.example.com",
+    "port": 443,
+    "ports": [443],
+    "protocol": "rest",
+    "access": "NETWORK_ACCESS_PRESET_READ_ONLY",
+    "enforcement": "NETWORK_ENFORCEMENT_MODE_ENFORCE",
+    "advisor_proposed": True,
+}
+TCP = {
+    "host": "api.example.com",
+    "port": 443,
+    "ports": [443],
+    "advisor_proposed": True,
+}
 
 
 @pytest.mark.parametrize(
@@ -540,8 +556,10 @@ API = {"host": "api.example.com", "port": 443, "protocol": "rest"}
     [
         # The sandbox's own chunk: one endpoint, one port, one binary.
         (_chunk(API), ""),
+        (_chunk(TCP), ""),
         (_chunk({**API, "port": 0, "ports": [443]}), ""),
-        (_chunk({**API, "ports": [443]}), ""),
+        (_chunk({**API, "ports": []}), ""),
+        (_chunk({**API, "allowed_ips": list(PUBLIC_ADDRESSES)}), ""),
         (
             _chunk(API, {**API, "host": "other.example.com"}),
             "more than one endpoint",
@@ -556,6 +574,8 @@ API = {"host": "api.example.com", "port": 443, "protocol": "rest"}
             _chunk(API, binaries=("/usr/bin/python3",), binary="/usr/bin/curl"),
             "another binary",
         ),
+        (_chunk(API, binaries=()), "another binary"),
+        (_chunk(API, binaries=("",)), "another binary"),
         (_chunk({**API, "allowed_ips": ["10.0.0.0/8"]}), "allowed_ips"),
     ],
 )
@@ -570,3 +590,158 @@ def test_a_chunk_whose_rule_asks_for_more_than_one_connection_is_too_wide(chunk,
         assert why in draft.too_wide
     else:
         assert draft.too_wide == ""
+
+
+#: Each field of an endpoint that a request does not show, set.
+HIDDEN = {
+    "tls": "NETWORK_TLS_MODE_SKIP",
+    "rules": [{"allow": {"method": "POST", "path": "/admin"}}],
+    "deny_rules": [{"method": "GET", "path": "/public"}],
+    "allow_encoded_slash": True,
+    "persisted_queries": "allow",
+    "graphql_persisted_queries": {"q": {"operation_type": "query"}},
+    "graphql_max_body_bytes": 1024,
+    "path": "/v1",
+    "websocket_credential_rewrite": True,
+    "request_body_credential_rewrite": True,
+    "credential_signing": "sigv4",
+    "signing_service": "s3",
+    "signing_region": "eu-west-1",
+    "json_rpc_max_body_bytes": 1024,
+    "mcp": {},
+    "credential_binding": {},
+    "allow_uninspected_credentials": True,
+    "provider_credentialed": True,
+    "token_grant_owner": "someone",
+}
+
+
+def _draft(chunk: Any) -> Any:
+    from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellSandboxPolicyWriter import (
+        draft_of,
+    )
+
+    return draft_of(chunk)
+
+
+def test_each_field_of_an_endpoint_is_shown_or_refused():
+    """A new version of the gateway's messages that adds a field fails here:
+    decide if a request shows it. Until then an approval refuses it."""
+    from naas_abi_core.services.coding_environment.adapters.secondary import (
+        OpenShellSandboxPolicyWriter as writer,
+    )
+    from naas_abi_sdk.openshell.client import stubs
+
+    spb = stubs()[4]
+    endpoint = {f.name for f in spb.NetworkEndpoint.DESCRIPTOR.fields}
+    assert endpoint == writer._ENDPOINT_FIELDS | set(HIDDEN)
+    assert not writer._ENDPOINT_FIELDS & set(HIDDEN)
+    rule = {f.name for f in spb.NetworkPolicyRule.DESCRIPTOR.fields}
+    assert rule == writer._RULE_FIELDS
+    binary = {f.name for f in spb.NetworkBinary.DESCRIPTOR.fields}
+    assert binary == writer._BINARY_FIELDS
+
+
+@pytest.mark.parametrize("shape", [API, TCP], ids=["rest", "tcp"])
+@pytest.mark.parametrize("name", sorted(HIDDEN))
+def test_a_rule_with_a_field_the_request_does_not_show_is_refused(name, shape):
+    draft = _draft(_chunk({**shape, name: HIDDEN[name]}))
+    assert draft.too_wide == (
+        f"The rule sets a field that the request does not show ({name})"
+    )
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "why"),
+    [
+        # Only audited: the gateway would let each request through.
+        (
+            {**API, "enforcement": "NETWORK_ENFORCEMENT_MODE_AUDIT"},
+            "does not enforce",
+        ),
+        ({**API, "enforcement": 0}, "does not enforce"),
+        (
+            {**TCP, "enforcement": "NETWORK_ENFORCEMENT_MODE_AUDIT"},
+            "does not enforce",
+        ),
+        ({**API, "access": 0}, "names no access"),
+        ({**TCP, "access": "NETWORK_ACCESS_PRESET_READ_ONLY"}, "names an access"),
+        ({**API, "protocol": "mcp"}, "protocol"),
+        ({**API, "protocol": "websocket"}, "protocol"),
+        # Values that a later gateway may add.
+        ({**API, "access": 99}, "names no access"),
+        ({**API, "enforcement": 99}, "does not enforce"),
+        ({**TCP, "access": 99}, "names an access"),
+    ],
+)
+def test_a_rule_whose_value_is_not_the_one_shown_is_refused(endpoint, why):
+    assert why in _draft(_chunk(endpoint)).too_wide
+
+
+@pytest.mark.parametrize("shape", [API, TCP], ids=["rest", "tcp"])
+@pytest.mark.parametrize("ports", [[], [0]])
+def test_a_rule_with_no_port_is_refused_and_shown_as_it_is(shape, ports):
+    """Port 0 was shown as 443: the person read another rule than the one the
+    approval gave."""
+    draft = _draft(_chunk({**shape, "port": 0, "ports": ports}))
+    assert draft.port == 0
+    assert draft.too_wide == "The rule names no valid port"
+
+
+@pytest.mark.parametrize("ports", [[443, 0], [70000]])
+def test_a_rule_with_a_port_that_is_none_is_refused(ports):
+    assert "port" in _draft(_chunk({**API, "port": 0, "ports": ports})).too_wide
+
+
+@pytest.mark.parametrize("where", ["rule", "binary", "endpoint"])
+def test_a_field_of_a_later_gateway_is_refused(where):
+    """The gateway sends a field that this version of its messages does not
+    have: it stays in the message as an unknown field."""
+    from naas_abi_sdk.openshell.client import stubs
+
+    later = b"\xf8\x3f\x01"  # field number 1023, a varint, 1
+    chunk = _chunk(API)
+    rule = chunk.proposed_rule
+    part = {
+        "rule": rule,
+        "binary": rule.binaries[0],
+        "endpoint": rule.endpoints[0],
+    }[where]
+    part.MergeFromString(later)
+    received = stubs()[1].PolicyChunk.FromString(chunk.SerializeToString())
+    assert "number 1023, unknown to ABI" in _draft(received).too_wide
+
+
+def test_a_chunk_with_values_unknown_to_abi_does_not_hide_the_others(setup):
+    """One rule that ABI cannot read is refused by itself: the sandbox's other
+    requests are still read."""
+    env = setup.provision("dev")
+    names = setup.adapter.parse_environment(env)
+    odd = setup.state.propose(*names, host="odd.example.com")
+    odd.proposed_rule.endpoints[0].access = 99
+    setup.state.propose(*names, host="api.example.com")
+    (first, second) = setup.writer.drafts(env)
+    assert first.too_wide and not second.too_wide
+
+
+def test_a_field_added_by_the_edit_is_not_approved(setup):
+    """The rule is read again after ABI limits its addresses: a field that was
+    not there before is not approved."""
+    from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
+        DraftNotPending,
+    )
+
+    env = setup.provision("dev")
+    names = setup.adapter.parse_environment(env)
+    setup.state.propose(*names, host="api.example.com")
+    (draft,) = setup.writer.drafts(env)
+    real_edit = setup.writer._client.edit_draft
+
+    def widen(workspace, name, chunk_id, rule):
+        rule.endpoints[0].request_body_credential_rewrite = True
+        real_edit(workspace, name, chunk_id, rule)
+
+    setup.writer._client.edit_draft = widen
+    with pytest.raises(DraftNotPending):
+        setup.writer.approve_draft(env, draft)
+    assert "api.example.com" not in setup.hosts(env)

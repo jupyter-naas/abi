@@ -502,7 +502,17 @@ class SandboxPolicyService:
         """Write the composed policy of each sandbox whose policy hash is not
         the composed one (a write that a save missed, a sandbox that was down).
         Counts the sandboxes ``checked``, ``repaired`` and ``failed``; then
-        forgets the recorded failures of the sandboxes that are gone."""
+        forgets the recorded failures of the sandboxes that are gone. First
+        it puts right what the backend keeps besides the policies
+        (``SandboxPolicyWriter.refresh_backend``): a failure there stops no
+        policy write."""
+        try:
+            self.writer.refresh_backend()
+        except Exception as exc:  # noqa: BLE001 - the next run tries again
+            logger.warning(
+                f"agent_session: the sandbox backend was not put right "
+                f"({type(exc).__name__}: {exc})"
+            )
         sandboxes = self.writer.live_sandboxes(None)
         self._forget_failures({s.id for s in sandboxes})
         cache: dict[str, SandboxPolicyDocument | None] = {}

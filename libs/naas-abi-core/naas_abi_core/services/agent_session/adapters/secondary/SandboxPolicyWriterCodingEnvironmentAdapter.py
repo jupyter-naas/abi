@@ -90,6 +90,9 @@ class SandboxPolicyWriterCodingEnvironmentAdapter(SandboxPolicyWriter):
         if self._writer is not None:
             self._writer.bind_source(source)
 
+    def refresh_backend(self) -> int:
+        return self._writer.refresh_backend() if self._writer is not None else 0
+
     def drafts(self, sandbox_id: str) -> list[DraftChunk]:
         return self._writer.drafts(sandbox_id) if self._writer is not None else []
 

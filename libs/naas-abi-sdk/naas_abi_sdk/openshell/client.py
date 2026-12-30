@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import ipaddress
+import json
 import logging
 import re
 import secrets
@@ -423,15 +424,50 @@ def endpoint_message(spb: Any, data: Mapping[str, Any]) -> Any:
     return endpoint
 
 
+def same_profile(held: Any, wanted: Any) -> bool:
+    """Whether the gateway's profile is the one that ABI wants: all of it but
+    what the gateway adds itself (its version, its source and scope, its
+    annotations). An empty ``discovery`` is none."""
+    first, second = type(held)(), type(wanted)()
+    first.CopyFrom(held)
+    second.CopyFrom(wanted)
+    for profile in (first, second):
+        for name in ("resource_version", "source", "scope", "annotations"):
+            profile.ClearField(name)
+        if not profile.discovery.ByteSize():
+            profile.ClearField("discovery")
+    return bool(first == second)
+
+
+def _profile_refused(profile_id: str, diagnostics: Sequence[Any]) -> OpenShellError:
+    reasons = [f"{d.field}: {d.message}" for d in diagnostics if d.severity == "error"]
+    reasons = reasons or [f"{d.field}: {d.message}" for d in diagnostics]
+    return OpenShellError(
+        f"Provider profile {profile_id} refused: "
+        + ("; ".join(reasons) or "the gateway gave no reason"),
+        "PROFILE_REFUSED",
+    )
+
+
+def _profiles_digest(profiles: Sequence[Mapping[str, Any]]) -> str:
+    text = json.dumps(list(profiles), sort_keys=True, default=str)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
 # -- the client ---------------------------------------------------------------------
+
+#: How many times a profile is read and written again when it changes meanwhile.
+PROFILE_TRIES = 5
 
 
 @dataclass
 class _Workspaces:
-    """The OpenShell workspaces this client made ready (created, joined,
-    profiles imported). A cache only: each step is safe to repeat."""
+    """The OpenShell workspaces this client made ready (created, joined), and
+    the digest of the profiles it put in each. A cache only: each step is safe
+    to repeat."""
 
     ready: set[str] = field(default_factory=set)
+    profiles: dict[str, str] = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 
@@ -557,10 +593,13 @@ class OpenShellClient:
         profiles: Sequence[Mapping[str, Any]] = (),
     ) -> str:
         """The OpenShell workspace ``name``: made, with this client as its admin
-        (unless it is an operator), and ``profiles`` in it."""
+        (unless it is an operator), and ``profiles`` in it (see
+        ``ensure_profiles``)."""
         with self._workspaces.lock:
-            if name in self._workspaces.ready:
-                return name
+            ready = name in self._workspaces.ready
+        if ready:
+            self.ensure_profiles(name, profiles)
+            return name
         pb = stubs()[1]
         try:
             self.rpc(
@@ -586,53 +625,124 @@ class OpenShellClient:
             except OpenShellError as exc:
                 if exc.code != "ALREADY_EXISTS":
                     raise  # else a member already
-        self.import_profiles(name, profiles)
+        self.ensure_profiles(name, profiles)
         with self._workspaces.lock:
             self._workspaces.ready.add(name)
         return name
 
+    def ensure_profiles(
+        self, workspace: str, profiles: Sequence[Mapping[str, Any]]
+    ) -> None:
+        """``profiles`` in a workspace that exists, once for each client and
+        set of profiles: a gateway that holds old ones (another process, an
+        earlier version or configuration) gets these. A failure is raised and
+        not remembered: the next use tries again."""
+        digest = _profiles_digest(profiles)
+        with self._workspaces.lock:
+            if self._workspaces.profiles.get(workspace) == digest:
+                return
+        self.import_profiles(workspace, profiles)
+        with self._workspaces.lock:
+            self._workspaces.profiles[workspace] = digest
+
     def forget_workspaces(self) -> None:
-        """Make each workspace ready again at its next use (the provider
-        profiles changed)."""
+        """Make each workspace ready again at its next use."""
         with self._workspaces.lock:
             self._workspaces.ready.clear()
+            self._workspaces.profiles.clear()
 
     def import_profiles(
         self, workspace: str, profiles: Sequence[Mapping[str, Any]]
-    ) -> None:
-        """Each profile, imported, or updated when it is there already."""
+    ) -> list[str]:
+        """Each profile, imported, or updated when the gateway holds another
+        one under its id; the ids written. A profile that the gateway refuses
+        is logged with the reason, the others go on, and the refusals are
+        raised at the end (``PROFILE_REFUSED``): the caller never goes on with
+        an old profile unknowingly."""
         pb, spb = stubs()[1], stubs()[4]
+        written: list[str] = []
+        refused: list[str] = []
         for data in profiles:
             profile = profile_message(pb, spb, data)
-            answer = self.rpc(
+            try:
+                if self._put_profile(workspace, profile):
+                    written.append(profile.id)
+            except OpenShellError as exc:
+                if exc.code != "PROFILE_REFUSED":
+                    raise
+                logger.warning(
+                    "openshell: workspace %s did not take a provider profile: %s",
+                    workspace,
+                    exc,
+                )
+                refused.append(str(exc))
+        if refused:
+            raise OpenShellError("; ".join(refused), "PROFILE_REFUSED")
+        return written
+
+    def _put_profile(self, workspace: str, profile: Any) -> bool:
+        """One profile in the workspace; False when it is there already. An
+        update carries the version that the gateway holds (it takes none
+        without one). A profile that changes, comes or goes meanwhile is read
+        and written again, ``PROFILE_TRIES`` times."""
+        pb = stubs()[1]
+        item = pb.ProviderProfileImportItem(profile=profile, source="abi")
+        for attempt in range(PROFILE_TRIES):
+            if attempt:
+                self._sleep(0.1 * attempt)
+            imported = self.rpc(
                 "ImportProviderProfiles",
                 pb.ImportProviderProfilesRequest(
-                    workspace_scope=self.selector(workspace),
-                    profiles=[
-                        pb.ProviderProfileImportItem(profile=profile, source="abi")
-                    ],
+                    workspace_scope=self.selector(workspace), profiles=[item]
                 ),
             )
-            errors = [d for d in answer.diagnostics if d.severity == "error"]
-            if not errors:
-                continue
-            if all("already exists" in d.message for d in errors):
-                self.rpc(
+            errors = [d for d in imported.diagnostics if d.severity == "error"]
+            if imported.imported and not errors:
+                return True
+            if not errors or not all("already exists" in d.message for d in errors):
+                raise _profile_refused(profile.id, imported.diagnostics)
+            try:
+                held = self.provider_profile(workspace, profile.id)
+            except OpenShellError as exc:
+                if exc.code != "NOT_FOUND":
+                    raise
+                continue  # gone meanwhile: import it
+            if same_profile(held, profile):
+                return False
+            try:
+                updated = self.rpc(
                     "UpdateProviderProfiles",
                     pb.UpdateProviderProfilesRequest(
                         workspace_scope=self.selector(workspace),
-                        profile=pb.ProviderProfileImportItem(
-                            profile=profile, source="abi"
-                        ),
+                        profile=item,
                         id=profile.id,
+                        expected_resource_version=held.resource_version,
                     ),
                 )
+            except OpenShellError as exc:
+                if exc.code not in ("ABORTED", "NOT_FOUND"):
+                    raise
+                logger.info(
+                    "openshell: provider profile %s of workspace %s changed "
+                    "meanwhile (%s): read again",
+                    profile.id,
+                    workspace,
+                    exc.code,
+                )
                 continue
-            raise OpenShellError(
-                f"Provider profile {profile.id} refused: "
-                + "; ".join(f"{d.field}: {d.message}" for d in errors),
-                "PROFILE_REFUSED",
-            )
+            if updated.updated:
+                logger.info(
+                    "openshell: provider profile %s of workspace %s updated",
+                    profile.id,
+                    workspace,
+                )
+                return True
+            raise _profile_refused(profile.id, updated.diagnostics)
+        raise OpenShellError(
+            f"Provider profile {profile.id} refused: it changed at each of "
+            f"{PROFILE_TRIES} tries",
+            "PROFILE_REFUSED",
+        )
 
     def workspaces(self, selector: str) -> list[str]:
         """The names of the workspaces whose labels match ``selector``."""
