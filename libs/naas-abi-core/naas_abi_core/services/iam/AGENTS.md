@@ -58,6 +58,7 @@ model_registry, discovery, source_control, coding_environment) use
 | File | Role |
 |---|---|
 | `names.py` | Canonical names, paths of containers `abi:<service>:<type>/<id>/…/<service>:<type>/<id>`, id encoding, scopes and owners, `*`/`?` matching, variables |
+| `person_name.py` | `without_emails`: a display name with no email in it, for every service that shows a person's name to others |
 | `catalog.py` | `ActionCatalog` (with its `publisher`), `ResourceType`, `ActionSpec` (with its `events`), `CatalogRegistry` (catalog format) |
 | `action_types.py` | Every registered action as an `abi:ActionType` subclass: rendering, the committed engine file and its check ("Action catalogs", "Action types") |
 | `listing.py` | The lister port (`ResourceLister`, `ListingQuery`, `ListedPage`, `ListerDirectory`) and the listing as the caller (`run_listing`, `ResourcePage`) |
