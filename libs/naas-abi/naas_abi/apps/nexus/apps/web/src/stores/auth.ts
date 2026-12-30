@@ -110,8 +110,14 @@ async function releasePushAtSignOut(): Promise<void> {
   }
 }
 
-/** How long a sign-out waits for each answer of the API. */
-const SIGN_OUT_TIMEOUT_MS = 10_000;
+/** How long a sign-out waits for a read of the session. */
+const SESSION_READ_TIMEOUT_MS = 10_000;
+/**
+ * How long it waits for the API to end it: the API ends its own session, then asks the identity
+ * provider, up to 10 s for each request. A page that stops waiting first never learns the
+ * provider's sign-out address, and the session there stays open.
+ */
+const SIGN_OUT_TIMEOUT_MS = 45_000;
 /** The sign-out under way: a second click waits for the same one. */
 let signingOut: Promise<SignOut> | null = null;
 /** Counts the sessions this page forgot: a session read begun before one never brings it back. */
@@ -125,7 +131,7 @@ async function readSessionToken(): Promise<{ gone: boolean; token: string | null
     const response = await boundedFetch(
       `${getApiUrl()}/api/auth/oidc/session`,
       { credentials: 'include', cache: 'no-store' },
-      SIGN_OUT_TIMEOUT_MS,
+      SESSION_READ_TIMEOUT_MS,
     );
     if (response.status === 401) return { gone: true, token: null };
     const token = response.ok ? (await response.json()).csrf_token : null;

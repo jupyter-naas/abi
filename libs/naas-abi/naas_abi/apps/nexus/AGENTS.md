@@ -479,8 +479,9 @@ secrets (`secrets_encryption_key`, `NEXUS_SECRETS_KEY`).
   `hasSession` to know whether someone is signed in.
 - Sign out with `signOut(leave)` (`lib/sign-out.ts`), never by clearing the page: `logout()` waits until the API has
   ended the session (it reads the CSRF token first when the page has none, and tries once more after a 403), then clears
-  the page. If the API did not end it, the person stays signed in and is told so. `forgetSession()` only clears the page,
-  for a session the API no longer knows.
+  the page. If the API did not end it, the person stays signed in and is told so; a slow sign-out says that it is under
+  way. A sign-out that a page makes by itself (`asked: false`) says nothing: use its answer (the WebSocket connects again
+  later when the session did not end). `forgetSession()` only clears the page, for a session the API no longer knows.
 - A route that serves user bytes sends `user_content_headers` (`core/user_content.py`): user content
   never runs on the API origin, which holds the cookie.
 

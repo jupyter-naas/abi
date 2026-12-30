@@ -1264,6 +1264,7 @@
       "logOut": "Log out"
     },
     "signOut": {
+      "underWay": "Logging out…",
       "failed": "You are still signed in",
       "failedDetail": "The server did not end your session. Try to log out again."
     },

@@ -43,4 +43,23 @@ describe('signing out from a page', () => {
     expect(await signOut(leave, { asked: false })).toBe(false);
     expect(currentToasts()).toEqual([]);
   });
+
+  it('says that it is under way when the API is slow, once for two clicks', async () => {
+    vi.useFakeTimers();
+    try {
+      let end!: (outcome: string) => void;
+      session.logout.mockReturnValue(new Promise((resolve) => { end = resolve; }));
+      const out = signOut(leave);
+      const second = signOut(leave);
+      expect(currentToasts()).toEqual([]);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(currentToasts().map((t) => t.tone)).toEqual(['info']);
+      end('failed');
+      expect([await out, await second]).toEqual([false, false]);
+      expect(currentToasts().map((t) => t.tone)).toEqual(['error']);
+      expect(session.logout).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

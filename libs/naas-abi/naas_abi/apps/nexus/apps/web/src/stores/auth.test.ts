@@ -253,4 +253,24 @@ describe('sign-out', () => {
     expect(signedIn()).toBe(false);
     expect(hrefs).toEqual(['/auth/login']);
   });
+
+  it('waits for an API that is slow at the provider, and still goes on to it', async () => {
+    vi.useFakeTimers();
+    try {
+      const location = { pathname: '/workspace/w', href: '' };
+      vi.stubGlobal('window', { location });
+      vi.mocked(fetch).mockImplementation((input, init) => new Promise((resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+        const slow = String(input).endsWith('/logout') ? 30_000 : 0;
+        const body = slow ? { end_session_url: 'https://idp.example.test/end' } : {};
+        setTimeout(() => resolve(response(slow ? 200 : 401, body)), slow);
+      }));
+      const out = useAuthStore.getState().logout();
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(await out).toBe('leaving');
+      expect(location.href).toBe('https://idp.example.test/end');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
