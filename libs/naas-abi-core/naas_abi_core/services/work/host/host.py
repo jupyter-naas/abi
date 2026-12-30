@@ -66,6 +66,7 @@ from naas_abi_core.services.work.board.adapters.secondary.document_task_reposito
 )
 from naas_abi_core.services.work.board.domain.models import Task
 from naas_abi_core.services.work.host.composition import (
+    ClosingBinding,
     LandingBinding,
     RecipeBinding,
     WorkspaceWork,
@@ -221,8 +222,9 @@ class WorkHost:
         heads: BranchHeads | None = None,
         places_every: float = EVERY_SECONDS,
         delegation: Delegation | None = None,
+        closing: ClosingBinding | None = None,
     ) -> None:
-        """`delegation`: the token of a service account for its person (`CallActing`), for a start that it asked for
+        """`closing`: how the sessions of finished runs close, and who left a workspace. `delegation`: the token of a service account for its person (`CallActing`), for a start that it asked for
         and that waited. `places_every`: how often the starts that wait for a free place are tried with no report of one.
         `landing`: how tasks land (`source_control`); None: no task lands.
         `sessions`: the agent sessions of runs (`RefusingRuns` by default). `heads`: the branches of projects'
@@ -238,6 +240,7 @@ class WorkHost:
         self.recipes = recipes or RecipeBinding()
         self._binding = organisations
         self.landing = landing
+        self.closing = closing
         self._heads = heads
         self._places_every = places_every
         self._acting = CallActing(delegation)
@@ -475,6 +478,7 @@ class WorkHost:
                     heads=self._heads,
                     places=self._places,
                     acting=self._acting,
+                    closing=self.closing,
                 )
                 work.runs.on_back(partial(self._came_back, workspace))
                 await work.adopt()
@@ -1497,6 +1501,13 @@ class WorkHost:
                 log.exception(
                     "work host: the sessions of workspace %s were not read", workspace
                 )
+            try:
+                await work.close_finished()
+            except Exception:
+                log.exception(
+                    "work host: the finished sessions of workspace %s were not closed",
+                    workspace,
+                )
 
     async def _close(self, timeout: float) -> None:
         """`stop`, on the loop. The keeper renews the lease until the end: the work this host waits for never
@@ -1692,6 +1703,9 @@ class _Followed:
 
     async def stop(self, session_id: str) -> None:
         await self._sessions.stop(session_id)
+
+    async def close(self, session_id: str) -> bool:
+        return await self._sessions.close(session_id)
 
     async def state(self, session_id: str) -> SessionState | None:
         return await self._sessions.state(session_id)

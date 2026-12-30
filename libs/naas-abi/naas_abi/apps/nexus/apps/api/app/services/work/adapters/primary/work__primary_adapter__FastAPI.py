@@ -141,6 +141,7 @@ from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__prima
     EventResponse,
     FileList,
     FileResponse,
+    KeptSandboxResponse,
     LandingResponse,
     LandRequest,
     LinkList,
@@ -160,6 +161,8 @@ from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__prima
     RunList,
     RunRequest,
     RunResponse,
+    SandboxList,
+    TakeOverResponse,
     TaskChangesRequest,
     TaskDetailResponse,
     TaskLandingResponse,
@@ -1214,6 +1217,42 @@ async def open_pull_request(
     landing = await _call(service.open_pull_request, task_id)
     await _task_changed(detail.task, "updated", "Opened its pull request again")
     return TaskLandingResponse.model_validate(landing)
+
+
+@router.post(
+    "/tasks/{task_id}/sandboxes/check",
+    response_model=SandboxList,
+    dependencies=[declares("work:ArchiveTask")],
+)
+async def check_sandboxes(
+    task_id: int = TaskId,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> SandboxList:
+    """Look into each sandbox of the task's runs now: what goes with the task when it is
+    archived or deleted. A POST: a sandbox that is stopped starts for it."""
+    await _task(service, user, task_id)
+    found = await _call(service.check_sandboxes, task_id)
+    return SandboxList(items=[KeptSandboxResponse.model_validate(kept) for kept in found])
+
+
+@router.post(
+    "/tasks/{task_id}/take-over",
+    response_model=TakeOverResponse,
+    dependencies=[declares("work:TakeOverWork")],
+)
+async def take_over_work(
+    task_id: int = TaskId,
+    user: User = Depends(get_current_user_required),
+    service: Work = Depends(_service),
+) -> TakeOverResponse:
+    """Take over the work of a person who left the workspace: from their sandbox to the
+    task's branch, as the caller, or to the task's files. It goes on in the background when
+    it takes long: read the task's ``kept``."""
+    detail = await _task(service, user, task_id)
+    taken = await _call(service.take_over_work, task_id)
+    await _task_changed(detail.task, "updated", "Took over its work")
+    return TakeOverResponse.model_validate(taken)
 
 
 @router.get(

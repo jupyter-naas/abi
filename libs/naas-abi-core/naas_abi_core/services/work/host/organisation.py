@@ -365,8 +365,8 @@ class OrganisationWork:
 
     async def start(self) -> None:
         """The loops: the coordinators' looks, the requests' tick (its sweep first), the proposals', the quiet
-        projects', the Masters' idle stop and their requests' expiry, and the check of each coordinator's right to act
-        for its person. On the host's loop, until `close`."""
+        projects', the Masters' idle stop and their requests' expiry, the check of each coordinator's right to act for
+        its person, and the check of the people of the runs. On the host's loop, until `close`."""
         if self._started:
             return
         await self.coordinators.start()
@@ -382,6 +382,7 @@ class OrganisationWork:
             )
             if self.rights is not None:
                 self._loops.append(loop.create_task(self._check_rights_every()))
+            self._loops.append(loop.create_task(self._check_people_every()))
         self._started = True  # after each start: a start that failed is tried again
 
     async def close(self) -> None:
@@ -599,6 +600,18 @@ class OrganisationWork:
         if denied:
             log.info("work host: %s Master requests of people gone were denied", denied)
 
+    async def check_people_of_runs(self) -> None:
+        """The runs of the people with no role left in a workspace, each workspace on its own: their agents stop, and
+        their keys leave the sandboxes (`Closing.check_people`)."""
+        for work in await self.context.scope.workspaces():
+            try:
+                await work.check_people()
+            except Exception:
+                log.exception(
+                    "work host: the people of the runs of %s were not checked",
+                    work.workspace,
+                )
+
     async def _stop_masters_of_people_gone(self, roles: dict[str, str | None]) -> None:
         """A Master is no longer its person's to run:
         - every Master (a person's own, and each of their coordinators') of a person with no role left in the
@@ -658,10 +671,15 @@ class OrganisationWork:
         """Every coordinator (switched on, halted or off) of a person with no role left in the organisation (IAM
         answered so: `member`) has its agent sessions closed, its main session's and its threads' (`Coordinators.end`):
         their agents and sandboxes stop, and they never resume. A halt or a switch-off of a person who keeps a role
-        only stops them, as before. A role not read closes nothing. A coordinator ended keeps no session, so later
+        only stops them, as before. A role not read closes nothing. Its threads are then marked closed, also those of a
+        person who left before this was done. A coordinator ended keeps no session and no open thread, so later
         checks have nothing to close; one that does not close is asked again at the next check. `roles`: shared with
         the Masters' check."""
         keys = {s.key for s in self.coordinators.saved() if s.session_id}
+        try:
+            keys |= await self.threads.unclosed_keys()
+        except Exception:
+            log.exception("work host: the coordinators' threads were not read")
         for key in sorted(keys, key=str):
             if key.person not in roles:
                 roles[key.person] = await self._role_gone(key.person)
@@ -669,9 +687,12 @@ class OrganisationWork:
                 continue
             try:
                 closed = await self.coordinators.end(key)
+                threads = await self.threads.person_gone(key)
             except Exception:
                 log.warning("work host: %s did not end", key, exc_info=True)
                 continue
+            if threads:
+                log.info("work host: %s threads of %s closed", threads, key)
             if closed:
                 log.info(
                     "work host: %s ends, its sessions closed: %s", key, NOT_A_MEMBER
@@ -742,6 +763,16 @@ class OrganisationWork:
                 )
                 continue
             self._not_suspended.discard(name)
+
+    async def _check_people_every(self) -> None:
+        """Checked at the start, then each `rights_every`: next to the check of the rights, which a sandbox that does
+        not answer must not hold up."""
+        while True:
+            try:
+                await self.check_people_of_runs()
+            except Exception:
+                log.exception("work host: the people of the runs were not checked")
+            await asyncio.sleep(self.timings.rights_every)
 
     async def _check_rights_every(self) -> None:
         """Checked at the adoption (`adopt`), then each `rights_every`."""

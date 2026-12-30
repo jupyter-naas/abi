@@ -594,7 +594,8 @@ when the owner lost the right (no sandbox, a `start_failed` error).
   store. A person's own environment whose name has the prefix has no mark:
   it stays. The template is not checked: a sandbox made before a change of
   it goes too. A session that cannot be read keeps its sandbox. A refused
-  list is a warning: the next lease tries again.
+  list is a warning. A list, a delete or a revoke that failed is tried again
+  at the next checks of the runner, with no wait for a new lease.
 - **A sandbox whose owner left still goes** (`_delete_ended`): the close and
   the sweep delete a session's sandbox for its owner first. One its owner may
   no longer delete (a person with no role left: their sandbox is not found to
@@ -659,10 +660,10 @@ right, and they have ABI's tools again at their first answer with the right
 back. The engine that takes the lease after a crash revokes the grants of each
 session that it moves to `stopped` (no agent runs there now). When the gateway
 or IAM does not answer, `revoke` tries each grant, the stop goes on, and a
-warning names the session and the type of the error. Nothing tries that revoke
-again by itself: the grants stay until the next start, which removes them
-before it gives new ones, or until the close, which deletes the sandbox with
-its providers.
+warning names the session and the type of the error. The runner tries that
+revoke again at each check (`_revoke_again`, under the sandbox's lock, never for
+an agent that runs again). The next start removes what is left before it gives
+new grants, and the close deletes the sandbox with its providers.
 
 **Egress.** `use_mcp_endpoint(mcp_url)`: the service sets it at
 `set_services`. The host of `mcp_url` goes on the allow-list of new sandboxes

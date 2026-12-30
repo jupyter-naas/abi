@@ -696,9 +696,12 @@ class OpenShellClient:
         providers: Sequence[str] = (),
         labels: Mapping[str, str],
         annotations: Mapping[str, str],
+        command: Sequence[str] = (),
     ) -> None:
         """Ask for the sandbox (``wait_ready`` waits for it). ``image`` must be
-        pinned by digest."""
+        pinned by digest. ``command``: its main process, at each start. With
+        none, the gateway starts a login shell, which reads the profile files
+        of the sandbox's home."""
         if not image_reference_ok(image):
             raise OpenShellError(
                 "A sandbox image must be pinned by digest (<name>@sha256:<digest>)",
@@ -716,6 +719,7 @@ class OpenShellClient:
                     template=pb.SandboxTemplate(image=image),
                     policy=policy,
                     providers=list(providers),
+                    command=list(command),
                 ),
             ),
         )

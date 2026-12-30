@@ -74,6 +74,7 @@ TASK_ACTIONS: tuple[str, ...] = (
     "DeleteTask",
     "ApproveStage",
     "LandTask",
+    "TakeOverWork",
 )
 # The actions on a workflow.
 WORKFLOW_ACTIONS: tuple[str, ...] = ("GetWorkflow", "UpdateWorkflow", "DeleteWorkflow")

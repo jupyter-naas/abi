@@ -24,6 +24,7 @@ export type WorkAction =
   | 'StartRun'
   | 'StopRun'
   | 'LandTask'
+  | 'TakeOverWork'
   | 'DeleteTask'
   | 'ApproveStage'
   | 'GetWorkflow'
@@ -222,6 +223,37 @@ export interface Run {
   ahead?: number | null;
 }
 
+/** Why a sandbox stays. A newer server may say another word. */
+export type KeptWhy = 'only_copy' | 'unpushed' | 'unread' | 'landing' | 'failed' | 'conflict' | 'not_landed' | 'in_work';
+
+/** The sandbox of a run that stays once its task finished, or once its person left the workspace. */
+export interface KeptSandbox {
+  run_id: string;
+  agent: string;
+  /** Null: not looked into yet. */
+  why: KeptWhy | (string & {}) | null;
+  /** Its person has no role in the workspace any more. */
+  left: boolean;
+  /** Its work is being taken over now. */
+  taking: boolean;
+  /** Why the last take-over did not end. */
+  refused: string | null;
+  /** Whether it holds work that is nowhere else: only `checkSandboxes` says it. Null: not known. */
+  only_copy: boolean | null;
+}
+
+/** What a take-over saved: a commit on a branch, or a file of the task. */
+export interface TakeOver {
+  task_id: number;
+  /** It goes on in the background: the task's `kept` follows it. */
+  running: boolean;
+  branch: string | null;
+  commit: string | null;
+  file: string | null;
+  /** What stays only in the old sandbox, which is then kept. */
+  left: string[];
+}
+
 /** The task panel's read. */
 export interface TaskDetail {
   task: Task;
@@ -230,6 +262,8 @@ export interface TaskDetail {
   links: TaskLink[];
   history: TaskEvent[];
   runs: Run[];
+  /** The sandboxes that stay, and why. An older server gives none. */
+  kept?: KeptSandbox[];
   /** The caller's id as a task's `owner_id` and an agent session's `owner` give it (not the Nexus user id). */
   you?: string | null;
 }

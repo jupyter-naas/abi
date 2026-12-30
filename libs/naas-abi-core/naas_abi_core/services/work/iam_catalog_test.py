@@ -39,6 +39,7 @@ LEVELS = {
     "DeleteTask": "admin",
     "ApproveStage": "admin",
     "LandTask": "write",
+    "TakeOverWork": "admin",
     "ListWorkflows": "list",
     "GetWorkflow": "read",
     "CreateWorkflow": "admin",

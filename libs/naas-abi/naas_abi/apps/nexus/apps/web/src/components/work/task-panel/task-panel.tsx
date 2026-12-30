@@ -43,8 +43,8 @@ import { failedLanding } from '@/lib/work/landing';
 import { canSendBack } from '@/lib/work/task-changes';
 import { approvingEdges, isLiveRun, manualAgents, panelActions, runsInOrder } from '@/lib/work/task-panel';
 import { may, type Run, type Task, type TaskState } from '@/lib/work/types';
+import { KeptSandboxNotice } from './kept-sandbox';
 import { LandingAlert } from './landing-alert';
-import { NothingToLand } from './nothing-to-land';
 import { PullRequestCard } from './pull-request-card';
 import { TaskChanges } from './task-changes';
 import { TaskComesAfter } from './task-comes-after';
@@ -457,8 +457,8 @@ export function TaskPanel({
                 </span>
               </Notice>
             )}
-            <NothingToLand state={landing.value} />
             {workflowsRead && <LandingAlert key={`landing-${task.id}`} panel={panel} landing={landing} />}
+            <KeptSandboxNotice key={`kept-${task.id}`} panel={panel} landing={landing.value} />
             {asking.map((run) => (
               <RunRequests key={run.id} panel={panel} run={run} owner={ownsRun(run, readSessions, you)} sessionsApi={sessions} />
             ))}
