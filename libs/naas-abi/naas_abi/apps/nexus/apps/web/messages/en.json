@@ -6374,6 +6374,7 @@
         "token": "token",
         "copyToken": "Copy access token",
         "saveToken": "Save this token now — it won’t be shown again.",
+        "tokenEnds": "It works until {date}, or until your access to the repository ends.",
         "tokenStored": "This command stores the token in the clone’s <code>.git/config</code> and your shell history — use it on a trusted machine, or run the plain command above and paste the token when prompted."
       },
       "publish": {
@@ -6395,6 +6396,7 @@
         "generateHint": "Generate a token first — it grants you push access and gets embedded in the ready-to-paste commands below.",
         "generated": "Access token generated — copy it now, it won't be shown again.",
         "credentials": "user <code>{username}</code> · token <code>{token}</code>",
+        "tokenEnds": "It works until {date}, or until your access to the repository ends.",
         "remote": "Remote (token embedded — copy & paste)",
         "pushExisting": "…push an existing repository from the command line",
         "createNew": "…or create a new repository on the command line",

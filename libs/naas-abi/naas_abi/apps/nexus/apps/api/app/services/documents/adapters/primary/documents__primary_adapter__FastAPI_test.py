@@ -941,7 +941,10 @@ def test_runtime_rebinds_when_the_same_environment_is_adopted_twice(monkeypatch,
     left Documents with no runtime binding at all.
     """
     import anyio
-    from naas_abi.apps.nexus.apps.api.app.models import CodingEnvironmentModel
+    from naas_abi.apps.nexus.apps.api.app.models import (
+        CodingEnvironmentModel,
+        CodingGitTokenModel,
+    )
     from sqlalchemy import select
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -951,6 +954,7 @@ def test_runtime_rebinds_when_the_same_environment_is_adopted_twice(monkeypatch,
         engine = create_async_engine(db_url)
         async with engine.begin() as conn:
             await conn.run_sync(CodingEnvironmentModel.__table__.create)
+            await conn.run_sync(CodingGitTokenModel.__table__.create)
         session = async_sessionmaker(engine, expire_on_commit=False)()
 
         sc = SourceControlService(InMemoryAdapter())

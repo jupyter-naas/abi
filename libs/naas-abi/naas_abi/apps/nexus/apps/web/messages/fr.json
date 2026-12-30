@@ -6374,6 +6374,7 @@
         "token": "jeton",
         "copyToken": "Copier le jeton d’accès",
         "saveToken": "Enregistrez ce jeton maintenant — il ne sera plus affiché.",
+        "tokenEnds": "Il fonctionne jusqu’au {date}, ou jusqu’à la fin de votre accès au dépôt.",
         "tokenStored": "Cette commande enregistre le jeton dans le <code>.git/config</code> du clone et dans l’historique de votre shell — utilisez-la sur une machine de confiance, ou lancez la commande simple ci-dessus et collez le jeton quand il est demandé."
       },
       "publish": {
@@ -6395,6 +6396,7 @@
         "generateHint": "Générez d’abord un jeton — il vous donne l’accès en écriture et est intégré aux commandes prêtes à coller ci-dessous.",
         "generated": "Jeton d’accès généré — copiez-le maintenant, il ne sera plus affiché.",
         "credentials": "utilisateur <code>{username}</code> · jeton <code>{token}</code>",
+        "tokenEnds": "Il fonctionne jusqu’au {date}, ou jusqu’à la fin de votre accès au dépôt.",
         "remote": "Dépôt distant (jeton intégré — copier-coller)",
         "pushExisting": "…pousser un dépôt existant en ligne de commande",
         "createNew": "…ou créer un dépôt en ligne de commande",

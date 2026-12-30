@@ -41,7 +41,10 @@ from naas_abi.apps.nexus.apps.api.app.core.config import (
 )
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
 from naas_abi.apps.nexus.apps.api.app.models import CodingEnvironmentModel
-from naas_abi.apps.nexus.apps.api.app.services.coding_environment import agent_credentials
+from naas_abi.apps.nexus.apps.api.app.services.coding_environment import (
+    agent_credentials,
+    git_tokens,
+)
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access import (
     ensure_author,
     ensure_shared_repo,
@@ -2510,7 +2513,7 @@ async def _ensure_runtime_impl(
 
     username = _forge_username(current_user.name or "", author_email)
 
-    def _prepare() -> tuple[str, str | None, dict[str, str]]:
+    def _prepare() -> tuple[str, str | None, dict[str, str], str]:
         ensure_author(
             sc,
             external_id=current_user.id,
@@ -2518,7 +2521,7 @@ async def _ensure_runtime_impl(
             username=username,
         )
         token = user_git_token(sc, username=username)
-        repo_url = _git_clone_url(sc, repo_id, username=username, token=token)
+        repo_url = _git_clone_url(sc, repo_id, username=username, token=token.token)
         ws_secret = secrets.token_hex(16)
         ws_base = expected_base
         # The agent in the workspace holds a key of the user's made for this
@@ -2542,11 +2545,11 @@ async def _ensure_runtime_impl(
         }
         if settings.coding_workspace_docker_network:
             params["docker_network"] = settings.coding_workspace_docker_network
-        return ws_secret, ws_base, params
+        return ws_secret, ws_base, params, token.name
 
     adopted = False
     try:
-        ws_secret, ws_base, params = await run_in_threadpool(_prepare)
+        ws_secret, ws_base, params, token_name = await run_in_threadpool(_prepare)
         user_id = await run_in_threadpool(
             coding.ensure_user,
             external_id=current_user.id,
@@ -2693,6 +2696,9 @@ async def _ensure_runtime_impl(
                     sidecar_base=ws_base,
                     sidecar_secret=ws_secret,
                 )
+            )
+            await git_tokens.remember_for_environment(
+                db, token_name, user_id=current_user.id, environment_id=status.id
             )
             await db.commit()
         except Exception:

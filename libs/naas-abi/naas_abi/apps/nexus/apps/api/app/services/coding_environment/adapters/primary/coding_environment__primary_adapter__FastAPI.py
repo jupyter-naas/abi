@@ -26,6 +26,7 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import replace
+from datetime import UTC, datetime
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -41,7 +42,10 @@ from naas_abi.apps.nexus.apps.api.app.models import (
     WorkspaceModel,
 )
 from naas_abi.apps.nexus.apps.api.app.services.audit import audited_change
-from naas_abi.apps.nexus.apps.api.app.services.coding_environment import agent_credentials
+from naas_abi.apps.nexus.apps.api.app.services.coding_environment import (
+    agent_credentials,
+    git_tokens,
+)
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.primary.coding_environment__primary_adapter__guard import (  # noqa: E501
     KernelRoute,
     authorize_environment,
@@ -261,9 +265,9 @@ def _prepare_clone(
     display_name: str,
     source_branch: str,
     new_branch: str | None,
-) -> tuple[str, str]:
+) -> tuple[str, str, str | None]:
     """Ensure the caller can push to ``repo_id`` on the right branch, and return
-    ``(authenticated_clone_url, checkout_branch)``.
+    ``(authenticated_clone_url, checkout_branch, name of the git token)``.
 
     Branch model: a workspace is created *on* ``source_branch`` (an existing
     branch); if ``new_branch`` is given it is created from ``source_branch``
@@ -287,15 +291,15 @@ def _prepare_clone(
     repos = sc.list_repos()
     repo = next((item for item in repos if f"{item.owner}/{item.name}" == repo_id), None)
     if repo and repo.clone_url.startswith("file:"):
-        return repo.clone_url, checkout
+        return repo.clone_url, checkout, None
 
-    token = sc.mint_git_token()
-    creds = f"{quote(username, safe='')}:{quote(token, safe='')}"
+    minted = sc.mint_revocable_git_token()
+    creds = f"{quote(username, safe='')}:{quote(minted.token, safe='')}"
     repo_url = (
         f"{settings.coding_git_clone_scheme}://{creds}"
         f"@{settings.coding_git_clone_host}/{repo_id}.git"
     )
-    return repo_url, checkout
+    return repo_url, checkout, minted.name
 
 
 # The template parameters a client may set, each with the values it takes.
@@ -415,6 +419,8 @@ class GitTokenRequest(BaseModel):
 class GitTokenResponse(BaseModel):
     username: str
     token: str
+    # When the token stops working (UTC). None: the forge needs no token.
+    expires_at: datetime | None = None
 
 
 class DefaultRepoResponse(BaseModel):
@@ -695,11 +701,13 @@ async def generate_git_token(
     body: GitTokenRequest,
     current_user: User = Depends(get_current_user_required),
     source_control: SourceControlService | None = Depends(_get_source_control_service),
+    db: AsyncSession = Depends(get_db),
     iam: IIAMService | None = Depends(get_iam),
 ) -> GitTokenResponse:
     """Mint a personal git access token for the caller (shown once) and grant
     write access on ``repo_id``, when the caller may write it, so they can push
-    to it from outside."""
+    to it from outside. It works until ``expires_at``, or until the caller's right
+    ends before that."""
     await authz.require("WriteCode", user=current_user, workspace=body.workspace_id)
     if source_control is None:
         raise HTTPException(status_code=503, detail="No git backend configured.")
@@ -717,10 +725,15 @@ async def generate_git_token(
         if repo_id:
             await run_in_threadpool(grant_write, source_control, iam, repo_id, username)
         # The token is the caller's: the service mints for the call's user.
-        token = await run_in_threadpool(source_control.mint_git_token)
+        minted = await run_in_threadpool(source_control.mint_revocable_git_token)
     except SourceControlError as exc:
         raise source_control_error(exc) from exc
-    return GitTokenResponse(username=username, token=token)
+    ends = await git_tokens.remember_for_person(db, minted, user_id=current_user.id)
+    return GitTokenResponse(
+        username=username,
+        token=minted.token,
+        expires_at=ends.replace(tzinfo=UTC) if ends else None,
+    )
 
 
 @router.get("/default-repo", dependencies=[guard("ReadCode")])
@@ -924,6 +937,7 @@ async def provision_environment(
     params = client_template_params(body.params)
     checkout_branch = body.branch or body.source_branch
     repo_id = _default_repo_id(body.repo_id)
+    token_name: str | None = None
     if repo_id and source_control is not None:
         # Cloning grants the caller write on the repository: only when they may.
         await authorize_repo(iam, repo_id, body.workspace_id, write=True)
@@ -932,7 +946,7 @@ async def provision_environment(
     # are configured; otherwise the workspace just opens an empty folder).
     if repo_id and source_control is not None:
         try:
-            repo_url, checkout_branch = await run_in_threadpool(
+            repo_url, checkout_branch, token_name = await run_in_threadpool(
                 _prepare_clone,
                 source_control,
                 iam,
@@ -1021,6 +1035,9 @@ async def provision_environment(
                 sidecar_base=sidecar_base,
                 sidecar_secret=sidecar_secret,
             )
+        )
+        await git_tokens.remember_for_environment(
+            db, token_name, user_id=current_user.id, environment_id=status.id
         )
         await db.commit()
     except Exception:
@@ -1172,9 +1189,10 @@ async def ensure_sandbox_runtime(
 
     ws_secret = secrets.token_hex(16)
     params: dict[str, str] = {"branch": branch, "sidecar_secret": ws_secret}
+    token_name: str | None = None
     if source_control is not None:
         try:
-            repo_url, checkout_branch = await run_in_threadpool(
+            repo_url, checkout_branch, token_name = await run_in_threadpool(
                 _prepare_clone,
                 source_control,
                 iam,
@@ -1232,6 +1250,9 @@ async def ensure_sandbox_runtime(
                 sidecar_base=sidecar_base,
                 sidecar_secret=sidecar_secret,
             )
+        )
+        await git_tokens.remember_for_environment(
+            db, token_name, user_id=current_user.id, environment_id=status.id
         )
         await db.commit()
     except Exception:
@@ -1345,6 +1366,7 @@ async def delete_environment(
     workspace_id: str,
     current_user: User = Depends(get_current_user_required),
     service: CodingEnvironmentService = Depends(_get_coding_environment_service),
+    source_control: SourceControlService | None = Depends(_get_source_control_service),
     db: AsyncSession = Depends(get_db),
     iam: IIAMService | None = Depends(get_iam),
 ) -> dict[str, str]:
@@ -1360,6 +1382,7 @@ async def delete_environment(
             delete(CodingEnvironmentModel).where(CodingEnvironmentModel.id == environment_id)
         )
         await db.commit()
+        await git_tokens.end_environment_tokens(db, source_control, environment_id=environment_id)
     except Exception:
         await db.rollback()
     if bound is not None:

@@ -81,7 +81,11 @@ export default function RepoCodePage() {
   // Clone dialog + on-demand personal access token (private repos need auth).
   const [cloneOpen, setCloneOpen] = useState(false);
   const [isPrivate, setIsPrivate] = useState(true);
-  const [gitToken, setGitToken] = useState<{ username: string; token: string } | null>(null);
+  const [gitToken, setGitToken] = useState<{
+    username: string;
+    token: string;
+    expires_at: string | null;
+  } | null>(null);
   const [tokenBusy, setTokenBusy] = useState(false);
   const [tokenErr, setTokenErr] = useState<Text | null>(null);
 
@@ -265,7 +269,7 @@ export default function RepoCodePage() {
         if (body?.detail) throw new Error(body.detail);
         throw new UserError(msg('code.errors.failed', { status: res.status }));
       }
-      setGitToken((await res.json()) as { username: string; token: string });
+      setGitToken((await res.json()) as NonNullable<typeof gitToken>);
     } catch (e) {
       setTokenErr(failureText(e));
     } finally {
@@ -397,6 +401,13 @@ export default function RepoCodePage() {
                     </span>
                   </div>
                   <p className="text-amber-600 dark:text-amber-500">{t('clone.saveToken')}</p>
+                  {gitToken.expires_at && (
+                    <p className="text-muted-foreground">
+                      {t('clone.tokenEnds', {
+                        date: format.dateTime(new Date(gitToken.expires_at), { dateStyle: 'long' }),
+                      })}
+                    </p>
+                  )}
                   <p className="text-muted-foreground">
                     {t.rich('clone.tokenStored', {
                       code: (chunks) => <code className="font-mono">{chunks}</code>,

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useTranslations } from 'next-intl';
+import { useFormatter, useTranslations } from 'next-intl';
 import {
   Check,
   Code,
@@ -31,6 +31,13 @@ interface Branch {
   protected: boolean;
 }
 
+interface GitToken {
+  username: string;
+  token: string;
+  /** When it stops working; null when the forge needs no token. */
+  expires_at: string | null;
+}
+
 export default function BranchesPage() {
   const t = useTranslations('code.branches');
   const tc = useTranslations('common');
@@ -42,6 +49,7 @@ export default function BranchesPage() {
   const selectedRepoId = useEnsureSelectedRepo(workspaceId);
   const repoParam = selectedRepoId ? `&repo_id=${encodeURIComponent(selectedRepoId)}` : '';
 
+  const format = useFormatter();
   const [branches, setBranches] = useState<Branch[]>([]);
   const [loading, setLoading] = useState(true);
   const [source, setSource] = useState('main');
@@ -49,7 +57,7 @@ export default function BranchesPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Text | null>(null);
   const [cloneUrl, setCloneUrl] = useState('');
-  const [token, setToken] = useState<{ username: string; token: string } | null>(null);
+  const [token, setToken] = useState<GitToken | null>(null);
   const [tokenBusy, setTokenBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const { confirm, dialog: confirmDialog } = useConfirm();
@@ -92,7 +100,7 @@ export default function BranchesPage() {
     setTokenBusy(true);
     setError(null);
     try {
-      const data = await readJson<{ username: string; token: string }>(
+      const data = await readJson<GitToken>(
         await authFetch('/api/coding-environments/git-token', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -231,6 +239,13 @@ export default function BranchesPage() {
                         code: (chunks) => <code className="font-mono">{chunks}</code>,
                       })}
                     </p>
+                    {token.expires_at && (
+                      <p className="text-muted-foreground">
+                        {t('setup.tokenEnds', {
+                          date: format.dateTime(new Date(token.expires_at), { dateStyle: 'long' }),
+                        })}
+                      </p>
+                    )}
                     <div>
                       <div className="mb-1 flex items-center justify-between">
                         <span className="font-medium text-muted-foreground">{t('setup.remote')}</span>
