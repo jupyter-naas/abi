@@ -844,13 +844,13 @@ async def test_what_a_bundle_does_not_have_keeps_the_sandbox():
     w = await world()
     build = await left_behind(w)
     w.boxes.unsafe.add(build.session_id)
-    w.boxes.unsaved = ("1 file not committed in `/tmp/wt`",)
+    w.boxes.unsaved = ("1 file not committed in `/elsewhere/tree`",)
     taken = await w.closing.take_over(12, ADMIN)
     await w.closing.settled()
     assert taken.file and taken.left == w.boxes.unsaved
     assert not w.sessions.closed
     assert (await w.runs.get(build.id)).saved is None
-    assert "/tmp/wt" in (await w.tasks.notes(12))[0].body
+    assert "/elsewhere/tree" in (await w.tasks.notes(12))[0].body
 
 
 async def test_a_take_over_of_work_that_the_forge_has_adds_no_file():
