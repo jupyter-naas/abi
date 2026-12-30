@@ -725,6 +725,9 @@ its own `programs` sets both. The other programs of the image: OpenCode
 Codex (0.172.0) asks its model for one when the person's ChatGPT workspace has
 commit attribution on, and has no setting of its own for it; ABI has no
 built-in Codex program. The briefs of `work` ask every agent for no such line.
+`tests/agent_session_git_identity_live_test.py` (`AGENT_GIT_IDENTITY_LIVE_TEST=1`)
+checks the commits of the real agent: after a start, after a resume, and a
+Master's.
 
 **Launch settings** (the example programs, the env written out): Claude
 Code: mode `default` (its adapter starts in `auto`), `ANTHROPIC_MODEL`,

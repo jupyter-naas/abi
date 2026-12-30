@@ -269,6 +269,8 @@ def _world(gateway: Any, clock: Any = None) -> Iterator[SimpleNamespace]:
         yield SimpleNamespace(
             service=service,
             ce=ce,
+            h=h,
+            alice=people["alice"],
             token=token,
             needle=needle,
             as_alice=as_alice,
