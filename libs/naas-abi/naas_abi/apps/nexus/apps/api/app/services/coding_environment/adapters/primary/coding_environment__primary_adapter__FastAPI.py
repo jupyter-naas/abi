@@ -65,6 +65,7 @@ from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access im
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares, guard
 from naas_abi.apps.nexus.apps.api.app.services.view_as.active import viewing
+from naas_abi_core import logger
 from naas_abi_core.engine.call_context import current_call_context, use_call_context
 from naas_abi_core.services.coding_environment.adapters.secondary.CoderAdapter import (
     _sanitize_coder_username,
@@ -99,7 +100,7 @@ from naas_abi_core.services.source_control.SourceControlService import (
     repo_key,
 )
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter(dependencies=[Depends(get_current_user_required)], route_class=KernelRoute)
@@ -1006,9 +1007,12 @@ async def provision_environment(
 
     try:
         user_id = await _orchestrator_user(service, current_user)
-        status = await run_in_threadpool(provision)
+        async with git_tokens.reserved(db, source_control, token_name, user_id=current_user.id):
+            status = await run_in_threadpool(provision)
     except CodingEnvironmentError as exc:
         raise _http_error(exc) from exc
+    except git_tokens.TokenNotRecorded as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     sidecar_base = ws_base
     sidecar_secret = ws_secret
@@ -1024,7 +1028,8 @@ async def provision_environment(
 
     # Record which repo this workspace was cloned from so the workspaces list can
     # be scoped per-repo. Best-effort: the workspace already exists in Coder, so a
-    # bookkeeping failure must not fail the request.
+    # bookkeeping failure must not fail the request. The token's name is saved
+    # already: the clone keeps working (``git_tokens.RESERVED_DAYS``).
     try:
         db.add(
             CodingEnvironmentModel(
@@ -1042,6 +1047,7 @@ async def provision_environment(
         await db.commit()
     except Exception:
         await db.rollback()
+        logger.exception(f"Environment {status.id} was made, but not recorded")
     return _to_env(status, repo_id or None)
 
 
@@ -1215,14 +1221,15 @@ async def ensure_sandbox_runtime(
 
     user_id = await _orchestrator_user(service, current_user)
     try:
-        status = await run_in_threadpool(
-            service.provision,
-            user_id=user_id,
-            template_id=template.id,
-            name=name,
-            params=params,
-        )
-    except CodingEnvironmentError as exc:
+        async with git_tokens.reserved(db, source_control, token_name, user_id=current_user.id):
+            status = await run_in_threadpool(
+                service.provision,
+                user_id=user_id,
+                template_id=template.id,
+                name=name,
+                params=params,
+            )
+    except (CodingEnvironmentError, git_tokens.TokenNotRecorded) as exc:
         return SandboxRuntimeResponse(
             ensured=False,
             label=label,
@@ -1257,6 +1264,7 @@ async def ensure_sandbox_runtime(
         await db.commit()
     except Exception:
         await db.rollback()
+        logger.exception(f"Environment {status.id} was made, but not recorded")
 
     return SandboxRuntimeResponse(
         ensured=True,
@@ -1372,19 +1380,24 @@ async def delete_environment(
 ) -> dict[str, str]:
     await authorize_environment(iam, environment_id, workspace_id)
     bound = await db.get(CodingEnvironmentModel, environment_id)
+    names = await git_tokens.forget_environment(db, environment_id)
     try:
         await _orchestrator_user(service, current_user)
         await run_in_threadpool(service.delete, workspace_id=environment_id)
-    except CodingEnvironmentError as exc:
+    except WorkspaceNotFoundError as exc:
+        # The caller's own environment is gone already (its record stayed). Someone
+        # else's answers the same, and keeps its record.
+        if bound is not None and str(bound.user_id) == current_user.id:
+            await db.commit()
+            await git_tokens.revoke_now(source_control, names)
+        else:
+            await db.rollback()
         raise _http_error(exc) from exc
-    try:
-        await db.execute(
-            delete(CodingEnvironmentModel).where(CodingEnvironmentModel.id == environment_id)
-        )
-        await db.commit()
-        await git_tokens.end_environment_tokens(db, source_control, environment_id=environment_id)
-    except Exception:
+    except CodingEnvironmentError as exc:
         await db.rollback()
+        raise _http_error(exc) from exc
+    await db.commit()
+    await git_tokens.revoke_now(source_control, names)
     if bound is not None:
         # The agent's key goes with its environment.
         await agent_credentials.arevoke_agent_keys(str(bound.user_id), bound.sidecar_base)

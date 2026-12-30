@@ -2565,9 +2565,26 @@ async def _ensure_runtime_impl(
             params["docker_network"] = settings.coding_workspace_docker_network
         return ws_secret, ws_base, params, token.name
 
+    async def not_ensured(detail: str) -> RuntimeResponse:
+        if db is not None:
+            await git_tokens.release(db, sc, token_name)
+        return RuntimeResponse(
+            ensured=False,
+            detail=detail,
+            template_name=template_name,
+            label=label,
+            coder_workspace=name,
+            branch=branch,
+        )
+
     adopted = False
+    token_name: str | None = None
+    # Whether the environment got the new token: one that runs already keeps its own.
+    token_used = False
     try:
         ws_secret, ws_base, params, token_name = await run_in_threadpool(_prepare)
+        if db is not None:
+            await git_tokens.reserve(db, sc, token_name, user_id=current_user.id)
         user_id = await run_in_threadpool(
             coding.ensure_user,
             external_id=current_user.id,
@@ -2586,6 +2603,7 @@ async def _ensure_runtime_impl(
         if prior_ws is not None:
             adopted = True
             if prior_ws.phase in ("stopped", "stopping"):
+                token_used = True
                 status = await run_in_threadpool(
                     coding.start, workspace_id=prior_ws.id, params=params
                 )
@@ -2602,10 +2620,12 @@ async def _ensure_runtime_impl(
                         await run_in_threadpool(coding.stop, workspace_id=prior_ws.id)
                     except CodingEnvironmentError:
                         pass
+                    token_used = True
                     status = await run_in_threadpool(
                         coding.start, workspace_id=prior_ws.id, params=params
                     )
         else:
+            token_used = True
             status = await run_in_threadpool(
                 coding.provision,
                 user_id=user_id,
@@ -2618,6 +2638,7 @@ async def _ensure_runtime_impl(
             baked = (on_ws or {}).get("sidecar_secret") or ""
             if baked and baked != ws_secret:
                 adopted = True
+                token_used = False
                 ws_secret = baked
         bound = await run_in_threadpool(_adapter_runtime_binding, coding, status.id)
         if bound is not None:
@@ -2634,16 +2655,10 @@ async def _ensure_runtime_impl(
             envs = await run_in_threadpool(coding.list_environments, user_id=user_id)
             match = next((env for env in envs if env.name == name), None)
             if match is None:
-                return RuntimeResponse(
-                    ensured=False,
-                    detail=_friendly_coding_detail(exc),
-                    template_name=template_name,
-                    label=label,
-                    coder_workspace=name,
-                    branch=branch,
-                )
+                return await not_ensured(_friendly_coding_detail(exc))
             adopted = True
-            if match.phase in ("stopped", "stopping"):
+            token_used = match.phase in ("stopped", "stopping")
+            if token_used:
                 status = await run_in_threadpool(coding.start, workspace_id=match.id, params=params)
             else:
                 status = await run_in_threadpool(coding.get_status, workspace_id=match.id)
@@ -2655,34 +2670,23 @@ async def _ensure_runtime_impl(
             if bound is not None:
                 ws_base, ws_secret = bound
         except CodingEnvironmentError as adopt_exc:
-            return RuntimeResponse(
-                ensured=False,
-                detail=_friendly_coding_detail(adopt_exc),
-                template_name=template_name,
-                label=label,
-                coder_workspace=name,
-                branch=branch,
-            )
+            return await not_ensured(_friendly_coding_detail(adopt_exc))
     except CodingEnvironmentError as exc:
-        return RuntimeResponse(
-            ensured=False,
-            detail=_friendly_coding_detail(exc),
-            template_name=template_name,
-            label=label,
-            coder_workspace=name,
-            branch=branch,
-        )
+        return await not_ensured(_friendly_coding_detail(exc))
+    except git_tokens.TokenNotRecorded as exc:
+        return await not_ensured(str(exc))
     except SourceControlError as exc:
         # Mint/token prep failure or a recoverable Contents race must not
         # surface as "Coder runtime unavailable" with a Forgejo dump.
-        return RuntimeResponse(
-            ensured=False,
-            detail=_friendly_git_detail(exc),
-            template_name=template_name,
-            label=label,
-            coder_workspace=name,
-            branch=branch,
-        )
+        return await not_ensured(_friendly_git_detail(exc))
+    except Exception:
+        if db is not None:
+            await git_tokens.release(db, sc, token_name)
+        raise
+
+    if db is not None and not token_used:
+        await git_tokens.release(db, sc, token_name)
+        token_name = None
 
     has_creds = bool(ws_base and ws_secret)
     sidecar_ready = False

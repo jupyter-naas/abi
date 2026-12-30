@@ -100,6 +100,9 @@ class _FakeSession:
         # Everything else is a WorkspaceModel lookup.
         return _FakeResult(obj=self._workspace)
 
+    async def scalars(self, _query):
+        return _FakeResult()
+
     async def commit(self) -> None:
         return None
 
@@ -764,7 +767,13 @@ def test_the_section_is_refused_to_a_role_whose_feature_is_off() -> None:
 
 # --- names stay inside the repository -----------------------------------------------
 
-_OUTSIDE_PATHS = ["../../other-team/contents/secret.txt", "a/../../x", ".git/config", "a//b", "x?y#z"]
+_OUTSIDE_PATHS = [
+    "../../other-team/contents/secret.txt",
+    "a/../../x",
+    ".git/config",
+    "a//b",
+    "x?y#z",
+]
 _OUTSIDE_REFS = ["../../other-team", "-x", "--output=/tmp/x", "a..b", "x#y", "a/./b", "a b"]
 
 
