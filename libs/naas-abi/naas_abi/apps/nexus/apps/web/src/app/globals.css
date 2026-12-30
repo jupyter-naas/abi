@@ -97,6 +97,14 @@
     --glass-shadow: 0 8px 32px #00000014;
     --border-hex: #E3E3E7;
 
+    /* The state of a piece of work: amber only for "needs you", red only for "failed" */
+    --state-need: #A34A06;
+    --state-need-surface: #FFF5E5;
+    --state-run: #1D5FD1;
+    --state-fail: #C22424;
+    --state-fail-surface: #FDEEEE;
+    --state-done: #15803D;
+
     /* Gradients */
     --gradient-primary: linear-gradient(135deg, #34D399 0%, #1FA574 100%);
     --gradient-secondary: linear-gradient(135deg, #1FA574 0%, #19191C 100%);
@@ -152,6 +160,14 @@
     --glass-border: #FFFFFF14;
     --glass-shadow: 0 8px 32px #00000066;
     --border-hex: #2B2B30;
+
+    /* The state of a piece of work */
+    --state-need: #FBBF4A;
+    --state-need-surface: #2B2418;
+    --state-run: #6FA8FF;
+    --state-fail: #F98080;
+    --state-fail-surface: #2E1D1F;
+    --state-done: #4ADE80;
   }
 }
 

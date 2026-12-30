@@ -346,6 +346,16 @@
     },
     "codeEditor": {
       "loading": "Loading editor…"
+    },
+    "stateSign": {
+      "need": "Needs you",
+      "run": "At work",
+      "fail": "Failed",
+      "done": "Done",
+      "wait": "Waits"
+    },
+    "stageProgress": {
+      "passed": "Passed"
     }
   },
   "shell": {
@@ -10777,6 +10787,26 @@
           "ltr": {
             "label": "Left to right",
             "use": "A figure with its unit, a ratio, a range, a version, an identifier, a path or a URL inside a text that may read right to left: it reads the same in every language. ltrText for a string."
+          },
+          "skeleton": {
+            "label": "Skeleton",
+            "use": "A page or a pane that loads, drawn in the shape of what comes, so nothing jumps. SkeletonGroup says once to a screen reader that it loads. It does not move with reduced motion."
+          },
+          "state-sign": {
+            "label": "State sign",
+            "use": "The state of a task, an agent or a check: needs you, at work, failed, done, waits. The only round shapes of the platform. Amber is only for what waits for the reader."
+          },
+          "stage-progress": {
+            "label": "Stage progress",
+            "use": "How far a task is: StageSegments on a card, StageLine with the name of each stage at the top of the task."
+          },
+          "request-card": {
+            "label": "Request card",
+            "use": "What waits for a person: what is asked, why, the exact command, then the answers. tone fail: work that stopped, with the way on. tone wait: it waits for another person."
+          },
+          "side-sheet": {
+            "label": "Side sheet",
+            "use": "A detail beside the page: it takes its own width and covers nothing; on a phone it takes the screen. It is no dialog: the page stays usable."
           }
         },
         "demo": {
@@ -10825,7 +10855,11 @@
             "ltr": "isolated",
             "ltrBare": "not isolated",
             "side": "side",
-            "onIcon": "on an icon"
+            "onIcon": "on an icon",
+            "skeleton": "skeleton",
+            "signs": "signs",
+            "segments": "segments",
+            "stages": "stages"
           },
           "primary": "Primary",
           "secondary": "Secondary",
@@ -10909,7 +10943,30 @@
           "toastDownloading": "Downloading reports.zip",
           "withAction": "With an action",
           "sideRight": "right",
-          "dialogRight": "Dialog · right"
+          "dialogRight": "Dialog · right",
+          "stages": {
+            "at": "A stage of six",
+            "label": "Stages",
+            "plan": "Plan",
+            "build": "Build",
+            "review": "Review",
+            "done": "Done"
+          },
+          "request": {
+            "title": "Build wants to run a command",
+            "reason": "Push the fix, so that the review can start.",
+            "allow": "Allow once",
+            "reject": "Reject",
+            "failTitle": "The work did not land",
+            "failReason": "Another task changed the same lines.",
+            "again": "Try again",
+            "waitTitle": "Build waits for its owner",
+            "waitReason": "Only the person whose session it is can answer."
+          },
+          "sheet": {
+            "page": "The page stays usable.",
+            "title": "A detail beside the page"
+          }
         }
       },
       "language": {
@@ -13199,16 +13256,13 @@
       "mayNotArchive": "You may not archive #{id}",
       "allProjects": "All projects",
       "title": "Work",
-      "filters": "Board filters",
-      "search": "Search tasks (/)",
+      "search": "Search tasks",
       "project": "Project",
       "mine": "Mine",
       "needsYou": "Needs you",
       "needsYouKey": "Needs you (f)",
       "hideDone": "Hide Done",
-      "hideDoneKey": "Hide Done (d)",
       "archived": "Archived",
-      "viewKey": "View (v)",
       "newTask": "New task",
       "newTaskKey": "New task (n)",
       "loading": "Loading the board…",
@@ -13239,6 +13293,18 @@
         "toggleDone": "Hide or show Done",
         "nextView": "Next view",
         "close": "Close the panel, or clear"
+      },
+      "needYou": "{count, plural, one {# needs you} other {# need you}}",
+      "notRead": "The board was not read.",
+      "clearFilters": "Clear the filters",
+      "allTasks": "All tasks",
+      "ownOrder": "To place a task by hand, reset the sort of the view",
+      "archivedOne": "#{id} archived",
+      "fields": {
+        "stage": "Stage",
+        "subtasks": "Subtasks",
+        "updated": "Last change",
+        "agent": "Agent"
       }
     },
     "projects": {
@@ -13634,14 +13700,10 @@
       "approveTo": "Approve, to {column}",
       "notApproved": "The stage was not approved",
       "notDeleted": "The task was not deleted",
-      "fullSize": "Full size",
       "openFull": "Open at full size",
       "closeKey": "Close the panel (Esc)",
       "editTitle": "Edit the title",
-      "archived": "Archived",
       "actions": "Task actions",
-      "approve": "Approve",
-      "approveMenu": "Approve…",
       "unarchive": "Unarchive",
       "notUnarchived": "The task was not put back",
       "notArchived": "The task was not archived",
@@ -13650,7 +13712,12 @@
       "deleteTitle": "Delete #{id}?",
       "deleteDetail": "The task, its notes, files and history go for good. Its agent sessions stay.",
       "deleteAll": "The task, its notes, files and history go for good.",
-      "taskNumber": "Task #{id}"
+      "taskNumber": "Task #{id}",
+      "where": "Where this task is",
+      "previousKey": "Previous task ([)",
+      "nextKey": "Next task (])",
+      "tryAgain": "Try again",
+      "isArchived": "This task is archived."
     },
     "panel": {
       "kinds": {
@@ -13885,7 +13952,8 @@
         "pendingCount": "{count} running",
         "passingCount": "{count, plural, one {# passing} other {# passing}}",
         "skippedCount": "{count, plural, one {# skipped} other {# skipped}}",
-        "title": "Checks"
+        "title": "Checks",
+        "each": "Each check"
       },
       "discard": {
         "title": "Discard the work of this task?",
@@ -13898,7 +13966,7 @@
       "nothingToLand": "Nothing to land: the project named no repository when this task finished. The work is only in the task's sandbox and files.",
       "notOpened": "It did not open: {reason}",
       "branch": "Branch",
-      "head": "Head",
+      "head": "Commit",
       "merge": "Merge",
       "readFrom": "Read from the forge",
       "starting": "Starting",
@@ -13918,7 +13986,19 @@
         "openAgain": "The pull request did not open"
       },
       "into": "<code>{head}</code> into <code>{base}</code>",
-      "asCommit": "as <code>{commit}</code>"
+      "asCommit": "as <code>{commit}</code>",
+      "failed": {
+        "title": "The work did not land",
+        "noReason": "The forge gave no reason.",
+        "sendBack": "Send back to {column}",
+        "tryAgain": "Try again",
+        "discard": "Discard the work",
+        "note": "The work did not land: {reason}",
+        "notSentBack": "The task was not sent back"
+      },
+      "number": "Number",
+      "base": "Into",
+      "opensAt": "Opens at {column}"
     },
     "onlyCopy": {
       "checking": "Checking whether the only copy of its work goes too…",
@@ -13937,10 +14017,10 @@
       "notMoved": "#{id} did not move"
     },
     "needs": {
-      "answer": "Its agent waits for your answer.",
-      "byHand": "Start its agent in {column}.",
-      "approve": "Approve it in {column}.",
-      "gate": "Waiting for you in {column}."
+      "answer": "Waits for your answer",
+      "byHand": "Start its agent in {column}",
+      "approve": "Waits for your approval",
+      "gate": "Waits for your move"
     },
     "runs": {
       "mark": {
@@ -13961,19 +14041,15 @@
         "stopped": "Stopped",
         "exited": "Ended"
       },
-      "last": "Last run: {status}",
-      "live": "{count, plural, one {# agent runs} other {# agents run}}",
       "notStopped": "The run was not stopped",
       "stillLive": "It is still live.",
       "stoppedNow": "The run was stopped",
       "notStarted": "The agent did not start",
-      "title": "Runs",
+      "title": "Agents",
       "start": "Start {agent}",
       "none": "No agent ran on this task yet.",
-      "runsIn": "Runs in {column}",
       "noSession": "No agent session yet",
-      "hideEvents": "Hide its events",
-      "showEvents": "Show its events",
+      "showEvents": "See its session",
       "openSession": "Open the session",
       "stop": "Stop",
       "stopTitle": "Stop this run?",
@@ -13982,7 +14058,9 @@
       "ahead": "{count, plural, one {# agent is ahead.} other {# agents are ahead.}} It starts by itself.",
       "waitEnded": "The agent no longer waits",
       "endWaitTitle": "Stop this wait?",
-      "endWaitDetail": "{agent} does not start by itself any more."
+      "endWaitDetail": "{agent} does not start by itself any more.",
+      "backToTask": "Back to the task",
+      "earlier": "{count, plural, one {Show # earlier} other {Show # earlier}}"
     },
     "author": {
       "agent": "Agent",
@@ -14024,9 +14102,14 @@
       "landingOn": "turned landing on",
       "landingOff": "turned landing off",
       "title": "History",
-      "none": "Moves, edits and archives show here, with who made them.",
       "earlier": "{count, plural, one {Show # earlier} other {Show # earlier}}",
-      "line": "<who>{author}</who> {what}"
+      "line": "<who>{author}</who> {what}",
+      "made": "The task was made",
+      "madeByYou": "You made the task",
+      "agentStarted": "{agent} started",
+      "agentEnded": "{agent} ended",
+      "agentStopped": "{agent} was stopped",
+      "agentFailed": "{agent} failed"
     },
     "changes": {
       "renamedOld": "(old)",
@@ -14076,11 +14159,8 @@
       "removeDraft": "Remove the draft on {place}",
       "roundNote": "The round’s note (Markdown)",
       "roundNotePlaceholder": "What the builder must change (Markdown)",
-      "sendBack": "Send back with comments",
       "discardDrafts": "Discard the drafts",
-      "goesBackTo": "The task goes back to {column} with this note and its comments.",
       "cannotSendBack": "The task cannot be sent back from {column}: these drafts stay in this browser.",
-      "discardThem": "Discard them",
       "rounds": "Review rounds",
       "noRound": "No round yet: no one sent the task back.",
       "loadingRounds": "Reading the rounds…",
@@ -14088,13 +14168,26 @@
       "sentBackFrom": "{author} sent it back from {column}",
       "lineComments": "Line comments",
       "onCommit": "on {commit}",
-      "title": "Changes",
       "moved": "The branch moved to <code>{commit}</code> since this diff was read.",
-      "at": "at <code>{commit}</code>",
-      "sinceRound": "since round {number}",
-      "against": "against <code>{base}</code>",
       "commentHint": "Click a line number to comment on it; Shift-click another number of the same side for a range.",
-      "newSideOnly": "Since a round, comments go on the new side only."
+      "newSideOnly": "Since a round, comments go on the new side only.",
+      "none": {
+        "nothing": "There is no change yet.",
+        "landed": "The work landed: its changes are on the main branch.",
+        "gone": "The branch of this task is gone, so its changes cannot show.",
+        "noRepository": "The project of this task names no repository, so there is no change to show.",
+        "unpushed": "The agent has not pushed its work yet. The changes show here when it does."
+      },
+      "filesChanged": "Files changed",
+      "fileCount": "{count, plural, one {# file changed} other {# files changed}}",
+      "commentShort": "Click a line number to comment on it.",
+      "whatMustChange": "What must change?",
+      "notSent": "{count, plural, one {# comment, not sent} other {# comments, not sent}}",
+      "discard": "Discard",
+      "sendBackTo": "Send back to {column}",
+      "roundComments": "{from}, {count, plural, one {# comment} other {# comments}}",
+      "pull": "{merge, select, yes {Pull request #{number} can merge.} no {Pull request #{number} has conflicts.} merged {Pull request #{number} is merged.} closed {Pull request #{number} is closed.} other {Pull request #{number} is open.}}",
+      "pullChecks": "Checks: {checks}."
     },
     "errors": {
       "notFound": "Not found",
@@ -14108,19 +14201,25 @@
       "offline": "Work could not be reached. Check your connection."
     },
     "card": {
-      "held": "Held",
       "after": "After {tasks}",
       "landsAfter": "Lands after {tasks}",
       "comesAfter": "Comes after {tasks}",
       "showSubtasks": "{count, plural, one {Show the # subtask of #{id}} other {Show the # subtasks of #{id}}}",
       "hideSubtasks": "Hide the subtasks of #{id}",
-      "noTask": "No task",
       "draggable": "draggable task",
       "tasks": "Tasks",
       "columnTasks": "{column}, {count, plural, one {# task} other {# tasks}}",
       "showMore": "Show {count} more of {more}",
       "task": "task",
-      "subtasks": "{count, plural, one {# subtask} other {# subtasks}}"
+      "subtasks": "{count, plural, one {# subtask} other {# subtasks}}",
+      "subtasksDone": "{done} of {count, plural, one {# subtask} other {# subtasks}} done",
+      "stageOf": "Stage {at} of {total}: {stage}",
+      "stages": "Stages",
+      "newTask": "New task",
+      "newTaskIn": "New task in {column}",
+      "ownerYou": "You",
+      "ownerOther": "Another person",
+      "made": "Made {date}"
     },
     "move": {
       "mayNot": "You may not move this task.",
@@ -14130,12 +14229,18 @@
     },
     "newTask": {
       "title": "New task",
-      "create": "⌘/Ctrl+Enter to create",
+      "create": "⌘/Ctrl+Enter",
       "mayNot": "You may not make a task in any project of this workspace.",
       "project": "Project",
       "titlePlaceholder": "What to do",
       "markdown": "Markdown.",
-      "descriptionPlaceholder": "What it is about, what done means"
+      "descriptionPlaceholder": "What it is about, what done means",
+      "createTask": "Create the task",
+      "stage": "Stage",
+      "stageStart": "Where its workflow starts",
+      "addFiles": "Add files",
+      "removeFile": "Leave out {name}",
+      "filesNotAdded": "{count, plural, one {# file was} other {# files were}} not added to #{id}"
     },
     "drag": {
       "task": "task #{id}",
@@ -14175,11 +14280,13 @@
       "none": "No note yet.",
       "new": "New note (Markdown)",
       "placeholder": "Add a note (Markdown, Ctrl+Enter adds it)",
-      "add": "Add note"
+      "add": "Add note",
+      "write": "Write a note"
     },
     "subtasks": {
       "title": "Subtasks",
-      "notOnBoard": "Not on the board"
+      "notOnBoard": "Not on the board",
+      "done": "{done} of {count} done"
     },
     "stale": {
       "keepMine": "Keep mine",
@@ -14205,6 +14312,52 @@
       "atMost": "A comment has at most {max} characters.",
       "add": "Add comment",
       "removeDraft": "Remove the draft on {place}"
+    },
+    "line": {
+      "plans": "Plans the work",
+      "builds": "Builds",
+      "reviews": "Reviews",
+      "helps": "Helps",
+      "lands": "Lands the work",
+      "works": "{agent} works",
+      "failed": "{agent} failed",
+      "stopped": "{agent} was stopped",
+      "waitsForOwner": "{agent} waits for its owner",
+      "waitsForPlace": "Waits for a free place",
+      "held": "Held: {reason}"
+    },
+    "request": {
+      "waitsForOwner": "{agent} waits for its owner",
+      "waitsForOwnerDetail": "Only the person whose session it is can answer.",
+      "waitsForYou": "{agent} waits for your answer",
+      "openSession": "Open the session",
+      "wantsToRun": "{agent} wants to run a command",
+      "asksPermission": "{agent} asks for your permission",
+      "asks": "{agent} has a question",
+      "wantsAccess": "{agent} wants network access",
+      "openLink": "Open the link",
+      "moveTo": "Move to {column}",
+      "seeChanges": "See the changes",
+      "approve": {
+        "title": "This task waits for your approval",
+        "detail": "Look at the changes, then approve the work or send it back."
+      },
+      "gate": {
+        "title": "This task waits for your move",
+        "detail": "No agent moves it out of {column}: the next step is yours."
+      },
+      "byHand": {
+        "title": "This task waits for you to start its agent",
+        "detail": "The agents of {column} start by hand."
+      },
+      "held": {
+        "title": "This task is on hold"
+      }
+    },
+    "details": {
+      "title": "Details",
+      "workflow": "Workflow",
+      "subtaskOf": "Subtask of"
     }
   }
 }

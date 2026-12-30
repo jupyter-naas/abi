@@ -161,6 +161,19 @@ async function press(key: string, target: EventTarget = document.body) {
   await mounted?.flush();
 }
 
+/** Open the ⋯ menu of the task, and choose the row that says `label`. */
+async function choose(label: string) {
+  const trigger = $('work-task-menu') as HTMLElement;
+  await act(async () => {
+    trigger.focus();
+    trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  });
+  await mounted!.flush();
+  const item = Array.from(document.querySelectorAll('[role="menuitem"]')).find((el) => el.textContent?.includes(label));
+  await mounted!.click(item ?? null);
+  await mounted!.flush();
+}
+
 function task(extra: Partial<Task> = {}): Task {
   return fakeTask(7, { title: 'Ship it', description: 'The old text', stage: 'scoping', edits: { description: 2 }, allowed: MEMBER, ...extra });
 }
@@ -304,28 +317,29 @@ describe('TaskPanel: runs', () => {
     fakeRun('mine', { column: 'scoping', started_at: '2026-12-03T10:00:00Z', status: 'running', session_id: 'session-mine' }),
   ];
 
-  it('groups them by column, newest first, and links the session for its owner only', async () => {
+  it('lists them newest first, and links the session for its owner only', async () => {
     // The task read names the caller as a session's owner does: not by the Nexus user id.
     const { api } = fakeApi(fakeDetail(task(), { runs, you: 'principal-u1' }));
     await render(api);
     await mounted!.flush();
-    const groups = $$('work-run-group').map((group) => [
-      group.querySelector('h3')?.textContent,
-      Array.from(group.querySelectorAll('[data-testid="work-run"]')).map((run) => run.getAttribute('data-run-id')),
-    ]);
-    expect(groups).toEqual([
-      ['Scoping', ['mine', 'old']],
-      ['Review', ['review']],
-    ]);
-    const links = $$('work-run-open-session');
-    expect(links).toHaveLength(1);
-    expect(links[0].closest('[data-testid="work-run"]')?.getAttribute('data-run-id')).toBe('mine');
-    expect(links[0].getAttribute('href')).toBe('/workspace/ws/agent-sessions/session-mine');
+    expect($$('work-run').map((run) => run.getAttribute('data-run-id'))).toEqual(['mine', 'review', 'old']);
     // What its agent works with, on the runs whose session they may read; the others say it once opened.
     const line = (id: string) =>
       document.querySelector(`[data-run-id="${id}"] [data-testid="agent-settings-line"]`)?.textContent ?? null;
     expect(line('mine')).toBe('Claude Code · Sonnet 5 · High');
     expect(line('old')).toBeNull();
+
+    const open = (id: string) => mounted!.click(document.querySelector(`[data-run-id="${id}"] [data-testid="work-run-events"]`));
+    await open('old');
+    expect($('work-run-session')).not.toBeNull();
+    expect($('work-run-open-session')).toBeNull();
+    // Esc goes back to the task, not to the board.
+    await press('Escape');
+    expect($('work-run-session')).toBeNull();
+    await open('mine');
+    expect($('work-run-open-session')?.getAttribute('href')).toBe('/workspace/ws/agent-sessions/session-mine');
+    await mounted!.click($('work-run-back'));
+    expect($('work-run-session')).toBeNull();
   });
 
   it('shows Stop only on a live run, to a caller who holds StopRun, and says a refusal', async () => {
@@ -346,7 +360,7 @@ describe('TaskPanel: runs', () => {
     const { api } = fakeApi(fakeDetail(task(), { runs: [waiting] }));
     api.stopRun.mockResolvedValue({ ...waiting, status: 'stopped', ahead: null });
     await render(api);
-    expect($('work-run')?.textContent).toContain('Waiting for a free place');
+    expect($('work-run')?.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Waiting for a free place');
     expect($('work-run-wait')?.textContent).toBe('2 agents are ahead. It starts by itself.');
     await mounted!.click($('work-run-stop'));
     const dialog = document.querySelector('[role="dialog"]');
@@ -395,8 +409,7 @@ describe('TaskPanel: what the caller may do', () => {
     const { api } = fakeApi(fakeDetail(task()));
     api.archiveTask.mockRejectedValue(new WorkApiError('forbidden', 403, 'Access denied'));
     await render(api);
-    await mounted!.click($('work-archive'));
-    await mounted!.flush();
+    await choose('Archive');
     expect(document.querySelector('[role="alert"]')?.textContent).toContain('The task was not archived: you may not do this.');
   });
 });
@@ -436,15 +449,7 @@ describe('TaskPanel: delete', () => {
     const { api } = fakeApi(fakeDetail(task({ allowed: [...MEMBER, 'DeleteTask'] })));
     api.deleteTask.mockResolvedValue(undefined);
     const { onClose } = await render(api);
-    const trigger = $('work-task-menu') as HTMLElement;
-    await act(async () => {
-      trigger.focus();
-      trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-    });
-    await mounted!.flush();
-    const item = Array.from(document.querySelectorAll('[role="menuitem"]')).find((el) => el.textContent?.includes('Delete the task'));
-    await mounted!.click(item ?? null);
-    await mounted!.flush();
+    await choose('Delete the task');
     const dialog = document.querySelector('[role="dialog"]');
     await mounted!.type(dialog?.querySelector('input') ?? null, '7');
     const reads = api.task.mock.calls.length;
@@ -475,21 +480,13 @@ describe('TaskPanel: a task with nothing to land', () => {
   }
 
   async function askDelete() {
-    const trigger = $('work-task-menu') as HTMLElement;
-    await act(async () => {
-      trigger.focus();
-      trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-    });
-    await mounted!.flush();
-    const item = Array.from(document.querySelectorAll('[role="menuitem"]')).find((el) => el.textContent?.includes('Delete the task'));
-    await mounted!.click(item ?? null);
-    await mounted!.flush();
+    await choose('Delete the task');
   }
 
   it('says so at the top of the page, on each tab', async () => {
     await open([7]);
     expect($('work-nothing-to-land')?.textContent).toBe(NOTICE);
-    const changes = Array.from(document.querySelectorAll('[role="tab"]')).find((tab) => tab.textContent === 'Changes');
+    const changes = Array.from(document.querySelectorAll('[role="tab"]')).find((tab) => tab.textContent?.startsWith('Changes'));
     await mounted!.click(changes ?? null);
     await mounted!.flush();
     expect($('work-tab-task')?.hasAttribute('hidden')).toBe(true);
@@ -521,8 +518,7 @@ describe('TaskPanel: a task with nothing to land', () => {
 
   it('asks before Archive, and archives once the person confirms', async () => {
     const api = await open([7]);
-    await mounted!.click($('work-archive'));
-    await mounted!.flush();
+    await choose('Archive');
     expect(dialog()?.textContent).toContain('The only copy of its work, in its sandbox and files, goes too.');
     expect(api.archiveTask).not.toHaveBeenCalled();
     await mounted!.click(inDialog('Archive'));
@@ -533,8 +529,7 @@ describe('TaskPanel: a task with nothing to land', () => {
 
   it('archives nothing when the person cancels', async () => {
     const api = await open([7]);
-    await mounted!.click($('work-archive'));
-    await mounted!.flush();
+    await choose('Archive');
     await mounted!.click(inDialog('Cancel'));
     await mounted!.flush();
     expect(api.archiveTask).not.toHaveBeenCalled();
@@ -542,23 +537,20 @@ describe('TaskPanel: a task with nothing to land', () => {
 
   it('archives any other task at once, as before', async () => {
     const api = await open([], [8]);
-    await mounted!.click($('work-archive'));
-    await mounted!.flush();
+    await choose('Archive');
     expect(dialog()).toBeNull();
     expect(api.archiveTask).toHaveBeenCalledExactlyOnceWith(7);
   });
 
   it("counts a parent's subtasks", async () => {
     await open([7, 8, 9], [8, 9, 10]);
-    await mounted!.click($('work-archive'));
-    await mounted!.flush();
+    await choose('Archive');
     expect(dialog()?.textContent).toContain('The only copy of the work of 2 subtasks goes too.');
   });
 
   it('says that it could not check, never that nothing is lost', async () => {
     const api = await open([], [], [7]);
-    await mounted!.click($('work-archive'));
-    await mounted!.flush();
+    await choose('Archive');
     expect(dialog()?.textContent).toContain('It could not be checked whether the only copy of its work goes too.');
     expect(api.archiveTask).not.toHaveBeenCalled();
     await mounted!.click(inDialog('Cancel'));

@@ -1,7 +1,7 @@
 /** What the task panel's parts share: the task as read, its workflow, and how a write reports. */
 import type { WorkApi } from '@/lib/work/api';
 import type { TaskMap } from '@/lib/work/board-model';
-import type { Task, TaskDetail, WorkflowDefinition } from '@/lib/work/types';
+import type { Task, TaskDetail, TaskState, WorkflowDefinition } from '@/lib/work/types';
 
 export interface PanelState {
   api: WorkApi;
@@ -14,6 +14,8 @@ export interface PanelState {
   allowed: readonly string[] | null;
   /** The workspace's tasks (the board's), for subtasks and "comes after"; null until read. */
   tasks: TaskMap | null;
+  /** What the board says of them beyond the task itself (held, runs), with `tasks`. */
+  states?: ReadonlyMap<number, TaskState> | null;
   /** Ask for the workspace's tasks (read once, on demand). */
   needTasks: () => void;
   /** Read the task again. */

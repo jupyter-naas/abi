@@ -29,8 +29,10 @@ import {
   runMark,
   runsHere,
   shownWorkflows,
+  stageSteps,
   stepInColumn,
   taskActions,
+  taskLine,
   tasksByColumn,
   withRemembered,
   workflowIndex,
@@ -147,7 +149,7 @@ describe('the board query', () => {
   });
 
   it('reads each key', () => {
-    expect(parseBoardQuery('view=list&project=3&mine=1&needs=1&done=0&archived=1&q=fix&task=12&new=1')).toEqual({
+    expect(parseBoardQuery('view=list&project=3&mine=1&needs=1&done=0&archived=1&q=fix&filter=stage.is_not.done&filter=owner.is.me&task=12&new=1')).toEqual({
       view: 'list',
       project: 3,
       mine: true,
@@ -155,6 +157,10 @@ describe('the board query', () => {
       hideDone: true,
       archived: true,
       q: 'fix',
+      more: [
+        { property: 'stage', operator: 'is_not', value: 'done' },
+        { property: 'owner', operator: 'is', value: 'me' },
+      ],
       task: 12,
       newTask: true,
     });
@@ -278,20 +284,20 @@ function state(extra: Partial<TaskState> = {}): TaskState {
 
 describe('needsYou', () => {
   it('asks for an approval at an edge of you after the build, when the caller may approve', () => {
-    expect(needsYou(task(1, { stage: 'qa' }), STANDARD)).toEqual({ kind: 'approve', text: 'Approve it in Qa.' });
+    expect(needsYou(task(1, { stage: 'qa' }), STANDARD)).toEqual({ kind: 'approve', text: 'Waits for your approval' });
     expect(needsYou(task(1, { stage: 'qa' }), STANDARD, { allowed: ['MoveTask', 'ApproveStage'] })?.kind).toBe('approve');
     expect(needsYou(task(1, { stage: 'qa' }), STANDARD, { allowed: ['MoveTask'] })).toBeNull();
   });
 
   it('waits for you in a column with no agent, or at an edge of you before the build', () => {
-    expect(needsYou(task(1, { stage: 'ready' }), STANDARD)).toEqual({ kind: 'gate', text: 'Waiting for you in Ready.' });
+    expect(needsYou(task(1, { stage: 'ready' }), STANDARD)).toEqual({ kind: 'gate', text: 'Waits for your move' });
     expect(needsYou(task(1, { stage: 'ready' }), STANDARD, { allowed: ['MoveTask'] })?.kind).toBe('gate');
     expect(needsYou(task(1, { stage: 'ready' }), STANDARD, { allowed: [] })).toBeNull();
     expect(needsYou(task(1, { stage: 'ready' }), STANDARD, { allowed: null })).toBeNull();
   });
 
   it('asks you to start an agent that starts by hand, until one works', () => {
-    expect(needsYou(task(1, { stage: 'manual' }), STANDARD)).toEqual({ kind: 'by_hand', text: 'Start its agent in Manual.' });
+    expect(needsYou(task(1, { stage: 'manual' }), STANDARD)).toEqual({ kind: 'by_hand', text: 'Start its agent in Manual' });
     expect(needsYou(task(1, { stage: 'manual' }), STANDARD, { allowed: ['MoveTask'] })).toBeNull();
     for (const status of ['waiting', 'starting', 'running', 'needs_you']) {
       expect(needsYou(task(1, { stage: 'manual' }), STANDARD, { state: state({ runs: [run('helper', 'manual', status)] }) })).toBeNull();
@@ -322,7 +328,7 @@ describe('needsYou', () => {
     const asking = task(1, { stage: 'in_progress', agents: ['session-1'] });
     expect(needsYou(asking, STANDARD, { waiting, state: state({ held: 'Held.' }) })).toEqual({
       kind: 'answer',
-      text: 'Its agent waits for your answer.',
+      text: 'Waits for your answer',
     });
     expect(needsYou(task(1, { stage: 'in_progress', agents: ['session-2'] }), STANDARD, { waiting })).toBeNull();
   });
@@ -356,7 +362,7 @@ describe('needsYou', () => {
 
 describe('filters', () => {
   const context: FilterContext = { me: 'u1', workflowOf: () => workflow(1) };
-  const none: BoardFilters = { project: null, mine: false, needs: false, hideDone: false, archived: false, q: '' };
+  const none: BoardFilters = { project: null, mine: false, needs: false, hideDone: false, archived: false, q: '', more: [] };
   const tasks = [
     task(1, { project_id: 1, owner_id: 'u1', stage: 'qa', title: 'Fix the login page', rank: 3 }),
     task(2, { project_id: 2, owner_id: 'u2', stage: 'done', title: 'Write the docs', rank: 1 }),
@@ -365,6 +371,15 @@ describe('filters', () => {
   ];
   const ids = (filters: Partial<BoardFilters>, ctx = context) =>
     filterTasks(tasks, { ...none, ...filters }, ctx).map((t) => t.id);
+
+  it('filters by what the Filter menu adds: a stage, an agent, the owner, a project left out', () => {
+    expect(ids({ more: [{ property: 'stage', operator: 'is', value: 'ready' }] })).toEqual([3]);
+    expect(ids({ more: [{ property: 'stage', operator: 'is_not', value: 'ready' }] })).toEqual([2, 1]);
+    expect(ids({ more: [{ property: 'project', operator: 'is_not', value: '1' }] })).toEqual([2]);
+    expect(ids({ more: [{ property: 'owner', operator: 'is_not', value: 'me' }] })).toEqual([2]);
+    const factsOf = (t: Task) => ({ state: state({ runs: t.id === 1 ? [run('tester', 'qa', 'running')] : [] }) });
+    expect(ids({ more: [{ property: 'agent', operator: 'is', value: 'tester' }] }, { ...context, factsOf })).toEqual([1]);
+  });
 
   it('shows the tasks not archived, in rank order', () => {
     expect(ids({})).toEqual([2, 3, 1]);
@@ -597,6 +612,47 @@ describe('the marks of a card', () => {
   });
 });
 
+describe('the line of a card', () => {
+  const line = (stage: string, extra: Partial<TaskState> = {}, needs: Parameters<typeof taskLine>[3] = null) =>
+    taskLine(task(1, { stage }), STANDARD, state(extra), needs);
+
+  it('says what waits for the reader first, in amber', () => {
+    const asks = { kind: 'answer', text: 'Waits for your answer' } as const;
+    expect(line('qa', { runs: [run('tester', 'qa', 'failed')] }, asks)).toMatchObject({ sign: 'need', text: 'Waits for your answer' });
+  });
+
+  it('says what its agent does: at work, failed, waits for its owner or for a place', () => {
+    expect(line('qa', { runs: [run('tester', 'qa', 'running')] }).sign).toBe('run');
+    expect(line('qa', { runs: [run('tester', 'qa', 'failed')] })).toMatchObject({ sign: 'fail', text: 'tester failed' });
+    expect(line('qa', { runs: [run('tester', 'qa', 'needs_you')] })).toMatchObject({ sign: 'wait', text: 'tester waits for its owner' });
+    expect(line('qa', { runs: [run('tester', 'qa', 'waiting')] })).toMatchObject({ sign: 'wait', text: 'Waits for a free place' });
+    // A run of a column it left says nothing of it now.
+    expect(line('qa', { runs: [run('helper', 'manual', 'failed')] })).toMatchObject({ sign: 'wait', text: null });
+  });
+
+  it('keeps the tasks it comes after beside what else it says', () => {
+    expect(line('ready', { after: [7, 8], after_hold: 'starts' })).toMatchObject({ sign: 'wait', text: 'After #7, #8' });
+    expect(line('qa', { after: [7], after_hold: 'lands', runs: [run('tester', 'qa', 'failed')] }).text).toBe('tester failed · After #7');
+  });
+
+  it('is done in a final column, and held for a reader who can lift nothing', () => {
+    expect(line('done')).toMatchObject({ sign: 'done', text: null });
+    expect(line('qa', { held: 'The limit is reached. Move it.' })).toMatchObject({ sign: 'wait', text: 'Held: The limit is reached.' });
+  });
+});
+
+describe('the line of stages', () => {
+  it('marks the stages behind as done, its own with its sign, and leaves the backlog out', () => {
+    const steps = stageSteps(STANDARD, 'in_progress', 'need');
+    expect(steps.map((step) => step.id)).not.toContain('incoming');
+    expect(steps.find((step) => step.id === 'ready')?.state).toBe('done');
+    expect(steps.find((step) => step.id === 'in_progress')?.state).toBe('need');
+    expect(steps.find((step) => step.id === 'qa')?.state).toBe('wait');
+    expect(stageSteps(STANDARD, 'incoming', 'wait')[0].id).toBe('incoming');
+    expect(stageSteps(STANDARD, 'gone', 'wait')).toEqual([]);
+  });
+});
+
 describe('the List view rows', () => {
   const standard = workflow(1, { default: true });
   const tasks = [
@@ -639,6 +695,15 @@ describe('the List view rows', () => {
     expect(listWindow(1000, 40, 0, 800, 8)).toEqual({ start: 0, end: 28 });
     expect(listWindow(5, 40, 0, 800, 8)).toEqual({ start: 0, end: 5 });
     expect(listWindow(0, 40, 0, 800, 8)).toEqual({ start: 0, end: 0 });
+  });
+});
+
+describe('a folded group of the List', () => {
+  it('keeps its head and its count, and no row', () => {
+    const columns = boardColumns([task(1, { stage: 'qa' }), task(2, { stage: 'ready' })], [workflow(1)], () => workflow(1));
+    const rows = listRows(columns, new Set(), new Set(['qa']));
+    expect(rows.find((row) => row.kind === 'group' && row.key === 'qa')).toMatchObject({ count: 1, folded: true });
+    expect(rowOrder(rows)).toEqual([2]);
   });
 });
 

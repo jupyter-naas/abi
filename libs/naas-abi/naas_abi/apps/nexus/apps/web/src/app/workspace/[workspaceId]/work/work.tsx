@@ -4,26 +4,28 @@
  * /workspace/<id>/work: the board. Its query (`lib/work/board-model.ts`) says the view
  * (Columns or List), the project, the filters, the search and the task open in the side
  * panel. The filters are remembered for each workspace (local storage): the board opens with
- * them when the URL names none.
+ * them when the URL names none. The bar is the platform's view bar; its saved views (Board, List,
+ * Mine, Archived and the person's own) are names for such a query (`lib/work/board-views.ts`).
  *
  * The tasks are read with `useBoard` and kept up to date by the workspace's changes. A move
  * (a drag, "Move to…", Alt+↑/↓) shows at once and goes back when the route refuses it
  * (`lib/work/moves.ts`). The keys are in `components/work/board/board-keys.ts`; "?" lists them.
  *
  * On a phone, `/work` with no query is the Work list (`workspace-layout.tsx`); with a query it
- * is this page, and a task opens at full size.
+ * is this page: the tasks that need the person first (`phone-board.tsx`), and a task at full size.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Archive, Columns3, Kanban, List, Plus } from 'lucide-react';
-import { useTranslations } from 'next-intl';
+import { ChevronDown, Columns3, Kanban, List, Plus } from 'lucide-react';
+import { useFormatter, useTranslations } from 'next-intl';
+import { createSchema, type DatabaseSchema, type RecordGroup } from '@/components/database-view/model';
+import { useGroupLabel } from '@/components/database-view/views';
+import { ViewBar } from '@/components/database-view/view-bar';
 import { Header } from '@/components/shell/header';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
-import { Select } from '@/components/ui/input';
-import { Notice } from '@/components/ui/notice';
-import { SearchBox } from '@/components/ui/search-box';
-import { Loading } from '@/components/ui/spinner';
+import { Menu } from '@/components/ui/menu';
+import { LoadError } from '@/components/ui/notice';
 import { toast } from '@/components/ui/toast';
 import { useWorkspaceWork } from '@/components/work/workspace-work';
 import { useBoard } from '@/components/work/use-board';
@@ -34,16 +36,22 @@ import { BoardSidePanel } from '@/components/work/task-panel/board-side-panel';
 import { rememberBoardOrder } from '@/lib/work/board-order';
 import { workspaceTasks } from '@/lib/work/task-panel';
 import { ArchiveDialog } from '@/components/work/board/archive-dialog';
+import { BoardSkeleton } from '@/components/work/board/board-skeleton';
 import { ColumnsView } from '@/components/work/board/columns-view';
+import { PhoneBoard } from '@/components/work/board/phone-board';
+import { useBoardViews } from '@/components/work/board/use-board-views';
 import { ListView } from '@/components/work/board/list-view';
 import { MoveDialog } from '@/components/work/board/move-dialog';
 import { NewTaskDialog, creatableProjects } from '@/components/work/board/new-task-dialog';
 import { boardShortcuts, stepColumn, stepIn } from '@/components/work/board/board-keys';
-import type { CardInfo } from '@/components/work/board/task-card';
-import { isMobileViewport } from '@/hooks/use-is-mobile';
+import type { CardInfo, CardLook } from '@/components/work/board/task-card';
+import { isMobileViewport, useIsMobile } from '@/hooks/use-is-mobile';
+import { shortDate } from '@/i18n/format';
 import { errorMessage } from '@/lib/work/api';
+import { BOARD_PROPERTIES, type BoardProperty, type BoardViewKey } from '@/lib/work/board-views';
 import {
   BOARD_VIEWS,
+  agentLabel,
   boardColumns,
   columnKeyOf,
   columnOf,
@@ -52,25 +60,51 @@ import {
   isFinalStage,
   listRows,
   needsYou,
+  OWNER_ME,
   parseBoardQuery,
+  plainColumns,
   queryToRemember,
   rememberedKey,
   rowOrder,
+  runsHere,
   shownWorkflows,
+  stageAt,
   stepInColumn,
+  TASK_SIGNS,
   taskActions,
+  taskLine,
   withRemembered,
   workflowIndex,
   workflowOfTask,
+  type BoardColumn,
   type BoardQuery,
+  type NeedsYou,
+  type TaskLine,
+  type TaskSign,
 } from '@/lib/work/board-model';
 import { addMove, applyPending, planMove, runMove, settleMove, type PendingMoves } from '@/lib/work/moves';
-import { may, type Task, type TaskState } from '@/lib/work/types';
+import { may, type Task } from '@/lib/work/types';
 import { workPath, workTaskPath } from './lib/work-route';
 import './work.css';
 import '@/components/work/board/board.css';
 
 const NO_PENDING: PendingMoves = new Map();
+const NO_FAMILY: readonly TaskSign[] = [];
+
+/** What the board says of a task, kept while nothing of it changes, so its card draws once. */
+interface TaskView {
+  needs: NeedsYou | null;
+  line: TaskLine;
+}
+
+const sameLine = (a: TaskLine, b: TaskLine) => a.sign === b.sign && a.text === b.text && a.title === b.title;
+
+/** `set` with the value in, or out when it was in. */
+function toggled<T>(set: ReadonlySet<T>, value: T): Set<T> {
+  const next = new Set(set);
+  if (!next.delete(value)) next.add(value);
+  return next;
+}
 
 function readStored(key: string): string | null {
   try {
@@ -90,7 +124,10 @@ function store(key: string, value: string): void {
 
 export default function WorkBoardRoute() {
   const t = useTranslations('work.board');
+  const tCard = useTranslations('work.card');
   const tCommon = useTranslations('common');
+  const signs = useTranslations('ui.stateSign');
+  const groupLabel = useGroupLabel();
   const router = useRouter();
   const params = useSearchParams();
   const search = params?.toString() ?? '';
@@ -101,7 +138,9 @@ export default function WorkBoardRoute() {
   const me = board.you;
   const workspaceId = shared?.workspaceId ?? null;
   const api = shared?.api ?? null;
-  const searchBox = useRef<HTMLInputElement>(null);
+  const [searchFocus, setSearchFocus] = useState(0);
+  const phone = useIsMobile();
+  const format = useFormatter();
 
   // -- the URL ----------------------------------------------------------------------------
 
@@ -169,55 +208,165 @@ export default function WorkBoardRoute() {
 
   // The field keeps what is typed; the URL's `q` follows after a pause (`useSearchText`).
   const [searchText, setSearchText] = useSearchText(query.q, (q) => navigate({ q }));
+  const { api: views, view, change } = useBoardViews(workspaceId, query, navigate);
+
+  // What each task of the board needs and says, shown or not: a card shows the signs of its subtasks.
+  const viewCache = useRef(new Map<number, TaskView>());
+  const taskViews = useMemo(() => {
+    const next = new Map<number, TaskView>();
+    for (const task of tasks.values()) {
+      const definition = workflowOf(task)?.definition;
+      const facts = factsOf(task);
+      const needs = needsYou(task, definition, facts);
+      const line = taskLine(task, definition, facts.state, needs);
+      const kept = viewCache.current.get(task.id);
+      next.set(task.id, kept && kept.needs?.kind === needs?.kind && sameLine(kept.line, line) ? kept : { needs, line });
+    }
+    viewCache.current = next;
+    return next;
+  }, [tasks, workflowOf, factsOf]);
+  const needCount = useMemo(
+    () =>
+      [...tasks.values()].filter(
+        (task) => task.archived_at === null && (query.project === null || task.project_id === query.project) && taskViews.get(task.id)?.needs,
+      ).length,
+    [tasks, taskViews, query.project],
+  );
+
   const shown = useMemo(
     () => filterTasks(tasks.values(), { ...query, q: searchText }, { me, workflowOf, factsOf }),
     // The query's parts, not its object; the search as typed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [tasks, me, workflowOf, factsOf, query.project, query.mine, query.needs, query.hideDone, query.archived, searchText],
+    [tasks, me, workflowOf, factsOf, query.project, query.mine, query.needs, query.hideDone, query.archived, query.more, searchText],
   );
-  const columns = useMemo(
+  const stages = useMemo(
     () => boardColumns(shown, shownWorkflows(shown, projects, query.project, index, workflowOf), workflowOf),
     [shown, projects, query.project, index, workflowOf],
   );
-  const [folded, setFolded] = useState<ReadonlySet<number>>(new Set());
-  const rows = useMemo(() => (query.view === 'list' ? listRows(columns, folded) : []), [query.view, columns, folded]);
-  const columnLabel = useMemo(() => new Map(columns.map((c) => [c.key, c.label])), [columns]);
+  const stageLabel = useMemo(() => new Map(stages.map((c) => [c.key, c.label])), [stages]);
+  const projectName = useCallback(
+    (task: Task) => projectById.get(task.project_id)?.name ?? t('projectNumber', { id: task.project_id }),
+    [projectById, t],
+  );
+  const stageOf = useCallback(
+    (task: Task) => stageLabel.get(columnKeyOf(task, workflowOf(task))) ?? task.stage,
+    [stageLabel, workflowOf],
+  );
 
-  // Each card's info, kept while its task, its state and its reason stay the same: a card
-  // redraws only when what it shows changed.
+  // The bar's properties: what the board sorts and groups by, and what a card can show.
+  const schema = useMemo(
+    () =>
+      createSchema<Task, BoardProperty>([
+        { key: 'title', label: tCommon('title'), type: 'title', values: (task) => [task.title] },
+        { key: 'project', label: t('project'), type: 'select', values: (task) => [projectName(task)] },
+        {
+          key: 'stage',
+          label: t('fields.stage'),
+          type: 'select',
+          values: (task) => [stageOf(task)],
+          options: stages.map((column) => column.label),
+          sortValue: (task) => String(stageAt(workflowOf(task)?.definition, task.stage)?.at ?? 99).padStart(2, '0'),
+        },
+        {
+          key: 'state',
+          label: tCommon('status'),
+          type: 'select',
+          options: TASK_SIGNS.map((sign) => signs(sign)),
+          values: (task) => [signs(taskViews.get(task.id)?.line.sign ?? 'wait')],
+        },
+        {
+          key: 'subtasks',
+          label: t('fields.subtasks'),
+          type: 'text',
+          values: (task) => (task.subtask_ids.length > 0 ? [String(task.subtask_ids.length)] : []),
+          sortValue: (task) => (task.subtask_ids.length > 0 ? String(task.subtask_ids.length).padStart(4, '0') : ''),
+        },
+        { key: 'updated', label: t('fields.updated'), type: 'date', values: (task) => [shortDate(format, task.updated_at)], sortValue: (task) => task.updated_at },
+        { key: 'created', label: tCommon('created'), type: 'date', values: (task) => [shortDate(format, task.created_at)], sortValue: (task) => task.created_at },
+        { key: 'owner', label: tCommon('owner'), type: 'select', values: (task) => [tCard(me !== null && task.owner_id === me ? 'ownerYou' : 'ownerOther')] },
+        {
+          key: 'agent',
+          label: t('fields.agent'),
+          type: 'multi',
+          values: (task) => {
+            const definition = workflowOf(task)?.definition;
+            return [...new Set(runsHere(task, board.states.get(task.id)).map((run) => agentLabel(definition, run.agent)))];
+          },
+        },
+      ]),
+    [t, tCard, tCommon, signs, format, projectName, stageOf, stages, workflowOf, taskViews, board.states, me],
+  );
+  const filterChoices = useMemo(
+    () => ({
+      project: projects.map((p) => ({ value: String(p.id), label: p.name })),
+      stage: stages.map((column) => ({ value: column.key, label: column.label })),
+      owner: [{ value: OWNER_ME, label: tCard('ownerYou') }],
+      agent: [...new Set(index.fallback ? [...index.byId.values()].flatMap((w) => w.definition?.columns.flatMap((c) => c.agents.map((a) => a.label || a.id)) ?? []) : [])]
+        .sort((a, b) => a.localeCompare(b))
+        .map((label) => ({ value: label, label })),
+    }),
+    [projects, stages, index, tCard],
+  );
+
+  // By stage, the board's own columns: a card moves between them. By something else, or in another
+  // order, the board only shows: a move changes a stage, and a place is in the board's own order.
+  const groupBy = (BOARD_PROPERTIES as readonly string[]).includes(view.groupBy ?? '') ? (view.groupBy as BoardProperty) : null;
+  const sort = view.sort && (BOARD_PROPERTIES as readonly string[]).includes(view.sort.property) ? (view.sort as { property: BoardProperty; direction: 'asc' | 'desc' }) : null;
+  const byStage = groupBy === 'stage';
+  const columns = useMemo<BoardColumn[]>(() => {
+    if (byStage) return sort ? stages.map((column) => ({ ...column, tasks: schema.applySort(column.tasks, sort) })) : stages;
+    const records = sort ? schema.applySort(shown, sort) : shown;
+    const name = (group: RecordGroup<Task>) => (groupBy === null ? t('allTasks') : groupLabel(group));
+    return plainColumns(schema.groupRecords(records, groupBy).filter((group) => group.records.length > 0).map((group) => ({ ...group, label: name(group) })));
+  }, [byStage, groupBy, sort, stages, shown, schema, groupLabel, t]);
+  const [folded, setFolded] = useState<ReadonlySet<number>>(new Set());
+  const [foldedGroups, setFoldedGroups] = useState<ReadonlySet<string>>(new Set());
+  const rows = useMemo(() => (query.view === 'list' ? listRows(columns, folded, foldedGroups) : []), [query.view, columns, folded, foldedGroups]);
+  const visible = view.visible.join(' ');
+  const look = useMemo<CardLook>(() => ({ fields: new Set(visible.split(' ') as BoardProperty[]), stage: !byStage }), [visible, byStage]);
+
+  // Each card's info, kept while its task and what it says stay the same: a card redraws only when
+  // what it shows changed.
   const multiProject = query.project === null && projects.length > 1;
-  const infoCache = useRef(new Map<number, { info: CardInfo; state: TaskState | null }>());
+  const infoCache = useRef(new Map<number, CardInfo>());
   const infos = useMemo(() => {
-    const next = new Map<number, { info: CardInfo; state: TaskState | null }>();
+    const next = new Map<number, CardInfo>();
     for (const task of shown) {
-      const workflow = workflowOf(task);
-      const state = board.states.get(task.id) ?? null;
-      const needs = needsYou(task, workflow?.definition, factsOf(task));
-      const project = multiProject ? (projectById.get(task.project_id)?.name ?? t('projectNumber', { id: task.project_id })) : null;
-      const stage = columnLabel.get(columnKeyOf(task, workflow)) ?? task.stage;
+      const { needs, line } = taskViews.get(task.id) ?? { needs: null, line: { sign: 'wait', text: null, title: null } as TaskLine };
+      const family = task.subtask_ids.length > 0 ? task.subtask_ids.flatMap((id) => taskViews.get(id)?.line.sign ?? []) : NO_FAMILY;
+      const info: CardInfo = {
+        task,
+        project: multiProject ? projectName(task) : null,
+        stage: stageOf(task),
+        definition: workflowOf(task)?.definition ?? null,
+        state: board.states.get(task.id) ?? null,
+        needs,
+        line,
+        family,
+        mine: me !== null && task.owner_id === me,
+      };
       const kept = infoCache.current.get(task.id);
       const same =
         kept &&
-        kept.info.task === task &&
-        kept.state === state &&
-        kept.info.needs?.text === needs?.text &&
-        kept.info.project === project &&
-        kept.info.stage === stage &&
-        kept.info.definition === (workflow?.definition ?? null);
-      next.set(task.id, same ? kept : { info: { task, project, stage, definition: workflow?.definition ?? null, state, needs }, state });
+        (Object.keys(info) as (keyof CardInfo)[]).every((key) => key === 'family' || kept[key] === info[key]) &&
+        kept.family.join() === family.join();
+      next.set(task.id, same ? kept : info);
     }
     infoCache.current = next;
     return next;
-  }, [shown, workflowOf, board.states, factsOf, multiProject, projectById, columnLabel]);
+  }, [shown, taskViews, workflowOf, board.states, multiProject, projectName, stageOf, me]);
   const infoOf = useCallback(
     (task: Task): CardInfo =>
-      infos.get(task.id)?.info ?? {
+      infos.get(task.id) ?? {
         task,
         project: null,
         stage: task.stage,
         definition: workflowOf(task)?.definition ?? null,
         state: board.states.get(task.id) ?? null,
         needs: null,
+        line: { sign: 'wait', text: null, title: null },
+        family: NO_FAMILY,
+        mine: false,
       },
     [infos, workflowOf, board.states],
   );
@@ -278,12 +427,23 @@ export default function WorkBoardRoute() {
     [api, actionsOf, workflowOf, board.apply],
   );
   const refuseDrop = useCallback((reason: string) => toast.error(t('notTaken'), reason), []);
-  const canMove = useCallback((task: Task) => may(actionsOf(task), 'MoveTask'), [actionsOf]);
+  const canMove = useCallback((task: Task) => byStage && may(actionsOf(task), 'MoveTask'), [byStage, actionsOf]);
+  // In another order than the board's own, a drop chooses the stage, not a place in it.
+  const drop = useCallback(
+    (task: Task, stage: string, before: number | null) => {
+      if (sort === null) return move(task, stage, before);
+      if (stage !== task.stage) move(task, stage, null);
+      else toast({ title: t('ownOrder') });
+    },
+    [sort, move, t],
+  );
 
   // -- dialogs ----------------------------------------------------------------------------
 
   const creatable = useMemo(() => creatableProjects(projects), [projects]);
-  const [newTask, setNewTask] = useState(false);
+  // Null: closed; `column`: the stage it starts in, else the workflow's own.
+  const [newTask, setNewTask] = useState<{ column: BoardColumn | null } | null>(null);
+  const newTaskIn = useCallback((column: BoardColumn) => setNewTask({ column }), []);
   const [moveFor, setMoveFor] = useState<number | null>(null);
   const [archiveFor, setArchiveFor] = useState<number | null>(null);
   const [archiving, setArchiving] = useState(false);
@@ -291,7 +451,7 @@ export default function WorkBoardRoute() {
   // The section's "New task" (`new=1`): the dialog opens, and `new` leaves the URL.
   useEffect(() => {
     if (!query.newTask) return;
-    setNewTask(true);
+    setNewTask({ column: null });
     navigate({ newTask: false });
   }, [query.newTask, navigate]);
 
@@ -309,7 +469,7 @@ export default function WorkBoardRoute() {
     setArchiving(true);
     try {
       board.apply([await api.archiveTask(task.id)]);
-      toast.success(`#${task.id} archived`);
+      toast.success(t('archivedOne', { id: task.id }));
       setArchiveFor(null);
       if (selected === task.id) setSelected(null);
     } catch (err) {
@@ -338,7 +498,7 @@ export default function WorkBoardRoute() {
       column: (delta) => pick(stepColumn(columnIds, selected, delta)),
       open: () => selected !== null && openTask(selected),
       openFull: () => selected !== null && workspaceId && router.push(workTaskPath(workspaceId, selected)),
-      newTask: creatable.length > 0 ? () => setNewTask(true) : null,
+      newTask: creatable.length > 0 ? () => setNewTask({ column: null }) : null,
       move: () => {
         if (!selectedTask) return;
         if (!may(actionsOf(selectedTask), 'MoveTask')) return void toast.error(t('mayNotMove', { id: selectedTask.id }));
@@ -348,13 +508,17 @@ export default function WorkBoardRoute() {
         if (!selectedTask) return;
         const column = columns.find((c) => c.tasks.some((t) => t.id === selectedTask.id));
         if (!column || column.final) return;
+        if (sort) return void toast({ title: t('ownOrder') });
         const step = stepInColumn(column.tasks, selectedTask.id, delta);
         if (step) move(selectedTask, selectedTask.stage, step.before);
       },
-      search: () => searchBox.current?.focus(),
-      toggleNeeds: () => navigate({ needs: !query.needs }),
-      toggleDone: () => navigate({ hideDone: !query.hideDone }),
-      nextView: () => navigate({ view: BOARD_VIEWS[(BOARD_VIEWS.indexOf(query.view) + 1) % BOARD_VIEWS.length] }),
+      search: () => setSearchFocus((n) => n + 1),
+      toggleNeeds: () => change({ needs: !query.needs }),
+      toggleDone: () => change({ hideDone: !query.hideDone }),
+      nextView: () => {
+        const next = BOARD_VIEWS[(BOARD_VIEWS.indexOf(query.view) + 1) % BOARD_VIEWS.length];
+        navigate({ view: next, archived: next === 'list' && query.archived });
+      },
       archive: () => {
         if (!selectedTask || selectedTask.archived_at !== null) return;
         if (!isFinalStage(workflowOf(selectedTask)?.definition, selectedTask.stage)) {
@@ -369,12 +533,7 @@ export default function WorkBoardRoute() {
           ? selectedTask.id
           : selectedTask.parent_id;
         if (parent === null) return;
-        setFolded((kept) => {
-          const next = new Set(kept);
-          if (next.has(parent)) next.delete(parent);
-          else next.add(parent);
-          return next;
-        });
+        setFolded((kept) => toggled(kept, parent));
         if (parent !== selectedTask.id) pick(parent);
       },
       escape: () => {
@@ -398,123 +557,132 @@ export default function WorkBoardRoute() {
 
   const moveTask = moveFor !== null ? (tasks.get(moveFor) ?? null) : null;
   const archiveTask = archiveFor !== null ? (tasks.get(archiveFor) ?? null) : null;
+  const newButton = creatable.length > 0 && (
+    <Button size={phone ? 'icon' : 'md'} onClick={() => setNewTask({ column: null })} title={t('newTaskKey')} aria-label={phone ? t('newTask') : undefined} data-testid="work-new-task">
+      {phone ? <Plus size={16} aria-hidden="true" /> : t('newTask')}
+    </Button>
+  );
   const viewProps = {
     infoOf,
+    look,
     workflowOf,
     selected,
     canMove,
     onSelect: setSelected,
     onOpen: openTask,
-    onMove: move,
+    onMove: drop,
     onRefuse: refuseDrop,
     onLift: setLifted,
+    onNewTask: creatable.length > 0 && byStage ? newTaskIn : null,
+  };
+  // Nothing of the board was read yet: its shape. After an error, the last copy stays.
+  const first = board.loading && board.tasks.size === 0;
+  const filtered = query.mine || query.needs || query.hideDone || query.more.length > 0 || searchText !== '';
+  const clearFilters = () => {
+    setSearchText('');
+    change({ mine: false, needs: false, hideDone: false, more: [], q: '' });
   };
 
   return (
     <div className="work-page" data-testid="work-board">
       <Header title={t('title')} subtitle={title} />
-      <div className="work-board-bar" role="toolbar" aria-label={t('filters')}>
-        <SearchBox
-          ref={searchBox}
-          size="sm"
-          className="work-board-search"
-          value={searchText}
-          onChange={setSearchText}
-          placeholder={t('search')}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape' && !searchText) searchBox.current?.blur();
-          }}
-        />
-        <Select
-          className="work-board-project"
-          aria-label={t('project')}
-          value={query.project ?? ''}
-          onChange={(event) => navigate({ project: Number(event.target.value) || null })}
-        >
-          <option value="">{t('allProjects')}</option>
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </Select>
-        <Button variant="secondary" size="sm" aria-pressed={query.mine} data-on={query.mine || undefined} onClick={() => navigate({ mine: !query.mine })}>
-          {t('mine')}
-        </Button>
-        <Button variant="secondary" size="sm" aria-pressed={query.needs} data-on={query.needs || undefined} title={t('needsYouKey')} onClick={() => navigate({ needs: !query.needs })}>
-          {t('needsYou')}
-        </Button>
-        <Button variant="secondary" size="sm" aria-pressed={query.hideDone} data-on={query.hideDone || undefined} title={t('hideDoneKey')} onClick={() => navigate({ hideDone: !query.hideDone })}>
-          {t('hideDone')}
-        </Button>
-        {query.view === 'list' && (
-          <Button variant="secondary" size="sm" aria-pressed={query.archived} data-on={query.archived || undefined} onClick={() => navigate({ archived: !query.archived, task: null })}>
-            <Archive size={14} aria-hidden="true" />
-            {t('archived')}
-          </Button>
-        )}
-        <div className="work-board-bar-end">
-          <div className="work-board-views" role="group" aria-label={t('viewKey')}>
-            <Button variant="ghost" size="sm" aria-pressed={query.view === 'columns'} data-on={query.view === 'columns' || undefined} onClick={() => navigate({ view: 'columns', archived: false })}>
-              <Columns3 size={14} aria-hidden="true" />
-              {tCommon('columns')}
-            </Button>
-            <Button variant="ghost" size="sm" aria-pressed={query.view === 'list'} data-on={query.view === 'list' || undefined} onClick={() => navigate({ view: 'list' })}>
-              <List size={14} aria-hidden="true" />
-              {tCommon('list')}
-            </Button>
-          </div>
-          {creatable.length > 0 && (
-            <Button size="sm" onClick={() => setNewTask(true)} title={t('newTaskKey')} data-testid="work-new-task">
-              <Plus size={14} aria-hidden="true" />
-              {t('newTask')}
-            </Button>
-          )}
-        </div>
-      </div>
-
       <div className="work-board-main">
         <div className="work-board-view">
-          {board.error && <Notice tone="error" className="work-board-notice">{board.error}</Notice>}
-          {board.loading && !board.error && <Loading label={t('loading')} />}
-          {!board.loading && !board.error && shown.length === 0 && (
+          {!phone && (
+            <header className="work-board-head">
+              <h1 dir="auto">{project?.name ?? tCommon('board')}</h1>
+              {(needCount > 0 || query.needs) && (
+                <button
+                  type="button"
+                  className="work-board-need touch-target"
+                  aria-pressed={query.needs}
+                  title={t('needsYouKey')}
+                  onClick={() => change({ needs: !query.needs })}
+                >
+                  {t('needYou', { count: needCount })}
+                </button>
+              )}
+              {newButton}
+            </header>
+          )}
+          <ViewBar
+            className="work-board-bar"
+            api={views}
+            // The view's switches (Mine, Needs you…) are no property: the bar never gets them.
+            schema={schema as unknown as DatabaseSchema<Task, BoardViewKey>}
+            viewTypes={[
+              { type: 'columns', label: tCommon('board'), icon: Columns3 },
+              { type: 'list', label: tCommon('list'), icon: List },
+            ]}
+            records={shown}
+            search={searchText}
+            onSearchChange={setSearchText}
+            searchOptions={{ placeholder: t('search'), compact: query.task !== null, focusKey: searchFocus }}
+            defaultFilterProperty="project"
+            groupedTypes={['columns']}
+            defaultGroupBy="stage"
+            serverFilters={{ properties: ['project', 'stage', 'owner', 'agent'], operators: ['is', 'is_not'], choices: filterChoices }}
+            filterSwitches={[
+              { id: 'needs', label: t('needsYou'), count: needCount, on: query.needs, onToggle: () => change({ needs: !query.needs }) },
+              { id: 'done', label: t('hideDone'), on: query.hideDone, onToggle: () => change({ hideDone: !query.hideDone }) },
+            ]}
+            singleRow
+            iconOnly
+            tabs={
+              phone ? (
+                <Menu
+                  trigger={
+                    <button type="button" className="work-board-view-name touch-target">
+                      <bdi>{view.name}</bdi> <ChevronDown size={14} aria-hidden="true" />
+                    </button>
+                  }
+                  items={views.views.map((item) => ({ id: item.id, label: item.name, checked: item.id === view.id, onSelect: () => views.selectView(item.id) }))}
+                />
+              ) : undefined
+            }
+            actions={phone ? newButton || undefined : undefined}
+          />
+          {board.error && (
+            <LoadError className="work-board-notice" onRetry={board.reload}>
+              {t('notRead')} {board.error}
+            </LoadError>
+          )}
+          {first && !board.error && <BoardSkeleton rows={query.view === 'list' || phone} />}
+          {!first && shown.length === 0 && !(board.error && board.tasks.size === 0) && (
             <EmptyState
-              framed
               className="work-board-empty"
               icon={<Kanban size={28} aria-hidden="true" />}
-              title={query.archived ? t('noArchived') : board.tasks.size === 0 ? t('empty') : t('noMatch')}
-              description={!query.archived && board.tasks.size === 0 ? t('emptyHint') : undefined}
+              title={filtered ? t('noMatch') : query.archived ? t('noArchived') : t('empty')}
+              description={!filtered && !query.archived ? t('emptyHint') : undefined}
               action={
-                !query.archived && board.tasks.size === 0 && creatable.length > 0 ? (
-                  <Button size="sm" onClick={() => setNewTask(true)}>
-                    <Plus size={14} aria-hidden="true" />
-                    {t('newTask')}
+                filtered ? (
+                  <Button variant="secondary" onClick={clearFilters}>
+                    {t('clearFilters')}
                   </Button>
+                ) : !query.archived && creatable.length > 0 ? (
+                  <Button onClick={() => setNewTask({ column: null })}>{t('newTask')}</Button>
                 ) : undefined
               }
             />
           )}
-          {!board.loading && shown.length > 0 &&
+          {!first && shown.length > 0 &&
             (query.view === 'list' ? (
               <ListView
                 {...viewProps}
                 columns={columns}
                 rows={rows}
                 focusSeq={focusSeq}
-                onFold={(id) =>
-                  setFolded((kept) => {
-                    const next = new Set(kept);
-                    if (next.has(id)) next.delete(id);
-                    else next.add(id);
-                    return next;
-                  })
-                }
+                phone={phone}
+                onFold={(id) => setFolded((kept) => toggled(kept, id))}
+                onFoldGroup={(key) => setFoldedGroups((kept) => toggled(kept, key))}
               />
+            ) : phone ? (
+              <PhoneBoard tasks={shown} infoOf={infoOf} look={look} onOpen={openTask} />
             ) : (
               <ColumnsView {...viewProps} columns={columns} />
             ))}
         </div>
-        <BoardSidePanel order={panelOrder} tasks={workspaceTasks(tasks, query)} />
+        <BoardSidePanel order={panelOrder} tasks={workspaceTasks(tasks, query)} states={board.states} />
       </div>
 
       {newTask && api && (
@@ -522,9 +690,11 @@ export default function WorkBoardRoute() {
           api={api}
           projects={creatable}
           project={query.project}
-          onClose={() => setNewTask(false)}
+          workflowOf={(p) => workflowOfTask({ workflow_id: null, project_id: p.id }, index, projectById)}
+          column={newTask.column}
+          onClose={() => setNewTask(null)}
           onCreated={(task) => {
-            setNewTask(false);
+            setNewTask(null);
             board.apply([task]);
             pick(task.id);
             const where = columnOf(workflowOf(task)?.definition, task.stage)?.label ?? task.stage;

@@ -13,27 +13,16 @@ import { may } from '@/lib/work/types';
 import { Markdown } from './markdown';
 import { StaleEditNotice } from './stale-edit-notice';
 import type { PanelState } from './panel-state';
+import { Section } from './section';
 import type { TextEdit } from './use-text-edit';
 
 export function TaskDescription({ panel, edit }: { panel: PanelState; edit: TextEdit }) {
   const tCommon = useTranslations('common');
   const t = useTranslations('work.description');
-  const { task, definition, allowed } = panel;
-  const canEdit = may(allowed, 'UpdateTask');
+  const { task, definition } = panel;
   return (
     <>
-      <section className="work-panel-section" aria-labelledby="work-panel-description">
-        <div className="work-panel-section-head">
-          <h2 id="work-panel-description" className="work-panel-section-title">
-            {tCommon('description')}
-          </h2>
-          {canEdit && !edit.editing && (
-            <Button size="sm" variant="ghost" onClick={edit.start} data-testid="work-description-edit" title={t('editKey')}>
-              <Pencil size={12} aria-hidden="true" />
-              {tCommon('edit')}
-            </Button>
-          )}
-        </div>
+      <section className="work-panel-section" aria-label={tCommon('description')}>
         {edit.editing ? (
           <form
             className="work-panel-editor"
@@ -88,13 +77,22 @@ export function TaskDescription({ panel, edit }: { panel: PanelState; edit: Text
         )}
       </section>
       {task.summary && (
-        <section className="work-panel-section" aria-labelledby="work-panel-summary">
-          <h2 id="work-panel-summary" className="work-panel-section-title">
-            {t('summary')}
-          </h2>
+        <Section title={t('summary')}>
           <Markdown text={task.summary} />
-        </section>
+        </Section>
       )}
     </>
+  );
+}
+
+/** Edit the description, at the end of the line of tabs. */
+export function EditDescription({ panel, edit }: { panel: PanelState; edit: TextEdit }) {
+  const t = useTranslations('work.description');
+  const tCommon = useTranslations('common');
+  if (!may(panel.allowed, 'UpdateTask') || edit.editing) return null;
+  return (
+    <Button size="icon" variant="ghost" onClick={edit.start} aria-label={tCommon('edit')} title={t('editKey')} data-testid="work-description-edit">
+      <Pencil size={14} aria-hidden="true" />
+    </Button>
   );
 }

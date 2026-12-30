@@ -1,53 +1,93 @@
 'use client';
 
 /**
- * The panel's header: number, title (edit in place), project, column, the state of its runs,
- * and the actions the caller may do: Move to… (`m`), Approve (a gate of its column, with
- * `ApproveStage`), Archive or Unarchive, and Delete (`DeleteTask`, admins). Archive asks first only
- * when the only copy of a task's work goes with it, or when that could not be read
- * (`lib/work/only-copy.ts`); Delete always asks, and says it too.
+ * The top of the task. `TaskBar`: where it is (its project and number; at full size, the way back to the
+ * board and the tasks before and after it), Move to… (`m`), and the menu with Archive and Delete.
+ * `TaskTitle`: its title, edited in place, and the line of its stages.
+ *
+ * Archive asks first only when the only copy of a task's work goes with it, or when that could not be
+ * read (`lib/work/only-copy.ts`); Delete always asks, and says it too.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import { Archive, ArchiveRestore, ArrowLeft, Check, Maximize2, MoreHorizontal, MoveRight, Pencil, Trash2, X } from 'lucide-react';
+import { Archive, ArrowDown, ArrowLeft, ArrowUp, Check, Maximize2, MoreHorizontal, Pencil, Trash2, X } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/dialogs';
 import { Input } from '@/components/ui/input';
 import { Menu, type MenuEntry } from '@/components/ui/menu';
-import { columnOf } from '@/lib/work/board-model';
+import { StageLine } from '@/components/ui/stage-progress';
 import { onlyCopyLines, readOnlyCopies, warns, type OnlyCopies } from '@/lib/work/only-copy';
-import { approvingEdges, canApprove, columnLabel, runsSummary } from '@/lib/work/task-panel';
+import { stageSteps, type TaskSign } from '@/lib/work/board-model';
 import { may, type Project } from '@/lib/work/types';
 import { useOnlyCopies } from '@/components/work/use-only-copies';
-import { workTaskBackPath, workTaskPath } from '@/app/workspace/[workspaceId]/work/lib/work-route';
+import { workPath, workTaskBackPath, workTaskPath } from '@/app/workspace/[workspaceId]/work/lib/work-route';
 import { StaleEditNotice } from './stale-edit-notice';
 import type { PanelState } from './panel-state';
 import type { TextEdit } from './use-text-edit';
 
-export function TaskHeader({
+/** Move to…: the columns of the task's workflow. */
+export function MoveMenu({ panel, open, onOpenChange }: { panel: PanelState; open: boolean; onOpenChange: (open: boolean) => void }) {
+  const t = useTranslations('work.task');
+  const { api, task, definition, allowed } = panel;
+  const [busy, setBusy] = useState(false);
+  if (!may(allowed, 'MoveTask')) return null;
+  const move = async (stage: string) => {
+    setBusy(true);
+    try {
+      await api.moveTask(task.id, stage);
+      panel.done();
+    } catch (error) {
+      panel.report(error, t('notMoved'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const items: MenuEntry[] = (definition?.columns ?? []).map((target) => ({
+    id: target.id,
+    label: target.label,
+    checked: target.id === task.stage,
+    disabled: target.id === task.stage || busy,
+    onSelect: () => void move(target.id),
+  }));
+  return (
+    <Menu
+      open={open}
+      onOpenChange={onOpenChange}
+      items={items}
+      align="end"
+      testId="work-move"
+      trigger={
+        <Button variant="secondary" disabled={busy}>
+          {t('moveTo')}
+        </Button>
+      }
+    />
+  );
+}
+
+export function TaskBar({
   panel,
   size,
   project,
-  title,
-  moveOpen,
-  onMoveOpen,
+  steps,
+  move,
   onClose,
   onDeleted,
 }: {
   panel: PanelState;
   size: 'side' | 'full';
   project: Project | null;
-  title: TextEdit;
-  moveOpen: boolean;
-  onMoveOpen: (open: boolean) => void;
+  /** The tasks before and after it in the board's order. */
+  steps: { previous: number | null; next: number | null };
+  /** Move to…, when it is here and not at the end of the panel. */
+  move: ReactNode;
   onClose: () => void;
   onDeleted: () => void;
 }) {
   const t = useTranslations('work.task');
   const tCommon = useTranslations('common');
-  const { api, task, detail, definition, allowed, workspaceId } = panel;
+  const { api, task, allowed, workspaceId, onOpen } = panel;
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   // The archive that waits for the person's answer, for the task it was asked for.
@@ -57,13 +97,6 @@ export function TaskHeader({
   useEffect(() => {
     shown.current = task.id;
   }, [task.id]);
-  const canEdit = may(allowed, 'UpdateTask');
-  const canMove = may(allowed, 'MoveTask');
-  const canArchive = may(allowed, 'ArchiveTask');
-  const canDelete = may(allowed, 'DeleteTask');
-  const gates = canApprove(allowed, definition, task.stage) ? approvingEdges(definition, task.stage) : [];
-  const column = columnOf(definition, task.stage);
-  const runs = runsSummary(detail.runs);
 
   /** Run a write; then the task is read again, unless `reread` is false (it is gone). */
   const act = async (run: () => Promise<unknown>, refused: string, reread = true) => {
@@ -79,21 +112,6 @@ export function TaskHeader({
       setBusy(false);
     }
   };
-
-  const moveItems: MenuEntry[] = (definition?.columns ?? []).map((target) => ({
-    id: target.id,
-    label: target.label,
-    checked: target.id === task.stage,
-    disabled: target.id === task.stage || busy,
-    onSelect: () => void act(() => api.moveTask(task.id, target.id), t('notMoved')),
-  }));
-
-  const approveItems: MenuEntry[] = gates.map((edge) => ({
-    id: edge.to,
-    label: t('approveTo', { column: columnLabel(definition, edge.to) }),
-    onSelect: () => void act(() => api.approveStage(task.id, edge.to), t('notApproved')),
-  }));
-
   const archive = async () => {
     setArchiving(null);
     await act(() => api.archiveTask(task.id), t('notArchived'));
@@ -106,174 +124,95 @@ export function TaskHeader({
     if (warns(copies)) setArchiving({ taskId: task.id, copies });
     else await archive();
   };
-
   const remove = async () => {
     // No read after: the task is gone, and the panel closes.
-    if (await act(() => api.deleteTask(task.id), t('notDeleted'), false)) {
-      setConfirmDelete(false);
-      onDeleted();
-    } else {
-      setConfirmDelete(false);
-    }
+    const gone = await act(() => api.deleteTask(task.id), t('notDeleted'), false);
+    setConfirmDelete(false);
+    if (gone) onDeleted();
   };
 
+  const items: MenuEntry[] = [
+    ...(may(allowed, 'ArchiveTask') && !task.archived_at
+      ? [
+          {
+            id: 'archive',
+            label: tCommon('archive'),
+            icon: <Archive size={12} aria-hidden="true" />,
+            disabled: busy,
+            testId: 'work-archive',
+            onSelect: () => void askArchive(),
+          },
+        ]
+      : []),
+    ...(may(allowed, 'DeleteTask')
+      ? [
+          {
+            id: 'delete',
+            label: t('delete'),
+            icon: <Trash2 size={12} aria-hidden="true" />,
+            destructive: true,
+            testId: 'work-delete',
+            onSelect: () => setConfirmDelete(true),
+          },
+        ]
+      : []),
+  ];
+
   return (
-    <header className="work-panel-header">
-      <div className="work-panel-header-bar">
-        {size === 'full' ? (
-          <Link href={workTaskBackPath(workspaceId)} className="work-panel-back work-panel-link-button">
-            <ArrowLeft size={12} aria-hidden="true" />
+    <div className="work-panel-bar" role="toolbar" aria-label={t('actions')}>
+      {size === 'side' && (
+        <Button size="icon" variant="ghost" className="hidden phone:inline-flex" aria-label={t('backToBoard')} onClick={onClose}>
+          <ArrowLeft size={16} aria-hidden="true" className="rtl:-scale-x-100" />
+        </Button>
+      )}
+      <nav className="work-panel-crumbs" aria-label={t('where')}>
+        {size === 'full' && (
+          <Link href={workTaskBackPath(workspaceId)} className="work-panel-back">
             {tCommon('board')}
           </Link>
-        ) : (
-          <Link href={workTaskPath(workspaceId, task.id)} className="work-panel-link-button" title={t('openFull')}>
-            <Maximize2 size={12} aria-hidden="true" />
-            {t('fullSize')}
+        )}
+        {size === 'full' && project && (
+          <Link href={workPath(workspaceId, { project: project.id })} className="work-panel-back">
+            {project.name}
           </Link>
         )}
-        <span className="work-panel-header-spacer" />
-        {size === 'side' && (
-          <Button size="icon" variant="ghost" aria-label={t('closeKey')} onClick={onClose} data-testid="work-panel-close">
-            <X size={16} aria-hidden="true" />
+        <span aria-current="page">#{task.id}</span>
+        {project && <span className={size === 'full' ? 'hidden phone:inline' : undefined}>{project.name}</span>}
+      </nav>
+      <span className="work-panel-spacer" />
+      {size === 'full' && (
+        <span className="work-panel-steps">
+          <Button size="icon" variant="ghost" aria-label={t('previous')} title={t('previousKey')} disabled={steps.previous === null} onClick={() => steps.previous !== null && onOpen(steps.previous)}>
+            <ArrowUp size={16} aria-hidden="true" />
           </Button>
-        )}
-      </div>
-
-      <div className="work-panel-title-row">
-        <Badge variant="outline" mono>
-          #{task.id}
-        </Badge>
-        {title.editing ? (
-          <form
-            className="work-panel-title-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void title.save();
-            }}
-          >
-            <Input
-              aria-label={tCommon('title')}
-              autoFocus
-              value={title.draft}
-              maxLength={500}
-              onChange={(event) => title.setDraft(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Escape' && title.draft === task.title) {
-                  // Nothing changed: Esc leaves. With a changed title, Cancel does (no draft lost by a key).
-                  event.stopPropagation();
-                  title.cancel();
-                }
-              }}
-              data-testid="work-title-input"
-            />
-            <Button type="submit" size="sm" disabled={title.saving || !title.draft.trim()}>
-              <Check size={12} aria-hidden="true" />
-              {tCommon('save')}
+          <Button size="icon" variant="ghost" aria-label={t('next')} title={t('nextKey')} disabled={steps.next === null} onClick={() => steps.next !== null && onOpen(steps.next)}>
+            <ArrowDown size={16} aria-hidden="true" />
+          </Button>
+        </span>
+      )}
+      {move}
+      {items.length > 0 && (
+        <Menu
+          align="end"
+          testId="work-task-menu"
+          items={items}
+          trigger={
+            <Button size="icon" variant="ghost" aria-label={tCommon('moreActions')}>
+              <MoreHorizontal size={16} aria-hidden="true" />
             </Button>
-            <Button size="sm" variant="ghost" onClick={title.cancel}>
-              {tCommon('cancel')}
-            </Button>
-          </form>
-        ) : (
-          <>
-            <h1 className="work-panel-title" data-testid="work-panel-title">
-              {task.title}
-            </h1>
-            {canEdit && (
-              <Button size="icon" variant="ghost" aria-label={t('editTitle')} onClick={title.start} data-testid="work-title-edit">
-                <Pencil size={14} aria-hidden="true" />
-              </Button>
-            )}
-          </>
-        )}
-      </div>
-      {title.stale && (
-        <StaleEditNotice
-          field="title"
-          stale={title.stale}
-          definition={definition}
-          saving={title.saving}
-          onKeepMine={() => void title.keepMine()}
-          onTakeTheirs={title.takeTheirs}
+          }
         />
       )}
-
-      <div className="work-panel-meta">
-        {project && <span className="work-panel-meta-project">{project.name}</span>}
-        <Badge variant="neutral" data-testid="work-panel-column">
-          {column?.label ?? task.stage}
-        </Badge>
-        {runs && <Badge variant={runs.tone}>{runs.label}</Badge>}
-        {task.archived_at && <Badge variant="warning">{t('archived')}</Badge>}
-      </div>
-
-      <div className="work-panel-actions" role="toolbar" aria-label={t('actions')}>
-        {canMove && (
-          <Menu
-            open={moveOpen}
-            onOpenChange={onMoveOpen}
-            items={moveItems}
-            testId="work-move"
-            trigger={
-              <Button size="sm" variant="secondary" disabled={busy}>
-                <MoveRight size={12} aria-hidden="true" />
-                {t('moveTo')}
-              </Button>
-            }
-          />
-        )}
-        {gates.length === 1 && (
-          <Button size="sm" disabled={busy} onClick={() => void act(() => api.approveStage(task.id, gates[0].to), t('notApproved'))} data-testid="work-approve">
-            <Check size={12} aria-hidden="true" />
-            {t('approve')}
+      {size === 'side' && (
+        <>
+          <Link href={workTaskPath(workspaceId, task.id)} className="work-panel-icon-link phone:hidden" aria-label={t('openFull')} title={t('openFull')} data-testid="work-panel-full">
+            <Maximize2 size={14} aria-hidden="true" />
+          </Link>
+          <Button size="icon" variant="ghost" className="phone:hidden" aria-label={t('closeKey')} title={t('closeKey')} onClick={onClose} data-testid="work-panel-close">
+            <X size={16} aria-hidden="true" />
           </Button>
-        )}
-        {gates.length > 1 && (
-          <Menu
-            items={approveItems}
-            testId="work-approve"
-            trigger={
-              <Button size="sm" disabled={busy}>
-                <Check size={12} aria-hidden="true" />
-                {t('approveMenu')}
-              </Button>
-            }
-          />
-        )}
-        {canArchive &&
-          (task.archived_at ? (
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act(() => api.unarchiveTask(task.id), t('notUnarchived'))} data-testid="work-unarchive">
-              <ArchiveRestore size={12} aria-hidden="true" />
-              {t('unarchive')}
-            </Button>
-          ) : (
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void askArchive()} data-testid="work-archive">
-              <Archive size={12} aria-hidden="true" />
-              {tCommon('archive')}
-            </Button>
-          ))}
-        {canDelete && (
-          <Menu
-            align="end"
-            testId="work-task-menu"
-            items={[
-              {
-                id: 'delete',
-                label: t('delete'),
-                icon: <Trash2 size={12} aria-hidden="true" />,
-                destructive: true,
-                keepOpen: false,
-                onSelect: () => setConfirmDelete(true),
-              },
-            ]}
-            trigger={
-              <Button size="icon" variant="ghost" aria-label={tCommon('moreActions')}>
-                <MoreHorizontal size={16} aria-hidden="true" />
-              </Button>
-            }
-          />
-        )}
-      </div>
+        </>
+      )}
 
       <ConfirmDialog
         open={archiving?.taskId === task.id}
@@ -294,6 +233,72 @@ export function TaskHeader({
         onConfirm={() => void remove()}
         onCancel={() => setConfirmDelete(false)}
       />
+    </div>
+  );
+}
+
+export function TaskTitle({ panel, title, sign }: { panel: PanelState; title: TextEdit; sign: TaskSign }) {
+  const t = useTranslations('work.task');
+  const tCommon = useTranslations('common');
+  const tCard = useTranslations('work.card');
+  const { task, definition, allowed } = panel;
+  const steps = stageSteps(definition, task.stage, sign);
+  return (
+    <header className="work-panel-head">
+      {title.editing ? (
+        <form
+          className="work-panel-title-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void title.save();
+          }}
+        >
+          <Input
+            aria-label={tCommon('title')}
+            autoFocus
+            value={title.draft}
+            maxLength={500}
+            onChange={(event) => title.setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && title.draft === task.title) {
+                // Nothing changed: Esc leaves. With a changed title, Cancel does (no draft lost by a key).
+                event.stopPropagation();
+                title.cancel();
+              }
+            }}
+            data-testid="work-title-input"
+          />
+          <Button type="submit" size="sm" disabled={title.saving || !title.draft.trim()}>
+            <Check size={12} aria-hidden="true" />
+            {tCommon('save')}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={title.cancel}>
+            {tCommon('cancel')}
+          </Button>
+        </form>
+      ) : (
+        <div className="work-panel-title-row">
+          <h1 className="work-panel-title own-direction" data-testid="work-panel-title">
+            {task.title}
+          </h1>
+          {may(allowed, 'UpdateTask') && (
+            <Button size="icon" variant="ghost" className="work-panel-title-edit" aria-label={t('editTitle')} title={t('editTitle')} onClick={title.start} data-testid="work-title-edit">
+              <Pencil size={14} aria-hidden="true" />
+            </Button>
+          )}
+        </div>
+      )}
+      {title.stale && (
+        <StaleEditNotice
+          field="title"
+          stale={title.stale}
+          definition={definition}
+          saving={title.saving}
+          onKeepMine={() => void title.keepMine()}
+          onTakeTheirs={title.takeTheirs}
+        />
+      )}
+      {steps.length > 0 ? <StageLine steps={steps} current={task.stage} label={tCard('stages')} /> : <p className="work-panel-none">{task.stage}</p>}
     </header>
   );
 }

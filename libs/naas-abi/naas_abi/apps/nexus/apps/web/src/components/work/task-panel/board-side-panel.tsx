@@ -2,16 +2,27 @@
 
 /**
  * The board's side panel: the task named by the board's query (`?task=<n>`), beside the board.
- * Closing it takes `task` out of the URL; another task replaces it there. On a phone it covers
- * the board (the task at full screen), and Esc or its close button goes back to the board.
+ * Closing it takes `task` out of the URL; another task replaces it there. The focus goes into it when
+ * it opens, and back to the task's card when it closes. On a phone it covers the board (the task at
+ * full screen), and Esc or its back button goes back to the board.
  */
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { boardQueryString, parseBoardQuery, type TaskMap } from '@/lib/work/board-model';
+import type { TaskState } from '@/lib/work/types';
+import { SideSheet } from '@/components/ui/side-sheet';
 import { TaskPanel } from './task-panel';
 
-export function BoardSidePanel({ order, tasks }: { order: readonly number[]; tasks?: TaskMap | null }) {
+export function BoardSidePanel({
+  order,
+  tasks,
+  states,
+}: {
+  order: readonly number[];
+  tasks?: TaskMap | null;
+  states?: ReadonlyMap<number, TaskState> | null;
+}) {
   const t = useTranslations('work.task');
   const router = useRouter();
   const pathname = usePathname();
@@ -32,10 +43,16 @@ export function BoardSidePanel({ order, tasks }: { order: readonly number[]; tas
       requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-task-id="${id}"]`)?.focus());
     }
   }, [go, query.task]);
+  // Into the sheet when it opens; not when another task replaces the one in it (`j`, `k`, `[`, `]`).
+  const sheet = useRef<HTMLElement>(null);
+  const open = query.task !== null;
+  useEffect(() => {
+    if (open) sheet.current?.focus({ preventScroll: true });
+  }, [open]);
   if (query.task === null) return null;
   return (
-    <aside className="work-board-aside" aria-label={t('taskNumber', { id: query.task })}>
-      <TaskPanel key={query.task} taskId={query.task} size="side" order={order} tasks={tasks} onClose={close} onOpen={go} />
-    </aside>
+    <SideSheet ref={sheet} label={t('taskNumber', { id: query.task })} testId="work-side-sheet">
+      <TaskPanel key={query.task} taskId={query.task} size="side" order={order} tasks={tasks} states={states} onClose={close} onOpen={go} />
+    </SideSheet>
   );
 }

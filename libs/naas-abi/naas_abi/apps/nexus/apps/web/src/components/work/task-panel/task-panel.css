@@ -1,63 +1,146 @@
-/* The task panel: in the board's side panel (.work-panel-side) and at full size
-   (.work-panel-full). The board's split and the page frames are in
-   app/workspace/[workspaceId]/work/work.css. */
+/* The task: in the board's side sheet (.work-panel-side) and at full size (.work-panel-full), where
+   its facts stand in a column beside it (.work-panel-aside) when there is room. */
 
 .work-panel {
+  --work-panel-gutter: 28px;
   display: flex;
   flex: 1;
-  flex-direction: column;
+  height: 100%;
   min-height: 0;
+  min-width: 0;
   background: var(--background-hex, #ffffff);
+}
+
+.work-panel [hidden] {
+  display: none;
 }
 
 .work-panel-gone {
   flex: 1;
 }
 
-.work-panel-header {
+.work-panel-main {
   display: flex;
+  flex: 1;
   flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-4) var(--space-3);
-  border-bottom: 1px solid var(--border-hex);
+  min-width: 0;
+  min-height: 0;
 }
 
-.work-panel-full .work-panel-header {
-  padding: var(--space-4) var(--space-6) var(--space-3);
-}
-
-.work-panel-header-bar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: 32px;
-}
-
-.work-panel-header-spacer {
+.work-panel-spacer {
   flex: 1;
 }
 
-.work-panel-link-button {
+/* -- the bar: where the task is, and its menu */
+
+.work-panel-bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 14px var(--space-3) 0 var(--work-panel-gutter);
+  padding-inline: var(--work-panel-gutter) calc(var(--work-panel-gutter) - 8px);
+  min-height: 48px;
+}
+
+.work-panel-full .work-panel-bar {
+  padding-inline: 24px;
+}
+
+.work-panel-crumbs {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  font-size: var(--font-size-sm);
+  color: var(--muted-foreground-hex);
+}
+
+.work-panel-crumbs > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work-panel-crumbs > * + *::before {
+  content: '·';
+  margin-inline: 6px;
+}
+
+.work-panel-full .work-panel-crumbs > * + *::before {
+  content: '›';
+  margin-inline: 8px;
+}
+
+.work-panel-crumbs a:hover,
+.work-panel-crumbs a:focus-visible {
+  color: var(--foreground-hex);
+}
+
+.work-panel-steps {
+  display: inline-flex;
+  margin-inline-end: var(--space-1);
+}
+
+.work-panel-icon-link {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  color: var(--muted-foreground-hex);
+}
+
+.work-panel-icon-link:hover,
+.work-panel-icon-link:focus-visible {
+  background: var(--muted-bg-hex);
+  color: var(--foreground-hex);
+}
+
+.work-panel-link-button,
+.work-panel-text-link {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px var(--space-2);
-  font-size: var(--font-size-xs);
-  color: var(--muted-foreground-hex);
-  text-decoration: none;
-}
-
-.work-panel-link-button:hover,
-.work-panel-link-button:focus-visible {
+  font-size: var(--font-size-sm);
   color: var(--foreground-hex);
-  background: var(--muted-bg-hex);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
-/* A phone has the shell's back link: the panel's own goes. */
-@media (max-width: 768px) {
-  .work-panel-back {
-    display: none;
-  }
+/* -- the part that scrolls: title, stages, what it waits for, tabs */
+
+.work-panel-scroll {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 var(--work-panel-gutter) 24px;
+}
+
+/* The page's round button floats over the lower corner: the last line can scroll clear of it. */
+.work-panel-tab:not([data-testid='work-tab-changes']) {
+  padding-bottom: 56px;
+}
+
+.work-panel-full .work-panel-scroll > *,
+.work-panel-full .work-panel-footer > form {
+  width: 100%;
+  max-width: 700px;
+  margin-inline: auto;
+}
+
+.work-panel-full .work-panel-main[data-tab='changes'] .work-panel-scroll > * {
+  max-width: 820px;
+}
+
+.work-panel-head {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 6px;
 }
 
 .work-panel-title-row {
@@ -66,30 +149,127 @@
   gap: var(--space-2);
 }
 
-.work-panel-title-row > .work-panel-title {
-  flex: 1;
-}
-
 .work-panel-title {
+  flex: 1;
   margin: 0;
-  font-size: var(--font-size-lg);
+  font-size: 22px;
   font-weight: var(--font-weight-semibold);
-  line-height: 1.35;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
   overflow-wrap: anywhere;
   color: var(--foreground-hex);
 }
 
+@media (min-width: 769px) {
+  .work-panel-full .work-panel-head {
+    padding-top: 22px;
+  }
+
+  .work-panel-full .work-panel-title {
+    font-size: 26px;
+  }
+}
+
 .work-panel-title-form {
   display: flex;
-  flex: 1;
   gap: var(--space-2);
 }
 
-.work-panel-meta {
+/* The pencil of the title shows with the pointer or the focus; a screen with no pointer always has it. */
+@media (hover: hover) {
+  .work-panel-title-edit {
+    opacity: 0;
+  }
+
+  .work-panel-title-row:hover .work-panel-title-edit,
+  .work-panel-title-edit:focus-visible {
+    opacity: 1;
+  }
+}
+
+.work-panel-alerts {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.work-panel-alerts:not(:empty) {
+  margin-top: 20px;
+}
+
+.work-panel-archived {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
   gap: var(--space-2);
+}
+
+.work-panel-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  margin-top: 16px;
+  border-bottom: 1px solid var(--border-hex);
+  background: var(--background-hex, #ffffff);
+}
+
+/* One tab's body: it stays mounted, hidden, while another tab shows. */
+.work-panel-tab {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+  padding-top: 20px;
+}
+
+/* -- a part of the task: its name, then its rows */
+
+.work-panel-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.work-panel-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 32px;
+}
+
+.work-panel-section-title {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--foreground-hex);
+}
+
+.work-panel-count {
+  font-weight: var(--font-weight-normal);
+  color: var(--muted-foreground-hex);
+}
+
+.work-panel-none,
+.work-panel-error {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--muted-foreground-hex);
+  overflow-wrap: anywhere;
+}
+
+.work-panel-error {
+  color: var(--state-fail);
+}
+
+.work-panel-hint {
   font-size: var(--font-size-xs);
   color: var(--muted-foreground-hex);
 }
@@ -99,79 +279,230 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
+  padding-top: var(--space-2);
 }
 
-.work-panel-hint {
-  font-size: var(--font-size-xs);
+.work-panel-facts {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  font-size: var(--font-size-sm);
+}
+
+.work-panel-facts > div {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: baseline;
+  padding: 4px 0;
+}
+
+.work-panel-facts dt {
   color: var(--muted-foreground-hex);
 }
 
-.work-panel-body {
+.work-panel-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--foreground-hex);
+}
+
+.work-panel code {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.92em;
+}
+
+/* Rows: agents, subtasks, the tasks it comes after, files, history. A thin line between two. */
+.work-panel-rows {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.work-panel-rows > li + li {
+  border-top: 1px solid var(--border-hex);
+}
+
+.work-panel-row {
   display: flex;
   flex: 1;
-  flex-direction: column;
-  gap: var(--space-6);
-  min-height: 0;
-  overflow-y: auto;
-  padding: var(--space-4);
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  font-size: var(--font-size-sm);
+  text-align: start;
+  color: var(--foreground-hex);
+  cursor: pointer;
 }
 
-.work-panel-full .work-panel-body {
-  padding: var(--space-4) var(--space-6) var(--space-8);
+.work-panel-row-still,
+.work-panel-row:disabled {
+  cursor: default;
 }
 
-.work-panel-full .work-panel-body > * {
-  max-width: 880px;
+.work-panel-row:hover:not(:disabled) .work-panel-row-title,
+.work-panel-row:hover:not(:disabled) .work-panel-run-agent,
+.work-panel-row:hover:not(:disabled) .work-diff-path {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
-/* One tab's body: it stays mounted, hidden, while the other tab shows. */
-.work-panel-tab {
+.work-panel-row-id,
+.work-panel-row-meta {
+  flex-shrink: 0;
+  color: var(--muted-foreground-hex);
+}
+
+.work-panel-row-meta {
+  font-size: var(--font-size-sm);
+}
+
+.work-panel-row-go {
+  flex-shrink: 0;
+  color: var(--muted-foreground-hex);
+}
+
+.work-panel-row-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work-panel-link,
+.work-panel-file,
+.work-panel-run-line {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-6);
+  align-items: center;
+  gap: var(--space-1);
   min-width: 0;
 }
 
-.work-panel-tab[hidden] {
-  display: none;
+.work-panel-file {
+  gap: 10px;
 }
 
-.work-panel-section {
+.work-panel-file-name {
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 38px;
+  border: 0;
+  background: none;
+  font-size: var(--font-size-sm);
+  text-align: start;
+  color: var(--foreground-hex);
+  cursor: pointer;
+}
+
+.work-panel-file-name > svg {
+  flex-shrink: 0;
+}
+
+.work-panel-file-name > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work-panel-file-name:hover > span {
+  text-decoration: underline;
+}
+
+.work-panel-picker {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
 }
 
-.work-panel-section-head {
+.work-panel-picker-bar {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
   gap: var(--space-2);
 }
 
-.work-panel-section-title {
-  margin: 0;
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-semibold);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--muted-foreground-hex);
+/* An agent: its name, then what it works with, on one line or two. */
+.work-panel-run-words {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 10px;
+  min-width: 0;
 }
 
-.work-panel-count {
-  margin-inline-start: 4px;
-  font-weight: var(--font-weight-normal);
+.work-panel-run-agent {
+  font-weight: var(--font-weight-medium);
 }
 
-.work-panel-none {
-  margin: 0;
+.work-panel-run-about {
+  display: inline-flex;
+  flex-wrap: wrap;
+  min-width: 0;
   font-size: var(--font-size-sm);
   color: var(--muted-foreground-hex);
 }
 
-/* Markdown: the description, the summary, a note. */
+.work-panel-run-about > * + *::before {
+  content: '·';
+  margin-inline: 6px;
+}
+
+.work-panel-run-note {
+  margin: 0;
+  padding: 0 0 var(--space-2);
+  padding-inline-start: 25px;
+  font-size: var(--font-size-sm);
+  color: var(--muted-foreground-hex);
+}
+
+.work-panel-run-note.work-panel-error {
+  color: var(--state-fail);
+}
+
+/* Something that opens on a press. */
+.work-panel-more > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 32px;
+  font-size: var(--font-size-sm);
+  color: var(--foreground-hex);
+  cursor: pointer;
+  list-style: none;
+}
+
+.work-panel-more > summary::-webkit-details-marker,
+.work-panel-round > summary::-webkit-details-marker {
+  display: none;
+}
+
+.work-panel-more > summary::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-inline-end: 1.5px solid var(--muted-foreground-hex);
+  border-block-end: 1.5px solid var(--muted-foreground-hex);
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.work-panel-more[open] > summary::after {
+  transform: translateY(1px) rotate(225deg);
+}
+
+/* -- Markdown: the description, the summary, a note */
+
 .work-panel-markdown {
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-base, 14px);
   line-height: 1.6;
   overflow-wrap: anywhere;
   color: var(--foreground-hex);
@@ -191,7 +522,7 @@
 .work-panel-markdown pre,
 .work-panel-markdown table,
 .work-panel-markdown blockquote {
-  margin: 0 0 var(--space-2);
+  margin: 0 0 var(--space-3);
 }
 
 .work-panel-markdown ul,
@@ -207,12 +538,56 @@
   list-style: decimal;
 }
 
+/* A checklist has its boxes, and no bullet beside them. */
+.work-panel-markdown ul.contains-task-list {
+  padding-inline-start: 0;
+  list-style: none;
+}
+
+.work-panel-markdown li.task-list-item {
+  position: relative;
+  padding-inline-start: 24px;
+  margin-bottom: 4px;
+}
+
+.work-panel-markdown li.task-list-item > input[type='checkbox'],
+.work-panel-markdown li.task-list-item > p > input[type='checkbox'] {
+  position: absolute;
+  inset-inline-start: 0;
+  top: 4px;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  appearance: none;
+  border: 1.5px solid var(--muted-foreground-hex);
+  background: none;
+  opacity: 1;
+}
+
+.work-panel-markdown li.task-list-item input[type='checkbox']:checked {
+  border-color: var(--state-done);
+  background: var(--state-done);
+  clip-path: none;
+}
+
+.work-panel-markdown li.task-list-item input[type='checkbox']:checked::after {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 0;
+  width: 5px;
+  height: 8px;
+  border: solid var(--background-hex, #ffffff);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+
 .work-panel-markdown h1,
 .work-panel-markdown h2,
 .work-panel-markdown h3,
 .work-panel-markdown h4 {
-  margin: var(--space-3) 0 var(--space-1);
-  font-size: var(--font-size-sm);
+  margin: 20px 0 4px;
+  font-size: inherit;
   font-weight: var(--font-weight-semibold);
 }
 
@@ -222,7 +597,6 @@
 
 .work-panel-markdown code {
   padding: 0 3px;
-  font-size: 0.92em;
   background: var(--code-bg-hex, var(--muted-bg-hex));
   color: var(--code-foreground-hex, inherit);
 }
@@ -286,386 +660,299 @@
   gap: var(--space-2);
 }
 
-/* Rows: subtasks, the tasks it comes after, files, picker results. */
-.work-panel-rows {
-  display: flex;
-  flex-direction: column;
-  margin: 0;
-  padding: 0;
-  border: 1px solid var(--border-hex);
-  list-style: none;
-}
+/* -- notes and history */
 
-.work-panel-rows > li + li {
-  border-top: 1px solid var(--border-hex);
-}
-
-.work-panel-row {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: var(--space-2);
-  width: 100%;
-  min-height: 34px;
-  padding: 6px var(--space-3);
-  border: 0;
-  background: none;
-  font-size: var(--font-size-sm);
-  text-align: start;
-  color: var(--foreground-hex);
-  cursor: pointer;
-}
-
-.work-panel-row:hover:not(:disabled),
-.work-panel-row:focus-visible {
-  background: var(--muted-bg-hex);
-  outline: none;
-}
-
-.work-panel-row:disabled {
-  cursor: default;
-  color: var(--muted-foreground-hex);
-}
-
-.work-panel-row-id {
-  flex-shrink: 0;
-  font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: var(--font-size-xs);
-  color: var(--muted-foreground-hex);
-}
-
-.work-panel-row-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.work-panel-row-meta {
-  flex-shrink: 0;
-  font-size: var(--font-size-xs);
-  color: var(--muted-foreground-hex);
-}
-
-.work-panel-link,
-.work-panel-file {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.work-panel-file {
-  padding-block: 2px;
-  padding-inline: var(--space-3) var(--space-1);
-}
-
-.work-panel-file-name {
-  display: inline-flex;
-  flex: 1;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  padding: 4px 0;
-  border: 0;
-  background: none;
-  font-size: var(--font-size-sm);
-  text-align: start;
-  color: var(--foreground-hex);
-  cursor: pointer;
-}
-
-.work-panel-file-name > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.work-panel-file-name:hover > span,
-.work-panel-file-name:focus-visible > span {
-  text-decoration: underline;
-}
-
-.work-panel-picker {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.work-panel-picker-bar {
-  display: flex;
-  gap: var(--space-2);
-}
-
-/* Notes. */
 .work-panel-notes {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .work-panel-note {
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border-hex);
-  background: var(--surface-subtle-hex, transparent);
+  display: flex;
+  gap: var(--space-3);
+  padding: 14px 0;
+}
+
+.work-panel-note + .work-panel-note {
+  border-top: 1px solid var(--border-hex);
+}
+
+.work-panel-note:first-child {
+  padding-top: 0;
+}
+
+.work-panel-avatar {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  background: var(--muted-bg-hex);
+  font-size: 11px;
+  font-weight: var(--font-weight-semibold);
+  color: var(--muted-foreground-hex);
+}
+
+.work-panel-note-body {
+  flex: 1;
+  min-width: 0;
 }
 
 .work-panel-note-meta {
   display: flex;
   gap: var(--space-2);
-  margin: 0 0 var(--space-1);
-  font-size: var(--font-size-xs);
+  margin: 0 0 2px;
+  font-size: var(--font-size-sm);
   color: var(--muted-foreground-hex);
 }
 
-.work-panel-note-author {
-  font-weight: var(--font-weight-medium);
-  color: var(--foreground-hex);
-}
-
-.work-panel-note-form {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: var(--space-2);
-}
-
-/* History. */
-.work-panel-history {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.work-panel-history-line {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--space-3);
-  font-size: var(--font-size-xs);
-  color: var(--muted-foreground-hex);
-}
-
+.work-panel-note-author,
 .work-panel-history-who {
   font-weight: var(--font-weight-medium);
   color: var(--foreground-hex);
 }
 
-.work-panel-history-line > time {
-  flex-shrink: 0;
-}
-
-/* Runs. */
-.work-panel-run-group {
+.work-panel-history-line {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.work-panel-run-group-title {
-  margin: 0;
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-medium);
-  color: var(--foreground-hex);
-}
-
-.work-panel-runs {
-  display: flex;
-  flex-direction: column;
-  margin: 0;
-  padding: 0;
-  border: 1px solid var(--border-hex);
-  list-style: none;
-}
-
-.work-panel-runs > li + li {
-  border-top: 1px solid var(--border-hex);
-}
-
-.work-panel-run {
-  display: flex;
-  flex-direction: column;
-}
-
-.work-panel-run-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: 36px;
-  padding: 2px var(--space-2);
-}
-
-.work-panel-run-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px;
-  border: 0;
-  background: none;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 0;
   font-size: var(--font-size-sm);
-  color: var(--foreground-hex);
-  cursor: pointer;
 }
 
-.work-panel-run-toggle:disabled {
-  cursor: default;
+.work-panel-history-line > svg {
+  flex-shrink: 0;
+  margin-top: 3px;
   color: var(--muted-foreground-hex);
 }
 
-.work-panel-run-agent {
-  font-weight: var(--font-weight-medium);
-}
-
-.work-panel-run-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  margin-inline-start: auto;
-}
-
-.work-panel-run-settings {
-  display: block;
-  padding: 0 var(--space-3) var(--space-2);
-  font-size: var(--font-size-xs);
-}
-
-.work-panel-run-error {
-  margin: 0;
-  padding: 0 var(--space-3) var(--space-2);
-  font-size: var(--font-size-xs);
-  color: var(--destructive-hex);
-}
-
-.work-panel-run-wait {
-  margin: 0;
-  padding: 0 var(--space-3) var(--space-2);
-  font-size: var(--font-size-xs);
-  color: var(--muted-foreground-hex);
-}
-
-.work-panel-run-session {
-  display: flex;
-  height: 480px;
-  border-top: 1px solid var(--border-hex);
-}
-
-.work-panel-run-session > * {
+.work-panel-history-words {
   flex: 1;
   min-width: 0;
 }
 
-/* The tabs: Task and Changes. */
-.work-panel-tabs {
-  padding: 0 var(--space-4);
+/* -- the end of the panel: a note, and the way on */
+
+.work-panel-footer {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2);
+  padding: 12px 16px;
+  border-top: 1px solid var(--border-hex);
 }
 
-.work-panel-full .work-panel-tabs {
-  padding: 0 var(--space-6);
+.work-panel-full .work-panel-footer {
+  padding-inline: var(--work-panel-gutter);
 }
 
-/* The Changes tab. */
-.work-changes {
+.work-panel-note-field {
+  display: flex;
+  flex: 1 1 180px;
+  align-items: flex-end;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.work-panel-note-field > textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  height: 36px;
+  padding-block: 7px;
+  border-color: transparent;
+  background: color-mix(in srgb, var(--muted-bg-hex) 60%, transparent);
+  resize: none;
+}
+
+.work-panel-note-field > textarea:focus,
+.work-panel-note-field[data-draft] > textarea {
+  height: 84px;
+}
+
+/* In the sheet the note takes the whole line once it is used, with its button. */
+.work-panel-side .work-panel-note-field:focus-within,
+.work-panel-side .work-panel-note-field[data-draft] {
+  flex-basis: 100%;
+}
+
+.work-panel-side .work-panel-note-field:not(:focus-within):not([data-draft]) > .work-panel-note-add {
+  display: none;
+}
+
+.work-panel-session-link {
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-hex);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--foreground-hex);
+}
+
+.work-panel-session-link:hover,
+.work-panel-session-link:focus-visible {
+  background: var(--muted-bg-hex);
+}
+
+/* An agent's session in place of the task. */
+.work-panel-session {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.work-panel-session-bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+}
+
+.work-panel-session-view {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  border-top: 1px solid var(--border-hex);
+}
+
+.work-panel-session-view > * {
+  flex: 1;
+  min-width: 0;
+}
+
+/* -- the facts beside the task, at full size */
+
+.work-panel-aside {
+  flex-shrink: 0;
+  width: 306px;
+  margin: 12px;
+  margin-inline-start: 0;
+  overflow-y: auto;
+  border: 1px solid var(--border-hex);
+}
+
+.work-panel-aside-part {
   display: flex;
   flex-direction: column;
-  gap: var(--space-6);
+  gap: 18px;
+  padding: 14px 20px 56px;
+}
+
+.work-panel-aside .work-panel-facts > div {
+  grid-template-columns: 80px minmax(0, 1fr);
+}
+
+/* -- the Changes tab */
+
+.work-changes {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 16px;
   min-width: 0;
+}
+
+.work-changes-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 34px;
 }
 
 .work-changes-round select {
-  height: 28px;
-  padding: 0 var(--space-2);
-  font-size: var(--font-size-xs);
-  color: var(--foreground-hex);
-  background: var(--background-hex, #ffffff);
-  border: 1px solid var(--border-hex);
+  width: auto;
 }
 
-.work-changes-meta {
-  display: flex;
-  flex-wrap: wrap;
+.work-changes-pull .work-panel-section-head {
+  display: none;
+}
+
+.work-changes-file {
+  gap: var(--space-2);
+}
+
+.work-changes-file .work-diff-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work-panel-round > summary {
+  list-style: none;
+}
+
+.work-panel-round-body {
+  padding: 0 0 var(--space-3);
+  padding-inline-start: 24px;
+}
+
+.work-pr-word {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.work-pr-word a {
+  display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin: 0;
-  font-size: var(--font-size-xs);
-  color: var(--muted-foreground-hex);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
-.work-changes-meta code,
-.work-pr-card code,
-.work-panel-note-meta code,
-.work-comment-anchor code {
-  font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: var(--font-size-xs);
-}
-
-.work-changes-files {
+.work-pr-checks {
   display: flex;
   flex-direction: column;
-  margin: 0;
+  gap: 6px;
+  margin: 4px 0 var(--space-2);
   padding: 0;
   list-style: none;
-  border: 1px solid var(--border-hex);
+  font-size: var(--font-size-sm);
 }
 
-.work-changes-files > li {
+.work-pr-checks > li {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
-  padding: 4px var(--space-2);
-  font-size: var(--font-size-xs);
 }
 
-.work-changes-files > li + li {
-  border-top: 1px solid var(--border-hex);
-}
-
-.work-changes-file-link {
-  flex: 1;
-  min-width: 0;
-  padding: 0;
-  text-align: start;
-  color: var(--foreground-hex);
-  background: none;
-  border: 0;
-  cursor: pointer;
-}
-
-.work-changes-file-link:hover .work-diff-path,
-.work-changes-file-link:focus-visible .work-diff-path {
+.work-pr-checks a {
+  overflow-wrap: anywhere;
   text-decoration: underline;
-}
-
-.work-changes-file-status {
-  color: var(--muted-foreground-hex);
+  text-underline-offset: 3px;
 }
 
 /* A file's diff. */
 .work-diff-file {
-  border: 1px solid var(--border-hex);
   min-width: 0;
-  scroll-margin-top: var(--space-2);
+  border: 1px solid var(--border-hex);
+  background: var(--card-hex, var(--background-hex, #ffffff));
+  scroll-margin-top: 48px;
 }
 
 .work-diff-file-head {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: 4px var(--space-2);
-  font-size: var(--font-size-xs);
-  background: var(--muted-bg-hex);
-  border-bottom: 1px solid var(--border-hex);
+  min-height: 40px;
+  padding: 4px 12px;
+  font-size: var(--font-size-sm);
 }
 
 .work-diff-fold {
   display: inline-flex;
-  padding: 2px;
+  padding: 4px;
   color: var(--muted-foreground-hex);
   background: none;
   border: 0;
@@ -676,6 +963,7 @@
   flex: 1;
   min-width: 0;
   font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12.5px;
   overflow-wrap: anywhere;
 }
 
@@ -684,41 +972,46 @@
 }
 
 .work-diff-counts {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 8px;
   white-space: nowrap;
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--font-size-sm);
 }
 
 .work-diff-add {
-  color: #047857;
+  color: var(--state-done);
 }
 
 .work-diff-del {
-  color: var(--destructive-hex, #b91c1c);
+  color: var(--state-fail);
 }
 
 .work-diff-without {
   margin: 0;
   padding: var(--space-2) var(--space-3);
-  font-size: var(--font-size-xs);
+  border-top: 1px solid var(--border-hex);
+  font-size: var(--font-size-sm);
   color: var(--muted-foreground-hex);
 }
 
 .work-diff {
   overflow-x: auto;
+  border-top: 1px solid var(--border-hex);
 }
 
 /* Code in the code font; the comments under it in the panel's own. */
 .work-diff-row,
 .work-diff-hunk {
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 12px;
-  line-height: 1.5;
+  font-size: 12.5px;
+  line-height: 1.75;
 }
 
 .work-diff-hunk {
-  padding: 2px var(--space-2);
+  padding: 2px var(--space-3);
   color: var(--muted-foreground-hex);
-  background: var(--surface-subtle-hex, var(--muted-bg-hex));
+  background: var(--muted-bg-hex);
 }
 
 .work-diff-hunk-text {
@@ -728,19 +1021,19 @@
 
 .work-diff-row {
   display: grid;
-  grid-template-columns: 3.5em 3.5em 1.25em minmax(0, 1fr);
+  grid-template-columns: 36px 36px 16px minmax(0, 1fr);
 }
 
 .work-diff-row-add {
-  background: rgba(16, 185, 129, 0.12);
+  background: color-mix(in srgb, var(--state-done) 12%, transparent);
 }
 
 .work-diff-row-del {
-  background: rgba(239, 68, 68, 0.12);
+  background: color-mix(in srgb, var(--state-fail) 12%, transparent);
 }
 
 .work-diff-row.work-diff-selected {
-  background: rgba(234, 179, 8, 0.25);
+  background: color-mix(in srgb, var(--foreground-hex) 14%, transparent);
 }
 
 .work-diff-number {
@@ -768,6 +1061,7 @@
 }
 
 .work-diff-sign {
+  text-align: center;
   color: var(--muted-foreground-hex);
   user-select: none;
 }
@@ -784,18 +1078,12 @@
 }
 
 .work-diff-inline {
-  padding: var(--space-2) var(--space-3);
+  padding: 12px 16px;
+  padding-inline-start: 88px;
   font-size: var(--font-size-sm);
+  background: var(--muted-bg-hex);
   border-top: 1px solid var(--border-hex);
   border-bottom: 1px solid var(--border-hex);
-}
-
-.work-diff-inline-draft {
-  background: rgba(234, 179, 8, 0.08);
-}
-
-.work-diff-inline-earlier {
-  background: var(--muted-bg-hex);
 }
 
 .work-diff-inline-label {
@@ -803,7 +1091,7 @@
   align-items: center;
   gap: var(--space-2);
   margin: 0 0 4px;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   color: var(--muted-foreground-hex);
 }
 
@@ -819,7 +1107,7 @@
 
 .work-diff-inline-remove:hover,
 .work-diff-inline-remove:focus-visible {
-  color: var(--destructive-hex, #b91c1c);
+  color: var(--foreground-hex);
 }
 
 .work-diff-composer-form {
@@ -837,30 +1125,73 @@
 
 .work-diff-refusal {
   margin: 0;
-  font-size: var(--font-size-xs);
-  color: var(--destructive-hex, #b91c1c);
+  font-size: var(--font-size-sm);
+  color: var(--state-fail);
 }
 
-/* Your review: the draft comments and the round's note. */
-.work-review-drafts {
+/* The review: one box at the end, in sight while the diff scrolls. */
+.work-review {
+  position: sticky;
+  bottom: -8px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: auto;
+  padding: 12px 16px;
+  border: 1px solid var(--border-hex);
+  background: var(--card-hex, var(--background-hex, #ffffff));
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.08);
+}
+
+.work-review > textarea {
+  min-height: 32px;
+  height: 32px;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  resize: none;
+}
+
+.work-review > textarea:focus,
+.work-review > textarea:not(:placeholder-shown) {
+  height: 72px;
+}
+
+.work-review-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.work-review-drafts[open] {
+  flex-basis: 100%;
+}
+
+.work-review-drafts > ul {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  max-height: 160px;
   margin: 0;
   padding: 0;
+  overflow-y: auto;
   list-style: none;
 }
 
-.work-review-drafts > li {
+.work-review-drafts > ul > li {
   display: flex;
   align-items: baseline;
   gap: var(--space-2);
   min-width: 0;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
 }
 
 .work-review-anchor {
   font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
   color: var(--muted-foreground-hex);
   overflow-wrap: anywhere;
 }
@@ -885,7 +1216,7 @@
 }
 
 .work-comment {
-  padding-inline-start: var(--space-2);
+  padding-inline-start: var(--space-3);
   border-inline-start: 2px solid var(--border-hex);
 }
 
@@ -909,119 +1240,97 @@
   background: var(--code-bg-hex, var(--muted-bg-hex));
 }
 
-/* The pull request card. */
-.work-pr-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-3);
-  border: 1px solid var(--border-hex);
-}
+/* -- a phone: one column, wide buttons */
 
-.work-pr-card-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--muted-foreground-hex);
-}
+@media (max-width: 768px) {
+  .work-panel {
+    --work-panel-gutter: 16px;
+  }
 
-.work-pr-card-title {
-  margin: 0;
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
-  color: var(--foreground-hex);
-}
+  .work-panel-bar,
+  .work-panel-full .work-panel-bar {
+    min-height: 52px;
+    padding: 4px 8px 0;
+  }
 
-.work-pr-card-title a {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: inherit;
-}
+  .work-panel-full .work-panel-bar {
+    padding-inline-start: var(--work-panel-gutter);
+  }
 
-.work-pr-card-busy {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: var(--font-size-xs);
-}
+  /* The shell's bar has the way back: the panel's own goes, and so do the steps from task to task. */
+  .work-panel-back,
+  .work-panel-steps {
+    display: none;
+  }
 
-.work-pr-card-facts {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: 4px var(--space-3);
-  margin: 0;
-  font-size: var(--font-size-xs);
-}
+  .work-panel-full .work-panel-crumbs > .work-panel-back + span::before {
+    content: none;
+  }
 
-.work-pr-card-facts dt {
-  color: var(--muted-foreground-hex);
-}
+  .work-panel-title {
+    font-size: 21px;
+  }
 
-.work-pr-card-facts dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
+  .work-panel-row,
+  .work-panel-file-name {
+    min-height: 44px;
+  }
 
-.work-pr-checks {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-size: var(--font-size-xs);
-}
+  .work-panel-footer,
+  .work-panel-full .work-panel-footer {
+    padding: 12px 16px;
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+  }
 
-.work-pr-checks > li {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
+  .work-panel-footer button,
+  .work-panel-session-link,
+  .work-panel-note-field > textarea,
+  .work-review-line button {
+    min-height: 44px;
+  }
 
-.work-pr-checks a {
-  color: var(--foreground-hex);
-  overflow-wrap: anywhere;
-}
+  .work-panel-note-field > textarea {
+    padding-block: 11px;
+  }
 
-.work-pr-card-landing {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  padding-top: var(--space-2);
-  border-top: 1px solid var(--border-hex);
-}
+  /* Its request is answered above, and its session opens from the list of agents. */
+  .work-panel-session-link {
+    display: none;
+  }
 
-.work-pr-card-label {
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-semibold);
-  color: var(--muted-foreground-hex);
-}
+  .work-panel-note-field:focus-within,
+  .work-panel-note-field[data-draft] {
+    flex-basis: 100%;
+  }
 
-.work-pr-card-line,
-.work-pr-card-meta {
-  margin: 0;
-  font-size: var(--font-size-xs);
-  color: var(--muted-foreground-hex);
-}
+  .work-panel-note-field:not(:focus-within):not([data-draft]) > .work-panel-note-add {
+    display: none;
+  }
 
-.work-pr-card-landing > p {
-  flex-basis: 100%;
-}
+  .work-review {
+    margin-inline: calc(-1 * var(--work-panel-gutter));
+    border-inline: 0;
+    border-bottom: 0;
+    bottom: -24px;
+    margin-bottom: -24px;
+    box-shadow: none;
+  }
 
-.work-pr-card-error {
-  flex-basis: 100%;
-  margin: 0;
-  font-size: var(--font-size-xs);
-  color: var(--destructive-hex, #b91c1c);
-  overflow-wrap: anywhere;
-}
+  .work-review-line > button {
+    flex: 1;
+  }
 
-.work-pr-card-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
+  /* One column of numbers: the old one on a removed line, else the new one. */
+  .work-diff-row {
+    grid-template-columns: 34px 16px minmax(0, 1fr);
+  }
+
+  .work-diff-row:not(.work-diff-row-del) > :first-child,
+  .work-diff-row-del > :nth-child(2) {
+    display: none;
+  }
+
+  .work-diff-inline {
+    padding-inline-start: 16px;
+  }
 }

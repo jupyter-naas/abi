@@ -4,7 +4,7 @@ import { isBlank, type ColumnFilterState } from '@/lib/graph-query/filters';
 import { Fragment, useState, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import {
-  ArrowUpDown, ChevronDown, Copy, Eye, EyeOff, Filter as FilterIcon, Group,
+  ArrowUpDown, Check, ChevronDown, Copy, Eye, EyeOff, Filter as FilterIcon, Group,
   MoreHorizontal, Plus, Settings2, Trash2, ArrowUp, ArrowDown, X,
   type LucideIcon,
 } from 'lucide-react';
@@ -42,6 +42,16 @@ export interface ServerFilters<K extends string> {
   properties: K[];
   operators: FilterOperator[];
   choices: Partial<Record<K, FilterChoice[]>>;
+}
+
+/** A filter that is on or off, at the top of the Filter menu ("Needs you", "Hide Done"). */
+export interface FilterSwitch {
+  id: string;
+  label: string;
+  /** How many rows it keeps. */
+  count?: number;
+  on: boolean;
+  onToggle: () => void;
 }
 
 function newFilterId(): string {
@@ -427,6 +437,9 @@ export function ViewBar<R, K extends string, T extends string>({
   singleRow = false,
   flush = false,
   serverFilters,
+  filterSwitches = [],
+  searchOptions,
+  className,
 }: {
   api: DatabaseViewsApi<K, T>;
   schema: DatabaseSchema<R, K>;
@@ -469,12 +482,18 @@ export function ViewBar<R, K extends string, T extends string>({
   flush?: boolean;
   /** The server applies the filters (see ``ServerFilters``); left out, the rows are filtered here. */
   serverFilters?: ServerFilters<K>;
+  /** One-click filters of the page, above the rows of the Filter menu. */
+  filterSwitches?: FilterSwitch[];
+  /** The Search field: its text, `compact` (an icon until it is used), and `focusKey` (it takes the focus when this grows). */
+  searchOptions?: { placeholder?: string; compact?: boolean; focusKey?: number };
+  className?: string;
 }) {
   const t = useTranslations('ui.databaseView');
   const tc = useTranslations('common');
   const view = api.activeView;
   // The table's column funnels count as filters too.
   const activeFilters =
+    filterSwitches.filter((item) => item.on).length +
     view.filters.length + Object.values(view.columnFilters ?? {}).filter((state) => !isBlank(state as ColumnFilterState)).length;
   const alwaysGrouped = groupedTypes.includes(view.type);
   const drawn = drawnTypes.includes(view.type);
@@ -513,6 +532,7 @@ export function ViewBar<R, K extends string, T extends string>({
       value={search}
       onChange={onSearchChange}
       onExpandedChange={setSearchExpanded}
+      {...searchOptions}
       className={searchExpanded ? 'w-full' : undefined}
       inputClassName={
         searchExpanded
@@ -542,7 +562,22 @@ export function ViewBar<R, K extends string, T extends string>({
         <p className="px-1 text-caption font-semibold uppercase tracking-wide text-muted-foreground">
           {t('filters')}
         </p>
-        {view.filters.length === 0 && (
+        {filterSwitches.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="switch"
+            aria-checked={item.on}
+            data-filter-switch={item.id}
+            onClick={item.onToggle}
+            className="flex min-h-8 w-full items-center gap-2 px-1 text-start text-sm text-foreground transition-colors hover:bg-muted"
+          >
+            <Check size={14} aria-hidden="true" className={cn('shrink-0', !item.on && 'invisible')} />
+            <span className="flex-1">{item.label}</span>
+            {item.count !== undefined ? <span className="text-xs tabular-nums text-muted-foreground">{item.count}</span> : null}
+          </button>
+        ))}
+        {view.filters.length === 0 && filterSwitches.length === 0 && (
           <p className="px-1 pb-1 text-xs text-muted-foreground">
             {t('noFilters')}
           </p>
@@ -874,6 +909,7 @@ export function ViewBar<R, K extends string, T extends string>({
         'flex items-center border-b border-border/50',
         singleRow ? 'flex-nowrap gap-2' : 'flex-wrap gap-x-2 gap-y-1',
         flush ? 'px-0' : singleRow ? 'px-2 sm:px-4' : 'px-4',
+        className,
       )}
     >
       {singleRow && searchExpanded ? null : singleRow ? (

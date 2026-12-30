@@ -150,3 +150,10 @@
   text-align: center;
   color: var(--foreground-hex);
 }
+
+/* On a computer the board shows beside this panel, with its own "New task". */
+@media (min-width: 769px) {
+  .work-section-new[data-on-board] {
+    display: none;
+  }
+}
