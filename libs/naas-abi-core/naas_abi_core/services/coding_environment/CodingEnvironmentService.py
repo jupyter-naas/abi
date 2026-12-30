@@ -83,9 +83,9 @@ if TYPE_CHECKING:
 # The owner segment of an environment whose owner this service does not know:
 # only grants on every environment (``environment/*``) reach it.
 UNKNOWN_OWNER = "-"
-# Key-like strings that an error of a login grant never repeats.
 # A git name or email is one line: no line break, no other control character.
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+# Key-like strings that an error of a login grant never repeats.
 _KEY_LIKE = re.compile(r"sk-ant-[A-Za-z0-9_\-]+")
 # The life asked for a repository token (the forge may give another: GitHub
 # gives one hour), and how long before its end it is renewed.
