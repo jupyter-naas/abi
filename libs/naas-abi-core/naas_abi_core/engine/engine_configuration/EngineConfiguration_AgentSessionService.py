@@ -23,6 +23,8 @@ services:
         env: {DISABLE_AUTOUPDATER: "1", TMPDIR: /tmp, CLAUDE_CODE_EXECUTABLE: /usr/local/bin/claude}
         model_env: ANTHROPIC_MODEL
         prompt_method: acp_meta
+        # No co-author line in a commit, no tool's name in a pull request.
+        session_meta: {claudeCode: {options: {settings: {attribution: {commit: "", pr: ""}}}}}
         mode: default
         mcp_timeout_env: MCP_TOOL_TIMEOUT
         mcp_timeout_ms: 600000

@@ -683,6 +683,49 @@ renewed as the owner who minted it, under the same placeholder, so the
 running agent's next push uses it. The token is revoked when the sandbox is
 deleted (the session's close, or the sweep).
 
+**The commits name the person** (`git_identity.py`). At each start of the
+agent (a start, a resume, a restart, a takeover's replay and its TUI) the
+runner reads the name and the email of the session's owner from IAM, as
+`engine`, and gives them in the launch's environment, last:
+`GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`,
+`GIT_COMMITTER_EMAIL`. git takes them before any configuration file, so an
+agent that changes `user.name` changes nothing. The owner is always a person,
+for a coordinator and a Master too. `SessionSandboxes.set_git_identity` writes
+`user.name` and `user.email` in the sandbox's global git configuration as
+well, with or without a clone, also in a sandbox that was there already: for a
+process that does not get the launch's environment (git that refuses to write
+its file is a warning).
+
+- **The person's email is public to whoever reads the commits**: on a public
+  repository, to everyone. It is the email of their account.
+- No name in IAM (or one git cannot use): the part of the email before the
+  `@`. Line breaks, control characters, `<` and `>` are taken out.
+- No email in IAM: the start fails and says so (`NO_EMAIL`), before a
+  credential or a sandbox.
+- **A read that fails decides nothing.** It is tried again after 0.5, 1, 2, 4,
+  8 and 15 s (`RunnerSettings.git_identity_waits`). Then the start fails
+  (`start_failed`, or `resume_failed` and the session stays `stopped`), with no
+  agent and no new sandbox: an agent never runs with no name, or with another
+  person's, because of a read.
+- **Direct mode on an enrolled machine** keeps the person's own git settings:
+  nothing is read or given. Jailed on a machine, the agent gets the
+  environment (the machine's sandbox has no git configuration of theirs).
+- Without IAM (single-user development), and for a session that a service
+  account owns, there is nobody to name: nothing is given.
+- A Master's `master_git` write runs outside its agent's process: `work`'s
+  `host/master_sandboxes.py` gives it the same four variables.
+
+**No co-author line.** Claude Code adds a `Co-Authored-By` line to a commit and
+a "Generated with" line to a pull request unless its setting `attribution` has
+two empty texts. The built-in `CLAUDE_CODE` program gives it to every session
+in `session_meta` (`options.settings`, above the settings files that the agent
+can write) and to the TUI (`--settings`). An engine configuration that writes
+its own `programs` sets both. The other programs of the image: OpenCode
+(1.19.6) adds a line only in `opencode github run`, which ABI does not use.
+Codex (0.172.0) asks its model for one when the person's ChatGPT workspace has
+commit attribution on, and has no setting of its own for it; ABI has no
+built-in Codex program. The briefs of `work` ask every agent for no such line.
+
 **Launch settings** (the example programs, the env written out): Claude
 Code: mode `default` (its adapter starts in `auto`), `ANTHROPIC_MODEL`,
 `CLAUDE_CODE_EXECUTABLE=/usr/local/bin/claude` (the proxy checks the binary's
@@ -708,8 +751,8 @@ The example programs (`EngineConfiguration_AgentSessionService.py`) have
 their TUI, checked live on OpenShell:
 
 - **Claude Code**: `/bin/sh -c 'node -e "$CLAUDE_TUI_SEED" && exec
-  /usr/local/bin/claude --resume "$1" --permission-mode default' claude-tui
-  {session_id}`. Its first run asks questions that only `~/.claude.json`
+  /usr/local/bin/claude --resume "$1" --permission-mode default --settings
+  <the attribution setting>' claude-tui {session_id}`. Its first run asks questions that only `~/.claude.json`
   answers, so the seed (`CLAUDE_TUI_SEED` in `terminal_env`, no secret)
   merges them in first: onboarding done, a theme, the session folder
   trusted, and the API key approved (its last 20 characters: in a sandbox,
@@ -1649,7 +1692,10 @@ server gives that agent only those tools. `tools` names tools
 `master`: the work service's tools, see [Work tools](#work-tools)). A
 profile with a group has neither `list_agents` nor `ask_agent`
 (`INVALID_PROFILE`): its agent calls ABI's tools with no permission request,
-so never another agent unasked. A program's `tools_meta` (a JSON object,
+so never another agent unasked. A program's `session_meta` goes into `_meta` of
+`session/new` and `session/load` for every session of the program (Claude
+Code's `attribution` setting); `tools_meta` and `task_tools_meta` are merged on
+it, key by key, and follow the same rules. A program's `tools_meta` (a JSON object,
 4096 bytes at most, no value that looks like a secret, and at its top level
 no key of `RESERVED_META_KEYS`: the parameters of the ACP client's
 `new_session` and `load_session`, such as `cwd` or `mcp_servers`, and
