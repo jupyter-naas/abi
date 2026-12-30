@@ -1370,11 +1370,14 @@ class Coordinators:
 
     async def _ended_unheard(self, chat: ChatKey) -> None:
         """After a start: its session may have failed before it was saved here, and that report was no one's. Only one
-        that ended is looked at: one that is up is no news, and keeps the wait after the failures before it."""
-        current = await self._sessions.get(chat.coordinator, chat.thread)
-        if current is None or not current.live:
-            return
-        seen = await self._seen(current)
+        that ended is looked at: one that is up is no news, and keeps the wait after the failures before it. Under its
+        lock, as each read of its session: a read dates what it sees, and one between a prompt and its `sent_at` would
+        date the end of that turn before the prompt."""
+        async with self._runtime(chat).lock:
+            current = await self._sessions.get(chat.coordinator, chat.thread)
+            if current is None or not current.live:
+                return
+            seen = await self._seen(current)
         if seen is not None and seen.ended:
             await self._reconcile(chat)
 
