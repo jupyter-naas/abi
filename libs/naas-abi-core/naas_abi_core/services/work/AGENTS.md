@@ -126,9 +126,10 @@ call's (`call_subject`), never a request field. A coordinator is named by its ke
   a stage: it needs `ApproveStage` (admin) as well as `MoveTask`, and so does a run start that moves the task over
   one. One gate is not like the others: the move into the column that lands, of a task that lands in a repository,
   needs the right to merge there instead ("The right to merge is the right to land"), since who may merge by hand
-  approves the same work. So does a create in a `stage` past one, from the first column of the workflow the task follows (its
-  `workflow_id`, or the project's): a task made in Done, on Standard, needs `ApproveStage` on `.../work:task/-`, over
-  HTTP and NATS, and a refused create makes nothing (a repeat of a keyed create is checked the same way). Ready to
+  approves the same work. A create in a `stage` needs `ApproveStage` on `.../work:task/-`, over HTTP and NATS, when a
+  move there from the first column of the workflow the task follows (its `workflow_id`, or the project's) approves a
+  stage, or when it is the column that lands, whatever edges lead there (`workflow.creates_past_a_gate`): so does each
+  task made in Done. A refused create makes nothing (a repeat of a keyed create is checked the same way). Ready to
   In progress starts the work: `MoveTask` (or `StartRun`, or `CreateTask` for a task made in In progress) is enough.
   A move leaves from the stage its check read (`expect`), and so does a run start (one host operation,
   `RunService.start(expect_stage=)`): a task that moved meanwhile gives `WorkConflict`.
@@ -872,7 +873,7 @@ of the column a task leaves (a QA helper's wind-down included) by `stop_wait` af
 agent session still works in its sandbox". With no binding, the engine keeps its own `STOP_WAIT` (120 s).
 
 **The right to merge is the right to land.** Who may merge into a repository lands its tasks, and who may not lands
-none, by any way. A move or an approval into the column that lands, of a task that lands in a repository, needs
+none, by any way. A move, an approval or a run start (of an agent of that column) into the column that lands, of a task that lands in a repository, needs
 `MoveTask`, `LandTask` (write: a Member has it) and `source_control:Merge` on the repository's pull request (its own
 when it has one, else `proposal/<repo>/-`), and no `ApproveStage`: the move is the approval. So do `land_task`,
 `discard_landing` and `open_pull_request`, and the steps `land`, `landing:on`, `landing:off`, `git` and
@@ -884,6 +885,13 @@ its reason in Nexus), never after, and the refusal names the right to merge and 
 |---|---|
 | It lands in a repository | `MoveTask`, `LandTask`, `source_control:Merge` |
 | Its project names no repository, its landing is off, it landed already, or it is made in the column | `MoveTask`, and `ApproveStage` (admin) when the move goes over a gate of a person, as any gate |
+
+**An agent takes no approval of a person away.** On some workflows agents land a task with no approval of a person
+after the build (`workflow.agents_land_alone`: Standard subtasks, whose tasks land on their family's branch). An agent
+may not put its task on one when its present workflow waits for a person (`workflow.agent_may_choose`, `InvalidTask`):
+else it lands on the project's branch with the right to merge of its person, who approved nothing. A present workflow
+that lands nothing counts as one that waits, so two changes don't go around it. `task_workflow` says which ones the
+agent may choose (`choosable`). A person puts a task on any of them, and its agents then land it.
 
 No other way goes around it: see "Protection of the landing branches".  Each landing records whom it acts for (`TaskLanding.acting_for`,
 from `runs.Acting`, bound by `CallActing` to the call's user). After a restart, a landing that waited for the checks of
@@ -923,6 +931,8 @@ Limits:
 - The approvals and the checks that a protection asks for hold for ABI's own merge too: a landing waits for them on the
   forge, and fails without them. `service_only` never lets ABI's account go around them.
 - When a branch has a rule of its own on Forgejo, a later change of the pattern that held it does not reach it.
+- On Forgejo 11, a branch that an older pattern of the repository holds (`release/*`) can be renamed by who may write:
+  the project says so, until a forge administrator deletes that pattern and makes it again.
 - GitLab applies the most permissive of the rules that hold a branch. ABI does not change a pattern (`release/*`) or a
   rule of the group: the project says which rule lets others in.
 - `Task.lands` reads the project's repository only. When a project drops its repository while a task has a pull request,
@@ -1686,7 +1696,8 @@ and each document id that holds its key, holds the person: a principal id as `ca
   when it is asked (`Approvers.nobody`), never left open until it goes stale. The request records `by`, and each step runs as the approver (`RequestTasks` gets their `Actor`), never
   as the coordinator. A request needs the rights of its person's own action: a move over a gate
   (`board.domain.workflow.crosses_a_gate`) needs `approve:<column>` (`work:ApproveStage`) as
-  well as `move:<column>`; a move into the column that lands while landing is on lands the task, so it needs `land`
+  well as `move:<column>`; a move into the column that lands while landing is on lands the
+  task (so does a Master's run start of an agent of that column), so it needs `land`
   (`work:LandTask` and `source_control:Merge` on the repository) and no approval of that column, as the person's own
   move there does (`request_models.step_rights`), but only when the
   task would land, as the person's own move reads it (`RequestTask.landable`, `host/landing_rules.py`: a landing

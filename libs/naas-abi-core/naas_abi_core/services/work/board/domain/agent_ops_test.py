@@ -49,6 +49,7 @@ from naas_abi_core.services.work.board.domain.models import (
     AfterKind,
     AgentLink,
     AgentSecret,
+    By,
     Column,
     ColumnAgent,
     Edge,
@@ -1964,7 +1965,7 @@ async def choosing(landings, files, source):
                     final=True,
                 ),
             ),
-            (Edge("scoping", "write"), Edge("write", "done")),
+            (Edge("scoping", "write"), Edge("write", "done", By.YOU)),
         )
     )
     source.put(
@@ -2004,6 +2005,10 @@ async def test_the_workflow_op_lists_the_saved_workflows_with_the_task_s_marked(
         and reply["workflow"] == {"id": 1, "name": "Standard"}
         and reply["fixed"] is None
     )
+    # Standard waits for a person between the build and the landing: its agent picks no workflow that doesn't.
+    assert [w["name"] for w in reply["workflows"] if not w["choosable"]] == [
+        "Standard subtasks"
+    ]
     assert [(w["name"], w["current"], w["splits"]) for w in reply["workflows"]] == [
         ("Standard", True, True),
         ("Standard subtasks", False, False),
@@ -2036,6 +2041,21 @@ async def test_the_workflow_op_puts_the_task_on_the_workflow_named_ignoring_case
     await ops.handle("box:w6:p1", "note", {"body": "Still here"})
     again = await ops.handle("box:w6:p1", "workflow", {"name": "Docs"})
     assert again["changed"] is False
+
+
+async def test_an_agent_picks_no_workflow_that_takes_a_person_s_approval_away(choosing):
+    board, ops, task = choosing
+
+    with pytest.raises(InvalidTask, match="only a person puts #1 on it"):
+        await ops.handle("box:w6:p1", "workflow", {"name": "Standard subtasks"})
+    assert (await board.task(task.id)).workflow_id == 1
+    # Not in two steps either: Notes lands nothing, so it waits for no one.
+    await ops.handle("box:w6:p1", "workflow", {"name": "Docs"})
+    with pytest.raises(InvalidTask, match="only a person puts #1 on it"):
+        await ops.handle("box:w6:p1", "workflow", {"name": "Standard subtasks"})
+
+    # You put it there: its agent goes on, and may put it on any other.
+    assert (await board.change_workflow(task.id, 2)).workflow_id == 2
 
 
 async def test_the_workflow_op_takes_a_number_too(choosing):

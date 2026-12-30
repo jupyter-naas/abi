@@ -8,6 +8,7 @@ which may not write there."""
 from __future__ import annotations
 
 import asyncio
+import copy
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -34,9 +35,13 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
 )
 from naas_abi_core.services.source_control.SourceControlService import repo_key
 from naas_abi_core.services.work.adapters.work_codec import from_pb, to_pb
+from naas_abi_core.services.work.board.domain.models import AgentLink
 from naas_abi_core.services.work.host.composition import LandingBinding
 from naas_abi_core.services.work.host.history import InMemoryHistory
-from naas_abi_core.services.work.host.host import WorkHost
+from naas_abi_core.services.work.host.host import WorkHost, _HostScope
+from naas_abi_core.services.work.host.organisation_adapters import (
+    OrganisationStageGates,
+)
 from naas_abi_core.services.work.iam_catalog import CATALOG
 from naas_abi_core.services.work.protection.adapters.secondary.document_landing_branches import (
     LANDING_BRANCHES,
@@ -411,6 +416,86 @@ def test_who_may_not_merge_lands_nothing_by_any_way(world, repository):
     assert world.landing(task.id).landing is None
 
 
+def subtasks_workflow(world: World):
+    with world.h.as_(world.people["admin"]):
+        flows = world.work.list_workflows(WS)
+        return next(w for w in flows if w.name == "Standard subtasks")
+
+
+def test_an_agent_lands_nothing_by_a_workflow_it_chose(world, monkeypatch):
+    """The agent of a Member's task in Scoping puts it on the workflow of subtasks, whose agents land with no gate of a
+    person: refused, and Standard's way to Done waits for the person."""
+    monkeypatch.setattr(WorkService, "_require_work_feature", lambda *_: None)
+    project = project_on(world, "acme/web")
+    member = world.people["member"]
+    container = world.h.iam.container("work", "project", str(project))
+    with world.h.as_(member):
+        task = world.work.create_task(project, NewTask("Fix login", stage="scoping"))
+
+    def agent(session: str, stage: str, name: str, op: str, args: dict[str, Any]):
+        world.work._in(
+            WS,
+            lambda work: work.board.link_agent(
+                task.id, AgentLink(session), stage, as_agent=name
+            ),
+        )
+        with world.h.as_(member):
+            return world.work.agent_task(session, container, op, args)
+
+    with pytest.raises(WorkInvalid, match="only a person puts"):
+        agent("s1", "scoping", "scoping", "workflow", {"name": "Standard subtasks"})
+    with world.h.as_(member):
+        assert world.work.get_task(task.id).task.stage == "scoping"
+        world.work.move_task(task.id, "in_progress")
+    agent("s2", "in_progress", "build", "move", {"stage": "review"})
+    agent("s3", "review", "review", "move", {"stage": "security"})
+    done = agent("s4", "security", "security", "approve", {})
+    assert done["stage"] == "qa"
+    assert world.landing(task.id).landing is None
+
+
+def test_who_may_not_merge_makes_no_task_in_done_and_starts_no_agent_there(world):
+    """Two ways into the column that lands that are not a move: a task made there, and the start of an agent of it."""
+    project = project_on(world, "acme/web")
+    flow = subtasks_workflow(world)
+    definition = copy.deepcopy(flow.definition)
+    columns = {column["id"]: column for column in definition["columns"]}
+    [helper] = columns["security"]["agents"]
+    columns["security"]["agents"] = []
+    columns["done"]["agents"].append({**helper, "id": "after", "label": "After"})
+    with world.h.as_(world.people["admin"]):
+        world.work.update_workflow(WS, flow.id, definition, flow.version)
+        task = world.work.create_task(
+            project, NewTask("Fix login", stage="security", workflow_id=flow.id)
+        )
+    may_not_merge(world, "member")
+    with world.h.as_(world.people["member"]):
+        for workflow_id in (None, flow.id):
+            with pytest.raises(PermissionDeniedError):
+                world.work.create_task(
+                    project, NewTask("x", stage="done", workflow_id=workflow_id)
+                )
+        for write in (
+            lambda: world.work.move_task(task.id, "done"),
+            lambda: world.work.start_run(task.id, "after"),
+        ):
+            with pytest.raises(PermissionDeniedError) as refused:
+                write()
+            assert "source_control:Merge" in str(refused.value)
+        assert world.work.get_task(task.id).task.stage == "security"
+
+    # As a Master's step names it, before anybody approves it.
+    async def lands(work):
+        organisation = world.host._organisation_of(WS) or ""
+        gates = OrganisationStageGates(_HostScope(world.host, organisation))
+        return [
+            await gates.lands(task.id, agent="after"),
+            await gates.lands(task.id, agent="review"),
+        ]
+
+    assert world.work._in(WS, lands) == ["done", None]
+
+
 def protections(world: World, repository: str) -> dict[str, bool]:
     """By branch protected on the forge, whether only the platform's own account writes there."""
     double, path = world.forge.double(repository)
@@ -488,6 +573,7 @@ def test_the_branches_chosen_follow_the_project_to_another_repository(world):
 
     make("stable", "ready")
     old = make("v2", "done")
+    world.settled()  # what the creates protect, before the project leaves
     world.work._in(WS, lambda work: work.board.archive(old))
     with world.h.as_(world.people["admin"]):
         world.work.update_project(project, ProjectChanges(repository="acme/api"))

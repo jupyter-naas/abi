@@ -56,6 +56,37 @@ def crosses_a_gate(
     return False
 
 
+def creates_past_a_gate(workflow: Workflow, stage: str) -> bool:
+    """Whether a task made in `stage` is approved by that: a move there from the first column would cross a gate, or the
+    column lands. A task made in the column that lands went through nothing, whatever edges lead there."""
+    return stage == workflow.landing or crosses_a_gate(workflow, workflow.first, stage)
+
+
+def agents_land_alone(workflow: Workflow) -> bool:
+    """Whether agents can take a task from its build to the column that lands with no approval of yours on the way (as
+    Standard subtasks do, whose tasks land on their family's branch): over their own edges, from the last column that
+    builds or one before it; from any column in a workflow where none builds."""
+    if workflow.landing is None:
+        return False
+    builds = [i for i, column in enumerate(workflow.columns) if column.builds]
+    before = workflow.columns[: builds[-1] + 1] if builds else workflow.columns
+    todo = [column.id for column in before if column.id != workflow.landing]
+    seen = set(todo)
+    while todo:
+        for target in agent_moves(workflow, todo.pop()):
+            if target == workflow.landing:
+                return True
+            if target not in seen:
+                seen.add(target)
+                todo.append(target)
+    return False
+
+
+def agent_may_choose(current: Workflow, new: Workflow) -> bool:
+    """Whether an agent may put its task, on `current`, on `new`: not when that takes your approval away."""
+    return agents_land_alone(current) or not agents_land_alone(new)
+
+
 def approvals(
     workflow: Workflow, column: str, target: str | None = None
 ) -> tuple[str, ...]:

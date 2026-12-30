@@ -428,10 +428,25 @@ in its message.
   that holds a branch only when it exists, and a rule made before would take
   the approvals of that pattern from it the day it comes. `service_only`
   puts the token's account (`GET /user`) alone on the push and merge
-  whitelists, with `apply_to_admins`. Verified on Forgejo 9.0.3 and 11.0.16: a
-  write collaborator's commit, push and merge are then refused, the account's
-  own pass, and the other branches stay open. The approvals that the rule asks
-  for hold for the account's own merge too.
+  whitelists, with `apply_to_admins`. The approvals that the rule asks for hold
+  for the account's own merge too.
+- Forgejo: the rule of `service_only` is a pattern that holds the one branch
+  (`[m]ain`, special characters escaped), not the branch's name. Forgejo 11
+  lets a write collaborator rename a branch (`PATCH /branches/{name}`), and a
+  rule of the exact name goes with it: another branch could then take the name
+  with no protection. Forgejo refuses to rename a branch that a pattern holds.
+  A rule of the exact name gives its settings to the pattern and is deleted.
+  The exact name wins over each pattern, and between patterns the older one
+  wins. So when an older pattern (`release/*`) holds the branch, the rule of
+  the exact name is kept, or made, beside ours. The branch is then protected,
+  but it can be renamed on Forgejo 11: there `set_branch_protection` raises
+  `SourceControlError`, until a forge administrator deletes the older pattern
+  and makes it again. Forgejo 9 has no rename call (405), so no error. A branch
+  name with no ASCII letter or digit is a `ValidationError`. A call without
+  `service_only` changes the rules that exist, else makes one of the exact name.
+  Verified on Forgejo 9.0.3 and 11.0.16: a write collaborator's commit, push,
+  merge and rename are refused, the account's own writes pass, and the other
+  branches stay open.
 - LocalGit: no proposals, no checks, no workflow runs and no repository tokens.
   A write checks its branch out and puts HEAD back on the branch it was on (the
   default branch), so a read with no ref reads the default branch. A write

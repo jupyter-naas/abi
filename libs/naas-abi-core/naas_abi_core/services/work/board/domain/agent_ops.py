@@ -33,6 +33,7 @@ from naas_abi_core.services.work.board.domain.secret_guard import check_no_secre
 from naas_abi_core.services.work.board.domain.subtasks import release
 from naas_abi_core.services.work.board.domain.uploads import AgentUploads
 from naas_abi_core.services.work.board.domain.workflow import (
+    agent_may_choose,
     approved,
     check_agent_land,
     hold_reason,
@@ -299,6 +300,8 @@ class AgentTaskOps:
                     "splits": by_id.get(workflow.subtasks or -1) is not None
                     and any(c.split for c in workflow.columns),
                     "current": workflow.id == current.id,
+                    # False: agents land its tasks alone, so only a person puts this one on it.
+                    "choosable": agent_may_choose(current, workflow),
                 }
                 for workflow in workflows
             ],

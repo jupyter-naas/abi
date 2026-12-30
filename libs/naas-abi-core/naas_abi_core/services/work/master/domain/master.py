@@ -509,7 +509,8 @@ class Master:
         `git:<command>`), and `approve:<column>` for a move, a run start or a create that approves a stage. A gate
         that can't be read now counts as one: the approvers settle it, and the write's own call checks it again.
 
-        A move or an approval that lands the task needs the right to land (`land`) in place of the approval."""
+        A move, an approval or a run start that lands the task needs the right to land (`land`) in place of the
+        approval."""
         step = _step(request)
         match request.action:
             case ApiAction(method, path, body) if (
@@ -529,19 +530,25 @@ class Master:
 
     @staticmethod
     async def _landing(gates: StageGates, path: str, body: Any) -> str | None:
-        """The column a POST moves a task to when that lands it: by a move, or by an approval. None else, and when it
-        can't be read now: the write then needs the approval, which an administrator holds."""
+        """The column a POST moves a task to when that lands it: by a move, an approval, or a run start. None else, and
+        when it can't be read now: the write then needs the approval, which an administrator holds."""
         body = body if isinstance(body, dict) else {}
         named = _tasks_named(path, refuse=False)
-        if not named or _ending(path) not in ("move", "approve"):
+        ending = _ending(path)
+        if not named or ending not in ("move", "approve", "runs"):
             return None
         stage = body.get("stage") or body.get("column")
         target = None if stage is None else str(stage)
         try:
-            if _ending(path) == "approve":
+            if ending == "runs":
+                agent = body.get("agent")
+                if agent is None:
+                    return None
+                return await gates.lands(named[0], agent=str(agent))
+            if ending == "approve":
                 target = await gates.approval(named[0], target)
-            if target is not None and await gates.lands(named[0], target):
-                return target
+            if target is not None:
+                return await gates.lands(named[0], stage=target)
         except asyncio.CancelledError:
             raise
         except (

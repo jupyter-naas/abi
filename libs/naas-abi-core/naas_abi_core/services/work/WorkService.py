@@ -17,11 +17,11 @@ A list gives what the caller may list (`ListProjects`, `ListTasks`, `ListWorkflo
 the caller may not read gives no title. A move that approves a stage (over a `you` edge at or after
 the first column that builds) needs `ApproveStage` as well as `MoveTask`; so does a run
 start that moves the task over one, and a create in a column past one (from the workflow's first column: Done, on
-Standard), on the new task's name.
+Standard) or in the column that lands, on the new task's name.
 
-The right to merge is the right to land. A move or an approval into the column that lands (QA to Done, on Standard),
-of a task that lands in a repository, needs `MoveTask`, `LandTask` (a write) and `source_control:Merge` on that
-repository, and no `ApproveStage`: the caller's own move is the approval. A land, a retry, a discard and a pull request
+The right to merge is the right to land. A move, an approval or a run start into the column that lands (QA to Done, on
+Standard), of a task that lands in a repository, needs `MoveTask`, `LandTask` (a write) and `source_control:Merge` on
+that repository, and no `ApproveStage`: the caller's own move is the approval. A land, a retry, a discard and a pull request
 opened again need `LandTask` and `Merge` too. For a task with no repository, all of these need `ApproveStage`.
 
 A run's agent session belongs to the person who starts the run (or moves its task), and is placed under the task's
@@ -96,6 +96,7 @@ from naas_abi_core.services.work.board.domain import models as board_models
 from naas_abi_core.services.work.board.domain.comments import line_comments
 from naas_abi_core.services.work.board.domain.workflow import (
     approvals,
+    creates_past_a_gate,
     crosses_a_gate,
 )
 from naas_abi_core.services.work.host import agent_tools as host_agent_tools
@@ -1551,8 +1552,8 @@ class WorkService(CoordinatorOperations, ServiceBase):
             else None
         )
         owner = call_subject()
-        # A task made past a gate of `you` (in Done, on Standard) is an approval, as a move there is: it needs
-        # `ApproveStage` on the new task. The workflow it follows is read in the same host operation as the create.
+        # A task made past a gate of `you`, or in the column that lands, is an approval: it needs `ApproveStage` on the
+        # new task. The workflow it follows is read in the same host operation as the create.
         approves = new.stage is None or self._allowed("ApproveStage", new_task)
 
         async def create(work: WorkspaceWork) -> board_models.Task:
@@ -1561,7 +1562,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
                     workflow = await work.board.new_workflow(
                         project_id, new.workflow_id
                     )
-                    if crosses_a_gate(workflow, workflow.first, new.stage):
+                    if creates_past_a_gate(workflow, new.stage):
                         raise _NeedsApproval()
                 return await work.board.create(
                     project_id,
@@ -2162,30 +2163,43 @@ class WorkService(CoordinatorOperations, ServiceBase):
             lambda: self._task_name(card.id, card.project_id, workspace),
         )
         actor = _actor()
+        allowed: set[_LandsIn] = set()
 
-        async def start(work: WorkspaceWork) -> run_models.Run:
-            # An agent of a later column moves the task there as it starts: an approval when the move is one. The
-            # check and the start are one operation, and the start leaves from the stage checked here.
+        async def start(work: WorkspaceWork) -> run_models.Run | _Lands:
+            # An agent of a later column moves the task there as it starts: it needs what the caller's own move there
+            # needs, an approval or the right to land. The check and the start are one operation, and the start leaves
+            # from the stage checked here.
             task = await work.board.task(task_id)
             workflow = await work.board.workflow_of(task)
             column = _column_of(workflow, agent)
-            if (
-                not approves
-                and column is not None
-                and crosses_a_gate(workflow, task.stage, column)
-            ):
-                raise _NeedsApproval()
+            if column is not None:
+                place = await _lands_on_entering(work, task, workflow, column)
+                if not approves and crosses_a_gate(
+                    workflow, task.stage, column, lands=place is not None
+                ):
+                    raise _NeedsApproval()
+                if place is not None and place not in allowed:
+                    return _Lands(place)
             return await work.runs.start(
                 task_id, agent, by=actor, expect_stage=task.stage
             )
 
-        try:
-            started = self._in(workspace, start)
-        except _NeedsApproval:
-            self._require_task("ApproveStage", card, workspace)
+        for _ in range(LANDING_CHECKS):
+            try:
+                started = self._in(workspace, start)
+            except _NeedsApproval:
+                self._require_task("ApproveStage", card, workspace)
+                raise WorkConflict(
+                    "The rights changed while the run started: try again."
+                ) from None
+            if not isinstance(started, _Lands):
+                break
+            self._require_landing(started.place, card, workspace)
+            allowed.add(started.place)
+        else:
             raise WorkConflict(
-                "The rights changed while the run started: try again."
-            ) from None
+                f"Where #{card.id} lands changed while the run started: try again."
+            )
         self._record(
             "start_run",
             workspace,
@@ -3448,7 +3462,8 @@ _LandsIn: TypeAlias = tuple[str | None, int | None]
 
 
 class _Lands(Exception):
-    """An agent's move would land its task in `place`, and nobody checked yet that its owner may: nothing changed."""
+    """An agent's move, or a run start, would land its task in `place`, and nobody checked yet that its person may:
+    nothing changed."""
 
     def __init__(self, place: _LandsIn) -> None:
         super().__init__(place)

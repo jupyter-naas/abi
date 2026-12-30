@@ -24,7 +24,8 @@ branches at the end.
 
 On Forgejo 9.0.3 and 11.0.16, with a token of a user who is not an
 administrator, all pass: the landing scenario (all its steps), the branch
-diff and the merge conflict. The repository token step is skipped: Forgejo
+diff, the merge conflict and the branch protection (Forgejo 11 has the call
+that renames a branch, Forgejo 9 has not: the test of the rename holds on both). The repository token step is skipped: Forgejo
 has no repository token.
 """
 
@@ -33,10 +34,12 @@ from __future__ import annotations
 import contextlib
 import os
 import uuid
+from urllib.parse import quote
 
 import pytest
 from naas_abi_core.services.source_control.adapters.secondary.ForgejoAdapter import (
     ForgejoAdapter,
+    _pattern,
 )
 from naas_abi_core.services.source_control.SourceControlPorts import (
     PROPOSAL_CLOSED,
@@ -45,6 +48,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     FileWrite,
     MergeBlockedError,
     MergeConflictError,
+    SourceControlError,
     ValidationError,
 )
 from naas_abi_core.services.source_control.tests.source_control__secondary_adapter__generic_test import (
@@ -294,22 +298,75 @@ def test_live_branch_protection_keeps_what_a_pattern_rule_asks() -> None:
             )
         adapter.create_branch(repo_id=repo, name=branch, from_ref=default)
         for _ in range(2):
-            adapter.set_branch_protection(
-                repo_id=repo, branch=branch, service_only=True
-            )
+            with _renamable(adapter, repo):
+                adapter.set_branch_protection(
+                    repo_id=repo, branch=branch, service_only=True
+                )
         path = f"/branches/{branch.replace('/', '%2F')}"
         read = adapter._request("GET", adapter._repo(repo, path))
+        # The older pattern wins over ours: the exact name wins over both.
         assert read["effective_branch_protection_name"] == branch
         held = adapter._request("GET", f"{rules}/{branch.replace('/', '%2F')}")
         assert {key: held[key] for key in asks} == asks
         assert held["merge_whitelist_usernames"] == [adapter._own_login()]
     finally:
-        for name in (branch, pattern):
-            named = name.replace("/", "%2F").replace("*", "%2A")
+        for name in (branch, pattern, _pattern(branch)):
             with contextlib.suppress(Exception):
-                adapter._request("DELETE", f"{rules}/{named}")
+                adapter._request("DELETE", adapter._rule_path(repo, name))
         with contextlib.suppress(Exception):
             adapter.delete_branch(repo_id=repo, name=branch)
+
+
+def _renames(adapter: ForgejoAdapter, repo: str) -> bool:
+    """Whether this Forgejo has the call that renames a branch."""
+    try:
+        adapter._request(
+            "PATCH",
+            adapter._repo(repo, f"/branches/none-{uuid.uuid4().hex}"),
+            json={"name": "none-2"},
+        )
+    except SourceControlError as exc:
+        return exc.status != 405
+    return True
+
+
+def _renamable(adapter: ForgejoAdapter, repo: str):
+    """The error of a branch that can be renamed, on a Forgejo that renames."""
+    if _renames(adapter, repo):
+        return pytest.raises(SourceControlError, match="makes it again")
+    return contextlib.nullcontext()
+
+
+@pytest.mark.parametrize("name", ["protect-{run}", "protect/{run}/x{{y}},z]"])
+def test_live_branch_protection_holds_against_a_rename(name) -> None:
+    """Forgejo 11: a branch whose rule has its exact name is renamed, and the rule
+    goes with it. One that ABI protects is not, for its administrator neither."""
+    adapter = _adapter()
+    repo = _live()[2]
+    run = uuid.uuid4().hex[:12]
+    branch = name.format(run=run)
+    default = next(
+        b.name
+        for b in adapter.list_branches(repo_id=repo)
+        if b.name in ("main", "master")
+    )
+    path = adapter._repo(repo, f"/branches/{quote(branch, safe='')}")
+    try:
+        adapter.create_branch(repo_id=repo, name=branch, from_ref=default)
+        adapter.set_branch_protection(repo_id=repo, branch=branch, service_only=True)
+        read = adapter._request("GET", path)
+        assert read["effective_branch_protection_name"] == _pattern(branch)
+        with pytest.raises(SourceControlError):
+            adapter._request("PATCH", path, json={"name": f"old-{run}"})
+        assert adapter._request("GET", path)["protected"]
+        names = [b.name for b in adapter.list_branches(repo_id=repo)]
+        assert branch in names and f"old-{run}" not in names
+    finally:
+        with contextlib.suppress(Exception):
+            adapter._request("DELETE", adapter._rule_path(repo, _pattern(branch)))
+        for each in (branch, f"old-{run}"):
+            with contextlib.suppress(Exception):
+                adapter.delete_branch(repo_id=repo, name=each)
 
 
 def test_live_branch_protection_for_the_service_only() -> None:
@@ -324,7 +381,7 @@ def test_live_branch_protection_for_the_service_only() -> None:
         for b in adapter.list_branches(repo_id=repo)
         if b.name in ("main", "master")
     )
-    rule = adapter._repo(repo, f"/branch_protections/{target.replace('/', '%2F')}")
+    rule = adapter._rule_path(repo, _pattern(target))
     try:
         adapter.create_branch(repo_id=repo, name=target, from_ref=default)
         adapter.set_branch_protection(
@@ -335,6 +392,7 @@ def test_live_branch_protection_for_the_service_only() -> None:
                 repo_id=repo, branch=target, service_only=True
             )
         held = adapter._request("GET", rule)
+        assert adapter._rule(repo, target) is None  # it became the pattern
         me = [adapter._own_login()]
         assert held["push_whitelist_usernames"] == me
         assert held["merge_whitelist_usernames"] == me

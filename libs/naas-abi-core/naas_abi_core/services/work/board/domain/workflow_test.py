@@ -23,14 +23,17 @@ from naas_abi_core.services.work.board.domain.models import (
 )
 from naas_abi_core.services.work.board.domain.workflow import (
     agent_edge,
+    agent_may_choose,
     agent_moves,
     agent_of,
+    agents_land_alone,
     approved,
     approving_edge,
     author_in,
     check_agent_land,
     check_column,
     check_note,
+    creates_past_a_gate,
     family_signer,
     hold_reason,
     onward,
@@ -1091,3 +1094,83 @@ def test_a_column_is_named_whatever_separates_its_words(wanted):
     ):
         coordinator_column(STANDARD, wanted)
     assert coordinator_column(STANDARD, "Ready").id == "ready"
+
+
+def _flow(*edges: Edge, builds: tuple[str, ...] = ("build",), lands: str = "done"):
+    return Workflow(
+        9,
+        "Flow",
+        tuple(
+            Column(
+                name,
+                name,
+                (ColumnAgent(f"{name}-agent", builds=True),) if name in builds else (),
+                lands=name == lands,
+            )
+            for name in ("plan", "build", "check", "ok", "done")
+        ),
+        edges,
+    )
+
+
+YOU = By.YOU
+GATED = _flow(Edge("build", "check"), Edge("check", "done", YOU))
+ALONE = _flow(Edge("build", "check"), Edge("check", "done"))
+
+
+@pytest.mark.parametrize(
+    ("workflow", "alone"),
+    [
+        (GATED, False),
+        (ALONE, True),
+        # The start of the build is no approval of its work.
+        (_flow(Edge("plan", "build", YOU), Edge("build", "done")), True),
+        # Agents land it, after a person let it through.
+        (
+            _flow(Edge("build", "check"), Edge("check", "ok", YOU), Edge("ok", "done")),
+            False,
+        ),
+        # A way round the gate, through a column sent back, and one from before the build.
+        (
+            _flow(
+                Edge("check", "done", YOU), Edge("build", "check"), Edge("plan", "done")
+            ),
+            True,
+        ),
+        (
+            _flow(Edge("build", "ok"), Edge("ok", "check"), Edge("check", "done")),
+            True,
+        ),
+        # The last build counts: the gate was before it.
+        (
+            _flow(
+                Edge("build", "check", YOU),
+                Edge("check", "done"),
+                builds=("build", "check"),
+            ),
+            True,
+        ),
+        (_flow(Edge("ok", "done"), builds=()), True),
+        (_flow(Edge("ok", "done", YOU), builds=()), False),
+        (_flow(Edge("build", "done"), lands="none"), False),
+    ],
+)
+def test_where_agents_land_a_task_alone(workflow, alone):
+    assert agents_land_alone(workflow) is alone
+
+
+def test_an_agent_takes_no_approval_of_yours_away():
+    standard, subtasks = seeded()
+    assert not agents_land_alone(standard) and agents_land_alone(subtasks)
+    assert not agent_may_choose(standard, subtasks)
+    assert agent_may_choose(subtasks, standard) and agent_may_choose(subtasks, ALONE)
+    assert agent_may_choose(standard, GATED)
+    lands_nothing = _flow(Edge("build", "done"), lands="none")
+    assert agent_may_choose(standard, lands_nothing)
+    assert not agent_may_choose(lands_nothing, subtasks)  # nor in two steps
+
+
+def test_a_task_made_in_the_column_that_lands_is_an_approval():
+    assert creates_past_a_gate(ALONE, "done") and creates_past_a_gate(GATED, "done")
+    assert not creates_past_a_gate(ALONE, "check")
+    assert not creates_past_a_gate(GATED, "check")

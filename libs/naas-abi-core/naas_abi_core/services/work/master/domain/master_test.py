@@ -438,8 +438,8 @@ class Gates:
     async def approval(self, task_id, stage=None):
         return stage or "done"
 
-    async def lands(self, task_id, stage):
-        return False
+    async def lands(self, task_id, *, stage=None, agent=None):
+        return None
 
     async def create_gate(self, project_id, stage, workflow_id=None):
         self.asked.append((project_id, stage, workflow_id))
@@ -447,18 +447,23 @@ class Gates:
 
 
 class LandingGates(Gates):
-    """A move to Done lands the task: the right to land stands for its approval."""
+    """A move to Done, or a start of its agent, lands the task: the right to land stands for its approval."""
 
     async def gate(self, task_id, *, stage=None, agent=None):
-        return "done" if agent == "qa-agent" else None
+        return None
 
-    async def lands(self, task_id, stage):
-        return stage == "done"
+    async def lands(self, task_id, *, stage=None, agent=None):
+        return "done" if stage == "done" or agent == "qa-agent" else None
 
 
 @pytest.mark.parametrize(
     ("route", "body"),
-    [("move", {"stage": "done"}), ("approve", {}), ("approve", {"stage": "done"})],
+    [
+        ("move", {"stage": "done"}),
+        ("approve", {}),
+        ("approve", {"stage": "done"}),
+        ("runs", {"agent": "qa-agent"}),
+    ],
 )
 async def test_a_write_that_lands_the_task_needs_the_right_to_land_and_no_approval(
     parts, route, body
@@ -493,7 +498,7 @@ class BrokenGates(Gates):
     async def gate(self, task_id, *, stage=None, agent=None):
         raise RuntimeError("no workflow")
 
-    async def lands(self, task_id, stage):
+    async def lands(self, task_id, *, stage=None, agent=None):
         raise RuntimeError("no workflow")
 
     async def create_gate(self, project_id, stage, workflow_id=None):

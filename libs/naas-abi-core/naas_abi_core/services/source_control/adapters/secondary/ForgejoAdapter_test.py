@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import base64
+import contextlib
+import fnmatch
 import re
 import sys
 from typing import Any
+from urllib.parse import unquote
 
 import pytest
 import requests
@@ -2003,54 +2006,183 @@ _SERVICE_ONLY = {
 _ME = ("GET", "/api/v1/user", FakeResponse(200, {"login": "abi-bot"}))
 
 
-def test_set_branch_protection_makes_the_rule_of_a_branch_that_has_none() -> None:
+class RulesForge:
+    """The protection rules of one repository as Forgejo 9 and 11 keep them (read
+    on both): the exact name wins over each pattern, and the older pattern over the
+    younger one. `renames`: Forgejo 11, which has the call that renames a branch."""
+
+    def __init__(self, *branches: str, renames: bool = False):
+        self.branches, self.renames = set(branches), renames
+        self.rules: dict[str, dict] = {}
+        self.calls: list[tuple[str, str]] = []
+
+    def rule(self, name: str, **settings) -> None:
+        made = f"2026-12-01T09:00:{len(self.calls):02}Z"
+        self.calls.append(("made", name))
+        self.rules[name] = {**settings, "rule_name": name, "created_at": made}
+
+    def wins(self, branch: str) -> str:
+        if branch in self.rules:
+            return branch
+        special = [n for n in self.rules if set(n) & set("*[")]
+        held = [n for n in special if fnmatch.fnmatchcase(branch, n)]
+        return min(held, key=lambda n: self.rules[n]["created_at"], default="")
+
+    def request(self, method, url, headers=None, json=None, timeout=None):
+        path = unquote(url.split("/api/v1", 1)[1])
+        what, _, name = path.removeprefix("/repos/abi/web/").partition("/")
+        if path == "/user":
+            return FakeResponse(200, {"login": "abi-bot"})
+        if what == "branches" and method == "PATCH":
+            return FakeResponse(404 if self.renames else 405, {}, "x")
+        if what == "branches" and name in self.branches:
+            wins = self.wins(name)
+            return FakeResponse(200, {"effective_branch_protection_name": wins})
+        if what == "branch_protections" and not name:
+            if method == "GET":
+                return FakeResponse(200, list(self.rules.values()))
+            self.rule(json["rule_name"], **json)
+            return FakeResponse(201, {})
+        if what == "branch_protections" and name in self.rules:
+            self.calls.append((method, name))
+            if method == "DELETE":
+                del self.rules[name]
+                return FakeResponse(204, None)
+            if method == "PATCH":
+                self.rules[name].update(json)
+            return FakeResponse(200, dict(self.rules[name]))
+        return FakeResponse(404 if path != "/repos/abi/web" else 200, {}, "x")
+
+
+def _guard(forge: RulesForge, branch: str = "main") -> None:
+    ForgejoAdapter(
+        base_url="https://forge.example.com", admin_token="t", session=forge
+    ).set_branch_protection(repo_id="abi/web", branch=branch, service_only=True)
+
+
+def _held(forge: RulesForge, name: str) -> dict:
+    made = {"branch_name", "rule_name", "created_at"}
+    return {k: v for k, v in forge.rules[name].items() if k not in made}
+
+
+@pytest.mark.parametrize(
+    ("branch", "rule"),
+    [
+        ("main", "[m]ain"),
+        ("release/1", "[r]elease/1"),
+        ("_x", "_[x]"),
+        ("x{y},z", "[x]\\{y\\}\\,z"),
+        ("a]b", "[a]\\]b"),
+    ],
+)
+def test_the_rule_for_the_service_only_is_a_pattern_of_the_one_branch(
+    branch, rule
+) -> None:
+    """A rule of the exact name goes with a rename of the branch on Forgejo 11."""
     session = FakeSession(
         [
             _ME,
-            ("GET", "/branches/release%2F1", FakeResponse(200, {"name": "release/1"})),
+            ("GET", "/branches/", FakeResponse(200, {"name": branch})),
             ("POST", _RULES, FakeResponse(201, {})),
         ]
     )
-    _adapter(session).set_branch_protection(
-        repo_id="abi/web", branch="release/1", service_only=True
-    )
-    read = session.find("GET", _RULES)
-    assert read is not None and read["url"].endswith("/release%2F1")
+    with contextlib.suppress(SourceControlError):  # this forge says nothing wins
+        _guard(session, branch)  # type: ignore[arg-type]
     made = session.find("POST", _RULES)
     assert made is not None
-    assert made["json"] == {
-        "branch_name": "release/1",
-        "rule_name": "release/1",
-        **_SERVICE_ONLY,
-    }
+    assert made["json"] == {"branch_name": rule, "rule_name": rule, **_SERVICE_ONLY}
 
 
-def test_set_branch_protection_changes_the_rule_that_exists_and_only_what_it_names() -> (
+def test_a_branch_with_no_letter_or_digit_gets_no_rule_for_the_service_only() -> None:
+    with pytest.raises(ValidationError):
+        _guard(RulesForge("é"), "é")
+
+
+@pytest.mark.parametrize("renames", [False, True])
+def test_a_rule_of_the_exact_name_becomes_the_pattern(renames) -> None:
+    forge = RulesForge("main", renames=renames)
+    forge.rule("main", required_approvals=2, enable_push=True)
+    for _ in range(2):
+        _guard(forge)
+    assert list(forge.rules) == ["[m]ain"]
+    assert _held(forge, "[m]ain") == {"required_approvals": 2, **_SERVICE_ONLY}
+
+
+def test_an_older_pattern_keeps_the_rule_of_the_exact_name_too() -> None:
+    """`release/*` wins over a younger pattern: only the exact name wins over it.
+    Each call leaves the rules as they are, with no moment without them."""
+    forge = RulesForge("release/1")
+    forge.rule("release/*", required_approvals=2, enable_push=True)
+    for _ in range(3):
+        _guard(forge, "release/1")
+    assert set(forge.rules) == {"release/*", "[r]elease/1", "release/1"}
+    assert forge.wins("release/1") == "release/1"
+    for name in ("[r]elease/1", "release/1"):
+        assert _held(forge, name) == {"required_approvals": 2, **_SERVICE_ONLY}
+    assert not [c for c in forge.calls if c[0] == "DELETE"]
+
+
+def test_an_older_pattern_is_an_error_where_a_branch_can_be_renamed() -> None:
+    forge = RulesForge("release/1", renames=True)
+    forge.rule("release/*", enable_push=True)
+    for _ in range(2):  # and the branch is protected all the same
+        with pytest.raises(SourceControlError, match="makes it again"):
+            _guard(forge, "release/1")
+        assert forge.wins("release/1") == "release/1"
+    # An administrator does what it says.
+    del forge.rules["release/*"]
+    forge.rule("release/*", enable_push=True)
+    _guard(forge, "release/1")
+    assert set(forge.rules) == {"release/*", "[r]elease/1"}
+    assert forge.wins("release/1") == "[r]elease/1"
+
+
+def test_a_pattern_of_other_branches_does_not_keep_the_exact_name() -> None:
+    forge = RulesForge("main", renames=True)
+    forge.rule("release/*", enable_push=True)
+    forge.rule("main", enable_push=True)
+    _guard(forge)
+    assert set(forge.rules) == {"release/*", "[m]ain"}
+
+
+def test_a_forge_that_can_t_say_whether_it_renames_is_an_error() -> None:
+    forge = RulesForge("release/1")
+    forge.rule("release/*", enable_push=True)
+    request = forge.request
+
+    def down(method, url, **kwargs):
+        if method == "PATCH" and "/branches/" in url:
+            return FakeResponse(502, {}, "bad gateway")
+        return request(method, url, **kwargs)
+
+    forge.request = down  # type: ignore[method-assign]
+    with pytest.raises(SourceControlError, match="502"):
+        _guard(forge, "release/1")
+
+
+def test_set_branch_protection_changes_the_rules_that_exist_and_only_what_it_names() -> (
     None
 ):
-    session = FakeSession(
-        [
-            _ME,
-            ("GET", f"{_RULES}/main", FakeResponse(200, {"rule_name": "main"})),
-            ("PATCH", f"{_RULES}/main", FakeResponse(200, {})),
-        ]
-    )
-    adapter = _adapter(session)
-    adapter.set_branch_protection(repo_id="abi/web", branch="main", service_only=True)
-    adapter.set_branch_protection(
-        repo_id="abi/web", branch="main", required_approvals=2, required_checks=["ci"]
-    )
-    changes = [c["json"] for c in session.calls if c["method"] == "PATCH"]
-    assert changes == [
-        _SERVICE_ONLY,  # the approvals and the checks stay as they are
-        {
-            "enable_approvals_whitelist": False,
-            "required_approvals": 2,
-            "enable_status_check": True,
-            "status_check_contexts": ["ci"],
-        },
-    ]
-    assert session.find("POST", _RULES) is None
+    forge = RulesForge("main")
+    forge.rule("main", required_approvals=0, block_on_rejected_reviews=True)
+    adapter = _adapter(forge)  # type: ignore[arg-type]
+    for _ in range(2):
+        adapter.set_branch_protection(
+            repo_id="abi/web",
+            branch="main",
+            required_approvals=2,
+            required_checks=["ci"],
+        )
+        _guard(forge)  # the approvals and the checks stay as they are
+    assert _held(forge, "[m]ain") == {
+        "block_on_rejected_reviews": True,
+        "enable_approvals_whitelist": False,
+        "required_approvals": 2,
+        "enable_status_check": True,
+        "status_check_contexts": ["ci"],
+        **_SERVICE_ONLY,
+    }
+    assert list(forge.rules) == ["[m]ain"]
 
 
 def test_set_branch_protection_keeps_what_the_pattern_rule_of_the_branch_asks() -> None:
@@ -2076,27 +2208,20 @@ def test_set_branch_protection_keeps_what_the_pattern_rule_of_the_branch_asks() 
             ("POST", _RULES, FakeResponse(201, {})),
         ]
     )
-    adapter = _adapter(session)
-    adapter.set_branch_protection(
-        repo_id="abi/web", branch="release/1", service_only=True
-    )
-    adapter.set_branch_protection(
+    _adapter(session).set_branch_protection(
         repo_id="abi/web", branch="release/1", required_checks=[]
     )
-    first, second = (c["json"] for c in session.calls if c["method"] == "POST")
-    asks = {
+    [made] = (c["json"] for c in session.calls if c["method"] == "POST")
+    assert made == {
+        "branch_name": "release/1",
+        "rule_name": "release/1",
         "required_approvals": 2,
-        "enable_status_check": True,
-        "status_check_contexts": ["ci"],
         "block_on_rejected_reviews": True,
+        "enable_push": False,
+        "push_whitelist_teams": ["web"],
+        "enable_status_check": False,  # what the call names wins
+        "status_check_contexts": [],
     }
-    named = {"branch_name": "release/1", "rule_name": "release/1"}
-    assert first == {**asks, **named, **_SERVICE_ONLY}
-    assert second["required_approvals"] == 2  # what the call names wins
-    assert (second["enable_status_check"], second["status_check_contexts"]) == (
-        False,
-        [],
-    )
 
 
 def test_set_branch_protection_makes_no_rule_when_the_pattern_s_can_t_be_read() -> None:
@@ -2166,6 +2291,7 @@ def test_set_branch_protection_that_another_writer_just_made_is_changed() -> Non
         repo_id="abi/web", branch="main", required_approvals=1
     )
     assert [c["method"] for c in session.calls if "branch_protections" in c["url"]] == [
+        "GET",
         "GET",
         "POST",
         "GET",

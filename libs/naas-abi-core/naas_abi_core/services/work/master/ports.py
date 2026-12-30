@@ -218,9 +218,12 @@ class StageGates(Protocol):
         approval, for more than one with no `stage`, or for no such task."""
         ...
 
-    async def lands(self, task_id: int, stage: str) -> bool:
-        """Whether a move of the task to `stage` lands it in its repository, as the person's own move reads it
-        (`host/landing_rules.py`): False for no such task or column."""
+    async def lands(
+        self, task_id: int, *, stage: str | None = None, agent: str | None = None
+    ) -> str | None:
+        """The column a move of the task to `stage`, or a start of its `agent` (which moves it to the agent's column),
+        lands it in, in its repository, as the person's own move or start reads it (`host/landing_rules.py`): None when
+        it lands nothing, or for no such task, column or agent."""
         ...
 
     async def create_gate(

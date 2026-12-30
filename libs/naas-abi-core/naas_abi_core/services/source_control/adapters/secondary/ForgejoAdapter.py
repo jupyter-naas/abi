@@ -10,6 +10,7 @@ import secrets
 import threading
 import time
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
@@ -189,6 +190,53 @@ def _is_upsert_race(exc: BaseException) -> bool:
 
 # What a protection rule says of itself, not of the branches it holds.
 _RULE_OWN = frozenset({"branch_name", "rule_name", "created_at", "updated_at"})
+
+
+OLDER_PATTERN = (
+    "an older rule of this repository, with a pattern, holds {branch} too, and wins "
+    "over the platform's. So who may write there can put another branch in its "
+    "place. An administrator of the forge deletes that rule and makes it again: "
+    "then the platform's rule is the older one"
+)
+# Forgejo reads a rule name with one of these as a pattern.
+_SPECIAL = frozenset("\\*?[]{},")
+
+
+def _exact(branch: str) -> str | None:
+    """The rule name that is the branch's own; None when Forgejo would read it as
+    a pattern, which holds other branches and not this one."""
+    return None if set(branch) & _SPECIAL else branch
+
+
+def _pattern(branch: str) -> str:
+    """The rule name that is a pattern and holds only the branch: `[m]ain`."""
+    at = next((i for i, c in enumerate(branch) if c.isascii() and c.isalnum()), None)
+    if at is None:
+        raise ValidationError(f"Forgejo can't protect a branch of this name: {branch}")
+
+    def plain(text: str) -> str:
+        return "".join(f"\\{c}" if c in _SPECIAL else c for c in text)
+
+    return f"{plain(branch[:at])}[{branch[at]}]{plain(branch[at + 1 :])}"
+
+
+def _may_hold(rule_name: str, branch: str) -> bool:
+    """Whether a pattern may hold the branch: by the plain text before its first
+    special character and after its last."""
+    at = [i for i, c in enumerate(rule_name) if c in _SPECIAL]
+    if not at:
+        return False
+    return branch.startswith(rule_name[: at[0]]) and branch.endswith(
+        rule_name[at[-1] + 1 :]
+    )
+
+
+def _since(created_at: Any) -> datetime:
+    """When a rule was made; the oldest there is when Forgejo does not say."""
+    try:
+        return datetime.fromisoformat(str(created_at))
+    except ValueError:
+        return datetime.min.replace(tzinfo=UTC)
 
 
 class ForgejoAdapter(ISourceControlAdapter):
@@ -1417,40 +1465,122 @@ class ForgejoAdapter(ISourceControlAdapter):
                     "apply_to_admins": True,
                 }
             )
-        rules = self._repo(repo_id, "/branch_protections")
-        if self._protected(repo_id, branch):
-            self._request("PATCH", f"{rules}/{_seg(branch)}", json=rule)
+        if service_only:
+            self._guard(repo_id, branch, rule)
             return
-        # A rule of the branch's own name replaces the pattern rule that held it
-        # (`release/*`): it starts with all that rule asks for.
-        held = self._pattern_rule(repo_id, branch)
+        exact = _exact(branch)
+        names = [n for n in (exact, _pattern(branch)) if n is not None]
+        held = [n for n in names if self._rule(repo_id, n) is not None]
+        for name in held:
+            self._change_rule(repo_id, name, rule)
+        if not held:
+            # A rule of the branch's own name replaces the pattern rule that
+            # held it (`release/*`): it starts with all that rule asks for.
+            _, asks = self._in_force(repo_id, branch)
+            self._make_rule(repo_id, names[0], {**asks, **rule})
+
+    def _guard(self, repo_id: str, branch: str, rule: dict[str, Any]) -> None:
+        """One rule on the branch, named as a pattern that holds only it
+        (`[m]ain`). On Forgejo 11, who may write can rename a branch: a
+        rule of its exact name goes with it, and another branch can then take
+        the name with no protection. Forgejo refuses to rename a branch that a
+        pattern holds.
+
+        The exact name wins over each pattern, and an older pattern over a
+        younger one. So a rule of the exact name gives its settings to the
+        pattern and goes, and it stays, or is made, when an older pattern
+        (`release/*`) wins over ours: that is an error on a Forgejo that
+        renames."""
+        name, exact = _pattern(branch), _exact(branch)
+        own = self._rule(repo_id, name)
+        old = self._rule(repo_id, exact) if exact is not None else None
+        if own is None:
+            asks = old
+            if asks is None:
+                _, asks = self._in_force(repo_id, branch)
+            self._make_rule(repo_id, name, {**asks, **rule})
+        else:
+            self._change_rule(repo_id, name, {**(old or {}), **rule})
+        if exact is not None and old is not None:
+            if self._older_pattern(repo_id, branch):
+                self._change_rule(repo_id, exact, rule)
+                self._no_rename(repo_id, branch)
+                return
+            self._request("DELETE", self._rule_path(repo_id, exact))
+        try:
+            wins, asks = self._in_force(repo_id, branch)
+        except BranchNotFoundError:
+            return  # deleted: the rule waits for it
+        if wins == name:
+            return
+        if exact is None:
+            raise SourceControlError(OLDER_PATTERN.format(branch=branch))
+        self._make_rule(repo_id, exact, {**(old or asks), **rule})
+        self._no_rename(repo_id, branch)
+
+    def _no_rename(self, repo_id: str, branch: str) -> None:
+        """An error on a Forgejo that renames branches, for one that a rule of
+        its exact name protects. A Forgejo without the call answers 405."""
+        missing = f"abi-{secrets.token_hex(16)}"
+        try:
+            self._request(
+                "PATCH",
+                self._repo(repo_id, f"/branches/{missing}"),
+                json={"name": f"{missing}-2"},
+            )
+        except SourceControlError as exc:
+            if exc.status == 405:
+                return
+            if exc.status != 404:
+                raise
+        raise SourceControlError(OLDER_PATTERN.format(branch=branch))
+
+    def _older_pattern(self, repo_id: str, branch: str) -> bool:
+        """Whether a pattern rule at least as old as the platform's may hold the
+        branch, and so win over it."""
+        rules = self._request("GET", self._repo(repo_id, "/branch_protections"))
+        since = {
+            str(r.get("rule_name")): _since(r.get("created_at"))
+            for r in rules or []
+            if isinstance(r, dict)
+        }
+        own = since.pop(_pattern(branch), datetime.max.replace(tzinfo=UTC))
+        return any(
+            made <= own and _may_hold(name, branch) for name, made in since.items()
+        )
+
+    def _rule_path(self, repo_id: str, name: str) -> str:
+        return self._repo(repo_id, f"/branch_protections/{_seg(name)}")
+
+    def _rule(self, repo_id: str, name: str) -> dict[str, Any] | None:
+        """The settings of the rule of this name; None without one."""
+        try:
+            rule = self._request("GET", self._rule_path(repo_id, name))
+        except (RepoNotFoundError, BranchNotFoundError):
+            return None
+        return {k: v for k, v in (rule or {}).items() if k not in _RULE_OWN}
+
+    def _change_rule(self, repo_id: str, name: str, rule: dict[str, Any]) -> None:
+        self._request("PATCH", self._rule_path(repo_id, name), json=rule)
+
+    def _make_rule(self, repo_id: str, name: str, rule: dict[str, Any]) -> None:
         try:
             self._request(
                 "POST",
-                rules,
-                json={**held, "branch_name": branch, "rule_name": branch, **rule},
+                self._repo(repo_id, "/branch_protections"),
+                json={**rule, "branch_name": name, "rule_name": name},
             )
         except AccessDeniedError:
             # "Branch protection already exist": another writer made it.
-            if not self._protected(repo_id, branch):
+            if self._rule(repo_id, name) is None:
                 raise
-            self._request("PATCH", f"{rules}/{_seg(branch)}", json=rule)
+            self._change_rule(repo_id, name, rule)
 
-    def _protected(self, repo_id: str, branch: str) -> bool:
-        """Whether the branch has a protection rule of its own name."""
-        try:
-            self._request(
-                "GET", self._repo(repo_id, f"/branch_protections/{_seg(branch)}")
-            )
-        except (RepoNotFoundError, BranchNotFoundError):
-            return False
-        return True
-
-    def _pattern_rule(self, repo_id: str, branch: str) -> dict[str, Any]:
-        """The settings of the rule in force on a branch with no rule of its own
-        name; empty when no rule holds it. Forgejo names that rule only for a
-        branch that is there: without the branch this is an error, since a rule
-        of its name would take it out of the pattern's rule when it comes."""
+    def _in_force(self, repo_id: str, branch: str) -> tuple[str, dict[str, Any]]:
+        """The name and the settings of the rule in force on a branch; empty when
+        no rule holds it. Forgejo names that rule only for a branch that is
+        there: without the branch this is an error, since a rule made for it
+        would take it out of the pattern's rule when it comes."""
         try:
             found = self._request(
                 "GET", self._repo(repo_id, f"/branches/{_seg(branch)}")
@@ -1460,14 +1590,14 @@ class ForgejoAdapter(ISourceControlAdapter):
             raise BranchNotFoundError(
                 f"Branch {branch} is not in {repo_id}", status=404
             ) from None
-        name = (found or {}).get("effective_branch_protection_name")
+        name = str((found or {}).get("effective_branch_protection_name") or "")
         if not name:
-            return {}
-        # An error here is raised: the branch would lose what the rule asks for.
-        rule = self._request(
-            "GET", self._repo(repo_id, f"/branch_protections/{_seg(name)}")
-        )
-        return {k: v for k, v in (rule or {}).items() if k not in _RULE_OWN}
+            return "", {}
+        rule = self._rule(repo_id, name)
+        if rule is None:
+            # The branch would lose what the rule asks for.
+            raise SourceControlError(f"Forgejo does not give its rule {name}")
+        return name, rule
 
     def _own_login(self) -> str:
         """The name of the account whose token this adapter holds."""

@@ -89,6 +89,7 @@ from naas_abi_core.services.work.board.domain.subtasks import (
 )
 from naas_abi_core.services.work.board.domain.workflow import (
     agent_edge,
+    agent_may_choose,
     agent_of,
     approved,
     approving_edge,
@@ -651,7 +652,8 @@ class TaskBoard:
     async def agent_workflow(self, agent: AgentLink, workflow_id: int) -> Task:
         """The agent puts its own task on another workflow, as you do, during the stay it was linked for: Scoping
         picks it while scoping. The agent's session goes on when the column it works in has its agent in the new
-        workflow too."""
+        workflow too. Never one that takes your approval away: where agents land a task alone, when its own workflow
+        waits for you between the build and the landing. Only you choose that."""
         async with self._lock:
             task = await self.task_of_agent(agent)
             if task.archived:
@@ -671,7 +673,8 @@ class TaskBoard:
         enters the workflow's first column otherwise, as a move does. Its edge counts, votes and dispute belong to the
         old workflow's edges and agents, and are cleared; its choices stay for the agents the new workflow has. A change
         that would leave it in a column that lands is refused, and so is one after its build started (see
-        `workflow_fixed`). Changing to the workflow it follows changes nothing."""
+        `workflow_fixed`), and an agent's (`by_hand` False) that takes your approval away (`agent_may_choose`). Changing
+        to the workflow it follows changes nothing."""
         workflows = await self._all_workflows()
         if (new := workflows.get(workflow_id)) is None:
             raise InvalidTask(_unknown_workflow(workflow_id))
@@ -683,6 +686,11 @@ class TaskBoard:
             task, old, workflows.get(old.subtasks or -1), bool(children)
         ):
             raise InvalidTask(reason)
+        if not by_hand and not agent_may_choose(old, new):
+            raise InvalidTask(
+                f"On {new.name}, agents land a task with no approval of a person after the build, and {old.name} waits "
+                f"for one: only a person puts #{task.id} on it. Ask for it in a note."
+            )
         keeps = new.column(task.stage) is not None
         stage = task.stage if keeps else new.first
         column = new.column(stage)
