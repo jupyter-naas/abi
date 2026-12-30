@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import threading
 import time
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -464,6 +465,82 @@ def test_an_approval_checks_the_rule_of_the_chunk_it_reads_again(world, scope):
     assert grant_hosts(world, "w1.a") == set()
     held = world.policies.get(world.ws_1)
     assert held is None or not held.allowed
+
+
+#: What the sandbox can change of a chunk that waits for its answer.
+OTHER_CONNECTIONS = {
+    "host": {"host": "other.example.com"},
+    "port": {"port": 8443},
+    "no port": {"port": 0},
+    "process": {"binary": "/usr/bin/other", "binaries": ("/usr/bin/other",)},
+    "rule's process": {"binaries": ("/usr/bin/other",)},
+    "protocol": {"protocol": "tcp"},
+    "access": {"access": "full"},
+}
+
+
+@pytest.mark.parametrize("scope", ["sandbox", "workspace"])
+@pytest.mark.parametrize("other", list(OTHER_CONNECTIONS))
+def test_an_approval_refuses_a_chunk_that_asks_for_another_connection(
+    world, scope, other
+):
+    """The rule read again at an approval is not the one of the stored
+    request: refused (422), nothing approved, nothing added to a list, the
+    request still pending."""
+    session = world.session("w1.a")
+    request = world.ask(session, "api.example.com")
+    (chunk,) = world.writer.chunks["w1.a"]
+    world.writer.chunks["w1.a"][0] = replace(chunk, **OTHER_CONNECTIONS[other])
+    with (
+        world.call(world.admin),
+        pytest.raises(InvalidContentError, match="another connection"),
+    ):
+        world.service.answer_access(session.id, request.id, approve=True, scope=scope)
+    assert world.requests.get(request.id).state == PENDING
+    assert world.writer.answers == []
+    assert grant_hosts(world, "w1.a") == set()
+    held = world.policies.get(world.ws_1)
+    assert held is None or not held.allowed
+    # The person can still reject it.
+    with world.call(world.admin):
+        world.service.answer_access(session.id, request.id, approve=False)
+    assert world.writer.answers == [("reject", "w1.a", request.chunk_id)]
+
+
+def test_an_approval_takes_the_same_connection_read_again(world):
+    """The same rule with another count, token, name or letter case of its
+    host is the one that the person saw."""
+    session = world.session("w1.a")
+    request = world.ask(session, "api.example.com")
+    (chunk,) = world.writer.chunks["w1.a"]
+    world.writer.chunks["w1.a"][0] = replace(
+        chunk, host="API.example.com", hit_count=9, review_token="later"
+    )
+    with world.call(world.admin):
+        answered = world.service.answer_access(session.id, request.id, approve=True)
+    assert answered.state == APPROVED
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"host": "other.example.com"}, {"too_wide": "The rule names no valid port"}],
+    ids=["another host", "too wide"],
+)
+def test_a_chunk_changed_after_its_approval_is_not_approved_again(world, change):
+    """The sandbox did not take an approval, and then changed the chunk: the
+    next read rejects the chunk (the sandbox asks again), it never approves
+    the other rule."""
+    session = world.session("w1.a")
+    request = world.ask(session, "api.example.com")
+    (chunk,) = world.writer.chunks["w1.a"]
+    held = world.requests.get(request.id)
+    world.requests.put(
+        held.but(state=APPROVED, scope="workspace", decided_by="x", decided_at=T0)
+    )
+    world.writer.chunks["w1.a"][0] = replace(chunk, **change)
+    world.drain(session)
+    assert world.writer.answers == [("reject", "w1.a", request.chunk_id)]
+    assert world.requests.get(request.id).state == APPROVED
 
 
 def test_an_address_is_refused(world):

@@ -62,9 +62,13 @@ a binary path that a policy does not take (too long, not absolute).
 **One connection**: ``ApproveDraftChunk`` adds the chunk's whole proposed
 rule, and the floor checks one host, one port and one binary. So the floor
 refuses a chunk whose rule names more than one endpoint, port or binary,
-another binary than the one that tried, or addresses (``allowed_ips``): the
-chunk's ``too_wide``. An approval checks it again on the chunk it reads again
-before ``ApproveDraftChunk`` (a 422, the request stays pending).
+another binary than the one that tried, addresses (``allowed_ips``), no port,
+or sets any field that the request does not show: the chunk's ``too_wide``.
+An approval checks it again on the chunk it reads again before
+``ApproveDraftChunk``, and that this chunk still asks for the connection of
+the stored request (``AccessRequest.asks_for``): else a 422, and the request
+stays pending. A chunk still pending after its approval is approved again only
+when both hold; else it is rejected, and the sandbox asks again.
 
 **One event**: under the lock, a reader marks the request ``announced``
 before it writes the event (only a pending one), so a second reader of the
@@ -353,7 +357,12 @@ class AccessRequestService:
                     held.sandbox_id, chunk.id, held.reason or REJECTED_REASON
                 )
             elif held.state == APPROVED:
-                self.writer.approve_draft(held.sandbox_id, chunk)
+                why = self._not_as_asked(held, chunk)
+                if why:
+                    # Another rule than the approved one: never approved.
+                    self.writer.reject_draft(held.sandbox_id, chunk.id, why)
+                else:
+                    self.writer.approve_draft(held.sandbox_id, chunk)
         except DraftNotPending:
             pass
         except Exception as exc:  # noqa: BLE001 - the next read tries again
@@ -361,6 +370,16 @@ class AccessRequestService:
                 f"agent_session: access request {held.id} not settled "
                 f"({type(exc).__name__})"
             )
+
+    @staticmethod
+    def _not_as_asked(request: AccessRequest, chunk: DraftChunk) -> str:
+        """Why an approval of ``chunk`` would give something else than
+        ``request`` shows, else ""."""
+        if chunk.too_wide:
+            return chunk.too_wide
+        if not request.asks_for(chunk):
+            return "The sandbox asks for another connection now: reject this request"
+        return ""
 
     @staticmethod
     def _container_of(session: Session, placement: Placement) -> str:
@@ -649,11 +668,10 @@ class AccessRequestService:
         )
         if chunk is None:
             raise DraftNotPending(f"No pending chunk {request.chunk_id}")
-        if chunk.too_wide:
+        why = self._not_as_asked(request, chunk)
+        if why:
             # Nothing changed yet: the request is pending again.
-            raise InvalidContentError(
-                f"The floor refuses {request.host}: {chunk.too_wide}"
-            )
+            raise InvalidContentError(f"The floor refuses {request.host}: {why}")
         if scope_container is not None:
             # The level's list first: it lets the host through in each of its
             # sandboxes, this one too, also when the chunk then goes.
