@@ -355,6 +355,12 @@ class ChatKey:
         )
 
 
+class PersonsRightLost(str):
+    """Why a coordinator may not act for its person, when that is the person's own right alone (they are suspended, have
+    no role where it is, or no longer hold the right to it): it can come back, and the coordinator then works again. Any
+    other reason (its account, its consent) is a plain string, and stands until its person switches it on again."""
+
+
 @dataclass(frozen=True)
 class CoordinatorSession:
     """One coordinator's agent session, as last started: with what, and whether it is live. Saved before the agent
@@ -375,7 +381,8 @@ class CoordinatorSession:
     thread_id: int | None = None
     resume: bool = False  # the start under way resumes `session_id`
     # Its session ended by itself (stopped, failed or lost), and with reasons waiting it starts again by itself, once
-    # its wait is over. Never after a stop on purpose (its person's Stop, a switch-off, a halt, an idle stop, its end).
+    # its wait is over. Never after a stop on purpose (its person's Stop, a switch-off, an idle stop, its end). A halt
+    # for its person's right alone keeps it owed: it starts again once the right is back.
     owed: bool = False
 
     @property

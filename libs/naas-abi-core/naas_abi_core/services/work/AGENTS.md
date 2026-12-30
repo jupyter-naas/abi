@@ -703,7 +703,7 @@ composed (the host tests that need none).
   person has a role where it is (`_member` for them: in its workspace or org-wide for a project's or a workspace's, in
   the organisation for the organisation's) and holds `work:ConfigureCoordinator` on it. If not, it is halted
   (`Coordinators.halt`): its session and its threads' stop, its state's error says why, and nothing starts it again (a
-  wake, a look, an adoption's restart of a cut start) until its person switches it again; what woke it waits. Its open
+  look, an adoption's restart of a cut start) while the reason stands; what woke it waits. Its open
   requests go stale with the reason (`Requests.stale_of`; each tick settles any left), so nothing of them runs and
   their "Needs you" items close; a halted coordinator is not woken by their outcome. An approval asks again the
   person's part alone (`OrganisationBinding.person_rights`: a role where it is, the right; never the account's state,
@@ -714,8 +714,20 @@ composed (the host tests that need none).
   person, is denied with why (`Master(gone=...)`, at an approval and by `Master.close_gone` at each check). A wait on a
   person with no role where it is (its workspace, or org-wide) goes to the request approvers of its project, never to
   them (`NeedsYou(member=...)`).
+- **A right back.** A coordinator stopped for its person's right alone (`PersonsRightLost`: they are suspended, have no
+  role where it is, or no longer hold the right to it) works again when the right is back, with no switch
+  (`Coordinators.lift`). Each check reads the right of such a coordinator again, and so does a wake, at once: it goes
+  on, or says why as it is now. Its agents that the halt cut are kept `owed` (saved, so a restart changes nothing), and
+  start again with what waited, else with what they still hold (`BACK`); with neither, it sleeps until the next wake.
+  It resumes its conversation, or starts a new one when its sessions were closed because its person had no role left.
+  Its person's own Stop stands, and a switch-off ends the halt. One halted for another reason (its account, its
+  consent) stays off until its person switches it on: only that gives a consent and makes the account active.
+- **An account not suspended at a switch-off** is suspended again at each check, until it is or its person switches the
+  coordinator on. A switch and such a suspension of the same account never run at the same time
+  (`OrganisationWork._switching`), so a check never suspends the account of a coordinator that is on.
 - **A read error decides nothing.** Each of these checks raises when IAM, the store or the work API can't be read, and
-  then changes nothing: the check skips that coordinator or request until the next one; an approval is refused this
+  then changes nothing: the check skips that coordinator or request until the next one (it neither halts nor brings
+  back); a wake of a halted coordinator is refused this time, and says so; an approval is refused this
   time only (`RightsUnread`, the service's `WorkUnavailable`), and the request stays open or pending, also when the
   task it names can't be read (`Master._handed_over`); a wait's item stays where the last answer read put it. Only a
   Master's life has a count: it stops when the role is not read at `ROLE_UNREAD_CHECKS` checks in a row (below), and

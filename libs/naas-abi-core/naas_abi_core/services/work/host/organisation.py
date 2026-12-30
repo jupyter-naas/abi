@@ -80,6 +80,7 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     CoordinatorConfig,
     CoordinatorKey,
     Kind,
+    PersonsRightLost,
     Recipe,
 )
 from naas_abi_core.services.work.coordinators.domain.news import ThreadNews
@@ -214,6 +215,7 @@ class OrganisationContext:
     open_waits: Callable[[], list[Wait]] = list
 
 
+# Why a coordinator may not act for its person, None while it may: a `PersonsRightLost` when only their right is lost.
 Rights = Callable[[CoordinatorKey], Awaitable[str | None]]
 # Whether a person has a role in the organisation (workspace None), or in a workspace of it or org-wide.
 Member = Callable[[str, str | None], bool]
@@ -230,7 +232,8 @@ class OrganisationBinding:
     when there is no IAM (a call acts as the engine for its person), False when the IAM is not in this engine (no
     account can act: each call is refused, `NotActing`, saying why).
     `project_container(project_id)` and `organisation_container(org)`: IAM's containers, for the agents' reach.
-    `rights(ctx)`: why a coordinator may no longer act for its person, None while it may (None: never asked).
+    `rights(ctx)`: why a coordinator may no longer act for its person, None while it may (None: never asked). A
+    `PersonsRightLost` says that the person's right alone is lost: the coordinator works again when it is back.
     `person_rights(ctx)`: the same for its person alone (a role where it is, the right to have it), whatever its
     account's state: asked at an approval, where the steps run as the approver, and for a coordinator switched off
     with open requests (None: never asked). Each raises on a read error, which decides nothing.
@@ -322,8 +325,12 @@ class OrganisationWork:
     # The Masters ended once their person had no role left, by key and session: not read or closed again.
     _masters_ended: set[tuple[Any, str | None]] = field(default_factory=set)
     _open: list[Wait] = field(default_factory=list)
-    # The accounts of coordinators switched off whose suspension IAM did not make: suspended again at each check.
+    # The accounts of coordinators switched off whose suspension IAM did not make: suspended again at each check, until
+    # their person switches them on again.
     _not_suspended: set[str] = field(default_factory=set)
+    # One switch, or one suspension of a check, at a time for each account: a check never suspends an account that its
+    # person's switch-on is making active.
+    _switching: dict[str, asyncio.Lock] = field(default_factory=dict)
     _loops: list[asyncio.Task[None]] = field(default_factory=list)
     _started: bool = False
 
@@ -541,16 +548,20 @@ class OrganisationWork:
         )
 
         name = coordinator_account(self.organisation, key)
-        if self.accounts is not None and enabled:
-            accounts = self.accounts
-            await asyncio.to_thread(
-                _copied, lambda: accounts.switch_on(name, reach or [])
-            )
-        state = await self.coordinators.configure(
-            CoordinatorConfig(key, enabled, recipe), by
-        )
-        if self.accounts is not None and not enabled:
-            accounts = self.accounts
+        config = CoordinatorConfig(key, enabled, recipe)
+        accounts = self.accounts
+        if accounts is None:
+            return await self.coordinators.configure(config, by)
+        async with self._switching_of(name):
+            if enabled:
+                await asyncio.to_thread(
+                    _copied, lambda: accounts.switch_on(name, reach or [])
+                )
+                state = await self.coordinators.configure(config, by)
+                # It is on: an earlier switch-off has nothing left to suspend.
+                self._not_suspended.discard(name)
+                return state
+            state = await self.coordinators.configure(config, by)
             try:
                 await asyncio.to_thread(_copied, lambda: accounts.switch_off(name))
             except Exception:
@@ -562,30 +573,45 @@ class OrganisationWork:
                 self._not_suspended.add(name)
             else:
                 self._not_suspended.discard(name)
-        return state
+            return state
+
+    def _switching_of(self, name: str) -> asyncio.Lock:
+        return self._switching.setdefault(name, asyncio.Lock())
 
     # Rights
 
     async def check_rights(self) -> None:
         """Each coordinator switched on whose person may no longer have it act for them (`rights`) is halted, with
-        the reason, and its open requests go stale with it (nothing of them runs, whoever approves). The accounts a
-        switch-off did not suspend are suspended again first."""
+        the reason, and its open requests go stale with it (nothing of them runs, whoever approves). One halted for its
+        person's right alone is read again too, and works again once that is back. A right that can't be read halts
+        nothing and lifts nothing. The accounts a switch-off did not suspend are suspended again first."""
         await self._suspend_again()
         if self.rights is None:
             return
         configs = await self.coordinators.switched_on_configs()
         for config in sorted(configs, key=lambda c: str(c.key)):
             key = config.key
-            if self.coordinators.halted(key) is not None:
+            if self.coordinators.halted(
+                key
+            ) is not None and not self.coordinators.lifts(key):
                 continue
             try:
                 why = await self.rights(key)
             except Exception:
                 log.exception("work host: the right of %s was not read", key)
                 continue
+            if why is None:
+                if self.coordinators.lift(key):
+                    log.info(
+                        "work host: %s works again: its person's right is back", key
+                    )
+                continue
             # Halted only if it is still the switch-on read here: one its person switched again meanwhile runs.
-            if why is not None and await self.coordinators.halt(
-                key, NOT_ACTING.format(why=why), config
+            if await self.coordinators.halt(
+                key,
+                NOT_ACTING.format(why=why),
+                config,
+                lifts=isinstance(why, PersonsRightLost),
             ):
                 log.info("work host: %s stops: %s", key, why)
                 closed = await self.requests.stale_of(key, why)
@@ -732,16 +758,19 @@ class OrganisationWork:
             return
         accounts = self.accounts
         for name in sorted(self._not_suspended):
-            try:
-                await asyncio.to_thread(accounts.switch_off, name)
-            except Exception:
-                log.warning(
-                    "work host: the account %s of a coordinator switched off is still not suspended",
-                    name,
-                    exc_info=True,
-                )
-                continue
-            self._not_suspended.discard(name)
+            async with self._switching_of(name):
+                if name not in self._not_suspended:
+                    continue  # its person switched it meanwhile
+                try:
+                    await asyncio.to_thread(accounts.switch_off, name)
+                except Exception:
+                    log.warning(
+                        "work host: the account %s of a coordinator switched off is still not suspended",
+                        name,
+                        exc_info=True,
+                    )
+                    continue
+                self._not_suspended.discard(name)
 
     async def _check_rights_every(self) -> None:
         """Checked at the adoption (`adopt`), then each `rights_every`."""
@@ -840,6 +869,13 @@ def compose_organisation(
         held_threads=lambda: routing_cell[0].held_threads() if routing_cell else {},
     )
     launcher = binding.coordinator_launcher(context)
+    rights = binding.rights(context)
+
+    async def not_acting(key: CoordinatorKey) -> str | None:
+        """Why the coordinator may not act for its person now, as `check_rights` halts it."""
+        why = await rights(key) if rights is not None else None
+        return None if why is None else NOT_ACTING.format(why=why)
+
     coordinators = Coordinators(
         settings,
         sessions,
@@ -853,6 +889,7 @@ def compose_organisation(
         every=timings.coordinators_every,
         threads=threads_store,
         progress=progress,
+        rights=not_acting if rights is not None else None,
     )
     context.coordinators = coordinators
     conversations = Conversations(
@@ -890,7 +927,6 @@ def compose_organisation(
     master_cell: list[MasterAgent] = []
     coordinator_masters = AgentCoordinatorMasters(lambda: master_cell[0])
     approvers = binding.approvers(context)
-    rights = binding.rights(context)
     person_rights = binding.person_rights(context)
     requests = Requests(
         request_store,

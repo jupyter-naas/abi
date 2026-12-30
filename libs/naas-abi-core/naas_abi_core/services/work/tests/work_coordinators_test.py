@@ -526,6 +526,103 @@ def test_a_suspended_persons_coordinator_and_its_threads_agents_all_stop(world):
     assert state.error is not None and "suspended" in state.error
 
 
+@pytest.mark.parametrize("how", ["suspended", "removed"])
+@pytest.mark.parametrize("through", ["a check", "a wake"])
+def test_a_person_who_is_back_has_their_coordinator_back_with_no_switch(
+    world, how, through
+):
+    """Mia is suspended, or removed from the workspace: her coordinator stops. Her suspension is taken back, or she
+    is invited again: it works again at the next check of the rights, or at once at her Wake, and nobody switches
+    it."""
+    with world.as_("ada"):
+        project = world.work.create_project(WS, NewProject("web"))
+    mia = world.people["mia"].id
+    key = project_key(project.id, mia)
+    name = f"project:{project.id}"
+    _switch_on(world, key, "mia")
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+    workspace = world.h.iam.container("nexus", "workspace", WS)
+    with world.as_("mia"):
+        world.work.wake_coordinator(name)
+
+    def state() -> Any:
+        return world.on_loop(lambda: org.coordinators.state(key))
+
+    wait_for(lambda: state().live, what="her coordinator live")
+    version = next(
+        c.version
+        for c in world.on_loop(org.coordinators.switched_on_configs)
+        if c.key == key
+    )
+
+    with as_service_account("engine"):
+        if how == "suspended":
+            world.h.iam.suspend_principal(mia)
+        else:
+            world.h.iam.detach_policy("builtin.member", mia, workspace)
+    world.on_loop(org.check_rights)
+    assert org.coordinators.halted(key) is not None
+    assert not state().live
+    world.on_loop(org.check_rights)  # still lost: nothing changes
+    assert org.coordinators.halted(key) is not None
+
+    with as_service_account("engine"):
+        if how == "suspended":
+            world.h.iam.resume_principal(mia)
+        else:
+            world.h.iam.attach_policy("builtin.member", mia, workspace)
+    if through == "a check":
+        world.on_loop(org.check_rights)
+        assert org.coordinators.halted(key) is None
+        assert state().error is None
+    with world.as_("mia"):
+        world.work.wake_coordinator(name)
+
+    wait_for(lambda: state().live, what="her coordinator live again")
+    assert org.coordinators.halted(key) is None
+    # The switch is the one she made: nobody touched it.
+    [config] = [
+        c for c in world.on_loop(org.coordinators.switched_on_configs) if c.key == key
+    ]
+    assert config.version == version
+
+
+def test_a_right_that_cannot_be_read_neither_stops_a_coordinator_nor_brings_it_back(
+    world, monkeypatch
+):
+    with world.as_("ada"):
+        project = world.work.create_project(WS, NewProject("web"))
+    mia = world.people["mia"].id
+    key = project_key(project.id, mia)
+    _switch_on(world, key, "mia")
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+    member = world.work._member
+
+    def away(*args: Any, **kwargs: Any) -> bool:
+        raise ConnectionError("IAM does not answer")
+
+    monkeypatch.setattr(world.work, "_member", away)
+    world.on_loop(org.check_rights)
+    assert org.coordinators.halted(key) is None
+
+    monkeypatch.setattr(world.work, "_member", member)
+    with as_service_account("engine"):
+        world.h.iam.suspend_principal(mia)
+    world.on_loop(org.check_rights)
+    halted = org.coordinators.halted(key)
+    assert halted is not None and "suspended" in halted
+    with as_service_account("engine"):
+        world.h.iam.resume_principal(mia)
+
+    monkeypatch.setattr(world.work, "_member", away)
+    world.on_loop(org.check_rights)
+    assert org.coordinators.halted(key) == halted
+
+    monkeypatch.setattr(world.work, "_member", member)
+    world.on_loop(org.check_rights)
+    assert org.coordinators.halted(key) is None
+
+
 def test_an_organisation_coordinator_whose_start_a_restart_cut_starts_again_at_adoption(
     world,
 ):
