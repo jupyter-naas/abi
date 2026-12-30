@@ -11,6 +11,7 @@ Manage repositories, files, branches, proposals, reviews, and checks through int
 - `SourceControlFactory.py`: composition helpers.
 - `names.py`: what a repository id (with its forge), file path, ref, commit and username may be.
 - `repo_access.py`: the one rule that gives a person's forge user access to a repository (below).
+- `forge_access.py`, `forge_access_host.py`: the access and the git tokens end when the right does (below).
 - `adapters/primary/`: NATS RPC server.
 - `adapters/secondary/`: local/provider implementations and NATS RPC client.
 - `tests/`: generic adapter contract tests.
@@ -242,10 +243,10 @@ Actions by resource (the NATS subject is the operation under
 
 | Level | Action: resource |
 |---|---|
-| list | `ListRepos`: each `repo`; `ListContents`, `ListCommits`, `ListWorkflowRuns`: `repo`; `ListBranches`: each `branch`; `ListProposals`: each `proposal`; `ListProposalCommits`, `ListComments`, `ListReviews`, `ListChecks`: `proposal` |
+| list | `ListRepos`: each `repo`; `ListContents`, `ListCommits`, `ListWorkflowRuns`, `ListCollaborators`: `repo`; `ListGitTokens`: `forge_user/<principal>`; `ListBranches`: each `branch`; `ListProposals`: each `proposal`; `ListProposalCommits`, `ListComments`, `ListReviews`, `ListChecks`: `proposal` |
 | read | `GetFile`, `GetDiff`: `repo`; `GetProposal`, `GetProposalDiff`: `proposal` |
 | write | `EnsureRepo`: `repo` (creates; `create_repo` is the same action); `UpsertFile`, `UpsertFiles`: `branch/<repo>/<branch>`; `CreateBranch`, `DeleteBranch`: `branch`; `CreateProposal`: `proposal/<repo>/-` (creates); `AddComment`, `SubmitReview`, `Merge`, `UpdateProposal` (close, reopen, retarget, title and body): `proposal`; `MintRepoToken`: `repo` (`mint_repo_token` and `revoke_repo_token`); `MintGitToken` (`mint_git_token`, `mint_revocable_git_token`), `RevokeGitToken`: `forge_user/<principal>` |
-| admin | `DeleteRepo`, `AddCollaborator`: `repo`; `SetBranchProtection`: `branch`; `EnsureUser`: `forge_user/<principal>` |
+| admin | `DeleteRepo`, `AddCollaborator`, `RemoveCollaborator`: `repo`; `SetBranchProtection`: `branch`; `EnsureUser`: `forge_user/<principal>` |
 
 - **Resources.** `repo/<owner>%2F<name>` is a placed container (the service's id,
   never a Nexus value); its branches `branch/<repo>/<name>` and proposals
@@ -269,7 +270,7 @@ Actions by resource (the NATS subject is the operation under
   `login_name`); a username bound to another principal is refused
   (`AccessDeniedError`). `mint_git_token` mints for that forge user only:
   `user_id` and `external_id` in requests are ignored. Every user holds
-  `EnsureUser`, `MintGitToken` and `RevokeGitToken` on their own forge user
+  `EnsureUser`, `MintGitToken`, `RevokeGitToken` and `ListGitTokens` on their own forge user
   (`builtin.self`).
 - **Git tokens that are revoked.** `mint_revocable_git_token` mints as
   `mint_git_token` and also returns the token's name (`GitToken`; its `repr`
@@ -280,8 +281,10 @@ Actions by resource (the NATS subject is the operation under
   LocalGit has no token to revoke; InMemory keeps the names
   (`git_token_names`). The token crosses NATS only in the reply to its caller.
   A sandbox that holds a token revokes it when the sandbox is deleted
-  (`coding_environment`). `mint_git_token` stays for its current callers: its
-  tokens are not revoked.
+  (`coding_environment`). `mint_git_token` gives no name back: nobody can say
+  that its token is in use, so the engine revokes it once the time of grace is over
+  ("Access ends with the right"). Nexus mints with `mint_revocable_git_token`.
+  `list_git_tokens` gives the names of the caller's own tokens that ABI minted.
   An existing forge account is the caller's only when it is bound to it, or
   when it predates the binding (its `login_name` is empty or its own login), a
   first party (`api`, `engine`: `vouched_by_first_party()`) vouches for the
@@ -329,10 +332,9 @@ Actions by resource (the NATS subject is the operation under
   Master (`WorkService._ensure_forge_user`, at each clone, for the person
   themself, never their agent's account, to the forge user bound to them then:
   `own_forge_user`).
-  **Not done:** nothing takes the access away when the person loses the right (the
-  port has no removal). IAM still refuses each `source_control` call of theirs, a
-  new grant gives what they still may, and the forge keeps the collaborator until
-  an admin removes it there.
+  `remove_collaborator` is `RemoveCollaborator`, an admin action too, and
+  `list_collaborators` is `ListCollaborators`, a list action on the repository. When
+  the right ends, the engine takes the access back: "Access ends with the right".
 - Lists (`list_repos`, `list_branches`, `list_proposals`) keep the items the caller
   may list, by the full id; branch and proposal lists first need the repository
   to be visible.
@@ -348,6 +350,93 @@ Actions by resource (the NATS subject is the operation under
 - Tests: `tests/source_control_authorization_test.py` (the `AuthorizationContract`
   for `GetFile`, `AddCollaborator` and `MintRepoToken`, a reader who cannot mint,
   forge-user binding, placement, lists).
+
+## Access ends with the right
+
+On the default forge a person's clone uses their own forge user and token, so the
+forge, not IAM, answers `git`. The engine that serves keeps the forge equal to IAM
+(`forge_access.py` compares, `forge_access_host.py` is its thread; started and
+stopped with the lease in `Engine`).
+
+**The rule: IAM decides.** It holds for the forge users that ABI made and for the
+tokens that ABI minted:
+
+- no right to a repository in IAM: the forge user loses the access to it, however they
+  got it: from a clone, by hand on the forge, or as a member of a team. A user who
+  leaves a team keeps, as a collaborator, the other repositories that IAM gives them;
+- the right to read only: the access becomes `read` (they clone, they cannot push);
+- no right to any repository, or a person who is suspended or removed: all their git
+  tokens of ABI are revoked too;
+- a git token of ABI (`abi-…`) that nothing uses: revoked after a time of grace.
+
+It never gives anything: a clone does (`grant_repository_access`). It never touches a
+forge user that ABI did not make, their tokens, an administrator of the forge, or a
+token with another name. On Forgejo, ABI's users are the local accounts with a
+`login_name` (only `ensure_user` and a mint write it). An account whose `login_name` is
+its own name predates the binding: it belongs to the IAM user with its email, and
+with no such user nobody has a right through it.
+
+**One forge belongs to one ABI.** The IAM of a second installation does not know the
+people of the first one, and would end their access. A copy of an installation (a
+test, a restore) that still names the live forge must have `mode: "off"`.
+
+**When.** After each IAM change (its listener, and the store's revision for a change of
+another process) a check of who has less than before; every 5 minutes a sweep of
+each repository; every 15 minutes the sweep reads the tokens too. An access by hand on
+the forge ends at the next sweep.
+
+**A read error decides nothing.** What could not be read stays as it is, and the
+pass runs again after 10 s, then after longer waits:
+
+| Not read | What stays |
+|---|---|
+| IAM's store (its revision, asked before each act too) | everything |
+| the forge's users or repositories | everything |
+| the rights of one person | that person's access and tokens |
+| the collaborators or teams of one repository | the access to that repository |
+| the tokens of one person | that person's tokens |
+| the tokens in use (a sandbox gateway, Nexus's database) | each token that looks unused |
+| whether Nexus's moves of rights at a start are done | everything |
+
+IAM is asked again for the one person just before each act. A right that a group of the
+identity provider gives travels in the person's sign-in only: a person who would have
+the right through a mapped group keeps the access (logged as kept).
+
+**Tokens in use** come from `GitTokenUses`: the engine names those of its own
+sandboxes (`CodingEnvironmentService.held_git_tokens`), Nexus those of its coding
+environments and those that people took for their computer (`Engine.register_git_token_uses`,
+the platform module only). With nobody registered, no token is called unused. A new user
+of git tokens registers itself, or its tokens end. The time of grace starts when a sweep
+first sees the token unused, because a sandbox holds its token before anything lists it;
+Forgejo gives no creation time of a token.
+
+**Recorded.** `RepoChange` (`remove_collaborator`, or `add_collaborator` with the lower
+permission) and `GitTokenRevoked` hold the person, the repository and the reason
+(`no_right`, `read_only`, `suspended`, `removed`, `unused`), never the token. A
+token that ends for more than one repository names none. The actions are `api`'s.
+
+```yaml
+source_control:
+  forge_access:
+    mode: "enforce"             # "report": only log what the sweep would do; "off"
+    sweep_seconds: 300
+    token_sweep_seconds: 900
+    token_grace_seconds: 900
+```
+
+`mode: "report"` is the dry run: one log line for each change that a sweep would make,
+and nothing changes. Run it first on an installation with old tokens: the first sweep
+revokes each one that no environment names.
+
+**Limits.** An owner of a repository on the forge keeps it (ABI's repositories belong
+to an organization). Forgejo lists tokens with BASIC auth as the user only, so
+the token sweep sets a throwaway password for each ABI user after each start of the
+engine: with a mailer, Forgejo tells the user by email. The named forges have no user
+accounts of ABI (`NotImplementedError`): nothing runs for them, nor for a default forge
+like that.
+
+Tests: `tests/source_control_forge_access_test.py`; on a real Forgejo and a real NATS
+broker, with `git`: `tests/source_control_forge_access_live_test.py`.
 
 ## Names
 
@@ -645,13 +734,15 @@ source_control:
 
 | Method | GitHub REST |
 |---|---|
-| `ensure_user`, `find_user`, `mint_git_token`, `mint_revocable_git_token`, `revoke_git_token` | `NotImplementedError`: the adapter acts as one bot; ABI does not manage GitHub accounts, and ABI IAM decides who may act. Use `mint_repo_token` |
+| `ensure_user`, `find_user`, `list_forge_users`, `mint_git_token`, `mint_revocable_git_token`, `revoke_git_token`, `list_git_tokens` | `NotImplementedError`: the adapter acts as one bot; ABI does not manage GitHub accounts, and ABI IAM decides who may act. Use `mint_repo_token` |
 | `ensure_repo` | `GET /repos/{o}/{r}`; when missing, `create_repo` |
 | `create_repo` | `POST /orgs/{owner}/repos`, or `POST /user/repos` (`auth: token`, an owner that is not `organization` and is the token's own user, from `GET /user`). 422 "name already exists": `RepoExistsError` |
 | `Repo.empty` | GitHub has no flag: a repository with `size` 0 (KB, computed late) is empty when `GET /repos/{o}/{r}/branches?per_page=1` is empty (one read for each repository of size 0; a failed read: not empty) |
 | `list_repos` | App: `GET /installation/repositories`. Token: `GET /orgs/{organization}/repos`, else `GET /user/repos` |
 | `delete_repo` | `DELETE /repos/{o}/{r}` |
 | `add_collaborator` | `PUT /repos/{o}/{r}/collaborators/{user}` (read: `pull`, write: `push`, admin: `admin`); GitHub sends an invitation; safe to call again |
+| `remove_collaborator` | `DELETE /repos/{o}/{r}/collaborators/{user}`, then the user's open invitations. A team or the organization can still give access: `list_collaborators` shows it |
+| `list_collaborators` | `GET /repos/{o}/{r}/collaborators?affiliation=all` (maintain: `write`, triage: `read`) |
 | `list_contents`, `get_file` | `GET /repos/{o}/{r}/contents/{path}?ref=`; a file over 1 MB: `GET /git/blobs/{sha}`. A directory in `get_file`: `ValidationError`. 404 "This repository is empty.": `list_contents` gives `[]` |
 | `upsert_file` | Contents API `PUT`, with the blob `sha` when the file exists; on a 409 or 422 sha race, read again and try once more |
 | `upsert_files` | One commit with the Git Data API: the ref, its commit and tree, a blob for each file, a tree on the base tree (`sha: null` deletes; the delete of a missing path is dropped), the commit (author when given), the ref moved with `force: false`. 422 "not a fast forward": start again, 3 times at most. A path in the base tree keeps its mode (`100755`, `120000`), read with `GET /git/trees/{sha}` once for each folder on the way; a new path gets `100644` |
@@ -730,12 +821,14 @@ source_control:
 
 | Method | GitLab REST v4 |
 |---|---|
-| `ensure_user`, `find_user`, `mint_git_token`, `mint_revocable_git_token`, `revoke_git_token` | `NotImplementedError`: ABI does not manage GitLab accounts; the adapter acts as one bot |
+| `ensure_user`, `find_user`, `list_forge_users`, `mint_git_token`, `mint_revocable_git_token`, `revoke_git_token`, `list_git_tokens` | `NotImplementedError`: ABI does not manage GitLab accounts; the adapter acts as one bot |
 | `ensure_repo` | `GET /projects/{id}`; when it is missing, `create_repo` |
 | `create_repo` | With `group` set, an `owner` other than it or one of its subgroups is `ValidationError`. `GET /namespaces/{owner}`, then `POST /projects` (`namespace_id`, `path`, `name`, `visibility`, `initialize_with_readme`). "has already been taken" (any letter case) is `RepoExistsError` |
 | `list_repos` | `group` set: `GET /groups/{group}/projects?include_subgroups=true`; else `GET /projects?membership=true&min_access_level=30`. All pages (`X-Next-Page`), at most 1,000. A project in a subgroup (`a/b/c`) has the subgroup as its owner (`a/b`); a path deeper than 20 owner segments is left out |
 | `delete_repo` | `DELETE /projects/{id}` |
 | `add_collaborator` | `GET /users?username=`, then `POST /projects/{id}/members` (read 20, write 30, admin 40); 409 (a member already): `PUT /projects/{id}/members/{user_id}` |
+| `remove_collaborator` | `DELETE /projects/{id}/members/{user_id}` (404: not a member). A group can still give access: `list_collaborators` shows it |
+| `list_collaborators` | `GET /projects/{id}/members/all`, the highest level of each |
 | `list_contents` | `GET /projects/{id}/repository/tree?path=&ref=`, all pages |
 | `get_file` | `GET /projects/{id}/repository/files/{path}?ref=` (the default branch when no ref), base64; a file that is not UTF-8 is binary |
 | `upsert_file`, `upsert_files` | One commit: `POST /projects/{id}/repository/commits`; each path `create` or `update` by whether it exists on the branch (`HEAD …/repository/files/{path}`), `delete` only for a path that exists. A 400 race ("already exists", "doesn't exist"): read again and try once more |

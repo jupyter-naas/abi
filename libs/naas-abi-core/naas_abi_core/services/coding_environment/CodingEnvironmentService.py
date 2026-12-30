@@ -837,7 +837,7 @@ class CodingEnvironmentService(ServiceBase):
                 logger.warning(
                     f"coding_environment: environment {workspace_id} is deleted by "
                     f"another principal than its owner; its git tokens "
-                    f"{', '.join(tokens)} stay until their owner revokes them"
+                    f"{', '.join(tokens)} stay until the engine's forge access sweep revokes them"
                 )
             else:
                 self._revoke_git_tokens(tokens, strict=True)
@@ -874,6 +874,24 @@ class CodingEnvironmentService(ServiceBase):
             self._adapter.list_all_environments(),
             lambda env: [self._owners.get(env.id, UNKNOWN_OWNER), env.id],
         )
+
+    def held_git_tokens(self) -> set[str]:
+        """The names of the ``user`` git tokens in every sandbox of this backend, for
+        the engine's own sweep of the unused ones (``source_control.forge_access``).
+        In process only, and not filtered by IAM: a token that this leaves out is
+        revoked. So a facade on another engine's service, which cannot name them
+        all, raises. A backend without sandboxes is given no token by name."""
+        if isinstance(self._adapter, ISandboxAdapter):
+            return {
+                name
+                for environment in self._adapter.list_all_environments()
+                for name in self._adapter.git_token_names(workspace_id=environment.id)
+            }
+        if not self._guard.enforcing:
+            raise CodingEnvironmentError(
+                "Only the engine that owns the environments knows their git tokens"
+            )
+        return set()
 
     def get_status(self, *, workspace_id: str) -> WorkspaceStatus:
         self._check("GetStatus", workspace_id)

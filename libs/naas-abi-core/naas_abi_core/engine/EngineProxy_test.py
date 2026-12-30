@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from unittest.mock import MagicMock
+
 import pytest
 from naas_abi_core.engine.EngineProxy import EngineProxy
 from naas_abi_core.engine.IEngine import IEngine
@@ -452,6 +454,21 @@ def test_engine_proxy_grants_agent_session_without_declared_dependency():
         module_name="test_module",
         module_dependencies=ModuleDependencies(modules=[], services=[]),
     ).services.agent_session_available()
+
+
+def test_only_the_unlocked_proxy_names_the_git_tokens_in_use():
+    engine = MagicMock()
+    deps = ModuleDependencies(modules=[], services=[])
+    uses = object()
+    locked = EngineProxy(engine=engine, module_name="m", module_dependencies=deps)
+    with pytest.raises(PermissionError, match="not the platform module"):
+        locked.register_git_token_uses("m", uses)
+    engine.register_git_token_uses.assert_not_called()
+    unlocked = EngineProxy(
+        engine=engine, module_name="naas_abi", module_dependencies=deps, unlocked=True
+    )
+    unlocked.register_git_token_uses("nexus", uses)
+    engine.register_git_token_uses.assert_called_once_with("nexus", uses)
 
 
 def test_only_the_unlocked_proxy_reaches_the_engines_service_credentials():

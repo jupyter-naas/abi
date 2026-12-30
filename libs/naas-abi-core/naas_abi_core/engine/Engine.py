@@ -133,6 +133,9 @@ class Engine(IEngine):
         return self.__instance_id
 
     def __init__(self, configuration: str | None = None):
+        self.__forge_access: Any = None
+        self.__forge_access_lock = threading.Lock()
+        self.__git_token_uses: dict[str, Any] = {}
         self.__instance_id = uuid4().hex
         # Load configuration
         self.__configuration = EngineConfiguration.load_configuration(configuration)
@@ -314,6 +317,7 @@ class Engine(IEngine):
         if claim is Claim.SERVING:
             self.__start_agent_sessions()
             self.__start_work()
+            self.__start_forge_access()
         if self.__ownership is not None and claim is Claim.SERVING:
             self.__ownership.keep(on_fenced=self.__fence, on_restored=self.__restore)
         elif self.__ownership is not None and claim is Claim.STANDBY:
@@ -833,6 +837,8 @@ class Engine(IEngine):
         work lease's own renewals and expiry keep the stage engine to one
         process meanwhile."""
         self.__stop_serving()
+        self.__halt_forge_access()
+        self.__switch_work(self.__stop_forge_access)
         self.__switch_work(self.__stop_work)
 
     def __lost(self) -> None:
@@ -843,6 +849,7 @@ class Engine(IEngine):
             _terminate_process,
         )
 
+        self.__halt_forge_access()
         stopped = self.__switch_work(
             lambda: self.__stop_work(timeout=WORK_LOST_STOP_SECONDS)
         )
@@ -860,6 +867,7 @@ class Engine(IEngine):
         fence started has ended."""
         self.__serve()
         self.__switch_work(self.__start_work)
+        self.__switch_work(self.__start_forge_access)
 
     def __switch_work(self, change: Callable[[], None]) -> Future[None]:
         """Runs a start or a stop of the work host in one background thread, in
@@ -873,19 +881,24 @@ class Engine(IEngine):
             return self.__work_switch.submit(change)
 
     def __stop_work_switch(self) -> None:
-        """At shutdown: the work host stops after each start and stop queued by the
-        lease callbacks, then the switch's thread ends."""
+        """At shutdown: the work host and the forge access stop after each start and
+        stop queued by the lease callbacks, then the switch's thread ends."""
         lock = getattr(self, "_Engine__work_switch_lock", None)
         if lock is None:  # an engine that was never made with __init__
             self.__stop_work()
             return
+
+        def stop() -> None:
+            self.__stop_forge_access()
+            self.__stop_work()
+
         with lock:
             switch, self.__work_switch = self.__work_switch, None
         if switch is None:
-            self.__stop_work()
+            stop()
             return
         try:
-            switch.submit(self.__stop_work).result()
+            switch.submit(stop).result()
         finally:
             switch.shutdown(wait=True)
 
@@ -897,6 +910,7 @@ class Engine(IEngine):
         self.__start_jobs()
         self.__start_agent_sessions()
         self.__start_work()
+        self.__start_forge_access()
         self.__backfill_collection_models()
 
     def serve_agent_sessions(self) -> None:
@@ -915,6 +929,58 @@ class Engine(IEngine):
         one that holds the work lease answers; the others answer "unavailable"."""
         if self.__configuration.nats is None:
             self.__start_work()
+            self.__start_forge_access()
+
+    def register_git_token_uses(self, name: str, uses: Any) -> None:
+        """Who else holds git tokens that ABI minted (``forge_access.GitTokenUses``):
+        the platform module registers Nexus's environments. Asked by the engine that
+        serves, before it calls a token unused."""
+        with self.__forge_access_lock:
+            self.__git_token_uses[name] = uses
+            if self.__forge_access is not None:
+                self.__forge_access.add_uses(name, uses)
+
+    def __start_forge_access(self) -> None:
+        """The forge follows IAM when a right ends, from the one engine that serves:
+        it needs the forge's own adapter and IAM's own store."""
+        services = self.__services
+        if not (services.source_control_available() and services.iam_available()):
+            return
+        source_control, iam = services.source_control, services.iam
+        configured = self.__configuration.services.source_control
+        if (
+            configured is None
+            or getattr(source_control.adapter, "forwards_forges", False)
+            or not hasattr(iam, "authorization_revision")
+        ):
+            return
+        from naas_abi_core.services.source_control.forge_access_host import (
+            ForgeAccessHost,
+            SandboxGitTokens,
+        )
+
+        with self.__forge_access_lock:
+            if self.__forge_access is not None:
+                return
+            uses = dict(self.__git_token_uses)
+            if services.coding_environment_available():
+                uses["sandboxes"] = SandboxGitTokens(services.coding_environment)
+            self.__forge_access = ForgeAccessHost(
+                source_control, iam, configured.forge_access.settings(), uses
+            )
+            self.__forge_access.start()
+
+    def __halt_forge_access(self) -> None:
+        """At once, and without a wait: nothing more is taken from the forge."""
+        host = getattr(self, "_Engine__forge_access", None)
+        if host is not None:
+            host.halt()
+
+    def __stop_forge_access(self) -> None:
+        with self.__forge_access_lock:
+            host, self.__forge_access = self.__forge_access, None
+        if host is not None:
+            host.stop()
 
     def __start_work(self) -> None:
         """Serve the work service from this engine once it holds the work lease:
@@ -1238,6 +1304,7 @@ class Engine(IEngine):
             set_default_agent_checkpointer(None)
         # Agent turns end "interrupted" while this engine still holds the lease.
         self.__stop_agent_sessions()
+        self.__halt_forge_access()
         # The work lease goes with it: a standby adopts, then serves.
         self.__stop_work_switch()
         # Free the lease before draining: a standby takes over while this engine
