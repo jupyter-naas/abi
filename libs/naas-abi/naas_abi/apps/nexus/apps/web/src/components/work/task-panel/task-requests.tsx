@@ -10,6 +10,7 @@ import { useCallback, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { ExternalLink } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { CutNote } from '@/components/agent-session/cut-note';
 import { PermissionChoices, QuestionForm, type SendAnswer } from '@/components/agent-session/request-cards';
 import { useAgentSession } from '@/components/agent-session/use-agent-session';
 import { Button } from '@/components/ui/button';
@@ -81,7 +82,7 @@ function OwnRequests({ panel, sessionId, agent, sessionsApi }: { panel: PanelSta
     [sessionId, sessionsApi, tView],
   );
   const link = (
-    <Link href={agentSessionPath(panel.workspaceId, sessionId)} className="work-panel-link-button" data-testid="work-request-session">
+    <Link href={agentSessionPath(panel.workspaceId, sessionId)} className="work-panel-link-button touch-target" data-testid="work-request-session">
       <ExternalLink size={12} aria-hidden="true" />
       {t('openSession')}
     </Link>
@@ -118,21 +119,30 @@ function OneRequest({ request, view, agent, onAnswer, link }: { request: AgentRe
         title={runs ? t('wantsToRun', { agent }) : t('asksPermission', { agent })}
         reason={reason}
         command={command ?? undefined}
-        actions={<PermissionChoices request={request} onAnswer={onAnswer} />}
-      />
+        actions={
+          <>
+            <PermissionChoices request={request} onAnswer={onAnswer} />
+            {link}
+          </>
+        }
+      >
+        {(request.truncated || step?.truncated) && <CutNote />}
+      </RequestCard>
     );
   }
   if (request.kind === 'question') {
     const page = safeLink(request.url);
     return (
       <RequestCard data-testid="work-request" title={t('asks', { agent })} reason={request.message || undefined}>
+        {request.truncated && <CutNote />}
         {page && (
-          <a className="work-panel-link-button" href={page} target="_blank" rel="noopener noreferrer">
+          <a className="work-panel-link-button touch-target" href={page} target="_blank" rel="noopener noreferrer">
             <ExternalLink size={12} aria-hidden="true" />
             {t('openLink')}
           </a>
         )}
         <QuestionForm request={request} onAnswer={onAnswer} />
+        {link}
       </RequestCard>
     );
   }

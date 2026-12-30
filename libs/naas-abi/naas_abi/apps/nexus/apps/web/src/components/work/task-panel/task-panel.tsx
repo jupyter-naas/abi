@@ -39,8 +39,9 @@ import { errorMessage, isWorkError } from '@/lib/work/api';
 import { readsOf } from '@/lib/work/changes';
 import { needsYou, runsHere, taskLine, mergeTask, workflowIndex, workflowOfTask, type TaskMap } from '@/lib/work/board-model';
 import { columnOrder, neighbours, readBoardOrder } from '@/lib/work/board-order';
+import { failedLanding } from '@/lib/work/landing';
 import { canSendBack } from '@/lib/work/task-changes';
-import { canApprove, isLiveRun, manualAgents, panelActions, runsInOrder } from '@/lib/work/task-panel';
+import { approvingEdges, isLiveRun, manualAgents, panelActions, runsInOrder } from '@/lib/work/task-panel';
 import { may, type Run, type Task, type TaskState } from '@/lib/work/types';
 import { LandingAlert } from './landing-alert';
 import { NothingToLand } from './nothing-to-land';
@@ -233,7 +234,7 @@ export function TaskPanel({
   const needs =
     task && definition ? needsYou(task, definition, { state, allowed, waiting: new Set(sessionsOf(mineAsk)) }) : null;
   const line = task ? taskLine(task, definition, state, needs) : null;
-  const sign = landing.value?.landing?.status === 'failed' ? 'fail' : (line?.sign ?? 'wait');
+  const sign = task && failedLanding(landing.value?.landing, definition, task.stage) ? 'fail' : (line?.sign ?? 'wait');
   // A task with no agent at work may be held: only the board's read says so.
   const idle = task !== null && !runsHere(task, state).some(isLiveRun);
   useEffect(() => {
@@ -400,8 +401,8 @@ export function TaskPanel({
     </>
   );
   const shownRun = openRun !== null ? (runs.find((run) => run.id === openRun && run.session_id) ?? null) : null;
-  const reviews = canSendBack(allowed, definition, task.stage) || canApprove(allowed, definition, task.stage);
-  // On Changes, the review is the box at the end; else a note, and the way on.
+  const reviews = canSendBack(allowed, definition, task.stage) || approvingEdges(allowed, definition, task.stage).length > 0;
+  // On Changes, the review is the box at the end; without one, the next step, a note and the way on.
   const footer = shownRun === null && !(tab === 'changes' && reviews);
   const mySession = runsInOrder(runs).find((run) => isLiveRun(run) && ownsRun(run, readSessions, you) === true)?.session_id ?? null;
   const move = <MoveMenu panel={panel} open={moveOpen} onOpenChange={setMoveOpen} />;
@@ -455,7 +456,7 @@ export function TaskPanel({
             {asking.map((run) => (
               <RunRequests key={run.id} panel={panel} run={run} owner={ownsRun(run, readSessions, you)} sessionsApi={sessions} />
             ))}
-            {tab !== 'changes' && (
+            {!(tab === 'changes' && reviews) && (
               <NextStep panel={panel} needs={needs} held={known?.held ?? null} starting={starting} onStart={(agent) => void start(agent)} onChanges={() => show('changes')} />
             )}
           </div>

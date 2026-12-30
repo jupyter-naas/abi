@@ -5,7 +5,6 @@ import {
   afterCandidates,
   approvingEdges,
   authorLabel,
-  canApprove,
   fileRefusal,
   formatSize,
   historyInOrder,
@@ -22,6 +21,7 @@ import {
 } from './task-panel';
 import { FAKE_DEFINITION, fakeEvent, fakeNote, fakeRun, fakeTask } from './work.testkit';
 import { registerTestCatalog } from '@/i18n/testing';
+import type { WorkflowDefinition } from './types';
 
 registerTestCatalog();
 
@@ -76,19 +76,22 @@ describe('the file limits, before the upload', () => {
 });
 
 describe('Approve', () => {
-  it("shows only for a column with a person's gate and a caller who holds ApproveStage", () => {
-    expect(canApprove(['ApproveStage'], FAKE_DEFINITION, 'qa')).toBe(true);
-    expect(canApprove(['MoveTask'], FAKE_DEFINITION, 'qa')).toBe(false);
-    expect(canApprove(null, FAKE_DEFINITION, 'qa')).toBe(false);
+  const to = (allowed: string[] | null, stage: string, definition: WorkflowDefinition | null = FAKE_DEFINITION) =>
+    approvingEdges(allowed, definition, stage).map((edge) => edge.to);
+
+  it("is for a column with a person's gate, and a caller who holds ApproveStage", () => {
+    expect(to(['ApproveStage'], 'qa')).toEqual(['done']);
+    expect(to(['MoveTask'], 'qa')).toEqual([]);
+    expect(to(null, 'qa')).toEqual([]);
     // Scoping → Review is the agents'.
-    expect(canApprove(['ApproveStage'], FAKE_DEFINITION, 'scoping')).toBe(false);
+    expect(to(['ApproveStage'], 'scoping')).toEqual([]);
     // An agents' edge marked `approves` is not a person's to take.
-    expect(canApprove(['ApproveStage'], FAKE_DEFINITION, 'review')).toBe(false);
-    expect(canApprove(['ApproveStage'], null, 'qa')).toBe(false);
+    expect(to(['ApproveStage'], 'review')).toEqual([]);
+    expect(to(['ApproveStage'], 'qa', null)).toEqual([]);
   });
 
-  it('gives the gates of the column', () => {
-    expect(approvingEdges(FAKE_DEFINITION, 'qa').map((edge) => edge.to)).toEqual(['done']);
+  it('is not for the edge of a person that starts the work: nothing is built yet', () => {
+    expect(to(['ApproveStage'], 'incoming')).toEqual([]);
   });
 });
 

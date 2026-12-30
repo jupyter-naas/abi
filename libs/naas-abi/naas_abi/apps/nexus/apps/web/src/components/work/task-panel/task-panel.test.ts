@@ -29,7 +29,7 @@ import { WorkApiError, type WorkApi } from '@/lib/work/api';
 import type { AgentSessionsApi } from '@/lib/agent-sessions/api';
 import { followChanges } from '@/lib/work/changes';
 import type { Project, Task, TaskDetail, TaskLandingState } from '@/lib/work/types';
-import { fakeDetail, fakeEvent, fakeLanding, fakeRun, fakeTask, fakeWorkflow } from '@/lib/work/work.testkit';
+import { FAKE_DEFINITION, fakeDetail, fakeEvent, fakeLanding, fakeRun, fakeTask, fakeWorkflow } from '@/lib/work/work.testkit';
 import { MAX_FILE_BYTES } from '@/lib/work/task-panel';
 import { CHANGES_READ_DELAY_MS } from './use-changes';
 import { TaskPanel, type TaskPanelProps } from './task-panel';
@@ -307,6 +307,43 @@ describe('TaskPanel: Approve', () => {
     const { api } = fakeApi(fakeDetail(task({ stage: 'review', allowed: [...MEMBER, 'ApproveStage'] })));
     await render(api);
     expect($('work-approve')).toBeNull();
+  });
+});
+
+describe('TaskPanel: a landing that failed', () => {
+  const failing = async (stage: string) => {
+    const { api } = fakeApi(fakeDetail(task({ stage, allowed: [...MEMBER, 'ApproveStage'] })));
+    const definition = { ...FAKE_DEFINITION, columns: FAKE_DEFINITION.columns.map((column) => ({ ...column, lands: column.final })) };
+    api.workflows.mockResolvedValue({ items: [fakeWorkflow({ definition })], allowed: [] });
+    api.landing.mockImplementation(async (id: number) => ({ ...landingState(id), landing: fakeLanding(id, { status: 'failed', error: 'The checks failed.' }) }));
+    await render(api);
+  };
+  const sign = () => document.querySelector('[aria-current="step"] [data-state-sign]')?.getAttribute('data-state-sign');
+
+  it('is red in the column that lands, and no more once the task went back', async () => {
+    await failing('done');
+    expect($('work-landing-failed')).not.toBeNull();
+    const red = sign();
+    await mounted!.unmount();
+    await failing('qa');
+    expect($('work-landing-failed')).toBeNull();
+    expect([red, sign()]).toEqual(['fail', 'need']);
+  });
+});
+
+describe('TaskPanel: the Changes tab', () => {
+  const changes = async (stage: string, allowed: string[]) => {
+    const { api } = fakeApi(fakeDetail(task({ stage, allowed })));
+    await render(api, { initialTab: 'changes' });
+    return { box: $('work-review') !== null, step: $('work-next-step') !== null, note: document.querySelector('.work-panel-footer')?.hasAttribute('hidden') === false };
+  };
+
+  it('has the review box, or else the next step and the note field: never neither', async () => {
+    // What waits is an approval of what was built: the box has it.
+    expect(await changes('qa', [...MEMBER, 'ApproveStage'])).toEqual({ box: true, step: false, note: false });
+    await mounted!.unmount();
+    // A person's edge that starts the work: nothing is built, so nothing to review.
+    expect(await changes('incoming', [...MEMBER, 'ApproveStage'])).toMatchObject({ box: false, note: true });
   });
 });
 

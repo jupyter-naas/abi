@@ -15,7 +15,7 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { dropMove, listWindow, type BoardColumn, type ListRow } from '@/lib/work/board-model';
 import type { Task } from '@/lib/work/types';
-import { takesNewTask, type BoardViewProps } from './columns-view';
+import type { BoardViewProps } from './columns-view';
 import { DRAG_ANNOUNCEMENTS, DROP_ANIMATION, boardCollisions, columnDropKey, parseDropId, taskKey, useCardSensors } from './drag';
 import { TaskRowBody, useCardName, type CardInfo, type CardLook } from './task-card';
 
@@ -29,6 +29,7 @@ export function ListView({
   columns,
   rows,
   focusSeq,
+  open,
   phone = false,
   onFold,
   onFoldGroup,
@@ -38,6 +39,8 @@ export function ListView({
   rows: ListRow[];
   /** Grows when a key selects a task: the list scrolls to it and focuses it. */
   focusSeq: number;
+  /** The task open beside the list: its row comes in sight, once. */
+  open: number | null;
   /** A phone's rows, and its strip of stages. */
   phone?: boolean;
   onFold: (taskId: number) => void;
@@ -61,18 +64,35 @@ export function ListView({
     return () => observer?.disconnect();
   }, []);
 
-  // A key selected a task: bring its row in sight, then focus it.
-  useEffect(() => {
-    const element = scroller.current;
-    if (!element || selected === null || focusSeq === 0) return;
-    const index = rows.findIndex((row) => row.kind === 'task' && row.task.id === selected);
-    if (index < 0) return;
+  const placeOf = (id: number | null) => (id === null ? -1 : rows.findIndex((row) => row.kind === 'task' && row.task.id === id));
+  /** Bring the row at `index` in sight: only the rows in sight are in the page, so no row scrolls itself there. */
+  const reveal = (element: HTMLDivElement, index: number) => {
     const top = index * rowPx;
     if (top < element.scrollTop) element.scrollTop = top;
     else if (top + rowPx > element.scrollTop + element.clientHeight) {
       element.scrollTop = top + rowPx - element.clientHeight;
     }
     setView({ top: element.scrollTop, height: element.clientHeight || 800 });
+  };
+
+  // A link may open any task of the list. Once for each: the person scrolls on from there.
+  const revealed = useRef<number | null>(null);
+  const openAt = placeOf(open);
+  useEffect(() => {
+    if (open === null) revealed.current = null;
+    if (!scroller.current || openAt < 0 || revealed.current === open) return;
+    revealed.current = open;
+    reveal(scroller.current, openAt);
+    // A task that opens, not each new read of the rows.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, openAt]);
+
+  // A key selected a task: bring its row in sight, then focus it.
+  useEffect(() => {
+    const element = scroller.current;
+    const index = placeOf(selected);
+    if (!element || index < 0 || focusSeq === 0) return;
+    reveal(element, index);
     const frame = requestAnimationFrame(() =>
       element.querySelector<HTMLElement>(`[data-work-row][data-task-id="${selected}"]`)?.focus({ preventScroll: true }),
     );
@@ -86,7 +106,7 @@ export function ListView({
 
   const { onNewTask } = props;
   const newTaskIn = (column: BoardColumn | undefined) =>
-    onNewTask && column && takesNewTask(column) ? () => onNewTask(column) : null;
+    onNewTask && column && props.takesNewTask(column) ? () => onNewTask(column) : null;
 
   const onDragStart = (event: DragStartEvent) => {
     const target = parseDropId(event.active.id);

@@ -810,6 +810,17 @@ export function stageSteps(
   );
 }
 
+/**
+ * The subtasks that a task counts ("2 of 4 done"), of those in `tasks`: an archived one is off the
+ * board and counts no more, unless the task is archived with it.
+ */
+export function countedSubtasks(task: Pick<Task, 'subtask_ids' | 'archived_at'>, tasks: TaskMap | null): Task[] {
+  return task.subtask_ids.flatMap((id) => {
+    const subtask = tasks?.get(id);
+    return subtask && (subtask.archived_at === null || task.archived_at !== null) ? [subtask] : [];
+  });
+}
+
 // -- the List view -----------------------------------------------------------------------
 
 export type ListRow =

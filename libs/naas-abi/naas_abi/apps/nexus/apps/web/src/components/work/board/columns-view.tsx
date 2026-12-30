@@ -53,11 +53,8 @@ export interface BoardViewProps {
   onLift: (lifted: boolean) => void;
   /** Make a task in this column; null: the caller may make none. */
   onNewTask: ((column: BoardColumn) => void) | null;
-}
-
-/** Whether a new task may start in the column: a stage of a workflow, not its last. */
-export function takesNewTask(column: Pick<BoardColumn, 'final' | 'ids'>): boolean {
-  return !column.final && column.ids.size > 0;
+  /** Whether a new task may start in the column: a stage, not the last one, of a project the caller may add to. */
+  takesNewTask: (column: BoardColumn) => boolean;
 }
 
 export function ColumnsView({ columns, ...props }: BoardViewProps & { columns: BoardColumn[] }) {
@@ -192,7 +189,7 @@ const ColumnView = memo(function ColumnView({
             {tr('showMore', { count: Math.min(more, CARDS_PER_COLUMN), more })}
           </Button>
         )}
-        {onNewTask && takesNewTask(column) && (
+        {onNewTask && props.takesNewTask(column) && (
           <Button
             variant="ghost"
             size="sm"

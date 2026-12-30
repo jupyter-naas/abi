@@ -190,6 +190,7 @@ export const TaskRowBody = memo(function TaskRowBody({
           </button>
         ) : null}
       </span>
+      <span className="work-row-progress">{fields.has('stage') && <Progress info={info} />}</span>
       <span className="work-row-line" title={line.title ?? undefined} data-needs={info.needs?.kind} data-sign={line.sign}>
         {(fields.has('state') || stage) && (
           <>

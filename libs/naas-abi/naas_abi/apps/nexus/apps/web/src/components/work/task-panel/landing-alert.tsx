@@ -2,7 +2,7 @@
 
 /**
  * A landing that failed, at the top of the task on each tab: why, in the words of the forge or of git,
- * and the way on. When git refused the work, the next step is to send it back to its builder, with the
+ * and the way on. It shows in the column that lands only. When git refused the work, the next step is to send it back to its builder, with the
  * reason as a note; else it is to try again.
  */
 import { useRef, useState } from 'react';
@@ -11,39 +11,42 @@ import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { RequestCard } from '@/components/ui/request-card';
 import { Spinner } from '@/components/ui/spinner';
+import { failedLanding } from '@/lib/work/landing';
 import { buildColumn } from '@/lib/work/task-changes';
 import { columnLabel } from '@/lib/work/task-panel';
 import { may, type TaskLandingState } from '@/lib/work/types';
 import type { PanelState } from './panel-state';
-import { newId, type Read } from './use-changes';
+import type { Read } from './use-changes';
 import { useLandingActions } from './use-landing-actions';
 
 export function LandingAlert({ panel, landing }: { panel: PanelState; landing: Read<TaskLandingState> }) {
   const t = useTranslations('work.landing');
-  const { api, task, definition, allowed } = panel;
+  const { api, task, detail, definition, allowed } = panel;
   const { buttons, busy, act, refused, dialog } = useLandingActions(panel, landing);
   const [sending, setSending] = useState(false);
-  // One key for this failure: sent again after an error, it writes one note and moves the task once.
-  const key = useRef<string | null>(null);
-  const result = landing.value?.landing;
-  if (result?.status !== 'failed') return null;
+  // The failure whose note is written: tried again after an error, the move alone is left.
+  const noted = useRef<string | null>(null);
+  const result = failedLanding(landing.value?.landing, definition, task.stage);
+  if (!result) return null;
 
   const build = buildColumn(definition);
   const canSendBack = build !== null && build !== task.stage && may(allowed, 'MoveTask') && may(allowed, 'AddNote');
   const sendBack = async () => {
-    if (sending) return;
+    if (sending || build === null) return;
     setSending(true);
     try {
-      // The builder reads the notes of the task: the reason goes with it.
-      key.current ??= newId();
+      // The builder reads the notes of the task when it starts: the reason is there before the move.
       const body = t('failed.note', { reason: result.error ?? t('failed.noReason') });
-      await api.sendBack(task.id, { body, comments: [], idempotency_key: key.current });
-      // Sent: the next failure of this task is another round.
-      key.current = null;
+      const written = detail.notes.some((note) => note.by_you && note.body.trim() === body.trim() && Date.parse(note.created_at) >= Date.parse(result.started_at));
+      if (noted.current !== result.started_at && !written) await api.addNote(task.id, body);
+      noted.current = result.started_at;
+      // A review's send back is refused in the column that lands: there, a person moves the task.
+      await api.moveTask(task.id, build);
       landing.reload();
       panel.done();
     } catch (error) {
       panel.report(error, t('failed.notSentBack'));
+      panel.reload();
     } finally {
       setSending(false);
     }

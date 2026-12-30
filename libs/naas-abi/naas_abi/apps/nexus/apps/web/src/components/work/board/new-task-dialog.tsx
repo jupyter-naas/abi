@@ -26,6 +26,15 @@ export function creatableProjects(projects: readonly Project[] | null | undefine
   return (projects ?? []).filter((project) => project.allowed.includes('CreateTask'));
 }
 
+type WorkflowOf = (project: Project) => Workflow | null;
+
+/** The stage that the board's column is in the project's workflow, when a new task may start there: not at its end. */
+export function startStage(project: Project | null, column: Pick<BoardColumn, 'ids'> | null, workflowOf?: WorkflowOf): string | null {
+  const workflow = project && workflowOf?.(project);
+  const id = workflow ? column?.ids.get(workflow.id) : undefined;
+  return workflow?.definition?.columns.some((item) => item.id === id && !item.final) ? (id ?? null) : null;
+}
+
 function newKey(): string {
   return typeof crypto !== 'undefined' && 'randomUUID' in crypto
     ? crypto.randomUUID()
@@ -44,19 +53,21 @@ export function NewTaskDialog({
   api: WorkApi;
   /** The projects the caller may make a task in. */
   projects: Project[];
-  /** The project to start with (the board's filter), when the caller may make a task there. */
+  /** The project to start with (the board's filter), when the caller may make a task there and its workflow has `column`. */
   project: number | null;
-  /** The board's column the person started from: the stage to start with, where the workflow has it. */
+  /** The board's column the person started from: the stage to start with. The project is one that has it. */
   column?: Pick<BoardColumn, 'ids'> | null;
   /** The workflow a new task of the project follows. */
-  workflowOf?: (project: Project) => Workflow | null;
+  workflowOf?: WorkflowOf;
   onCreated: (task: Task) => void;
   onClose: () => void;
 }) {
   const t = useTranslations('work.newTask');
   const tCommon = useTranslations('common');
   const ids = { project: useId(), stage: useId(), title: useId(), description: useId() };
-  const first = projects.find((p) => p.id === project) ?? projects[0] ?? null;
+  const named = projects.find((p) => p.id === project) ?? null;
+  const starts = (item: Project) => startStage(item, column, workflowOf) !== null;
+  const first = (column && !(named && starts(named)) ? projects.find(starts) : null) ?? named ?? projects[0] ?? null;
   const [projectId, setProjectId] = useState<number | null>(first?.id ?? null);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -73,8 +84,7 @@ export function NewTaskDialog({
   const workflow = (chosen && workflowOf?.(chosen)) ?? null;
   // A task does not start at its end.
   const stages = (workflow?.definition?.columns ?? []).filter((item) => !item.final);
-  const fromColumn = workflow ? column?.ids.get(workflow.id) : undefined;
-  const stage = workflow && picked?.workflow === workflow.id ? picked.stage : stages.some((item) => item.id === fromColumn) ? (fromColumn as string) : '';
+  const stage = workflow && picked?.workflow === workflow.id ? picked.stage : (startStage(chosen, column, workflowOf) ?? '');
 
   const refusal = fileRefusal(files, 0);
   const ready = refusal === null && projectId !== null && title.trim().length > 0 && !busy;

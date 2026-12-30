@@ -70,6 +70,37 @@ describe('PullRequestCard: a refused Discard', () => {
   });
 });
 
+describe('PullRequestCard: a landing that failed', () => {
+  const failed = (stage: string): { panel: PanelState; landing: Read<TaskLandingState>; openPullRequest: ReturnType<typeof vi.fn> } => {
+    const { panel, landing } = setUp(vi.fn());
+    const openPullRequest = vi.fn(async () => landing.value!);
+    const pull = { task_id: 7, number: null, url: null, repository: null, state: null, head: '', base: '', head_commit: null, mergeable: null, checks: [], read_at: null, reason: 'The host does not answer.', failed: true, held_reason: null };
+    return {
+      openPullRequest,
+      panel: { ...panel, api: { openPullRequest } as unknown as WorkApi, task: fakeTask(7, { stage }), definition: { ...DEFINITION, columns: DEFINITION.columns.map((column) => (column.id === 'qa' ? { ...column, pull_request: true } : column)) } },
+      landing: { ...landing, value: { ...landing.value!, lands: true, landing: fakeLanding(7, { status: 'failed', error: 'The checks failed.' }), pull_request: pull as unknown as TaskLandingState['pull_request'] } },
+    };
+  };
+  const ids = () => [...mounted!.host.querySelectorAll('button')].map((button) => button.dataset.testid);
+
+  it('leaves Retry and the reason to the alert in the column that lands', async () => {
+    const { panel, landing } = failed('done');
+    mounted = await mount(PullRequestCard, { panel, landing });
+    expect(ids()).toEqual([]);
+    expect(mounted.host.textContent).not.toContain('The checks failed.');
+  });
+
+  it('opens the pull request again after the task went back, and says what happened last', async () => {
+    const { panel, landing, openPullRequest } = failed('qa');
+    mounted = await mount(PullRequestCard, { panel, landing });
+    expect(mounted.host.textContent).toContain('The checks failed.');
+    expect(ids()).toEqual(['work-pr-retry']);
+    await mounted.click(mounted.host.querySelector('[data-testid="work-pr-retry"]'));
+    await mounted.flush();
+    expect(openPullRequest).toHaveBeenCalledWith(7);
+  });
+});
+
 describe('PullRequestCard: a task with nothing to land', () => {
   it('says so, not Landed, with no Land and no Retry', async () => {
     const { panel, landing } = setUp(vi.fn());

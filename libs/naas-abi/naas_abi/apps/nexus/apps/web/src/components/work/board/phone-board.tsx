@@ -3,7 +3,7 @@
 /**
  * The board on a phone: one list, the tasks that need the person first, then those an agent works
  * on, those that failed, those that wait, and those that are done. A stage is a word in each entry;
- * the List view has the stages. A move is in the task ("Move to").
+ * the List view has the stages. The bar's order holds in each group. A move is in the task ("Move to").
  */
 import { memo, useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
@@ -16,7 +16,17 @@ import { TaskEntryBody, useCardName, type CardInfo, type CardLook } from './task
 /** The entries a group shows before "Show more". */
 const ENTRIES_PER_GROUP = 50;
 
-export function PhoneBoard({ tasks, infoOf, look, onOpen }: { tasks: readonly Task[] } & Pick<BoardViewProps, 'infoOf' | 'look' | 'onOpen'>) {
+export function PhoneBoard({
+  tasks,
+  sorted,
+  infoOf,
+  look,
+  onOpen,
+}: {
+  tasks: readonly Task[];
+  /** `tasks` are in the order that the person chose; else the newest change comes first. */
+  sorted: boolean;
+} & Pick<BoardViewProps, 'infoOf' | 'look' | 'onOpen'>) {
   const groups = useMemo(() => {
     const found = new Map<TaskSign, CardInfo[]>(TASK_SIGNS.map((sign) => [sign, []]));
     for (const task of tasks) {
@@ -24,9 +34,9 @@ export function PhoneBoard({ tasks, infoOf, look, onOpen }: { tasks: readonly Ta
       found.get(info.line.sign)?.push(info);
     }
     // The newest change first: what a person comes back for.
-    for (const list of found.values()) list.sort((a, b) => b.task.updated_at.localeCompare(a.task.updated_at) || b.task.id - a.task.id);
+    if (!sorted) for (const list of found.values()) list.sort((a, b) => b.task.updated_at.localeCompare(a.task.updated_at) || b.task.id - a.task.id);
     return [...found].filter(([, list]) => list.length > 0);
-  }, [tasks, infoOf]);
+  }, [tasks, sorted, infoOf]);
   return (
     <div className="work-phone-board" data-testid="work-phone-board">
       {groups.map(([sign, list]) => (

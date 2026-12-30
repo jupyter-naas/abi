@@ -430,6 +430,7 @@ export function ViewBar<R, K extends string, T extends string>({
   groupedTypes = [],
   drawnTypes = [],
   annotatedTypes = [],
+  ownGroups = false,
   defaultGroupBy,
   actions,
   afterViews,
@@ -463,6 +464,8 @@ export function ViewBar<R, K extends string, T extends string>({
   drawnTypes?: T[];
   /** A drawn layout where Properties still adds detail on the drawing. Filter, Sort and Group stay closed. */
   annotatedTypes?: T[];
+  /** The layout has groups of its own: no Group in the bar. */
+  ownGroups?: boolean;
   /** Axis a grouped layout falls back to when the view has none. */
   defaultGroupBy?: K;
   /** Extra controls at the end of the bar (e.g. a "New" button). */
@@ -692,7 +695,7 @@ export function ViewBar<R, K extends string, T extends string>({
         align="end"
         width="w-56"
         trigger={({ toggle }) => (
-          <ToolbarButton onClick={toggle} active={!!view.groupBy && view.groupBy !== defaultGroupBy} title={t('group')} aria-label={t('group')}>
+          <ToolbarButton onClick={toggle} active={!!view.groupBy && !(alwaysGrouped && view.groupBy === defaultGroupBy)} title={t('group')} aria-label={t('group')}>
             <Group size={13} />
             {!iconOnly && t('group')}
           </ToolbarButton>
@@ -900,7 +903,7 @@ export function ViewBar<R, K extends string, T extends string>({
           { id: 'search', node: searchNode, grow: searchExpanded },
           { id: 'filter', node: filterNode },
           { id: 'sort', node: sortNode, menu: [sortEntry] },
-          { id: 'group', node: groupNode, menu: [groupEntry] },
+          ...(ownGroups ? [] : [{ id: 'group', node: groupNode, menu: [groupEntry] }]),
           { id: 'properties', node: propertiesNode, menu: [propertiesEntry] },
         ]),
     ...(actions ? [{ id: 'actions', node: actions }] : []),

@@ -24,8 +24,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { StateSign } from '@/components/ui/state-sign';
 import { toast } from '@/components/ui/toast';
 import { Since } from '@/components/work/since';
-import { crossesGate } from '@/lib/work/board-model';
-import { authorLabel, columnLabel } from '@/lib/work/task-panel';
+import { approvingEdges, authorLabel, columnLabel } from '@/lib/work/task-panel';
 import {
   addDraft,
   afterSend,
@@ -54,7 +53,7 @@ import {
   type LinePoint,
   type LineSelection,
 } from '@/lib/work/task-changes';
-import { may, type ChangedFile, type LineComment, type Round, type TaskDiff, type TaskLandingState } from '@/lib/work/types';
+import type { ChangedFile, LineComment, Round, TaskDiff, TaskLandingState } from '@/lib/work/types';
 import { Counts } from './diff-counts';
 import { DiffFile, fileElementId } from './diff-file';
 import { Markdown } from './markdown';
@@ -208,9 +207,7 @@ export function TaskChanges({
   const choices = roundChoices(roundList);
   const target = buildColumn(definition);
   const sendable = canSendBack(allowed, definition, task.stage);
-  const gates = may(allowed, 'ApproveStage')
-    ? (definition?.edges.filter((edge) => edge.from === task.stage && edge.by === 'you' && crossesGate(definition, task.stage, edge.to)) ?? [])
-    : [];
+  const gates = approvingEdges(allowed, definition, task.stage);
   const sentence = pullSentence(landing.value);
 
   const fileList = files.length > 0 && (

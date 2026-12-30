@@ -376,7 +376,7 @@
 
 .work-list-row {
   display: grid;
-  grid-template-columns: 15px 44px minmax(0, 1fr) minmax(0, 210px) minmax(0, 130px) 62px;
+  grid-template-columns: 15px 44px minmax(0, 1fr) 72px minmax(0, 210px) minmax(0, 130px) 62px;
   align-items: center;
   gap: 11px;
   padding: 0 10px;
@@ -462,7 +462,8 @@
     grid-template-columns: 15px 40px minmax(0, 1fr) minmax(0, 150px) 58px;
   }
 
-  .work-row-extras {
+  .work-row-extras,
+  .work-row-progress {
     display: none;
   }
 }
@@ -491,7 +492,8 @@
   padding-inline-start: 26px;
 }
 
-.work-list[data-phone] .work-list-row > .work-card-id {
+.work-list[data-phone] .work-list-row > .work-card-id,
+.work-list[data-phone] .work-list-row > .work-row-progress {
   display: none;
 }
 

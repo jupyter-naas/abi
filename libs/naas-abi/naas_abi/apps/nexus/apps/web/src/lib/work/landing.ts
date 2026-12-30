@@ -30,6 +30,18 @@ export function nothingToLand(landing: Pick<Landing, 'status' | 'nothing'> | nul
   return landing?.status === 'landed' && landing.nothing === 'no_repository';
 }
 
+/**
+ * The landing that failed, for as long as the task is in the column that lands. The work service keeps
+ * the landing when the task goes back to be worked on: from then on it is only what happened last.
+ */
+export function failedLanding(
+  landing: Landing | null | undefined,
+  definition: WorkflowDefinition | null | undefined,
+  stage: string,
+): Landing | null {
+  return landing?.status === 'failed' && columnOf(definition, stage)?.lands ? landing : null;
+}
+
 export function landingWords(status: string, nothing: string | null = null): { label: string; tone: CardTone } {
   if (nothingToLand({ status, nothing })) return { label: translate(msg('work.landing.status.nothing')), tone: 'warning' };
   return said(LANDING_WORDS[status]) ?? { label: status.replace(/_/g, ' '), tone: 'neutral' };

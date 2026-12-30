@@ -22,10 +22,10 @@ vi.mock('@/lib/agent-sessions/stream', async (importOriginal) => {
 });
 
 import type { AgentSessionsApi } from '@/lib/agent-sessions/api';
-import type { WorkApi } from '@/lib/work/api';
+import { WorkApiError, type WorkApi } from '@/lib/work/api';
 import type { NeedsYou } from '@/lib/work/board-model';
-import type { Run, TaskLandingState, WorkflowDefinition } from '@/lib/work/types';
-import { FAKE_DEFINITION, fakeAgent, fakeDetail, fakeLanding, fakeRun, fakeTask } from '@/lib/work/work.testkit';
+import type { Run, SentBack, TaskLandingState, WorkflowDefinition } from '@/lib/work/types';
+import { FAKE_DEFINITION, fakeAgent, fakeDetail, fakeLanding, fakeNote, fakeRun, fakeTask } from '@/lib/work/work.testkit';
 import { LandingAlert } from './landing-alert';
 import type { PanelState } from './panel-state';
 import { NextStep, RunRequests } from './task-requests';
@@ -52,7 +52,7 @@ const DEFINITION: WorkflowDefinition = {
       ? { ...column, agents: [{ ...fakeAgent('scoping'), role: 'plans' as const }] }
       : column.id === 'review'
         ? { ...column, label: 'In progress', agents: [fakeAgent('builder')] }
-        : column,
+        : { ...column, lands: column.final },
   ),
 };
 const MEMBER = ['GetTask', 'MoveTask', 'AddNote', 'StartRun', 'ApproveStage', 'LandTask'];
@@ -103,6 +103,42 @@ describe("an agent's request in the task", () => {
     await mounted.click(button('Allow once'));
     await mounted.flush();
     expect(api.answer).toHaveBeenCalledWith('s1', 'q1', expect.objectContaining({ option_id: 'once' }));
+  });
+
+  const ask = async (step: Record<string, unknown>, request: Record<string, unknown>, step_cut = false, request_cut = false) => {
+    mounted = await mount(RunRequests, { panel: panelOf('review'), run, owner: true, sessionsApi: sessions() });
+    await mounted.flush();
+    emit('tool_call', { tool_call_id: 'c1', title: 'Step', kind: 'execute', status: 'pending', ...step, ...(step_cut ? { truncated: true } : {}) });
+    emit('permission', { request_id: 'q1', tool_call_id: 'c1', title: 'Step', options: [{ id: 'once', name: 'Allow once', kind: 'allow_once' }], ...request, ...(request_cut ? { truncated: true } : {}) });
+    await mounted.flush();
+  };
+  const CUT = 'Cut: the full text is too long to show';
+
+  it('says when the command is cut, by the request or by its step: the person answers for what they do not see', async () => {
+    await ask({ input: { command: 'ls' } }, {});
+    expect($('work-request')?.textContent).not.toContain(CUT);
+    await mounted!.unmount();
+    await ask({ input: { command: 'ls && ...' } }, {}, true);
+    expect($('work-request')?.textContent).toContain(CUT);
+    await mounted!.unmount();
+    await ask({ input: { command: 'ls && ...' } }, {}, false, true);
+    expect($('work-request')?.textContent).toContain(CUT);
+  });
+
+  it('has the way to the session, where a permission that is no command is whole', async () => {
+    await ask({ title: 'Write billing/total.py', kind: 'edit', input: { file_path: 'billing/total.py' } }, { title: 'Write billing/total.py' });
+    expect($('work-request')?.querySelector('h3')?.textContent).toBe('builder asks for your permission');
+    expect($('work-request-session')?.getAttribute('href')).toBe('/workspace/ws/agent-sessions/s1');
+    expect(button('Allow once')).not.toBeNull();
+  });
+
+  it('says when a question is cut, with the way to the session', async () => {
+    mounted = await mount(RunRequests, { panel: panelOf('review'), run, owner: true, sessionsApi: sessions() });
+    await mounted.flush();
+    emit('question', { request_id: 'q2', message: 'Which for...', schema: null, truncated: true });
+    await mounted.flush();
+    expect($('work-request')?.textContent).toContain(CUT);
+    expect($('work-request-session')).not.toBeNull();
   });
 
   it('takes the answer to a question', async () => {
@@ -182,29 +218,78 @@ describe('a landing that failed', () => {
     reload: vi.fn(),
   });
 
-  it('says why, and sends the task back with the reason in one call; sent again, with the same key', async () => {
-    const sendBack = vi.fn().mockRejectedValueOnce(new Error('No answer')).mockResolvedValueOnce({});
-    const panel = panelOf('done', { sendBack });
-    const landing = failed({ git_refused: true });
-    mounted = await mount(LandingAlert, { panel, landing });
+  /** The work service, as it decides: a review's send back is refused in a final column, a move is a person's to make. */
+  function service(stage: string) {
+    const state = { stage, notes: [] as string[] };
+    const place = (id: string) => DEFINITION.columns.findIndex((column) => column.id === id);
+    const api = {
+      sendBack: vi.fn(async () => {
+        const here = DEFINITION.columns[place(state.stage)];
+        if (here.final) throw new WorkApiError('invalid', 422, `The task is in ${here.label}, where it is finished: move it yourself if it needs work.`);
+        state.stage = 'review';
+        return {} as SentBack;
+      }),
+      addNote: vi.fn(async (_id: number, body: string) => {
+        state.notes.push(body);
+        return fakeNote(state.notes.length, { body, by_you: true });
+      }),
+      moveTask: vi.fn(async (_id: number, to: string) => {
+        state.stage = to;
+        return fakeTask(7, { stage: to });
+      }),
+    };
+    return { api, state };
+  }
+  const REASON = 'The work did not land: Another task changed the same lines.';
+
+  it('says why, and gives the task back to its builder with the reason as a note', async () => {
+    const { api, state } = service('done');
+    const panel = panelOf('done', api);
+    mounted = await mount(LandingAlert, { panel, landing: failed({ git_refused: true }) });
     expect($('work-landing-error')?.textContent).toBe('Another task changed the same lines.');
     // Git refused the work: to try again changes nothing, so its builder is first.
     expect(buttons()[0]).toBe('Send back to In progress');
+    await mounted.click($('work-land-send-back'));
+    await mounted.flush();
+    expect(panel.report).not.toHaveBeenCalled();
+    expect(state).toEqual({ stage: 'review', notes: [REASON] });
+    // The builder starts with the move: it finds the note.
+    expect(api.addNote.mock.invocationCallOrder[0]).toBeLessThan(api.moveTask.mock.invocationCallOrder[0]);
+    expect(panel.done).toHaveBeenCalledTimes(1);
+  });
+
+  it('writes one note when the move is refused and the person tries again', async () => {
+    const { api, state } = service('done');
+    api.moveTask.mockRejectedValueOnce(new Error('No answer'));
+    const panel = panelOf('done', api);
+    mounted = await mount(LandingAlert, { panel, landing: failed({ git_refused: true }) });
     await mounted.click($('work-land-send-back'));
     await mounted.flush();
     expect(panel.report).toHaveBeenCalledTimes(1);
     expect(panel.done).not.toHaveBeenCalled();
     await mounted.click($('work-land-send-back'));
     await mounted.flush();
-    const [first, second] = sendBack.mock.calls;
-    expect(second).toEqual(first);
-    expect(first[1]).toMatchObject({ body: 'The work did not land: Another task changed the same lines.', comments: [] });
-    expect(first[1].idempotency_key).toBeTruthy();
-    expect(panel.done).toHaveBeenCalledTimes(1);
-    // The task came back and its next landing failed too: another round, with a key of its own.
-    await mounted.click($('work-land-send-back'));
-    await mounted.flush();
-    expect(sendBack.mock.calls[2][1].idempotency_key).not.toBe(first[1].idempotency_key);
+    expect(state).toEqual({ stage: 'review', notes: [REASON] });
+  });
+
+  it('writes no note that the task has since this failure; one of an earlier failure is not it', async () => {
+    const send = async (at: string) => {
+      const { api, state } = service('done');
+      const panel = panelOf('done', api);
+      const detail = { ...panel.detail, notes: [fakeNote(1, { body: REASON, by_you: true, created_at: at })] };
+      mounted = await mount(LandingAlert, { panel: { ...panel, detail }, landing: failed({ started_at: '2026-12-01T10:00:00Z' }) });
+      await mounted.click($('work-land-send-back'));
+      await mounted.flush();
+      await mounted.unmount();
+      return state;
+    };
+    expect(await send('2026-12-01T10:05:00Z')).toEqual({ stage: 'review', notes: [] });
+    expect(await send('2026-12-01T09:00:00Z')).toEqual({ stage: 'review', notes: [REASON] });
+  });
+
+  it('is nothing once the task is out of the column that lands: the service keeps the failed landing', async () => {
+    mounted = await mount(LandingAlert, { panel: panelOf('review'), landing: failed() });
+    expect($('work-landing-failed')).toBeNull();
   });
 
   it('shows the reason and no button to a reader who may not land or move', async () => {

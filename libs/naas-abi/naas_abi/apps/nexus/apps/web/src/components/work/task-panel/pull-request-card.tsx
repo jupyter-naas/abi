@@ -20,6 +20,7 @@ import {
   checkWords,
   checksInOrder,
   checksSummary,
+  failedLanding,
   hasCard,
   landingWords,
   mergeableWords,
@@ -71,8 +72,9 @@ export function PullRequestCard({ panel, landing, brief = false }: { panel: Pane
 
   if (landing.refused) return null;
   if (!state) return landing.error ? <Notice tone="error">{landing.error}</Notice> : null;
-  const failed = state.landing?.status === 'failed';
-  const buttons = failed ? NO_BUTTONS : all;
+  const failed = failedLanding(state.landing, panel.definition, panel.task.stage) !== null;
+  // The alert has the landing's own buttons; to open the pull request again is this card's.
+  const buttons = failed ? { ...NO_BUTTONS, openAgain: all.openAgain } : all;
   // Not opened yet, and nothing went wrong: the stage that opens it says more than the forge's reason.
   const unopened = !state.pull_request || (state.pull_request.number === null && !state.pull_request.failed);
   const later = brief && unopened && !state.opening ? opensAt(panel.definition, panel.task.stage) : null;
@@ -83,6 +85,8 @@ export function PullRequestCard({ panel, landing, brief = false }: { panel: Pane
   const link = safeLink(pull?.url);
   const result = state.landing;
   const words = result ? landingWords(result.status, result.nothing) : null;
+  // It failed, and the task went back since: what happened last, not what is wrong now.
+  const past = result?.status === 'failed' && !failed;
   const opened = pull !== null && pull.number !== null;
   const nothingYet = !pull && !result && !state.opening && !state.starting && later === null;
   const number = pull && pull.number !== null ? pullTitle(pull) : null;
@@ -164,7 +168,7 @@ export function PullRequestCard({ panel, landing, brief = false }: { panel: Pane
                 ) : (
                   words && (
                     <>
-                      <Word tone={words.tone} testId="work-landing-status">
+                      <Word tone={past ? 'neutral' : words.tone} testId="work-landing-status">
                         {words.label}
                       </Word>
                       {result.status === 'landed' && result.commit && (
@@ -184,7 +188,7 @@ export function PullRequestCard({ panel, landing, brief = false }: { panel: Pane
         </p>
       )}
       {result?.waiting && <p className="work-panel-none">{result.waiting}</p>}
-      {result?.error && !failed && <p className="work-panel-error">{result.error}</p>}
+      {result?.error && !failed && <p className={past ? 'work-panel-none' : 'work-panel-error'}>{result.error}</p>}
       {result?.branch_note && <p className="work-panel-none">{result.branch_note}</p>}
       {pull?.held_reason && <p className="work-panel-none">{pull.held_reason}</p>}
       {!brief && pull && pull.checks.length > 0 && (

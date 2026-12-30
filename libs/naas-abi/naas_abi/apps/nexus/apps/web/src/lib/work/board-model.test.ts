@@ -7,6 +7,7 @@ import {
   boardColumns,
   boardQueryString,
   columnDrop,
+  countedSubtasks,
   dropMove,
   filterTasks,
   firstSentence,
@@ -639,6 +640,19 @@ describe('the line of stages', () => {
     expect(steps.find((step) => step.id === 'qa')?.state).toBe('wait');
     expect(stageSteps(STANDARD, 'incoming', 'wait')[0].id).toBe('incoming');
     expect(stageSteps(STANDARD, 'gone', 'wait')).toEqual([]);
+  });
+});
+
+describe('the subtasks that a task counts', () => {
+  const tasks: TaskMap = new Map([task(2), task(3, { archived_at: '2026-12-01T00:00:00Z' })].map((item) => [item.id, item]));
+
+  it('are those on the board: not an archived one, nor one the caller does not see', () => {
+    expect(countedSubtasks(task(1, { subtask_ids: [2, 3, 4] }), tasks).map((item) => item.id)).toEqual([2]);
+    expect(countedSubtasks(task(1, { subtask_ids: [2] }), null)).toEqual([]);
+  });
+
+  it('are its archived ones too once the task is archived with them', () => {
+    expect(countedSubtasks(task(1, { subtask_ids: [2, 3], archived_at: '2026-12-01T00:00:00Z' }), tasks).map((item) => item.id)).toEqual([2, 3]);
   });
 });
 

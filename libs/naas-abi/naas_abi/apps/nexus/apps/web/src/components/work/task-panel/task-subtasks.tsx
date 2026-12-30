@@ -4,7 +4,7 @@
 import { useEffect } from 'react';
 import { useTranslations } from 'next-intl';
 import { StateSign } from '@/components/ui/state-sign';
-import { columnOf, needsYou, taskLine } from '@/lib/work/board-model';
+import { columnOf, countedSubtasks, needsYou, taskLine } from '@/lib/work/board-model';
 import type { PanelState } from './panel-state';
 import { Section } from './section';
 import type { WorkflowDefinition, Task } from '@/lib/work/types';
@@ -32,9 +32,10 @@ export function TaskSubtasks({
     const needs = needsYou(subtask, definition, { state, allowed: panel.allowed });
     return { id, subtask, sign: taskLine(subtask, definition, state, needs).sign, column: columnOf(definition, subtask.stage)?.label ?? subtask.stage };
   });
-  const done = rows.filter((row) => row.sign === 'done').length;
+  const counted = new Set(countedSubtasks(panel.task, tasks).map((subtask) => subtask.id));
+  const done = rows.filter((row) => counted.has(row.id) && row.sign === 'done').length;
   return (
-    <Section title={t('title')} count={tasks ? t('done', { done, count: ids.length }) : ids.length} testId="work-subtasks">
+    <Section title={t('title')} count={counted.size > 0 ? t('done', { done, count: counted.size }) : ids.length} testId="work-subtasks">
       <ul className="work-panel-rows" aria-label={t('title')}>
         {rows.map(({ id, subtask, sign, column }) => (
           <li key={id}>
