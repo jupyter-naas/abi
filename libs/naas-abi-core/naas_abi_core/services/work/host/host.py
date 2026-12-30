@@ -84,6 +84,9 @@ from naas_abi_core.services.work.host.organisation_adapters import (
 from naas_abi_core.services.work.projects.adapters.secondary.document_project_repository import (
     PROJECTS,
 )
+from naas_abi_core.services.work.protection.adapters.secondary.document_landing_branches import (
+    lands_on,
+)
 from naas_abi_core.services.work.runs.adapters.secondary.call_acting import (
     CallActing,
     Delegation,
@@ -238,6 +241,11 @@ class WorkHost:
         self.recipes = recipes or RecipeBinding()
         self._binding = organisations
         self.landing = landing
+        if landing is not None and hasattr(
+            landing.source_control, "use_landing_branches"
+        ):
+            # A write through `source_control` on a branch where tasks land needs the right to merge.
+            landing.source_control.use_landing_branches(partial(lands_on, store))
         self._heads = heads
         self._places_every = places_every
         self._acting = CallActing(delegation)
@@ -486,6 +494,8 @@ class WorkHost:
                     # it. Its start makes its task at once: `_close`, which sets `_closing` first, stops it.
                     with as_service_account(WORK_ACCOUNT):
                         await work.start_refresh()
+                    if work.branches is not None:
+                        work.branches.start()
                 try:
                     await self._follow_up(workspace, work)
                 except Exception:
@@ -1483,6 +1493,8 @@ class WorkHost:
                 await work.sweep(now)
             except Exception:
                 log.exception("work host: the sweep of workspace %s failed", workspace)
+            if work.branches is not None:
+                work.branches.sweep()
             try:
                 await self._follow_up(workspace, work)
             except Exception:

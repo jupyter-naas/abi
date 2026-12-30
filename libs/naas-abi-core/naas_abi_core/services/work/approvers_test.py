@@ -43,7 +43,8 @@ async def test_a_step_that_needs_a_right_its_person_lacks_goes_to_the_project_s_
     assert who.may_decline("ann") and who.may_decline("bob")
     assert not who.may_approve("eve") and not who.may_decline("eve")
     assert who.refusal(7, "ann", approve=True) == (
-        "Request 7 needs a right ann doesn't hold (land): one of the project's request approvers settles it."
+        "Request 7 needs a right ann doesn't hold (land: the right to merge into the task's repository, "
+        "source_control:Merge): one of the project's request approvers settles it."
     )
     # The port is asked once per step, and for the project's approvers only once a step needs them.
     assert asked.asked == [("ann", 3, "move:done"), ("ann", 3, "land")]
@@ -64,8 +65,8 @@ async def test_a_step_nobody_could_approve_says_why():
 
     assert who.others == frozenset() and not who.may_approve("ann")
     assert who.nobody == (
-        "It needs a right ann doesn't hold (land), and no one approves requests on this project or in the "
-        "organisation: an admin gives someone that right (`work:ApproveRequest`) first."
+        "It needs a right ann doesn't hold (land: the right to merge into the task's repository, "
+        "source_control:Merge), and no one approves requests on this project or in the organisation: an admin gives someone that right (`work:ApproveRequest`) first."
     )
     assert (await approvers_of(port(), "ann", 3, ["land"])).nobody is None
     assert (await approvers_of(port(), "ann", 4, ["move:done"])).nobody is None

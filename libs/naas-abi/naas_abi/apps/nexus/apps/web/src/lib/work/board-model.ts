@@ -230,9 +230,15 @@ export function isFinalStage(definition: WorkflowDefinition | null | undefined, 
  * Whether a move from `source` to `target` approves a stage: it goes forward over an edge of
  * you whose source is at or after the workflow's first column that builds. An edge of you
  * before the build (Ready → In progress on Standard) starts the work: it approves nothing. The
- * route then needs `ApproveStage` too, as the work service decides it.
+ * route then needs `ApproveStage` too, as the work service decides it. `lands`: the move lands
+ * the task, and the right to merge stands for the approval of the column that lands.
  */
-export function crossesGate(definition: WorkflowDefinition | null | undefined, source: string, target: string): boolean {
+export function crossesGate(
+  definition: WorkflowDefinition | null | undefined,
+  source: string,
+  target: string,
+  lands = false,
+): boolean {
   if (!definition) return false;
   const index = (id: string) => definition.columns.findIndex((column) => column.id === id);
   const start = index(source);
@@ -241,11 +247,44 @@ export function crossesGate(definition: WorkflowDefinition | null | undefined, s
   const builds = definition.columns.findIndex((column) => column.agents.some((agent) => agent.role === 'builds'));
   const firstBuild = builds < 0 ? 0 : builds;
   return definition.edges.some((edge) => {
-    if (edge.by !== 'you') return false;
+    if (edge.by !== 'you' || (lands && columnOf(definition, edge.to)?.lands)) return false;
     const from = index(edge.from);
     const to = index(edge.to);
     return from >= 0 && to >= 0 && firstBuild <= from && start <= from && from < to && to <= end;
   });
+}
+
+/** Whether a move of the task to `target` lands it: it enters the column that lands, with its landing on. */
+export function landsOnMove(
+  definition: WorkflowDefinition | null | undefined,
+  task: Pick<Task, 'stage'> & Partial<Pick<Task, 'lands'>>,
+  target: string,
+): boolean {
+  return task.stage !== target && task.lands !== false && Boolean(columnOf(definition, target)?.lands);
+}
+
+/**
+ * What a move of the task to `target` needs beside `MoveTask`: `LandTask` for a move that lands it
+ * (`allowed` has it when the caller may merge into its repository), `ApproveStage` for a move
+ * over another gate.
+ */
+export function moveNeeds(
+  definition: WorkflowDefinition | null | undefined,
+  task: Pick<Task, 'stage'> & Partial<Pick<Task, 'lands'>>,
+  target: string,
+): ('LandTask' | 'ApproveStage')[] {
+  const lands = landsOnMove(definition, task, target);
+  return [...(lands ? (['LandTask'] as const) : []), ...(crossesGate(definition, task.stage, target, lands) ? (['ApproveStage'] as const) : [])];
+}
+
+/** The right that a move of the task to `target` needs and the caller lacks; null: none. */
+export function moveLacks(
+  allowed: readonly string[] | null | undefined,
+  definition: WorkflowDefinition | null | undefined,
+  task: Pick<Task, 'stage'> & Partial<Pick<Task, 'lands'>>,
+  target: string,
+): 'LandTask' | 'ApproveStage' | null {
+  return moveNeeds(definition, task, target).find((action) => !allowed?.includes(action)) ?? null;
 }
 
 // -- "Needs you" -----------------------------------------------------------------------
@@ -304,16 +343,17 @@ export function runsHere(task: Pick<Task, 'stage'>, state: Pick<TaskState, 'runs
  * - never for an archived task, in a final column, while an agent of its column works, or
  *   while the tasks it comes after hold its build (it starts by itself once they land);
  * - `by_hand`: each agent of its column starts by hand, and none is started;
- * - `approve`: an edge of you out of its column approves the stage, and the caller may approve;
+ * - `approve`: an edge of you out of its column approves the stage, and the caller may approve
+ *   (a move that lands the task: may land it);
  * - `gate`: the next move is a person's: an edge of you out of its column, or a column with no
  *   agent (Ready on Standard). Not in an incoming column (the backlog: it waits for whoever
  *   takes it next).
  *
- * A reason that the caller cannot act on (no `StartRun`, `ApproveStage` or `MoveTask`) is not
+ * A reason that the caller cannot act on (no `StartRun`, `ApproveStage`, `LandTask` or `MoveTask`) is not
  * one.
  */
 export function needsYou(
-  task: Pick<Task, 'stage' | 'archived_at'> & Partial<Pick<Task, 'agents'>>,
+  task: Pick<Task, 'stage' | 'archived_at'> & Partial<Pick<Task, 'agents' | 'lands'>>,
   definition: WorkflowDefinition | null | undefined,
   facts: NeedsYouFacts = {},
 ): NeedsYou | null {
@@ -336,7 +376,8 @@ export function needsYou(
   }
   if (column.incoming) return null;
   const gates = definition.edges.filter((edge) => edge.from === column.id && edge.by === 'you');
-  if (gates.some((edge) => crossesGate(definition, column.id, edge.to)) && mayDo(allowed, 'ApproveStage')) {
+  const mayApprove = (target: string) => moveNeeds(definition, task, target).every((action) => mayDo(allowed, action));
+  if (gates.some((edge) => crossesGate(definition, column.id, edge.to) && mayApprove(edge.to))) {
     return { kind: 'approve', text: translate(msg('work.needs.approve', { column: column.label })) };
   }
   const yours = gates.some((edge) => !crossesGate(definition, column.id, edge.to)) || column.agents.length === 0;

@@ -15,7 +15,7 @@ import type {
   WorkflowEdge,
   WorkAction,
 } from './types';
-import { columnOf } from './board-model';
+import { columnOf, landsOnMove, moveLacks } from './board-model';
 import { may } from './types';
 
 // -- limits (the work service's own, checked again here before a write) ----------------
@@ -89,13 +89,21 @@ export function approvingEdges(definition: WorkflowDefinition | null | undefined
   return definition?.edges.filter((edge) => edge.from === stage && edge.by === 'you') ?? [];
 }
 
-/** Approve shows when the task's column has an approving edge and the caller holds `ApproveStage`. */
-export function canApprove(
+/**
+ * The approving edges out of the task's column that the caller may take: Approve shows for these.
+ * An approval that lands the task needs `MoveTask` and `LandTask` (the right to merge into its
+ * repository), any other one `ApproveStage`.
+ */
+export function approvableEdges(
   allowed: readonly string[] | null | undefined,
   definition: WorkflowDefinition | null | undefined,
-  stage: string,
-): boolean {
-  return may(allowed, 'ApproveStage') && approvingEdges(definition, stage).length > 0;
+  task: Pick<Task, 'stage'> & Partial<Pick<Task, 'lands'>>,
+): WorkflowEdge[] {
+  return approvingEdges(definition, task.stage).filter((edge) =>
+    landsOnMove(definition, task, edge.to)
+      ? may(allowed, 'MoveTask') && moveLacks(allowed, definition, task, edge.to) === null
+      : may(allowed, 'ApproveStage'),
+  );
 }
 
 /** The agents of `stage` that start by hand (Start). */

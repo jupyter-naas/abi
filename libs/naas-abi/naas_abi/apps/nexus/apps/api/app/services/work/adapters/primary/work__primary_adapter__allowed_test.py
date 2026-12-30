@@ -306,6 +306,36 @@ def test_start_run_needs_the_session_start_too(as_, monkeypatch):
     assert board == task
 
 
+def test_land_needs_the_right_to_merge_or_to_approve_where_nothing_merges(monkeypatch):
+    """As the service checks it: in a project with a repository the merge there, not the
+    approval; in one without, the approval."""
+    merge = "source_control:Merge"
+    held = {("work:LandTask", f"p{p}/t") for p in (1, 2, 3)}
+    held |= {(merge, "abi:source_control:proposal/acme%2Fweb/-"), ("work:ApproveStage", "p2/t")}
+    iam = CountingIam(held)
+    iam.catalogs = {"source_control": object()}  # type: ignore[attr-defined]
+    monkeypatch.setattr(may, "_iam", lambda: iam)
+    monkeypatch.setattr(may.Names, "task", lambda self, project, task: f"p{project}/t")
+    monkeypatch.setattr(may.Names, "new_session", lambda self, project: f"p{project}/s")
+    monkeypatch.setattr(
+        may.ServiceGuard,
+        "name",
+        lambda self, type, parts: f"abi:source_control:{type}/{parts[0].replace('/', '%2F')}/-",
+    )
+
+    def lands(repository: str | None) -> dict[int, bool]:
+        names = may.Names("ws", {1: repository, 2: repository, 3: repository})
+        found = {}
+        for project in (1, 2, 3):
+            actions = may._task_actions(*may.decide(names.task_asks(project, None)))
+            found[project] = "LandTask" in actions
+        return found
+
+    assert lands("acme/web") == {1: True, 2: True, 3: True}
+    assert lands("acme/api") == {1: False, 2: False, 3: False}
+    assert lands(None) == {1: False, 2: True, 3: False}
+
+
 def schedule_reads(who: Any, project: int, schedule: int) -> list[str]:
     """The schedule's ``allowed``, the same in each read of it."""
     one = who.get(f"/schedules/{schedule}").json()

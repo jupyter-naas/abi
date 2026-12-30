@@ -23,8 +23,16 @@ from datetime import datetime
 from typing import Any, Protocol
 
 from naas_abi_core.services.work.actor import Actor
-from naas_abi_core.services.work.board.domain.models import AfterKind, TaskNotFound
-from naas_abi_core.services.work.board.domain.workflow import crosses_a_gate
+from naas_abi_core.services.work.board.domain.models import (
+    AfterKind,
+    Task,
+    TaskNotFound,
+    Workflow,
+)
+from naas_abi_core.services.work.board.domain.workflow import (
+    approvals,
+    crosses_a_gate,
+)
 from naas_abi_core.services.work.coordinators.adapters.secondary.board_proposal_tasks import (
     BoardProposalTasks,
 )
@@ -612,15 +620,15 @@ class OrganisationStageGates:
     async def gate(
         self, task_id: int, *, stage: str | None = None, agent: str | None = None
     ) -> str | None:
-        work = await self._scope.of_task(task_id)
-        if work is None:
+        found = await self._task(task_id)
+        if found is None:
             return None
-        try:
-            task = await work.board.task(task_id)
-        except TaskNotFound:
-            return None
-        workflow = await work.board.workflow_of(task)
+        work, task, workflow = found
         target = stage
+        lands = (
+            stage is not None
+            and await lands_on_entering(work, task, workflow, stage) is not None
+        )
         if target is None and agent is not None:
             target = next(
                 (
@@ -630,9 +638,36 @@ class OrganisationStageGates:
                 ),
                 None,
             )
-        if target is None or not crosses_a_gate(workflow, task.stage, target):
+        if target is None or not crosses_a_gate(
+            workflow, task.stage, target, lands=lands
+        ):
             return None
         return target
+
+    async def approval(self, task_id: int, stage: str | None = None) -> str | None:
+        found = await self._task(task_id)
+        if found is None:
+            return None
+        _, task, workflow = found
+        targets = approvals(workflow, task.stage, stage)
+        return targets[0] if len(targets) == 1 else None
+
+    async def lands(self, task_id: int, stage: str) -> bool:
+        found = await self._task(task_id)
+        if found is None:
+            return False
+        work, task, workflow = found
+        return await lands_on_entering(work, task, workflow, stage) is not None
+
+    async def _task(self, task_id: int) -> tuple[WorkspaceWork, Task, Workflow] | None:
+        work = await self._scope.of_task(task_id)
+        if work is None:
+            return None
+        try:
+            task = await work.board.task(task_id)
+        except TaskNotFound:
+            return None
+        return work, task, await work.board.workflow_of(task)
 
     async def create_gate(
         self, project_id: int, stage: str, workflow_id: int | None = None

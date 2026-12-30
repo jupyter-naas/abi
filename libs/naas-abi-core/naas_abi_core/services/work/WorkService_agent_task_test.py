@@ -17,6 +17,7 @@ from naas_abi_core.engine.call_context import current_call_context, use_call_con
 from naas_abi_core.engine.IEngine import IEngine
 from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStoreMemory
 from naas_abi_core.services.iam.catalog import ActionCatalog, ActionSpec, ResourceType
+from naas_abi_core.services.iam.guard import ServiceGuard
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.iam.IAMService import IAMService
 from naas_abi_core.services.iam.tests.iam_harness import (
@@ -24,6 +25,7 @@ from naas_abi_core.services.iam.tests.iam_harness import (
     IAMHarness,
     statement,
 )
+from naas_abi_core.services.source_control.iam_catalog import CATALOG as SC_CATALOG
 from naas_abi_core.services.work import WorkService as work_service
 from naas_abi_core.services.work.board.domain.models import AgentLink
 from naas_abi_core.services.work.host.history import InMemoryHistory
@@ -40,6 +42,7 @@ from naas_abi_core.services.work.WorkPorts import (
 from naas_abi_core.services.work.WorkService import NO_LINKED_TASK, WorkService
 
 WS = "ws-1"
+REPOSITORY = "acme/web"  # where the tasks of these tests land, placed in the workspace
 # Nexus's workspaces and their feature switches, as Nexus declares them.
 NEXUS_FEATURES = ActionCatalog(
     service="nexus",
@@ -117,6 +120,9 @@ def people(h):
         found[role] = h.user(role)
         h.attach(f"builtin.{role}", found[role].id, workspace)
         _uses_work(h, found[role].id, workspace)
+    found["max"] = h.user("max")  # another member
+    h.attach("builtin.member", found["max"].id, workspace)
+    _uses_work(h, found["max"].id, workspace)
     # A member of the workspace who may not use Work there.
     found["no_work"] = h.user("no_work")
     h.attach("builtin.member", found["no_work"].id, workspace)
@@ -126,6 +132,16 @@ def people(h):
     h.attach("builtin.admin", found["stranger"].id, other)
     _uses_work(h, found["stranger"].id, other)
     return found
+
+
+def may_not_merge(h: IAMHarness, person) -> None:
+    """The repository is in the workspace, where each member may merge: this one is denied it."""
+    h.iam._register_catalog(SC_CATALOG)
+    canonical = ServiceGuard(SC_CATALOG, lambda: h.iam).canonical_id("repo", REPOSITORY)
+    workspace = h.iam.container("nexus", "workspace", WS)
+    for name in (canonical, f"{canonical}/*"):
+        h.admin("put_placement", "source_control", name, workspace)
+    h.grant(person.id, statement("Deny", ["source_control:Merge"], ["*"]))
 
 
 def link(work: WorkService, task_id: int, session: str, stage: str, agent: str) -> None:
@@ -387,7 +403,7 @@ def test_a_member_s_agent_approves_its_task_with_no_approve_stage(
         task = work.create_task(b.project.id, NewTask("Check it", stage="security"))
     link(work, task.id, "ses_sec", "security", "security")
     with h.as_(people["member"]):
-        with pytest.raises(PermissionDeniedError):
+        with pytest.raises(WorkInvalid, match="waits for no approval"):
             work.approve_stage(task.id)
         approved = call(work, b, "approve", session="ses_sec")
         assert approved["id"] == task.id
@@ -552,13 +568,15 @@ def test_a_change_is_checked_with_the_keys_scope_and_what_follows_runs_without_i
 def test_an_agents_move_that_lands_needs_its_owners_right_to_land(
     h, work, people, board, monkeypatch, op, args
 ):
-    """A member moves tasks and may not land one (`LandTask` is an administrator's): their agent may not either."""
+    """The right to merge is the right to land: a person who may not merge into the repository may not land a task
+    there, and their agent may not either. Another member's agent may."""
     b = board
     asked = []
+    may_not_merge(h, people["member"])
 
     async def lands(_work, task, _workflow, target):
         asked.append((task.id, target))
-        return (None, None)  # it lands, in no repository whose merge right to ask
+        return (REPOSITORY, None)
 
     monkeypatch.setattr(work_service, "_lands_on_entering", lands)
     with h.as_(people["admin"]):
@@ -573,13 +591,15 @@ def test_an_agents_move_that_lands_needs_its_owners_right_to_land(
         call(work, b, op, **args)
 
     assert isinstance(refused.value, WorkRefused)
-    assert refused.value.action == "work:LandTask"
+    assert refused.value.action == "source_control:Merge"
     assert str(refused.value) == (
-        f"You may not land #{b.task.id} (work:LandTask): a workspace administrator can land it, or retry this landing."
+        f"You may not land #{b.task.id}: you don't have the right to merge into acme/web (source_control:Merge). "
+        "An administrator of its workspace can give you that right."
     )
     assert asked == [(b.task.id, "review")]
     with h.as_(people["admin"]):
         assert work.get_task(b.task.id).task.stage == "in_progress"
+    with h.as_(people["max"]):
         assert call(work, b, op, **args)["stage"] == "review"
 
 
@@ -603,7 +623,8 @@ def landing(h, work, people, monkeypatch):
         ] + [{**ahead, "to": to, "by": "agents"} for to in (done, "qa")]
         work.update_workflow(WS, standard.id, definition, standard.version)
 
-    world = SimpleNamespace(done=done, places=[(None, None)], asked=[])
+    may_not_merge(h, people["member"])
+    world = SimpleNamespace(done=done, places=[(REPOSITORY, None)], asked=[])
 
     async def lands(_work, _task, workflow, target):
         if target != workflow.landing:
@@ -660,8 +681,8 @@ def test_the_vote_that_ends_a_dispute_lands_only_for_an_owner_who_may_land(
         assert landing.asked == []
         with pytest.raises(PermissionDeniedError) as refused:
             vote("ses_a", landing.done)
-    assert refused.value.action == "work:LandTask"
-    assert landing.asked == [(None, None)]
+    assert refused.value.action == "source_control:Merge"
+    assert landing.asked == [(REPOSITORY, None)]
     assert stage() == "review"
 
     # The refused vote was not kept: the agents may still agree on another column.
@@ -670,7 +691,8 @@ def test_the_vote_that_ends_a_dispute_lands_only_for_an_owner_who_may_land(
         votes = {v["agent"]: v["to"] for v in ballot["votes"]}
         assert votes == {"review": "security", "docs": landing.done}
 
-    with h.as_(people["admin"]):
+    # Another member, who may merge.
+    with h.as_(people["max"]):
         assert vote("ses_a", landing.done)["stage"] == landing.done
 
 
@@ -696,7 +718,7 @@ def test_a_vote_that_comes_between_the_checks_and_the_move_lands_nothing_for_a_m
         with pytest.raises(PermissionDeniedError) as refused:
             call(work, board, "move", session="ses_a", stage=landing.done)
 
-    assert refused.value.action == "work:LandTask"
+    assert refused.value.action == "source_control:Merge"
     with h.as_(people["admin"]):
         assert work.get_task(task.id).task.stage == "review"
 
@@ -709,7 +731,7 @@ def test_a_move_lands_only_in_the_place_its_owner_was_checked_for(
     merges = []
     refused_in = {"acme/api"}
 
-    def may_merge(repository, number):
+    def may_merge(repository, number, what):
         merges.append((repository, number))
         if repository in refused_in:
             raise PermissionDeniedError("source_control:Merge", repository)

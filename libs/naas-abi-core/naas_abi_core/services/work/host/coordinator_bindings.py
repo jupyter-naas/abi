@@ -136,15 +136,17 @@ class OfferMasterModels:
         return provider_label(provider)
 
 
-# The right each step of a request needs, on the project's tasks.
+LAND = "work:LandTask"
+# The right each step of a request needs, on the project's tasks. A step that needs `LAND` needs the right to merge into
+# the repository the task lands in too (`IamRequestApprovers.may`).
 STEP_ACTIONS = {
-    "land": "work:LandTask",
+    "land": LAND,
     "move": "work:MoveTask",
     "lift-hold": "work:StartRun",
     # Landing on or off decides whether the task lands, and off keeps a failed landing's work: a person's own choice of
     # it is a landing's (no direct operation turns it, and a discard needs `work:LandTask`).
-    "landing": "work:LandTask",
-    "git": "work:LandTask",
+    "landing": LAND,
+    "git": LAND,
     "approve": "work:ApproveStage",  # `approve:<column>`: a move over a gate (`approvers.APPROVE`)
 }
 API_ACTIONS = (
@@ -152,7 +154,7 @@ API_ACTIONS = (
     ("POST", "/notes", "work:AddNote"),
     ("POST", "/move", "work:MoveTask"),
     ("POST", "/approve", "work:ApproveStage"),
-    ("POST", "/land", "work:LandTask"),
+    ("POST", "/land", LAND),
     ("POST", "/archive", "work:ArchiveTask"),
     ("POST", "/unarchive", "work:ArchiveTask"),
     ("POST", "/links", "work:LinkTasks"),
@@ -216,7 +218,12 @@ class IamActionRights:
 class IamRequestApprovers:
     """`approvers.RequestApprovers` on IAM. `project_container(project_id)`: the project's container, None for one IAM
     does not know. `organisation_container`: the organisation's. `members(containers)`: the members of those
-    containers, each by the id calls name them by (read as the engine). All sync: read in a worker thread."""
+    containers, each by the id calls name them by (read as the engine). All sync: read in a worker thread.
+
+    The right to merge is the right to land: a step that lands needs `work:LandTask`, and `source_control:Merge` where
+    the task lands. `lands_in(project_id, task_id)`: that repository and the task's pull request there (awaited; no
+    repository: `work:ApproveStage` decides, as for the person's own land). `merge_resource(repository, number)`: what
+    that merge is checked on."""
 
     def __init__(
         self,
@@ -226,6 +233,11 @@ class IamRequestApprovers:
         members: Callable[[Sequence[str]], set[str]],
         workspace_containers: Callable[[int | None], list[str]],
         service_accounts: frozenset[str] = frozenset(),
+        *,
+        lands_in: Callable[
+            [int | None, int | None], Awaitable[tuple[str | None, int | None]]
+        ],
+        merge_resource: Callable[[str, int | None], str],
     ) -> None:
         self._authorizer = authorizer
         self._project_container = project_container
@@ -233,6 +245,8 @@ class IamRequestApprovers:
         self._members = members
         self._workspace_containers = workspace_containers
         self._service_accounts = service_accounts
+        self._lands_in = lands_in
+        self._merge_resource = merge_resource
 
     def _allowed(self, person: str, action: str, resource: str) -> bool:
         context = CallContext(principal=owner_principal(person, self._service_accounts))
@@ -260,10 +274,23 @@ class IamRequestApprovers:
         action = step_action(step)
         if action is None:
             return True
+        # A read that fails raises: it decides nothing.
+        lands = await self._lands_in(project_id, task_id) if action == LAND else None
 
         def check() -> bool:
             resource = self._task_resource(project_id, task_id)
-            return resource is not None and self._allowed(person, action, resource)
+            if resource is None or not self._allowed(person, action, resource):
+                return False
+            if lands is None:
+                return True
+            repository, number = lands
+            if repository is None:
+                return self._allowed(person, "work:ApproveStage", resource)
+            return self._allowed(
+                person,
+                "source_control:Merge",
+                self._merge_resource(repository, number),
+            )
 
         return await asyncio.to_thread(check)
 

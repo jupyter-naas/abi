@@ -18,7 +18,7 @@ import { Input } from '@/components/ui/input';
 import { Menu, type MenuEntry } from '@/components/ui/menu';
 import { columnOf } from '@/lib/work/board-model';
 import { onlyCopyLines, readOnlyCopies, warns, type OnlyCopies } from '@/lib/work/only-copy';
-import { approvingEdges, canApprove, columnLabel, runsSummary } from '@/lib/work/task-panel';
+import { approvableEdges, columnLabel, runsSummary } from '@/lib/work/task-panel';
 import { may, type Project } from '@/lib/work/types';
 import { useOnlyCopies } from '@/components/work/use-only-copies';
 import { workTaskBackPath, workTaskPath } from '@/app/workspace/[workspaceId]/work/lib/work-route';
@@ -61,7 +61,7 @@ export function TaskHeader({
   const canMove = may(allowed, 'MoveTask');
   const canArchive = may(allowed, 'ArchiveTask');
   const canDelete = may(allowed, 'DeleteTask');
-  const gates = canApprove(allowed, definition, task.stage) ? approvingEdges(definition, task.stage) : [];
+  const gates = approvableEdges(allowed, definition, task);
   const column = columnOf(definition, task.stage);
   const runs = runsSummary(detail.runs);
 

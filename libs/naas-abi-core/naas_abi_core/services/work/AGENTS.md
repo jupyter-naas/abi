@@ -56,6 +56,7 @@ Each domain is hexagonal:
 | `workflows/` | Workflows of a workspace, the seeded Standard workflows, validation |
 | `projects/` | Projects of a workspace, their instructions, branches and repository |
 | `runs/` | The stage engine (`domain/service.py`): what starts an agent session at a stage, what it is told (`briefs.py`, `moves.py`, the operation table `operations.py`), and what moves a task on; recipes, the join briefing, and the run, brief, recipe, landing and pull request repositories. Landing: `landing.py` (the landing of each task in the column that lands), `pull_requests.py` (the pull request opened at QA), `pull_landing.py` (Done merges it on the forge), `retarget.py` (a started task's work moves onto another branch), `scan.py` (what a branch adds, for the secret scan), and the `source_control` adapters (`adapters/secondary/source_control_landing.py`; see "Landing on `source_control`"). `lander.py` and `retargeter.py` are git steps that no host binds |
+| `protection/` | The branches where tasks land, and their protection on the forge (`domain/service.py`): see "Protection of the landing branches" |
 | `board/` | The board of a workspace: tasks, their history, notes, files and uploads, links across projects, subtasks, the agents' operations, the board's settings |
 | `schedules/` | Schedules of a workspace: a task template, a cron expression in a time zone (read by the standard library), files for each run's task, and the run of each due time |
 | `coordinators/` | The coordinators of an organisation, one chain per person: their agent sessions, chats and threads, what wakes them, waits routed and escalated to them, requests to their person, proposals, quiet tasks, secrets by name, and the ops their briefs name |
@@ -123,7 +124,9 @@ call's (`call_subject`), never a request field. A coordinator is named by its ke
   refused change of the project stores none of it.
 - **Approvals.** A move over a `you` edge at or after the first column that builds (QA to Done, on Standard) approves
   a stage: it needs `ApproveStage` (admin) as well as `MoveTask`, and so does a run start that moves the task over
-  one. So does a create in a `stage` past one, from the first column of the workflow the task follows (its
+  one. One gate is not like the others: the move into the column that lands, of a task that lands in a repository,
+  needs the right to merge there instead ("The right to merge is the right to land"), since who may merge by hand
+  approves the same work. So does a create in a `stage` past one, from the first column of the workflow the task follows (its
   `workflow_id`, or the project's): a task made in Done, on Standard, needs `ApproveStage` on `.../work:task/-`, over
   HTTP and NATS, and a refused create makes nothing (a repeat of a keyed create is checked the same way). Ready to
   In progress starts the work: `MoveTask` (or `StartRun`, or `CreateTask` for a task made in In progress) is enough.
@@ -651,8 +654,7 @@ composed (the host tests that need none).
   an unknown operation. A change that these checks let through then runs as the same person without the key's scope:
   what follows from it (the next column's agents start, a landing) is what follows from that person's own move, and a
   key of one session holds no right to start another. So a `move` or an `approve` that lands the task needs the
-  owner's `LandTask` and their right to merge into the repository, as their own move there: a member's agent does not
-  land. The move itself asks for it (`_agent_change`): the board asks `entering` (`TaskBoard.agent_take`) under its
+  owner's right to land, as their own move there: `LandTask` and the right to merge into the repository. The move itself asks for it (`_agent_change`): the board asks `entering` (`TaskBoard.agent_take`) under its
   lock, once the votes are counted, just before the task leaves its column. A move that would land the task stops there
   with nothing saved, the right is asked for the place it lands in, and the move is made again; it goes through only
   when it lands in a place that was checked (after 3 other places, `WorkConflict`). So a vote or an approval that leaves
@@ -869,15 +871,58 @@ of the column a task leaves (a QA helper's wind-down included) by `stop_wait` af
 `stop_wait + stop_grace` (30 s, for the cancel and its record) for the task's agents to stop before it fails with "An
 agent session still works in its sandbox". With no binding, the engine keeps its own `STOP_WAIT` (120 s).
 
-**Who acts.** A move or an approval into the column that lands, of a task that lands in a repository, needs
-`work:LandTask` on the task, and `source_control:Merge` on the repository's pull request (its own when it has one,
-else `proposal/<repo>/-`): refused before the move with `WorkRefused` (`WORK_REFUSED` on NATS, a 403 with its reason in
-Nexus), never after. Both refusals say in words who can do it: `LandTask` is an administrator's, so a member whose task
-is ready asks one to land it. `land_task` checks the same. Each landing records whom it acts for (`TaskLanding.acting_for`,
+**The right to merge is the right to land.** Who may merge into a repository lands its tasks, and who may not lands
+none, by any way. A move or an approval into the column that lands, of a task that lands in a repository, needs
+`MoveTask`, `LandTask` (write: a Member has it) and `source_control:Merge` on the repository's pull request (its own
+when it has one, else `proposal/<repo>/-`), and no `ApproveStage`: the move is the approval. So do `land_task`,
+`discard_landing` and `open_pull_request`, and the steps `land`, `landing:on`, `landing:off`, `git` and
+`approve:<the column that lands>` of a coordinator's or a Master's request, for the person who approves it. A move
+that goes over another gate on its way needs `ApproveStage` for that one. It is refused before the move (a 403 with
+its reason in Nexus), never after, and the refusal names the right to merge and who can give it.
+
+| The task | What the move into the column that lands needs |
+|---|---|
+| It lands in a repository | `MoveTask`, `LandTask`, `source_control:Merge` |
+| Its project names no repository, its landing is off, or it is made in the column | `ApproveStage` (admin), as any gate |
+| It landed already | `MoveTask` |
+
+No other way goes around it: see "Protection of the landing branches".  Each landing records whom it acts for (`TaskLanding.acting_for`,
 from `runs.Acting`, bound by `CallActing` to the call's user). After a restart, a landing that waited for the checks of
 its pull request goes on as the engine acting for that person (`on_behalf_of`): their rights decide, and a person who
 is no longer active is refused. One with no person fails, for a Retry. A move into Done of a task that landed already
 lands nothing, and needs no `LandTask`.
+
+**Protection of the landing branches** (`protection/`). A landing is a merge that ABI's own forge account makes for a
+person who may merge. So nobody else pushes to a branch where tasks land, or merges into it on the forge, an
+administrator of the repository neither: people merge in the Code app or in Work.
+
+- *Which branches* (`LandingBranches`, the collection `landing_branches`, one record for each project, repository and
+  branch): the project's default branch (`default_branch`, else the forge's), and each existing branch that a task
+  chose to land on. Not a branch that a task makes itself, nor the branch of a split task's family: agents push there.
+- *On the forge*: `source_control.set_branch_protection(service_only=True)`, as the `api` account. The approvals and
+  the checks that a protection asks for stay as they are.
+- *In `source_control`*: a write on such a branch (a file, a new branch of that name, its deletion) also needs
+  `source_control:Merge` (`SourceControlService.use_landing_branches`, given by the host). This is for each caller: the
+  Code app, NATS, the SDK, an API key, an agent. The platform's own publishing (Slides, Documents, Apps) runs as `api`
+  or `engine`, which hold that right. While the forge has not named a repository's default branch, each branch may be
+  the one; when the records can't be read, the write is refused for now (503).
+- *When*: a project gets its repository or another branch, a task chooses a branch, and each adoption of the
+  workspace, so a project from before gets its protection at the first start. The record is stored before the forge is
+  asked, in the background: no move waits for it.
+- *When it fails*, the project says it (`Project.unprotected`, the Projects page), and each sweep tries again. A branch
+  that has its protection is checked again each hour (`CHECK_EVERY`), so what somebody took off comes back.
+- A project that leaves its repository, or is deleted, gives up its records. The protection on the forge stays: a
+  forge administrator removes it there.
+
+Limits:
+- GitHub with `auth: app`: an agent's token is a token of the App, which is the account the protection lets through.
+  So there GitHub does not stop a push of an agent to a landing branch. Use a forge where people and agents have their
+  own accounts (Forgejo, GitLab) when that matters.
+- The check in `source_control` reads the records of the work service in the same engine. An engine that serves
+  `source_control` without the work service does not know the landing branches: the forge's protection is then the only
+  one.
+- GitHub gives a protected branch to one account only in a repository of an organisation, and on a plan that has
+  protections: else the project says why.
 
 **A project with no repository.** A task that enters the column that lands finishes with nothing to land when its
 project names no repository now, no review started, and no build of it cloned one (`builds.cloned`; for a parent, none
@@ -1002,7 +1047,7 @@ the task's landing, as its board shows it. Who may not see them may not read the
 
 **Operations** (`Work`, NATS, the SDK and Nexus): `get_landing` (`GetTask`: the task's `Landing` and `PullRequest`,
 whether one is on its way, and `lands`: whether its landing is on), `land_task` (`LandTask`: land, retry, or with `reopen` reopen and retry),
-`discard_landing` (`LandTask`) and `open_pull_request` (`LandTask`: open or update it again, in the background). Each
+`discard_landing` and `open_pull_request` (open or update it again, in the background), each with the same rights. Each
 starts the work and answers at once; the records change as it goes, and each change is a `work.changed` event of
 `task_landings` or `pull_requests` (the change stream sends them to who may list the task). A project's `repository`
 (`NewProject`, `ProjectChanges`: empty clears it) needs `UpdateProject` (or `CreateProject`), and the caller must list
@@ -1230,6 +1275,7 @@ Runs are read by task or by project: no read takes every run of the platform.
 | `project_recipes` | `<project>` | What a project's tasks run for each agent of its workflow, instead of its recipe: one document per project, saved by CAS |
 | `task_landings` | `<task>` | The task's latest landing, or what became of its work with landing off: one document per task, saved by CAS |
 | `pull_requests` | `<task>` | The task's pull request as the forge last answered, or why it has none: one document per task, saved by CAS; `open` is indexed for the refresh |
+| `landing_branches` | `<project>-<digest of the repository and the branch chosen>` | A branch where the project's tasks land, whether the forge protects it (`protected_at`, `checked_at`) and why not (`error`). `key`, the repository's lower-case id, is indexed: `source_control` reads the branches of a repository over every workspace |
 
 - **The stage engine** (`RunService`) starts, prompts, resumes, cancels and stops agent sessions through the `Runs`
   port, and follows the board (its listeners) and the agent sessions (`session_changed`, the `RunEvents` port). A
@@ -1276,7 +1322,8 @@ Runs are read by task or by project: no read takes every run of the platform.
   tools and their arguments are one table, `runs/domain/agent_tools.py`: `TOOLS` (the coordinators' and the Masters'),
   and `TASK_TOOLS` (a run's agent's, which ABI's MCP route carries out over `WorkService.agent_task`). So a run's
   brief names only operations with a tool (a test reads every one). Landing has none: a landing agent whose way is clear
-  writes a note and stops, and a person who may land it (`LandTask`) lands the task again with Retry. `secret.run` and `secret.list` have none for a
+  writes a note and stops, and a person who may land it (who may merge into its repository) lands the task again with
+  Retry. `secret.run` and `secret.list` have none for a
   run's agent yet: its brief lists the project's secrets by name and says to ask. The board's refusals to an agent name
   the tools too. The grant of a secret to one sandbox is the `agent_session` service's.
 
@@ -1366,6 +1413,7 @@ source_control_branch_lister.py`, `runs/adapters/secondary/secret_service_scan.p
 |---|---|---|
 | `runs.Forges` | `SourceControlForges` | `detect`: the project's repository, or "no repository" with the reason. `open_or_update`: the open proposal for the same head and target, else `create_proposal`; `update_proposal` when the title or the body changed. `pull_request`: `get_proposal` (its `head_sha`) and `list_checks`, as the forges' adapters map check states (a success whose conclusion is `skipped` or `neutral` is SKIPPED). `mergeable` is True when the forge says it merges, else None, never False: `source_control`'s False is a conflict or much else (a pipeline running, approvals missing, a draft, a forge still checking), so the refresh never sends a task back for a conflict it can't tell; Done's merge does (`MergeConflictError`). `merge`: a failing check is named first, then `merge(head_sha=...)`: `ProposalHeadChangedError` is `PullHeadChanged`, `MergeConflictError` is `PullConflict`, `MergeBlockedError` is the forge's reason. `close` (its comment first, best effort), `reopen`, `set_base`: `update_proposal` |
 | `runs.Lands` | `SourceControlLands` | `push`: the head of the task's branch (`list_branches`); none is `unpushed` ("the agent did not push its branch"); nothing ahead of the target (`get_diff`) is `nothing`; a value of a secret is `secrets_found`. A new-branch task's work goes to its new branch: made at the task's head when the forge lacks it, else, while it is where the work service put it (`lease`), the task's branch merges into it through a proposal pinned to the head (with `pin`, only while the task's branch is at that head: else `HeadNotReviewed`, and nothing is put there); `branch_commit` is the head of the task's branch it read; the new branch is never deleted, as it is the head of the task's pull request, which GitHub and Forgejo close when its head branch goes. A conflict there is git's refusal (merge the new branch into the task's branch, push again), and the proposal that tried it is closed. `land` (Done with pull requests off, a subtask onto its family branch, a new-branch task onto its new branch): a base the forge lacks is made from `create_from` (`create_branch`; for a family branch, what the parent's work is cut from, `builds.whole_cut_from`: a parent's new branch is not on the forge before the parent's own review), then a proposal is opened and merged at once with `head_sha`; with `pin`, a task's branch at another head, or gone, lands nothing (`HeadNotReviewed`, before "nothing to land" and before a branch the agent did not push is git's refusal), and a push between the read and the merge is `HeadNotReviewed` too; a conflict is `conflict`; the task's branch is deleted after. `merged`: deletes the task's branch (gone already is fine), unless it holds more than what merged or someone pushed to it since. After a merge (and when there is nothing to land), a branch the forge does not delete (protected, a delete the caller may not make, no answer) is a note on the landing, never a failure: the work landed, and a Retry would fail the same way. `discard`: deletes the task's branch, and a new branch that holds nothing its origin lacks; the landing service closes the pull request |
+| `protection.LandingBranchRepository`, `protection.BranchProtection`, `protection.ProjectPlaces` | `DocumentLandingBranches`; `SourceControlBranchProtection`, as the `api` account; `BoardProjectPlaces` over the projects catalog and the board |
 | `runs.Retargeting` | `SourceControlRetargeting` | The new target must be a branch of the repository (`list_branches`), or, for a new branch, is made from the old one. An `origin/` before either name is dropped: the forge has branches, not remotes. The runs and the landings record it; `PullRequestService.rebase` moves an open pull request onto it (`set_base`), and one the forge does not move keeps why on its record until the next push moves it |
 | `runs.SecretScan` | `SecretServiceScan` | The secret service's scan (`Secret.scan`) of the texts, with the keys of the secrets given to the project's agents |
 | `projects.BranchLister` | `SourceControlBranchLister` | The repository's branches (`list_branches`); `fetch` reads nothing more |
@@ -1625,12 +1673,14 @@ and each document id that holds its key, holds the person: a principal id as `ca
   A request that nobody could approve is refused
   when it is asked (`Approvers.nobody`), never left open until it goes stale. The request records `by`, and each step runs as the approver (`RequestTasks` gets their `Actor`), never
   as the coordinator. A request needs the rights of its person's own action: a move over a gate
-  (`board.domain.workflow.crosses_a_gate`, QA to Done on Standard) needs `approve:<column>` (`work:ApproveStage`) as
+  (`board.domain.workflow.crosses_a_gate`) needs `approve:<column>` (`work:ApproveStage`) as
   well as `move:<column>`; a move into the column that lands while landing is on lands the task, so it needs `land`
-  (`work:LandTask`) as well, as the person's own move there does (`request_models.step_rights`), but only when the
+  (`work:LandTask` and `source_control:Merge` on the repository) and no approval of that column, as the person's own
+  move there does (`request_models.step_rights`), but only when the
   task would land, as the person's own move reads it (`RequestTask.landable`, `host/landing_rules.py`: a landing
-  service, a repository, not landed, not archived). `landing:on` and `landing:off` need `work:LandTask` too: they
-  decide whether the task lands, and off keeps a failed landing's work (a discard needs `LandTask`). The request's
+  service, a repository, not landed, not archived). `landing:on` and `landing:off` need `land` too: they
+  decide whether the task lands, and off keeps a failed landing's work (a discard needs `LandTask`). So the request of
+  a person who may merge is theirs to approve, and one of a person who may not goes to those who may. The request's
   task gives its gates (`RequestTask.gates`), and a request of more than one step counts each move from where the step
   before left the task, and each `landing:on` or `landing:off` for the moves after it. A `land` step and a move that
   lands run the workspace's landing service (`organisation_adapters._land`, `LandingService.land` with the request's
@@ -1938,8 +1988,9 @@ make test-work-core-parallel WORK_TESTS=tests      # tests/ only; `others`: all 
   handover between hosts, and those of the host's own tick loop (`host/schedules_tick_test.py`), keep short leases.
 - `host/landing_host_test.py` runs the landing in the host through `WorkService`, with IAM and `source_control` over
   in-memory forges (the default one and `github`): QA opens the pull request and Done merges it, pull requests off,
-  whom a landing acts for and its restart while it waits for checks, `LandTask` and `source_control:Merge` refused, a
-  read-only cap, a repository its admin reads and one of a named forge placed in the workspace, and the refresh as the
+  whom a landing acts for and its restart while it waits for checks, a Member who may merge landing by each way, a
+  person who may not refused by each way (an administrator too), the landing branches protected on the forge and in
+  `source_control`, a read-only cap, a repository its admin reads and one of a named forge placed in the workspace, and the refresh as the
   `work` account (it reads, and may not write). The Nexus routes do the same on a serving engine and a client engine
   (`work__primary_adapter__FastAPI_landing_test.py`).
 - **The landing from end to end.** `tests/landing_world.py` wires the work host as the engine does (`AgentSessionRuns`
@@ -2113,7 +2164,7 @@ The bindings of the coordinators, waits and Masters (`host/organisation.py`, `Wo
 | `coordinators.OpenItems` | `LogOpenItems` on the conversation log, the proposals and what routing holds |
 | `coordinators.CoordinatorSecrets` | `NamedCoordinatorSecrets`: names, levels, descriptions, never a value (none listed until the secret service has levels) |
 | `coordinators.CoordinatorSecretRights` | `IamCoordinatorSecretRights`: the person may read the secret (`secret:Get`) |
-| `approvers.RequestApprovers` | `IamRequestApprovers`: the person's right for each step (`approve:<column>` is `work:ApproveStage`), and the holders of `work:ApproveRequest` on the project (None: in the organisation), among the members of the project, its workspace and the organisation |
+| `approvers.RequestApprovers` | `IamRequestApprovers`: the person's right for each step (`approve:<column>` is `work:ApproveStage`; `land` is `work:LandTask` and `source_control:Merge` on the task's repository), and the holders of `work:ApproveRequest` on the project (None: in the organisation), among the members of the project, its workspace and the organisation |
 | `master.StageGates` | `OrganisationStageGates`: whether a Master's move or run start approves a stage, on the task's own workflow |
 | `waits.WaitFacts`, `waits.ProjectPlaces` | `HostWaitFacts`, `HostProjectPlaces`: every composed workspace, the runs' live sessions and the organisations' agents |
 | `needs_you.Notifications` | `NotificationServiceNotifications`: the engine's notification service (`OrganisationBinding.notifications`), called as `engine`; without the service, nothing is sent and the item stays unsent |

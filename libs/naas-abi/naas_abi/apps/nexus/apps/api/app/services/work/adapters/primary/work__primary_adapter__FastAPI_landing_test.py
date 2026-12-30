@@ -3,7 +3,8 @@ repository, a move into QA opens the task's pull request, a move into Done merge
 each as the person who moved the task. The routes of a serving engine call the work
 service; those of a client engine call it over NATS (skipped without ``nats-server``).
 
-``ada`` (an admin of ``ws-1``) lands; ``max`` (a member) has no ``work:LandTask``.
+Who may merge into the repository (``source_control:Merge``) lands its tasks: ``max`` (a
+member) does, and ``ada`` (an admin of ``ws-1``) does not once that right is denied to her.
 """
 
 from __future__ import annotations
@@ -77,6 +78,16 @@ class Landed:
 
         self.service._in("ws-1", save)
         self.forge.push(REPOSITORY, branch(task), {"app.py": "print('fixed')\n"})
+
+
+def deny_merge(nexus: Any, person: str) -> None:
+    """``person`` may merge into no repository."""
+    deny = {"effect": "Deny", "actions": ["source_control:Merge"], "resources": ["*"]}
+    with as_service_account("engine"):
+        policy = nexus.iam.create_policy(
+            f"no merge for {person}", {"version": "2026-10-13", "statements": [deny]}
+        )
+        nexus.iam.attach_policy(policy.id, nexus.principal(person), None)
 
 
 def _build(project: int, task: int, base: str | None = "main") -> Run:
@@ -154,12 +165,28 @@ def test_qa_opens_the_pull_request_and_done_merges_it(world):
     [proposal] = landed.forge.proposals(REPOSITORY)
     assert proposal.number == record["number"]
 
-    # A member may not land it, and a member's move into Done needs an approval first.
-    assert max_.post(f"/tasks/{task}/land", json={}).status_code == 403
-    assert max_.post(f"/tasks/{task}/pull-request").status_code == 403
-    assert max_.post(f"/tasks/{task}/landing/discard").status_code == 403
+    # Who may not merge lands it by no route, an admin neither, and the reads say so.
+    deny_merge(landed.nexus, "ada")
+    for path, body in (
+        ("move", {"stage": "done"}),
+        ("approve", None),
+        ("land", {}),
+        ("pull-request", None),
+        ("landing/discard", None),
+    ):
+        refused = ada.post(f"/tasks/{task}/{path}", json=body)
+        assert refused.status_code == 403, path
+        assert "source_control:Merge" in refused.text, path
+    key = str(project["id"])
+    for person, may_land in ((ada, False), (max_, True)):
+        card = person.get(f"/tasks/{task}").json()["task"]
+        assert (card["stage"], card["lands"]) == ("qa", True)
+        assert ("LandTask" in card["allowed"]) == may_land
+        board = person.get("/workspaces/ws-1/board").json()["allowed"][key]
+        assert ("LandTask" in board) == may_land
 
-    assert ada.post(f"/tasks/{task}/approve").status_code == 200
+    # A member who may merge lands it: their approval is the merge.
+    assert max_.post(f"/tasks/{task}/approve").status_code == 200
 
     def landed_now() -> bool:
         landing = vera.get(f"/tasks/{task}/landing").json()["landing"]
@@ -247,12 +274,13 @@ ASKS = pytest.mark.parametrize(
 
 
 @contextmanager
-def _member_asks_to_land(tmp_path: Any, asks: list[list[str]]) -> Iterator[Asked]:
-    """Mia (a member, no ``work:LandTask``) has her coordinator ask her to land her task, in
+def _member_asks_to_land(
+    tmp_path: Any, asks: list[list[str]], *, merges: bool = False
+) -> Iterator[Asked]:
+    """Mia (a member) has her coordinator ask her to land her task, in
     QA with its pull request open: a move into Done with landing on, or a ``land`` step on
     the task in Done (Ada approves the steps before it). The request needs the right to
-    land, so it goes to the admins (in a workspace as Nexus makes it): Mia may not approve
-    it, Ada may. Both are users of the old Nexus login: their calls name them by their Nexus
+    merge: with it (``merges``) Mia approves it herself, without it Ada does. Both are users of the old Nexus login: their calls name them by their Nexus
     id."""
     forge = SourceControlWorld()
     with (
@@ -268,6 +296,8 @@ def _member_asks_to_land(tmp_path: Any, asks: list[list[str]]) -> Iterator[Asked
         try:
             landed = Landed(nexus, service, forge)
             ada, mia = as_("ada"), as_("mia")
+            if not merges:
+                deny_merge(nexus, "mia")
             forge.repository(REPOSITORY, [])
             landed.place(REPOSITORY)
             made = ada.post(
@@ -311,12 +341,14 @@ def _member_asks_to_land(tmp_path: Any, asks: list[list[str]]) -> Iterator[Asked
                 for r in mia.get("/coordinators/requests", params=PARAMS).json()["items"]
                 if r["state"] == "open"
             ]
-            assert request["id"] == asked and "land" in request["needs"]
-            assert not request["may_approve"]
-            refused = mia.post(f"/coordinators/requests/{asked}/approve", params=PARAMS)
-            assert refused.status_code == 403, refused.text
-            listed = ada.get("/coordinators/requests", params=PARAMS).json()["items"]
-            assert any(r["id"] == asked and r["may_approve"] for r in listed)
+            assert request["id"] == asked
+            assert ("land" in request["needs"]) is not merges  # what Mia lacks
+            assert request["may_approve"] is merges
+            if not merges:
+                refused = mia.post(f"/coordinators/requests/{asked}/approve", params=PARAMS)
+                assert refused.status_code == 403, refused.text
+                listed = ada.get("/coordinators/requests", params=PARAMS).json()["items"]
+                assert any(r["id"] == asked and r["may_approve"] for r in listed)
             yield Asked(nexus, forge, ada, mia, task, proposal.number, asked)
         finally:
             as_.close()
@@ -353,6 +385,22 @@ def test_a_member_s_coordinator_asks_to_land_and_the_admin_who_approves_lands_it
 
 
 @ASKS
+def test_a_member_who_may_merge_approves_her_coordinator_s_request_to_land(tmp_path, asks):
+    with _member_asks_to_land(tmp_path, asks, merges=True) as asked:
+        mia = asked.mia
+        settled = mia.post(f"/coordinators/requests/{asked.request}/approve", params=PARAMS)
+        assert settled.status_code == 200, settled.text
+        assert settled.json()["state"] == "approved", settled.text
+
+        def landed_now() -> bool:
+            landing = mia.get(f"/tasks/{asked.task}/landing").json()["landing"]
+            return landing is not None and landing["status"] == "landed"
+
+        wait_for(landed_now, timeout=30, what="the landing")
+        assert asked.forge.proposal(REPOSITORY, asked.proposal).state == "merged"
+
+
+@ASKS
 def test_an_approver_who_may_not_merge_runs_no_step_that_lands(tmp_path, asks):
     """Ada may approve Mia's request, but may not merge into the repository (a Deny of
     ``source_control:Merge``): the step that lands is refused before it runs, as her own move
@@ -362,18 +410,7 @@ def test_an_approver_who_may_not_merge_runs_no_step_that_lands(tmp_path, asks):
         mia = asked.mia
         stage = mia.get(f"/tasks/{asked.task}").json()["task"]["stage"]
         landing = mia.get(f"/tasks/{asked.task}/landing").json()["landing"]
-        iam = asked.nexus.iam
-        with as_service_account("engine"):
-            policy = iam.create_policy(
-                "no merge",
-                {
-                    "version": "2026-10-13",
-                    "statements": [
-                        {"effect": "Deny", "actions": ["source_control:Merge"], "resources": ["*"]}
-                    ],
-                },
-            )
-            iam.attach_policy(policy.id, asked.nexus.principal("ada"), None)
+        deny_merge(asked.nexus, "ada")
 
         settled = asked.ada.post(f"/coordinators/requests/{asked.request}/approve", params=PARAMS)
 
@@ -409,18 +446,7 @@ def test_without_merge_on_the_repository_the_move_into_done_is_refused(world):
     ).json()
     task = ada.post(f"/projects/{project['id']}/tasks", json={"title": "Fix", "stage": "qa"})
     task_id = task.json()["id"]
-    iam = landed.nexus.iam
-    with as_service_account("engine"):
-        policy = iam.create_policy(
-            "no merge",
-            {
-                "version": "2026-10-13",
-                "statements": [
-                    {"effect": "Deny", "actions": ["source_control:Merge"], "resources": ["*"]}
-                ],
-            },
-        )
-        iam.attach_policy(policy.id, landed.nexus.principal("ada"), None)
+    deny_merge(landed.nexus, "ada")
     refused = ada.post(f"/tasks/{task_id}/approve")
     assert refused.status_code == 403
     assert "source_control:Merge" in refused.text

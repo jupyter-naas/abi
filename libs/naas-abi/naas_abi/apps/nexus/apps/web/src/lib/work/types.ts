@@ -48,6 +48,8 @@ export interface Project {
   issues: boolean;
   default_branch: string | null;
   version: number;
+  /** Why a branch its tasks land on is not protected on the forge; none: each one is. Absent from an older server. */
+  unprotected?: string | null;
   allowed: string[];
 }
 
@@ -105,6 +107,11 @@ export interface Task {
   version: number;
   /** How many times each text field was edited: what an edit of it starts from. */
   edits: Record<string, number>;
+  /**
+   * Its landing is on and it has not landed: a move into the column that lands lands it. null, or
+   * left out: the engine does not say.
+   */
+  lands?: boolean | null;
   /**
    * The caller's actions on it, from its own read (`GET` a task); null on the board (see
    * `Board.allowed`) and in the answer of a write.

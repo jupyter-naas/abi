@@ -121,6 +121,9 @@ class Project:
     # The `source_control` id of the repository its tasks land in (`acme/app` on the default forge, `github:acme/app`
     # on a named forge); None: it names none, and nothing of it lands.
     repository: str | None = None
+    # Why a branch its tasks land on is not protected on the forge: who may write to the repository there may push to
+    # it. The work service tries again. None: each one is protected, or it names no repository.
+    unprotected: str | None = None
 
 
 @dataclass(frozen=True)
@@ -182,6 +185,9 @@ class Task:
     version: int = 0
     # How many times each text field was edited: the version an edit of it starts from (`TaskChanges.versions`).
     edits: dict[str, int] = field(default_factory=dict)
+    # Its landing is on and it has not landed: with a repository, a move into the column that lands lands it. None: an
+    # older engine, which does not say.
+    lands: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -679,7 +685,8 @@ class Work(Protocol):
     def update_task(self, task_id: int, changes: TaskChanges) -> Task: ...
     def move_task(self, task_id: int, stage: str, before: int | None = None) -> Task:
         """A move over a `you` edge at or after the first column that builds (QA to Done, on Standard) approves a
-        stage: it needs `ApproveStage` too. Ready to In progress starts the work: `MoveTask` is enough."""
+        stage: it needs `ApproveStage` too. Ready to In progress starts the work: `MoveTask` is enough. A move that
+        lands the task needs the right to land instead (`land_task`): who may merge approves by the move."""
         ...
 
     def archive_task(self, task_id: int) -> Task: ...
@@ -725,17 +732,17 @@ class Work(Protocol):
         """Land, or retry a landing, now (`LandTask`): it starts here and goes on in the background; `get_landing`
         and the change events follow it. `reopen` (Reopen and retry): the task's pull request, closed on the forge
         without being merged, is reopened first. The caller needs `source_control:Merge` on the project's
-        repository; each forge call is theirs."""
+        repository (`ApproveStage` in a project with none); each forge call is theirs."""
         ...
 
     def discard_landing(self, task_id: int) -> Landing:
-        """Throws the work of a task whose landing is off away (`LandTask`): its branch, and its pull request is
-        closed."""
+        """Throws the work of a task whose landing is off away (the rights of `land_task`): its branch, and its pull
+        request is closed."""
         ...
 
     def open_pull_request(self, task_id: int) -> TaskLanding:
-        """Opens, or updates, the task's pull request again, in the column that opens it (`LandTask`): it starts here
-        and goes on in the background (`opening`)."""
+        """Opens, or updates, the task's pull request again, in the column that opens it (the rights of `land_task`):
+        it starts here and goes on in the background (`opening`)."""
         ...
 
     # Runs

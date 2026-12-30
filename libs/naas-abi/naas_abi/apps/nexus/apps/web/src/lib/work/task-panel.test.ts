@@ -3,9 +3,9 @@ import { describe, expect, it } from 'vitest';
 
 import {
   afterCandidates,
+  approvableEdges,
   approvingEdges,
   authorLabel,
-  canApprove,
   fileRefusal,
   formatSize,
   groupRuns,
@@ -21,6 +21,7 @@ import {
   workspaceTasks,
 } from './task-panel';
 import { FAKE_DEFINITION, fakeEvent, fakeNote, fakeRun, fakeTask } from './work.testkit';
+import type { WorkflowDefinition } from './types';
 import { registerTestCatalog } from '@/i18n/testing';
 
 registerTestCatalog();
@@ -76,15 +77,30 @@ describe('the file limits, before the upload', () => {
 });
 
 describe('Approve', () => {
+  const targets = (allowed: string[] | null, definition: WorkflowDefinition | null, stage: string, lands?: boolean | null) =>
+    approvableEdges(allowed, definition, { stage, lands }).map((edge) => edge.to);
+
   it("shows only for a column with a person's gate and a caller who holds ApproveStage", () => {
-    expect(canApprove(['ApproveStage'], FAKE_DEFINITION, 'qa')).toBe(true);
-    expect(canApprove(['MoveTask'], FAKE_DEFINITION, 'qa')).toBe(false);
-    expect(canApprove(null, FAKE_DEFINITION, 'qa')).toBe(false);
+    expect(targets(['ApproveStage'], FAKE_DEFINITION, 'qa')).toEqual(['done']);
+    expect(targets(['MoveTask', 'LandTask'], FAKE_DEFINITION, 'qa')).toEqual([]);
+    expect(targets(null, FAKE_DEFINITION, 'qa')).toEqual([]);
     // Scoping → Review is the agents'.
-    expect(canApprove(['ApproveStage'], FAKE_DEFINITION, 'scoping')).toBe(false);
+    expect(targets(['ApproveStage'], FAKE_DEFINITION, 'scoping')).toEqual([]);
     // An agents' edge marked `approves` is not a person's to take.
-    expect(canApprove(['ApproveStage'], FAKE_DEFINITION, 'review')).toBe(false);
-    expect(canApprove(['ApproveStage'], null, 'qa')).toBe(false);
+    expect(targets(['ApproveStage'], FAKE_DEFINITION, 'review')).toEqual([]);
+    expect(targets(['ApproveStage'], null, 'qa')).toEqual([]);
+  });
+
+  it('needs the right to land, not to approve, where the approval lands the task', () => {
+    const landing: WorkflowDefinition = {
+      ...FAKE_DEFINITION,
+      columns: FAKE_DEFINITION.columns.map((column) => (column.id === 'done' ? { ...column, lands: true } : column)),
+    };
+    expect(targets(['MoveTask', 'LandTask'], landing, 'qa', true)).toEqual(['done']);
+    expect(targets(['MoveTask', 'ApproveStage'], landing, 'qa', true)).toEqual([]);
+    // Its landing is off: nothing merges, so it is an approval as any other.
+    expect(targets(['MoveTask', 'LandTask'], landing, 'qa', false)).toEqual([]);
+    expect(targets(['ApproveStage'], landing, 'qa', false)).toEqual(['done']);
   });
 
   it('gives the gates of the column', () => {

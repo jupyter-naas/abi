@@ -435,15 +435,65 @@ class Gates:
         self.asked.append((task_id, stage, agent))
         return "done" if stage == "done" or agent == "qa-agent" else None
 
+    async def approval(self, task_id, stage=None):
+        return stage or "done"
+
+    async def lands(self, task_id, stage):
+        return False
+
     async def create_gate(self, project_id, stage, workflow_id=None):
         self.asked.append((project_id, stage, workflow_id))
         return "done" if stage == "done" else None
+
+
+class LandingGates(Gates):
+    """A move to Done lands the task: the right to land stands for its approval."""
+
+    async def gate(self, task_id, *, stage=None, agent=None):
+        return "done" if agent == "qa-agent" else None
+
+    async def lands(self, task_id, stage):
+        return stage == "done"
+
+
+@pytest.mark.parametrize(
+    ("route", "body"),
+    [("move", {"stage": "done"}), ("approve", {}), ("approve", {"stage": "done"})],
+)
+async def test_a_write_that_lands_the_task_needs_the_right_to_land_and_no_approval(
+    parts, route, body
+):
+    """As the person's own move or approval into the column that lands: Ada may not approve stages. Without the right
+    to land it goes to Bob; with it, it is hers."""
+    rights = {"usr_ada": {"api", "move"}, "usr_bob": {"*"}}
+    approvers = InMemoryRequestApprovers(rights=rights, approvers={2: {"usr_bob"}})
+    master = build(parts, wait=0.0, approvers=approvers, gates=LandingGates())
+    asked = (
+        await ask(
+            master,
+            "api",
+            {
+                "method": "POST",
+                "path": f"/api/work/tasks/44/{route}",
+                "body": body,
+                "why": "x",
+            },
+        )
+    )["request"]["id"]
+    request = await master.request(asked)
+
+    assert (await master.approvers(request)).needs == ("land",)
+    approvers.rights["usr_ada"].add("land")
+    assert (await master.approvers(request)).needs == ()
 
 
 class BrokenGates(Gates):
     """A gate that can't be read: its workflow is gone, its workspace not composed."""
 
     async def gate(self, task_id, *, stage=None, agent=None):
+        raise RuntimeError("no workflow")
+
+    async def lands(self, task_id, stage):
         raise RuntimeError("no workflow")
 
     async def create_gate(self, project_id, stage, workflow_id=None):

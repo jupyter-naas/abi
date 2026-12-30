@@ -4,7 +4,7 @@
  * "Move to…" (`m`): the columns of the task's workflow, in order. ↑ / ↓ go from one to the
  * next, Enter (or its number, 1 to 9) moves the task there, Escape closes. A column that the
  * caller may not reach says why: a move over a gate of you approves the stage, which needs
- * the right to approve. The task's own column is marked, and moves nothing.
+ * the right to approve; a move that lands the task needs the right to merge. The task's own column is marked, and moves nothing.
  */
 import { useRef, type KeyboardEvent } from 'react';
 import { ArrowRightLeft, Check } from 'lucide-react';
@@ -12,7 +12,7 @@ import { useTranslations } from 'next-intl';
 import { msg, translate } from '@/i18n/message';
 import { Dialog } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
-import { crossesGate } from '@/lib/work/board-model';
+import { moveLacks } from '@/lib/work/board-model';
 import type { Task, WorkflowDefinition } from '@/lib/work/types';
 
 export interface MoveChoice {
@@ -25,19 +25,21 @@ export interface MoveChoice {
 
 /** The columns of the task's workflow as the dialog offers them. */
 export function moveChoices(
-  task: Pick<Task, 'stage'>,
+  task: Pick<Task, 'stage'> & Partial<Pick<Task, 'lands'>>,
   definition: WorkflowDefinition | null | undefined,
   allowed: readonly string[] | null,
 ): MoveChoice[] {
   return (definition?.columns ?? []).map((column) => {
     const here = column.id === task.stage;
-    const approves = !here && crossesGate(definition, task.stage, column.id);
+    const lacks = here ? null : moveLacks(allowed, definition, task, column.id);
     const refused =
       !allowed?.includes('MoveTask')
         ? translate(msg('work.move.mayNot'))
-        : approves && !allowed.includes('ApproveStage')
-          ? translate(msg('work.move.approves'))
-          : null;
+        : lacks === 'LandTask'
+          ? translate(msg('work.move.lands'))
+          : lacks
+            ? translate(msg('work.move.approves'))
+            : null;
     return { id: column.id, label: column.label, here, refused };
   });
 }

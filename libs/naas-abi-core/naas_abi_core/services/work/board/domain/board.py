@@ -434,6 +434,7 @@ class TaskBoard:
         self._family_listeners: list[Callable[[int], None]] = []
         self._halt_listeners: list[Callable[[Task], None]] = []
         self._landing_listeners: list[Callable[[Task], None]] = []
+        self._target_listeners: list[Callable[[Task], None]] = []
         self._workflow_listeners: list[Callable[[Task, Task], None]] = []
         self._owner_listeners: list[Callable[[Task, str | None], None]] = []
         self._leaving_listeners: list[
@@ -483,6 +484,10 @@ class TaskBoard:
     def on_landing_choice(self, listener: Callable[[Task], None]) -> None:
         """Hears each task whose landing you turned off or back on."""
         self._landing_listeners.append(listener)
+
+    def on_target(self, listener: Callable[[Task], None]) -> None:
+        """Hears each task whose branch to land on you chose or changed (`choose_target`), as it is now."""
+        self._target_listeners.append(listener)
 
     def on_workflow(self, listener: Callable[[Task, Task], None]) -> None:
         """Hears each task put on another workflow: as it is now, and as it was. One that entered the first column
@@ -2215,6 +2220,23 @@ class TaskBoard:
         new_from: str | None = None,
         *,
         create: bool = False,
+    ) -> Task:
+        """`_choose_target`, then the listeners of `on_target` hear the task."""
+        chosen = await self._choose_target(
+            task_id, target, new_branch, new_from, create=create
+        )
+        for hear_target in self._target_listeners:
+            hear_target(chosen)
+        return chosen
+
+    async def _choose_target(
+        self,
+        task_id: int,
+        target: str | None,
+        new_branch: bool,
+        new_from: str | None,
+        *,
+        create: bool,
     ) -> Task:
         """The branch the task's work lands on; None, the project's default branch: the one set on the project,
         else the remote's default when the build starts, else the branch the project checkout has checked out then.

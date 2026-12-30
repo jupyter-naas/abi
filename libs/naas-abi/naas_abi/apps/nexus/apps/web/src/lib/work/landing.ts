@@ -150,7 +150,8 @@ const FINISHED = new Set(['landed', 'discarded']);
 const LANDABLE = new Set(['conflict', 'not_landed']);
 
 /**
- * The landing buttons the caller sees: each needs `LandTask` on the task (the archived task
+ * The landing buttons the caller sees: each needs `LandTask` on the task (`allowed` has it only
+ * when the caller may merge into the task's repository; the archived task
  * refuses it: `panelActions` takes it out), and the column and the landing's status that the
  * work service asks for. None shows while a landing or a discard goes on.
  */

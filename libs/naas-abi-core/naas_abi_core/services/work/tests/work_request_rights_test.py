@@ -1,6 +1,7 @@
 """The rights a request's steps need, on real services (the world of `work_coordinators_test.py`, with a real
 notification service as the people's inbox): the work service with a real IAM, on the SQLite and the PostgreSQL
-document adapters.
+document adapters. The project names no repository, so a move into Done merges nothing and approves a stage
+(`host/coordinator_bindings_test.py` has the rights of a step that lands).
 
 A request needs the rights its person's own action needs. Mia is a Member of the workspace: she may move tasks, but
 not approve a stage (`work:ApproveStage`), so she may not move a task from QA to Done herself. Ada is a Workspace Admin,

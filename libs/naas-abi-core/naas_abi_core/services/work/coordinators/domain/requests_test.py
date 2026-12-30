@@ -1139,9 +1139,25 @@ async def test_an_approved_request_s_steps_are_the_approver_s():
 
 async def test_a_move_over_a_gate_needs_the_right_to_approve_the_stage(shared):
     """As ann's own move to Done would: she may move tasks, not approve a stage. A move from Review to Done approves
-    one on this workflow, and goes to the project's request approvers; a move that approves nothing is hers."""
+    one on this workflow, and goes to the project's request approvers; a move that approves nothing is hers. With
+    landing on, that move lands the task: the right to land stands for the approval of Done, not for a gate before."""
+    ada = Actor("user:5", "Ada")
+    over_done = frozenset({("review", "done")})
+    lands = shared.tasks.add(3, "review", owner_id="ann", gates=over_done)
+    asked = await shared.ask(lands, ["move:done"])
+    assert (await shared.requests.approvers(asked)).needs == ("land",)
+    shared.approvers.rights["ann"].add("land")
+    assert (await shared.requests.approvers(asked)).needs == ()
+    # Landing turned off first: nothing lands, so Done needs its approval again.
+    off = await shared.ask(
+        shared.tasks.add(3, "review", owner_id="ann", gates=over_done),
+        ["landing:off", "move:done"],
+    )
+    assert (await shared.requests.approvers(off)).needs == ("approve:done",)
+    shared.approvers.rights["ann"].discard("land")
+
     gated = shared.tasks.add(
-        3, "review", owner_id="ann", gates=frozenset({("review", "done")})
+        3, "review", owner_id="ann", gates=over_done, gates_beside_landing=over_done
     )
     asked = await shared.ask(gated, ["move:done"])
 
@@ -1153,7 +1169,6 @@ async def test_a_move_over_a_gate_needs_the_right_to_approve_the_stage(shared):
     )
     with pytest.raises(RequestRefused, match="needs a right ann doesn't hold"):
         await shared.requests.approve(asked.id, by=ANN)
-    ada = Actor("user:5", "Ada")
     assert (
         await shared.requests.approve(asked.id, by=ada)
     ).state is RequestState.APPROVED
@@ -1161,7 +1176,11 @@ async def test_a_move_over_a_gate_needs_the_right_to_approve_the_stage(shared):
 
     # Two steps: the second move leaves from where the first left it, and only it crosses the gate.
     two = shared.tasks.add(
-        3, "in_progress", owner_id="ann", gates=frozenset({("review", "done")})
+        3,
+        "in_progress",
+        owner_id="ann",
+        gates=over_done,
+        gates_beside_landing=over_done,
     )
     asked = await shared.ask(two, ["move:review", "move:done"])
     assert (await shared.requests.approvers(asked)).needs == ("approve:done", "land")
@@ -1181,7 +1200,10 @@ async def test_each_step_is_checked_for_its_approver_as_it_runs(shared):
     settled = await shared.requests.approve(asked.id, by=grace)
 
     assert settled.state is RequestState.FAILED
-    assert "Grace doesn't hold the right it needs (land)" in settled.outcome
+    assert (
+        "Grace doesn't hold the right it needs (land: the right to merge"
+        in settled.outcome
+    )
     assert shared.tasks.landed == [] and shared.tasks.done == []
 
 
@@ -1197,7 +1219,10 @@ async def test_a_step_is_checked_on_its_own_task_as_the_approver_s_own_action_is
     settled = await shared.requests.approve(asked.id, by=grace)
 
     assert settled.state is RequestState.FAILED
-    assert "Grace doesn't hold the right it needs (land)" in settled.outcome
+    assert (
+        "Grace doesn't hold the right it needs (land: the right to merge"
+        in settled.outcome
+    )
     assert shared.tasks.landed == []
 
     # The person's own right, denied on the task: the request needs an approver.

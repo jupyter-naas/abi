@@ -15,9 +15,14 @@ workspace (`register_container`), and its container is deleted with it. An idemp
 
 A list gives what the caller may list (`ListProjects`, `ListTasks`, `ListWorkflows` on each item). A link to a task
 the caller may not read gives no title. A move that approves a stage (over a `you` edge at or after
-the first column that builds: QA to Done, on Standard) needs `ApproveStage` as well as `MoveTask`; so does a run
+the first column that builds) needs `ApproveStage` as well as `MoveTask`; so does a run
 start that moves the task over one, and a create in a column past one (from the workflow's first column: Done, on
 Standard), on the new task's name.
+
+The right to merge is the right to land. A move or an approval into the column that lands (QA to Done, on Standard),
+of a task that lands in a repository, needs `MoveTask`, `LandTask` (a write) and `source_control:Merge` on that
+repository, and no `ApproveStage`: the caller's own move is the approval. A land, a retry, a discard and a pull request
+opened again need `LandTask` and `Merge` too. For a task with no repository, all of these need `ApproveStage`.
 
 A run's agent session belongs to the person who starts the run (or moves its task), and is placed under the task's
 project: a run start also needs `agent_session:StartSession` there, as the caller, when runs start agent sessions
@@ -89,7 +94,10 @@ from naas_abi_core.services.ServiceBase import ServiceBase
 from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.board.domain import models as board_models
 from naas_abi_core.services.work.board.domain.comments import line_comments
-from naas_abi_core.services.work.board.domain.workflow import crosses_a_gate
+from naas_abi_core.services.work.board.domain.workflow import (
+    approvals,
+    crosses_a_gate,
+)
 from naas_abi_core.services.work.host import agent_tools as host_agent_tools
 from naas_abi_core.services.work.host.composition import (
     LandingBinding,
@@ -240,11 +248,13 @@ LOST_RIGHT = "its person no longer holds work:ConfigureCoordinator on it"
 NO_ROLE = "its person has no role in its workspace or organisation any more"
 
 
-# What `LandTask` lets a person do, in the words of its refusal: what they may not do, and what an administrator can.
+MERGE = "source_control:Merge"  # the right to merge, which is the right to land
+_WHO_GIVES = "An administrator of its workspace can give you that right."
+# What the right to land lets a person do, in the words of its refusal.
 _LAND_ACTS = {
-    "land": ("land", "land it, or retry this landing"),
-    "discard": ("discard the work of", "discard it"),
-    "pull_request": ("open the pull request of", "open it"),
+    "land": "land",
+    "discard": "discard the work of",
+    "pull_request": "open the pull request of",
 }
 
 
@@ -688,6 +698,18 @@ class WorkService(CoordinatorOperations, ServiceBase):
                     for one in found
                 }
 
+            async def lands_in(
+                project_id: int | None, task_id: int | None
+            ) -> tuple[str | None, int | None]:
+                """Where a step that lands merges: the task's landing target, else the project's repository."""
+                if task_id is not None and (work := await ctx.scope.of_task(task_id)):
+                    return await _landing_target(work, await work.board.task(task_id))
+                if project_id is not None and (
+                    work := await ctx.scope.of_project(project_id)
+                ):
+                    return (await work.projects.project(project_id)).repository, None
+                return None, None
+
             return IamRequestApprovers(
                 authorizer,
                 project_of,
@@ -695,6 +717,8 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 members,
                 workspaces_of,
                 service_accounts,
+                lands_in=lands_in,
+                merge_resource=self._merge_resource,
             )
 
         def action_rights(ctx: OrganisationContext) -> Any:
@@ -1221,8 +1245,9 @@ class WorkService(CoordinatorOperations, ServiceBase):
     def list_projects(self, workspace_id: str) -> list[Project]:
         self._workspace_name(workspace_id)
         found = self._run(lambda: self._projects_of(workspace_id))
+        unprotected = self._run(lambda: self._unprotected(workspace_id))
         return [
-            _project(p)
+            _project(p, unprotected.get(p.id))
             for p in self._filter(
                 "ListProjects", found, lambda p: self._project_name(p.id, workspace_id)
             )
@@ -1236,7 +1261,8 @@ class WorkService(CoordinatorOperations, ServiceBase):
             f"No project {project_id}",
         )
         return _project(
-            self._in(workspace, lambda work: work.projects.project(project_id))
+            self._in(workspace, lambda work: work.projects.project(project_id)),
+            self._run(lambda: self._unprotected(workspace)).get(project_id),
         )
 
     def create_project(self, workspace_id: str, new: NewProject) -> Project:
@@ -1566,10 +1592,11 @@ class WorkService(CoordinatorOperations, ServiceBase):
         ) -> tuple[str, bool, tuple[str | None, int | None] | None]:
             task = await work.board.task(task_id)
             workflow = await work.board.workflow_of(task)
+            lands = await _lands_on_entering(work, task, workflow, stage)
             return (
                 task.stage,
-                crosses_a_gate(workflow, task.stage, stage),
-                await _lands_on_entering(work, task, workflow, stage),
+                crosses_a_gate(workflow, task.stage, stage, lands=lands is not None),
+                lands,
             )
 
         current, crosses, lands = self._in(workspace, gate)
@@ -1597,20 +1624,20 @@ class WorkService(CoordinatorOperations, ServiceBase):
 
     def approve_stage(self, task_id: int, stage: str | None = None) -> Task:
         card, workspace = self._task_place(task_id)
-        self._require_task("ApproveStage", card, workspace)
+        approves = self._allowed(
+            "ApproveStage",
+            lambda: self._task_name(card.id, card.project_id, workspace),
+        )
+        if not approves:
+            # They may still approve a landing: read nothing of the task for who may do neither.
+            self._require_task("MoveTask", card, workspace)
 
         async def gate(
             work: WorkspaceWork,
-        ) -> tuple[str, str, tuple[str | None, int | None] | None]:
+        ) -> tuple[str, str, bool, tuple[str | None, int | None] | None]:
             task = await work.board.task(task_id)
             workflow = await work.board.workflow_of(task)
-            gates = [
-                edge
-                for edge in workflow.edges
-                if edge.source == task.stage
-                and edge.by is board_models.By.YOU
-                and (stage is None or edge.target == stage)
-            ]
+            gates = approvals(workflow, task.stage, stage)
             if len(gates) != 1:
                 raise WorkInvalid(
                     f"#{task_id} waits for no approval in {workflow.label(task.stage)}"
@@ -1618,14 +1645,21 @@ class WorkService(CoordinatorOperations, ServiceBase):
                     if not gates
                     else f"#{task_id} waits for you on {len(gates)} moves: name the stage."
                 )
-            target = gates[0].target
+            target = gates[0]
+            lands = await _lands_on_entering(work, task, workflow, target)
             return (
                 task.stage,
                 target,
-                await _lands_on_entering(work, task, workflow, target),
+                lands is None
+                or crosses_a_gate(workflow, task.stage, target, lands=True),
+                lands,
             )
 
-        current, target, lands = self._in(workspace, gate)
+        current, target, crosses, lands = self._in(workspace, gate)
+        if crosses:
+            self._require_task("ApproveStage", card, workspace)
+        if lands is not None:
+            self._require_task("MoveTask", card, workspace)
         self._require_landing(lands, card, workspace)
 
         async def approve(work: WorkspaceWork) -> tuple[str, board_models.Task]:
@@ -1905,10 +1939,6 @@ class WorkService(CoordinatorOperations, ServiceBase):
     def land_task(self, task_id: int, reopen: bool = False) -> Landing:
         card, workspace = self._task_place(task_id)
         self._require_land(card, workspace)
-        repository, number = self._in(
-            workspace, lambda work: _landing_target(work, card)
-        )
-        self._require_merge(repository, number)
 
         async def land(work: WorkspaceWork) -> run_models.TaskLanding:
             return await _served(work.landing).land(task_id, reopen=reopen)
@@ -1949,34 +1979,51 @@ class WorkService(CoordinatorOperations, ServiceBase):
         card: board_models.Task,
         workspace: str,
     ) -> None:
-        """A move into the column that lands lands the task as its mover: they need `LandTask`, and may merge into
-        its repository."""
-        if lands is None:
-            return
-        self._require_land(card, workspace)
-        self._require_merge(*lands)
+        """A move into the column that lands lands the task as its mover: they need the right to land it there."""
+        if lands is not None:
+            self._require_land(card, workspace, lands=lands)
 
     def _require_land(
-        self, card: board_models.Task, workspace: str, act: str = "land"
+        self,
+        card: board_models.Task,
+        workspace: str,
+        act: str = "land",
+        lands: tuple[str | None, int | None] | None = None,
     ) -> None:
-        """`LandTask` on the task, an administrator's: a refusal says in words who can do `act`, one of `_LAND_ACTS`."""
+        """The right to land the task: `LandTask` on it, and the right to merge into the repository it lands in
+        (`lands`; None: read here). A task with no repository merges nowhere: it needs an administrator's
+        `ApproveStage`. A refusal says in words which right is missing for `act`, one of `_LAND_ACTS`, and who can
+        give it."""
+        what = f"{_LAND_ACTS[act]} #{card.id}"
         try:
             self._require_task("LandTask", card, workspace)
         except PermissionDeniedError as denied:
-            what, who = _LAND_ACTS[act]
             raise WorkRefused(
-                f"You may not {what} #{card.id} (work:LandTask): a workspace administrator can {who}.",
+                f"You may not {what} (work:LandTask). {_WHO_GIVES}",
+                action=denied.action,
+                resource=denied.resource,
+            ) from denied
+        repository, number = (
+            lands
+            if lands is not None
+            else self._in(workspace, lambda work: _landing_target(work, card))
+        )
+        if repository is not None:
+            self._require_merge(repository, number, what)
+            return
+        try:
+            self._require_task("ApproveStage", card, workspace)
+        except PermissionDeniedError as denied:
+            raise WorkRefused(
+                f"You may not {what}: its project names no repository, so an administrator approves it "
+                f"(work:ApproveStage). {_WHO_GIVES}",
                 action=denied.action,
                 resource=denied.resource,
             ) from denied
 
-    def _require_merge(self, repository: str | None, number: int | None) -> None:
-        """The caller may merge pull requests into the repository the task lands in (`source_control:Merge`): else the
-        landing would fail at its last step. On its pull request (`number`) when it has one, else on the repository's
-        next one (`proposal/<repo>/-`)."""
-        iam = self._iam()
-        if iam is None or repository is None:
-            return
+    def _merge_resource(self, repository: str, number: int | None) -> str:
+        """What a merge into the repository is checked on: the pull request `number`, or the repository's next one
+        (`proposal/<repo>/-`) when there is none."""
         from naas_abi_core.services.source_control.iam_catalog import (
             CATALOG as SOURCE_CONTROL,
         )
@@ -1984,15 +2031,24 @@ class WorkService(CoordinatorOperations, ServiceBase):
             repo_key,
         )
 
-        name = ServiceGuard.of(SOURCE_CONTROL, self).name(
+        return ServiceGuard.of(SOURCE_CONTROL, self).name(
             "proposal",
             [repo_key(repository), str(number) if number is not None else NEW_ID],
         )
-        if not iam.authorize("source_control:Merge", name).allowed:
+
+    def _require_merge(
+        self, repository: str | None, number: int | None, what: str = "land the task"
+    ) -> None:
+        """The caller may merge pull requests into the repository the task lands in (`source_control:Merge`): the right
+        to merge there is the right to land there."""
+        iam = self._iam()
+        if iam is None or repository is None:
+            return
+        name = self._merge_resource(repository, number)
+        if not iam.authorize(MERGE, name).allowed:
             raise WorkRefused(
-                f"You may not merge pull requests into {repository} (source_control:Merge), so the task can't "
-                "land: ask an administrator of its workspace.",
-                action="source_control:Merge",
+                f"You may not {what}: you don't have the right to merge into {repository} ({MERGE}). {_WHO_GIVES}",
+                action=MERGE,
                 resource=name,
             )
 
@@ -3096,6 +3152,11 @@ class WorkService(CoordinatorOperations, ServiceBase):
     async def _projects_of(self, workspace: str) -> list[project_models.Project]:
         return await (await self.host.workspace(workspace)).projects.projects()
 
+    async def _unprotected(self, workspace: str) -> dict[int, str]:
+        """By project of the workspace, why a branch its tasks land on is not protected on the forge."""
+        branches = (await self.host.workspace(workspace)).branches
+        return await branches.problems() if branches is not None else {}
+
     def _project_workspace(self, project_id: int) -> str:
         workspace = self._run(lambda: self.host.project_workspace(project_id))
         if workspace is None:
@@ -3482,7 +3543,9 @@ def _column_of(workflow: board_models.Workflow, agent: str) -> str | None:
 # Models
 
 
-def _project(project: project_models.Project) -> Project:
+def _project(
+    project: project_models.Project, unprotected: str | None = None
+) -> Project:
     return Project(
         project.id,
         project.workspace,
@@ -3497,6 +3560,7 @@ def _project(project: project_models.Project) -> Project:
         project.default_branch,
         project.version,
         project.repository,
+        unprotected,
     )
 
 
@@ -3575,6 +3639,7 @@ def _task(task: board_models.Task, workspace: str) -> Task:
         idempotency_key=task.idempotency_key,
         version=task.version,
         edits=dict(task.edits),
+        lands=task.lands and not task.landed,
     )
 
 

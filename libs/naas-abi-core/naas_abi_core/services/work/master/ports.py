@@ -201,13 +201,26 @@ class MasterBoard(Protocol):
 @runtime_checkable
 class StageGates(Protocol):
     """Whether a Master's write approves a stage, as the board's own move checks it (`workflow.crosses_a_gate`): such a
-    write needs `work:ApproveStage` too (`approvers.APPROVE`). The work host binds it to the organisation's boards."""
+    write needs `work:ApproveStage` too (`approvers.APPROVE`). And whether it lands the task: it then needs the right to
+    land (`approvers.LAND`), which stands for the approval of the column that lands. The work host binds it to the
+    organisation's boards."""
 
     async def gate(
         self, task_id: int, *, stage: str | None = None, agent: str | None = None
     ) -> str | None:
         """The column a move of the task to `stage`, or a start of its `agent` (which moves it to the agent's column),
-        approves: None when it approves none, or for no such task, column or agent."""
+        approves: None when it approves none (only the column that lands, for a move that lands the task, counts as
+        none), or for no such task, column or agent."""
+        ...
+
+    async def approval(self, task_id: int, stage: str | None = None) -> str | None:
+        """The column an approval of the task's gate moves it to (`stage`: that one): None when it waits for no
+        approval, for more than one with no `stage`, or for no such task."""
+        ...
+
+    async def lands(self, task_id: int, stage: str) -> bool:
+        """Whether a move of the task to `stage` lands it in its repository, as the person's own move reads it
+        (`host/landing_rules.py`): False for no such task or column."""
         ...
 
     async def create_gate(

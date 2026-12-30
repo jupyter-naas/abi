@@ -18,6 +18,8 @@ What a domain hears from another:
   lands the task (`LandingService`, through `PullLanding`), a change of a started task's branch is checked on the forge
   and moves its pull request (`RunsRetargets`), and the board archives what landed (`LandingArchiveRules`). The landing
   tells the stage engine when it starts and when git refuses it, and the links when a task landed.
+- with it too, the protection of the branches where tasks land (`LandingBranches`): it hears each project saved, and each
+  task that chooses a branch to land on.
 - the operations of a run's agent on its own task (`AgentTaskOps`, which `WorkService.agent_task` calls) go through the
   board, take its files through `AgentUploads`, read the links (`TaskOrder`) and where the work stands
   (`RunsLandingStatus`), and land nothing: landing is not an agent's operation yet (`RefusingLandings`).
@@ -101,6 +103,17 @@ from naas_abi_core.services.work.projects.adapters.secondary.source_control_bran
     SourceControlBranchLister,
 )
 from naas_abi_core.services.work.projects.domain.catalog import ProjectCatalog
+from naas_abi_core.services.work.protection.adapters.secondary.board_project_places import (
+    BoardProjectPlaces,
+    branch_chosen,
+)
+from naas_abi_core.services.work.protection.adapters.secondary.document_landing_branches import (
+    DocumentLandingBranches,
+)
+from naas_abi_core.services.work.protection.adapters.secondary.source_control_branch_protection import (
+    SourceControlBranchProtection,
+)
+from naas_abi_core.services.work.protection.domain.service import LandingBranches
 from naas_abi_core.services.work.runs.adapters.secondary.board_rounds import BoardRounds
 from naas_abi_core.services.work.runs.adapters.secondary.catalog_run_workflows import (
     CatalogRunWorkflows,
@@ -294,6 +307,8 @@ class WorkspaceWork:
     landings: LandingRepository | None = None
     # The operations of the agents of the workspace's runs on their own tasks (`WorkService.agent_task`).
     agent_ops: AgentTaskOps | None = None
+    # The branches where its tasks land, and their protection on the forge, with a `LandingBinding`.
+    branches: LandingBranches | None = None
     _project_locks: dict[int, asyncio.Lock] = field(default_factory=dict)
     # The adapters that join this board to the coordinators, the waits and the Masters of its organisation, made at
     # their first use (`organisation_adapters.py`).
@@ -368,6 +383,8 @@ class WorkspaceWork:
                 await self.pulls.settled()
             if self.landing is not None:
                 await self.landing.settled()
+            if self.branches is not None:
+                await self.branches.settled()
 
 
 def compose(
@@ -492,8 +509,16 @@ def compose(
     _follow(board, order, engine)
     landing_service: LandingService | None = None
     pull_requests: PullRequestService | None = None
+    branches: LandingBranches | None = None
     if landing is not None:
         source_control = landing.source_control
+        branches = LandingBranches(
+            DocumentLandingBranches(store, workspace),
+            SourceControlBranchProtection(source_control),
+            BoardProjectPlaces(projects, board),
+            clock,
+        )
+        _follow_branches(board, projects, branches)
         scan = (
             landing.scan(workspace, run_repository)
             if landing.scan is not None
@@ -566,6 +591,7 @@ def compose(
         pull_requests,
         landings,
         agent_ops,
+        branches,
     )
 
 
@@ -605,6 +631,21 @@ def _follow(board: TaskBoard, order: TaskOrder, engine: RunService) -> None:
     board.on_change(engine.board_changed)
     order.on_change(engine.board_changed)
     order.on_lift(lifted)
+
+
+def _follow_branches(
+    board: TaskBoard, projects: ProjectCatalog, branches: LandingBranches
+) -> None:
+    """The protection of the landing branches hears the projects and each branch a task chooses."""
+
+    def chosen(task: Task) -> None:
+        if (branch := branch_chosen(task)) is not None:
+            branches.lands_on(task.project_id, branch)
+
+    projects.on_change(branches.projects_changed)
+    board.on_create(chosen)
+    board.on_target(chosen)
+    board.on_landing_choice(chosen)
 
 
 def _follow_landing(

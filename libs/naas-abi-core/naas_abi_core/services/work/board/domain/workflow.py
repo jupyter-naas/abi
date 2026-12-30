@@ -24,17 +24,24 @@ def landing_columns(workflows: Mapping[int, Workflow]) -> dict[int, str | None]:
     return {task_id: workflow.landing for task_id, workflow in workflows.items()}
 
 
-def crosses_a_gate(workflow: Workflow, source: str, target: str) -> bool:
+def crosses_a_gate(
+    workflow: Workflow, source: str, target: str, *, lands: bool = False
+) -> bool:
     """Whether a move from `source` to `target` is an approval: it goes over an edge of `you` whose source is at or
     after the workflow's first column that builds, forward. An edge of `you` before the build (Ready to In progress,
     on Standard) starts the work: it approves nothing. It needs `work:ApproveStage` as well as `work:MoveTask`: a person's
-    move, a run start that moves the task, and each request step that moves it (`approvers.APPROVE`)."""
+    move, a run start that moves the task, and each request step that moves it (`approvers.APPROVE`).
+
+    `lands`: the move lands the task in its repository. The gates into the column that lands ask for nothing then: the
+    right to land stands for that approval (`landing_rules`). Any other gate on the way still counts."""
     if workflow.column(source) is None or workflow.column(target) is None:
         return False
     builds = [i for i, column in enumerate(workflow.columns) if column.builds]
     first_build = builds[0] if builds else 0
     start, end = workflow.index(source), workflow.index(target)
     for edge in workflow.edges:
+        if lands and edge.target == workflow.landing:
+            continue
         if (
             edge.by is By.YOU
             and workflow.column(edge.source) is not None
@@ -47,6 +54,20 @@ def crosses_a_gate(workflow: Workflow, source: str, target: str) -> bool:
             if first_build <= gate_from and start <= gate_from < gate_to <= end:
                 return True
     return False
+
+
+def approvals(
+    workflow: Workflow, column: str, target: str | None = None
+) -> tuple[str, ...]:
+    """The columns an approval moves a task to from `column`: over the edges that wait for you there (`target`: only the
+    one to that column)."""
+    return tuple(
+        edge.target
+        for edge in workflow.edges
+        if edge.source == column
+        and edge.by is By.YOU
+        and (target is None or edge.target == target)
+    )
 
 
 def agent_moves(workflow: Workflow, column: str) -> tuple[str, ...]:

@@ -6,9 +6,11 @@ step, and record who settled the request (`by`). Each step then runs as its appr
 
 A step is named as its domain names it: `land`, `move:<column>`, `lift-hold`, `landing:on`, `landing:off` and `master`
 (a coordinator's own Master) for a coordinator's request; `api:<METHOD> <path>` and `git:<command>` for a Master's.
-A step that moves a task over a gate (`board.domain.workflow.crosses_a_gate`: QA to Done, on Standard) needs one more
+A step that moves a task over a gate (`board.domain.workflow.crosses_a_gate`) needs one more
 right, named `approve:<column>` (`APPROVE`): a person's own move there needs `work:ApproveStage` as well as
-`work:MoveTask`, and so does the step. So a request needs the same rights as its person's own action.
+`work:MoveTask`, and so does the step. A move that lands the task in its repository (QA to Done, on Standard) needs
+`land` (`LAND`) in its place: the right to merge into that repository is the right to land. So a request needs the same
+rights as its person's own action.
 
 Each step is checked again as it runs, for its approver (`lacking`): a right the approver lost since, or never held,
 stops the step and the rest. `RequestApprovers` is in memory alone here (`InMemoryRequestApprovers`); the work service
@@ -19,6 +21,9 @@ from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
 APPROVE = "approve"  # `approve:<column>`: a move over a gate approves a stage (`work:ApproveStage`)
+LAND = "land"  # a step, or a move, that lands the task
+# The steps that need the right to land, which is the right to merge into the task's repository.
+_LANDS = (LAND, "landing", "git")
 NOT_YOURS = "Request {id} is {person}'s to settle: only they settle it."
 LACKS = "{who} doesn't hold the right it needs ({right})"
 NEEDS = "Request {id} needs a right {person} doesn't hold ({steps}): one of the project's request approvers settles it."
@@ -60,8 +65,12 @@ class Approvers:
         """Why nobody could approve it, None when someone could: a step needs a right its person doesn't hold, and
         there is no request approver to settle it."""
         if self.needs and not self.others:
-            return NOBODY.format(person=self.person, steps=", ".join(self.needs))
+            return NOBODY.format(person=self.person, steps=self._named)
         return None
+
+    @property
+    def _named(self) -> str:
+        return ", ".join(right_named(step) for step in self.needs)
 
     def may_approve(self, by: str) -> bool:
         """Its person approves what they may do themselves; a step they may not do takes one of the others, as each
@@ -79,9 +88,7 @@ class Approvers:
         if self.may_approve(by) if approve else self.may_decline(by):
             return None
         if self.needs and by == self.person:
-            return NEEDS.format(
-                id=request_id, person=self.person, steps=", ".join(self.needs)
-            )
+            return NEEDS.format(id=request_id, person=self.person, steps=self._named)
         return NOT_YOURS.format(id=request_id, person=self.person)
 
 
@@ -120,6 +127,15 @@ async def lacking(
         if not await port.may(person, project_id, right, task_id):
             return right
     return None
+
+
+def right_named(step: str) -> str:
+    """The right `step` needs, in the words of a refusal: a step that lands needs the right to merge."""
+    if step.split(":", 1)[0] in _LANDS or (
+        step.startswith("api:") and step.endswith("/land")
+    ):
+        return f"{step}: the right to merge into the task's repository, source_control:Merge"
+    return step
 
 
 def approve_right(column: str) -> str:

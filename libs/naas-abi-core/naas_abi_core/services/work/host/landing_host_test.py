@@ -1,6 +1,7 @@
 """The landing in the work host, through the work service, with IAM and `source_control` over in-memory forges (the
 default forge and one named `github`): entering QA opens the task's pull request, entering Done merges it, each step as
-the person who moved the task. A person needs `work:LandTask` to land and `source_control:Merge` on the repository; a
+the person who moved the task. The right to merge is the right to land: a person who may merge into the repository
+(`source_control:Merge`) lands its tasks, and one who may not lands none by any way; a
 project names a repository its admin reads. The pull request refresh reads the forge as the work service's account,
 which may not write there."""
 
@@ -27,12 +28,19 @@ from naas_abi_core.services.iam.IAMService import IAMService
 from naas_abi_core.services.iam.roles import WORK_ACCOUNT
 from naas_abi_core.services.iam.tests.iam_harness import NEXUS, IAMHarness, statement
 from naas_abi_core.services.source_control.iam_catalog import CATALOG as SC_CATALOG
+from naas_abi_core.services.source_control.SourceControlPorts import (
+    AccessDeniedError,
+    FileWrite,
+)
 from naas_abi_core.services.source_control.SourceControlService import repo_key
 from naas_abi_core.services.work.adapters.work_codec import from_pb, to_pb
 from naas_abi_core.services.work.host.composition import LandingBinding
 from naas_abi_core.services.work.host.history import InMemoryHistory
 from naas_abi_core.services.work.host.host import WorkHost
 from naas_abi_core.services.work.iam_catalog import CATALOG
+from naas_abi_core.services.work.protection.adapters.secondary.document_landing_branches import (
+    LANDING_BRANCHES,
+)
 from naas_abi_core.services.work.runs.adapters.secondary.call_acting import (
     CallActing,
 )
@@ -311,46 +319,240 @@ def test_the_landing_says_whether_it_is_on_with_or_without_a_history_line(world)
         assert from_pb(sent).lands is lands
 
 
-def test_a_member_lands_nothing_without_land_task(world):
+def may_not_merge(world: World, who: str) -> None:
+    world.h.grant(
+        world.people[who].id, statement("Deny", ["source_control:Merge"], ["*"])
+    )
+
+
+def landed_in_done(world: World, task_id: int) -> None:
+    landed(world, task_id)
+    with world.h.as_(world.people["admin"]):
+        assert world.work.get_task(task_id).task.stage == "done"
+
+
+@pytest.mark.parametrize("way", ["move", "approve", "code"])
+def test_a_member_who_may_merge_lands_the_task(world, repository, way):
+    """A Member with the default rights: their own move, or approval, into Done is the approval. A merge of the pull
+    request in the Code app gives the same end."""
+    project = project_on(world, repository)
+    task = world.built_task(project, repository)
+    with world.h.as_(world.people["member"]):
+        world.work.move_task(task.id, "qa")
+        wait_for(
+            lambda: (world.landing(task.id).pull_request or _none).number is not None
+        )
+        if way == "move":
+            world.work.move_task(task.id, "done")
+        elif way == "approve":
+            world.work.approve_stage(task.id)
+        else:
+            number = world.landing(task.id).pull_request.number
+            world.forge.source_control.merge(repo_id=repository, number=number)
+    landed_in_done(world, task.id)
+    [proposal] = world.forge.proposals(repository)
+    assert proposal.state == "merged"
+
+
+def test_a_member_who_may_merge_retries_and_discards_a_landing(world):
+    repository = "acme/web"
+    project = project_on(world, repository)
+    kept = world.built_task(project, repository, stage="qa")
+    world.work._in(WS, lambda work: work.board.choose_landing(kept.id, False))
+    with world.h.as_(world.people["admin"]):
+        world.work.move_task(kept.id, "done")  # landing off: an approval, not a merge
+    with world.h.as_(world.people["member"]):
+        world.settled()
+        world.work.discard_landing(kept.id)
+        world.settled()
+    assert world.forge.proposals(repository) == []
+
+
+def test_who_may_not_merge_lands_nothing_by_any_way(world, repository):
+    """An administrator and a Member, each denied `source_control:Merge`: every way to Done is refused, with the right
+    that is missing and who can give it, and the task stays in QA."""
+    project = project_on(world, repository)
+    task = world.built_task(project, repository)
+    with world.h.as_(world.people["quinn"]):
+        world.work.move_task(task.id, "qa")
+    wait_for(lambda: (world.landing(task.id).pull_request or _none).number is not None)
+    number = world.landing(task.id).pull_request.number
+    why = (
+        f"you don't have the right to merge into {repository} (source_control:Merge). An administrator of its "
+        "workspace can give you that right."
+    )
+    for who in ("member", "admin"):
+        may_not_merge(world, who)
+        with world.h.as_(world.people[who]):
+            for write, what in (
+                (lambda: world.work.move_task(task.id, "done"), "land"),
+                (lambda: world.work.approve_stage(task.id), "land"),
+                (lambda: world.work.approve_stage(task.id, "done"), "land"),
+                (lambda: world.work.land_task(task.id), "land"),
+                (lambda: world.work.land_task(task.id, reopen=True), "land"),
+                (
+                    lambda: world.work.discard_landing(task.id),
+                    "discard the work of",
+                ),
+                (
+                    lambda: world.work.open_pull_request(task.id),
+                    "open the pull request of",
+                ),
+            ):
+                with pytest.raises(PermissionDeniedError) as refused:
+                    write()
+                assert str(refused.value) == f"You may not {what} #{task.id}: {why}"
+            with pytest.raises(PermissionDeniedError):
+                world.forge.source_control.merge(repo_id=repository, number=number)
+            assert world.work.get_task(task.id).task.stage == "qa"
+    world.settled()
+    [proposal] = world.forge.proposals(repository)
+    assert proposal.state == "open"
+    assert world.landing(task.id).landing is None
+
+
+def protections(world: World, repository: str) -> dict[str, bool]:
+    """By branch protected on the forge, whether only the platform's own account writes there."""
+    double, path = world.forge.double(repository)
+    return {
+        name: rule["service_only"]
+        for name, rule in double._repo(path)["protection"].items()
+    }
+
+
+def in_code_app(world: World, repository: str, branch: str) -> list[Any]:
+    """Each write on `branch` the Code app has, as `source_control` takes it."""
+    sc = world.forge.source_control
+    return [
+        lambda: sc.upsert_file(
+            repo_id=repository, path="x.py", content="x", message="m", branch=branch
+        ),
+        lambda: sc.upsert_files(
+            repo_id=repository,
+            files=[FileWrite("y.py", "y")],
+            message="m",
+            branch=branch,
+        ),
+        lambda: sc.delete_branch(repo_id=repository, name=branch),
+    ]
+
+
+def test_the_branches_where_tasks_land_are_protected(world, repository):
+    """The project's branch when it gets its repository, and another one when a task chooses it: only the platform's
+    account writes there on the forge, and through `source_control` only who may merge. The other branches stay open."""
+    project = project_on(world, repository)
+    world.settled()
+    assert protections(world, repository) == {"main": True}
+    member, admin = world.people["member"], world.people["admin"]
+    may_not_merge(world, "member")
+    with world.h.as_(member):
+        for write in in_code_app(world, repository, "main"):
+            with pytest.raises(PermissionDeniedError, match="right to merge"):
+                write()
+        for write in in_code_app(world, repository, "release"):
+            write()  # nothing lands there
+    world.forge.push(repository, "stable")
+    with world.h.as_(admin):
+        task = world.work.create_task(project, NewTask("Fix login"))
+    world.work._in(WS, lambda work: work.board.choose_target(task.id, "stable"))
+    world.settled()
+    assert protections(world, repository) == {"main": True, "stable": True}
+    with world.h.as_(member):
+        for write in in_code_app(world, repository, "stable"):
+            with pytest.raises(PermissionDeniedError, match="right to merge"):
+                write()
+    with world.h.as_(admin):
+        for write in in_code_app(world, repository, "stable"):
+            write()
+    # A task that names its branch when it is made, as a schedule makes one.
+    world.forge.push(repository, "v2")
+    world.work._in(WS, lambda work: work.board.create(project, "Nightly", target="v2"))
+    world.settled()
+    assert protections(world, repository)["v2"]
+
+
+def test_a_project_from_before_gets_its_protection_at_the_next_start(world):
+    """A project stored by an engine that protected nothing: the first start of this one protects its branch."""
+    repository = "acme/web"
+    project_on(world, repository)
+    world.settled()
+    double, path = world.forge.double(repository)
+    world.host.stop()
+    double._repo(path)["protection"].clear()
+    for stored in world.store.read_all(LANDING_BRANCHES):
+        world.store.documents.delete(LANDING_BRANCHES.name, stored.id)
+
+    world.host, world.work = world.serve()
+    wait_for(lambda: protections(world, repository) == {"main": True})
+
+
+def test_a_protection_the_forge_refuses_shows_on_the_project_until_it_takes_it(world):
+    repository = "acme/web"
+    double, _ = world.forge.double(repository)
+    set_protection = double.set_branch_protection
+
+    def refuse(**_: Any) -> None:
+        raise AccessDeniedError("Upgrade to GitHub Pro.")
+
+    double.set_branch_protection = refuse  # type: ignore[method-assign]
+    project = project_on(world, repository)
+    world.settled()
+    with world.h.as_(world.people["member"]):
+        shown = world.work.get_project(project).unprotected
+        assert shown is not None and shown.endswith("Upgrade to GitHub Pro.")
+        assert [p.unprotected for p in world.work.list_projects(WS)] == [shown]
+
+    double.set_branch_protection = set_protection  # type: ignore[method-assign]
+    world.work._in(WS, lambda work: work.branches.retry())
+    with world.h.as_(world.people["member"]):
+        assert world.work.get_project(project).unprotected is None
+    assert protections(world, repository) == {"main": True}
+
+
+def test_a_viewer_lands_nothing(world):
     repository = "acme/web"
     project = project_on(world, repository)
     task = world.built_task(project, repository, stage="qa")
-    with world.h.as_(world.people["member"]):
-        assert world.work.get_landing(task.id).task_id == task.id
-        land = (
-            f"You may not land #{task.id} (work:LandTask): a workspace administrator can land it, or retry this "
-            "landing."
-        )
-        for write, says in (
-            (lambda: world.work.land_task(task.id), land),
-            (lambda: world.work.land_task(task.id, reopen=True), land),
-            (
-                lambda: world.work.discard_landing(task.id),
-                f"You may not discard the work of #{task.id} (work:LandTask): a workspace administrator can discard it.",
-            ),
-            (
-                lambda: world.work.open_pull_request(task.id),
-                f"You may not open the pull request of #{task.id} (work:LandTask): a workspace administrator can open it.",
-            ),
+    with world.h.as_(world.people["viewer"]):
+        for write in (
+            lambda: world.work.move_task(task.id, "done"),
+            lambda: world.work.approve_stage(task.id),
+            lambda: world.work.land_task(task.id),
+            lambda: world.work.discard_landing(task.id),
+            lambda: world.work.open_pull_request(task.id),
+        ):
+            with pytest.raises(PermissionDeniedError):
+                write()
+        assert world.work.get_task(task.id).task.stage == "qa"
+
+
+def test_what_lands_nowhere_still_needs_an_administrator(world):
+    """A task with no repository, one whose landing is off, and a task made in Done: the right to merge says nothing
+    of them, so each keeps its approval (`work:ApproveStage`)."""
+    member, admin = world.people["member"], world.people["admin"]
+    with world.h.as_(admin):
+        nowhere = world.work.create_project(WS, NewProject("notes"))
+        note = world.work.create_task(nowhere.id, NewTask("Write it", stage="qa"))
+    project = project_on(world, "acme/web")
+    off = world.built_task(project, "acme/web", stage="qa")
+    world.work._in(WS, lambda work: work.board.choose_landing(off.id, False))
+    with world.h.as_(member):
+        for write in (
+            lambda: world.work.move_task(note.id, "done"),
+            lambda: world.work.approve_stage(note.id),
+            lambda: world.work.land_task(note.id),
+            lambda: world.work.discard_landing(note.id),
+            lambda: world.work.open_pull_request(note.id),
+            lambda: world.work.move_task(off.id, "done"),
+            lambda: world.work.create_task(project, NewTask("Shipped", stage="done")),
         ):
             with pytest.raises(PermissionDeniedError) as refused:
                 write()
-            assert str(refused.value) == says
-
-
-def test_without_merge_on_the_repository_the_task_does_not_land_and_says_why(world):
-    repository = "acme/web"
-    project = project_on(world, repository)
-    task = world.built_task(project, repository, stage="qa")
-    admin = world.people["admin"]
-    world.h.grant(admin.id, statement("Deny", ["source_control:Merge"], ["*"]))
+            assert refused.value.action == "work:ApproveStage"
+        for task in (note, off):
+            assert world.work.get_task(task.id).task.stage == "qa"
     with world.h.as_(admin):
-        with pytest.raises(PermissionDeniedError, match="source_control:Merge"):
-            world.work.move_task(task.id, "done")
-        with pytest.raises(PermissionDeniedError, match="source_control:Merge"):
-            world.work.land_task(task.id)
-        assert world.work.get_task(task.id).task.stage == "qa"
-    assert world.forge.proposals(repository) == []
+        assert world.work.move_task(note.id, "done").stage == "done"
 
 
 def test_a_read_only_cap_refuses_each_landing_write(world):
