@@ -692,7 +692,7 @@ export function ViewBar<R, K extends string, T extends string>({
         align="end"
         width="w-56"
         trigger={({ toggle }) => (
-          <ToolbarButton onClick={toggle} active={!!view.groupBy} title={t('group')} aria-label={t('group')}>
+          <ToolbarButton onClick={toggle} active={!!view.groupBy && view.groupBy !== defaultGroupBy} title={t('group')} aria-label={t('group')}>
             <Group size={13} />
             {!iconOnly && t('group')}
           </ToolbarButton>

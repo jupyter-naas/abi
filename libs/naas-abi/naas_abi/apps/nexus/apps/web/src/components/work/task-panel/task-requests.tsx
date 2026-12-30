@@ -191,11 +191,13 @@ export function NextStep({
     (needs.kind === 'by_hand' || needs.kind === 'held') && may(allowed, 'StartRun')
       ? (column?.agents ?? []).filter((agent) => needs.kind === 'held' || agent.start === 'by_hand')
       : [];
-  const starts = start.map((agent) => (variant: 'primary' | 'secondary') => (
-    <Button key={`start-${agent.id}`} size="sm" variant={variant} disabled={busy || starting !== null} onClick={() => onStart(agent.id)} data-testid="work-run-start">
-      {tRuns('start', { agent: agent.label || agent.id })}
-    </Button>
-  ));
+  const starts = start.map((agent) => ({
+    id: `start-${agent.id}`,
+    mark: 'work-run-start',
+    label: tRuns('start', { agent: agent.label || agent.id }),
+    off: starting !== null,
+    run: () => onStart(agent.id),
+  }));
   const ways = yours.flatMap((edge) => {
     const to = columnLabel(definition, edge.to);
     const gate = crossesGate(definition, task.stage, edge.to);
@@ -204,16 +206,23 @@ export function NextStep({
     const take = () =>
       gate ? go(() => api.approveStage(task.id, edge.to), tTask('notApproved')) : go(() => api.moveTask(task.id, edge.to), tTask('notMoved'));
     return [
-      (variant: 'primary' | 'secondary') => (
-        <Button key={edge.to} size="sm" variant={variant} disabled={busy} onClick={() => void take()} data-testid={gate ? 'work-approve' : 'work-next'}>
-          {gate ? tTask('approveTo', { column: to }) : t('moveTo', { column: to })}
-        </Button>
-      ),
+      {
+        id: edge.to,
+        mark: gate ? 'work-approve' : 'work-next',
+        label: gate ? tTask('approveTo', { column: to }) : t('moveTo', { column: to }),
+        off: false,
+        run: () => void take(),
+      },
     ];
   });
   // The main one is first: the way on when the agents of the column did their work, else to start one.
   const last = runsInOrder(detail.runs).find((run) => run.column === task.stage);
-  const buttons = (last?.status === 'exited' ? [...ways, ...starts] : [...starts, ...ways]).map((button, index) => button(index === 0 ? 'primary' : 'secondary'));
+  const steps = last?.status === 'exited' ? [...ways, ...starts] : [...starts, ...ways];
+  const buttons = steps.map((step, index) => (
+    <Button key={step.id} size="sm" variant={index === 0 ? 'primary' : 'secondary'} disabled={busy || step.off} onClick={step.run} data-testid={step.mark}>
+      {step.label}
+    </Button>
+  ));
   if (needs.kind === 'approve' || (needs.kind === 'held' && canSendBack(allowed, definition, task.stage))) {
     buttons.push(
       <Button key="changes" size="sm" variant="ghost" onClick={onChanges} data-testid="work-see-changes">

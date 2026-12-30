@@ -444,9 +444,9 @@ export default function WorkBoardRoute() {
         plan,
       );
     },
-    [api, actionsOf, workflowOf, board.apply],
+    [api, actionsOf, workflowOf, board.apply, t],
   );
-  const refuseDrop = useCallback((reason: string) => toast.error(t('notTaken'), reason), []);
+  const refuseDrop = useCallback((reason: string) => toast.error(t('notTaken'), reason), [t]);
   const canMove = useCallback((task: Task) => byStage && may(actionsOf(task), 'MoveTask'), [byStage, actionsOf]);
   // In another order than the board's own, a drop chooses the stage, not a place in it.
   const drop = useCallback(
