@@ -5,7 +5,7 @@
  * and remove. A file downloads through the API with the sign-in, never as a bare link.
  */
 import { useRef, useState } from 'react';
-import { Download, Paperclip, Trash2 } from 'lucide-react';
+import { File, Plus, Trash2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/dialogs';
@@ -18,6 +18,7 @@ import { errorFromBody, errorMessage } from '@/lib/work/api';
 import { fileRefusal, formatSize, MAX_FILE_BYTES } from '@/lib/work/task-panel';
 import { may, type TaskFile } from '@/lib/work/types';
 import type { PanelState } from './panel-state';
+import { Section } from './section';
 
 /** Fetch with the sign-in: `authFetch` by default (tests give another). */
 export type DownloadFetch = (url: string) => Promise<Response>;
@@ -85,10 +86,39 @@ export function TaskFiles({ panel, fetchFile = authFetch }: { panel: PanelState;
   };
 
   return (
-    <section className="work-panel-section" aria-labelledby="work-panel-files">
-      <h2 id="work-panel-files" className="work-panel-section-title">
-        {tCommon('files')}{' '} {files.length > 0 && <span className="work-panel-count">{files.length}</span>}
-      </h2>
+    <Section
+      title={tCommon('files')}
+      count={files.length > 0 ? files.length : null}
+      testId="work-files"
+      action={
+        canAdd ? (
+          <>
+            <input
+              ref={input}
+              type="file"
+              multiple
+              hidden
+              data-testid="work-file-input"
+              onChange={(event) => {
+                const picked = Array.from(event.target.files ?? []);
+                event.target.value = '';
+                void add(picked);
+              }}
+            />
+            <Button
+              size="icon"
+              variant="ghost"
+              disabled={uploading !== null}
+              aria-label={t('add')}
+              title={`${t('add')}. ${t('upTo', { max: formatSize(MAX_FILE_BYTES) })}`}
+              onClick={() => input.current?.click()}
+            >
+              {uploading ? <Spinner size={14} /> : <Plus size={14} aria-hidden="true" />}
+            </Button>
+          </>
+        ) : undefined
+      }
+    >
       {files.length === 0 ? (
         <p className="work-panel-none">{t('none')}</p>
       ) : (
@@ -105,16 +135,16 @@ export function TaskFiles({ panel, fetchFile = authFetch }: { panel: PanelState;
                   )
                 }
               >
-                <Download size={12} aria-hidden="true" />
-                <span>{file.name}</span>
+                <File size={14} aria-hidden="true" />
+                <span className="own-direction">{file.name}</span>
               </button>
-              <span className="work-panel-row-meta">
-                {formatSize(file.size)} · {timeAgo(file.added_at)}
+              <span className="work-panel-row-meta" title={timeAgo(file.added_at)}>
+                {formatSize(file.size)}
               </span>
               {canAdd && (
                 <Button
                   size="icon"
-                  variant="destructive-ghost"
+                  variant="ghost"
                   aria-label={t('remove', { name: file.name })}
                   onClick={() => setRemoving(file)}
                 >
@@ -126,31 +156,11 @@ export function TaskFiles({ panel, fetchFile = authFetch }: { panel: PanelState;
         </ul>
       )}
       {refusal && (
-        <Notice tone="error" className="work-panel-notice">
+        <Notice tone="error">
           {refusal}
         </Notice>
       )}
-      {canAdd && (
-        <div className="work-panel-actions">
-          <input
-            ref={input}
-            type="file"
-            multiple
-            hidden
-            data-testid="work-file-input"
-            onChange={(event) => {
-              const picked = Array.from(event.target.files ?? []);
-              event.target.value = '';
-              void add(picked);
-            }}
-          />
-          <Button size="sm" variant="secondary" disabled={uploading !== null} onClick={() => input.current?.click()}>
-            {uploading ? <Spinner size={12} /> : <Paperclip size={12} aria-hidden="true" />}
-            {uploading ? t('adding', { name: uploading }) : t('add')}
-          </Button>
-          <span className="work-panel-hint">{t('upTo', { max: formatSize(MAX_FILE_BYTES) })}</span>
-        </div>
-      )}
+      {uploading && <p className="work-panel-none">{t('adding', { name: uploading })}</p>}
       <ConfirmDialog
         open={removing !== null}
         title={t('removeTitle')}
@@ -160,6 +170,6 @@ export function TaskFiles({ panel, fetchFile = authFetch }: { panel: PanelState;
         onConfirm={() => void remove()}
         onCancel={() => setRemoving(null)}
       />
-    </section>
+    </Section>
   );
 }

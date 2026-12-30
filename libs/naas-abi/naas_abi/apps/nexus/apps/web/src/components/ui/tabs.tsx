@@ -87,7 +87,7 @@ export function Tabs<T extends string>({
             className={cn(
               'touch-target inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-sm transition-colors disabled:pointer-events-none disabled:opacity-50',
               variant === 'underline'
-                ? cn('-mb-px border-b-2 px-0.5 py-2', selected ? 'border-primary font-medium text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground')
+                ? cn('-mb-px border-b-2 px-0.5 py-2', selected ? 'border-foreground font-medium text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground')
                 : cn('h-7 px-2.5 text-xs', selected ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'),
               fill && 'min-w-0 flex-1 justify-center'
             )}
@@ -95,7 +95,7 @@ export function Tabs<T extends string>({
             {item.icon}
             {item.label}
             {item.count !== undefined && item.count !== null ? (
-              <span className="bg-muted px-1.5 text-micro text-muted-foreground">{item.count}</span>
+              <span className="font-normal text-muted-foreground">{item.count}</span>
             ) : null}
           </button>
         );

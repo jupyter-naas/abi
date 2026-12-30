@@ -32,6 +32,8 @@ export interface PropertyDef<R, K extends string = string> {
   options?: string[];
   /** Raw value to sort on when the display value does not sort (dates). */
   sortValue?: (record: R) => string;
+  /** False: never offered as a group. A row with several values would be in several groups. */
+  groupable?: boolean;
 }
 
 export type FilterOperator =
@@ -286,7 +288,7 @@ export function createSchema<R, K extends string>(
     propertyByKey,
     titleKey,
     optionalProperties,
-    groupableProperties: properties.filter((p) => isBoundedType(p.type) || p.type === 'date'),
+    groupableProperties: properties.filter((p) => p.groupable !== false && (isBoundedType(p.type) || p.type === 'date')),
     propertyValues,
     propertyText,
     facetValues,

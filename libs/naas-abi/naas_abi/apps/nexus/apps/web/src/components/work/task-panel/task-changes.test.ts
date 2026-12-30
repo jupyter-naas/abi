@@ -179,7 +179,7 @@ function later<T>() {
 }
 
 function tab(name: string): HTMLElement {
-  const found = Array.from(document.querySelectorAll('[role="tab"]')).find((t) => t.textContent === name);
+  const found = Array.from(document.querySelectorAll('[role="tab"]')).find((t) => t.textContent?.startsWith(name));
   if (!found) throw new Error(`no tab ${name}`);
   return found as HTMLElement;
 }
@@ -376,7 +376,10 @@ describe('TaskPanel: the Changes tab', () => {
     expect($('work-pr-state')?.textContent).toBe('Open');
     expect($('work-pr-mergeable')?.textContent).toBe('Can merge');
     expect($('work-pr-checks')?.textContent).toBe('1 failing, 1 passing');
-    expect($$('work-pr-check').map((li) => li.textContent)).toEqual(['failinglint', 'passingtest']);
+    expect($$('work-pr-check').map((li) => [li.querySelector('[role="img"]')?.getAttribute('aria-label'), li.textContent])).toEqual([
+      ['failing', 'lint'],
+      ['passing', 'test'],
+    ]);
     expect($('work-pr-head')?.textContent).toBe(HEAD.slice(0, 7));
     // QA: no landing button.
     expect($('work-land')).toBeNull();
@@ -439,7 +442,7 @@ describe('TaskPanel: the Changes tab', () => {
       landing: { task_id: 7, landing: null, pull_request: null, opening: false, starting: false },
     });
     await render(api);
-    expect($('work-changes-nothing')?.textContent).toContain('The project names no repository.');
+    expect($('work-changes-nothing')?.textContent).toContain('names no repository');
     expect($('work-pr-card')).toBeNull();
   });
 

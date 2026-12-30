@@ -53,6 +53,34 @@ function optionVariant(kind: string): ButtonProps['variant'] {
   return 'secondary';
 }
 
+/** The answers of a permission, a button each. After a click they wait for the answer's event. */
+export function PermissionChoices({ request, onAnswer }: { request: PermissionRequest; onAnswer: SendAnswer }) {
+  const [sending, setSending] = useState<string | null>(null);
+  const choose = async (optionId: string) => {
+    setSending(optionId);
+    const sent = await onAnswer(request.requestId, { option_id: optionId });
+    // Sent: the card keeps "Sending" until the answer's event comes. Refused: usable again.
+    if (!sent) setSending(null);
+  };
+  return (
+    <>
+      {request.options.map((option) => (
+        <Button
+          key={option.id}
+          size="sm"
+          variant={optionVariant(option.kind)}
+          disabled={sending !== null}
+          onClick={() => void choose(option.id)}
+          data-option-id={option.id}
+        >
+          {sending === option.id && <Spinner size={12} />}
+          {option.name}
+        </Button>
+      ))}
+    </>
+  );
+}
+
 export function PermissionCard({
   request,
   readOnly,
@@ -65,17 +93,9 @@ export function PermissionCard({
   onAnswer: SendAnswer;
 }) {
   const t = useTranslations('agentSessions.requests');
-  const [sending, setSending] = useState<string | null>(null);
   const open = !request.answer && !request.closed;
   const answer = request.answer;
   const chosen = answer?.optionId ? request.options.find((o) => o.id === answer.optionId) : undefined;
-
-  const choose = async (optionId: string) => {
-    setSending(optionId);
-    const sent = await onAnswer(request.requestId, { option_id: optionId });
-    // Sent: the card keeps "Sending" until the answer's event comes. Refused: usable again.
-    if (!sent) setSending(null);
-  };
 
   return (
     <div className={`agent-session-card${open ? ' is-open' : ''}`} data-request-id={request.requestId} data-kind="permission">
@@ -86,19 +106,7 @@ export function PermissionCard({
       {request.truncated && <CutNote />}
       {open && !readOnly && (
         <div className="agent-session-card-actions">
-          {request.options.map((option) => (
-            <Button
-              key={option.id}
-              size="sm"
-              variant={optionVariant(option.kind)}
-              disabled={sending !== null}
-              onClick={() => void choose(option.id)}
-              data-option-id={option.id}
-            >
-              {sending === option.id && <Spinner size={12} />}
-              {option.name}
-            </Button>
-          ))}
+          <PermissionChoices request={request} onAnswer={onAnswer} />
         </div>
       )}
       {open && readOnly && <p className="agent-session-card-note">{t('waits')}</p>}
@@ -165,25 +173,14 @@ function QuestionFieldInput({
   );
 }
 
-export function QuestionCard({
-  request,
-  readOnly,
-  currentUserId,
-  onAnswer,
-}: {
-  request: QuestionRequest;
-  readOnly: boolean;
-  currentUserId: string | null;
-  onAnswer: SendAnswer;
-}) {
+/** The form of a question: its fields, then accept, decline or cancel. */
+export function QuestionForm({ request, onAnswer }: { request: QuestionRequest; onAnswer: SendAnswer }) {
   const t = useTranslations('agentSessions.requests');
   const tCommon = useTranslations('common');
   const [values, setValues] = useState<QuestionValues>(() => initialValues(request.schema));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [sending, setSending] = useState<string | null>(null);
-  const open = !request.answer && !request.closed;
   const fields = questionFields(request.schema);
-  const answer = request.answer;
 
   const send = async (action: 'accept' | 'decline' | 'cancel') => {
     let input: AnswerInput;
@@ -204,6 +201,57 @@ export function QuestionCard({
   };
 
   return (
+    <form
+      className="agent-session-card-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void send('accept');
+      }}
+    >
+      {fields.map((field) => (
+        <QuestionFieldInput
+          key={field.name}
+          field={field}
+          value={values[field.name] ?? ''}
+          error={errors[field.name]}
+          disabled={sending !== null}
+          onChange={(value) => setValues((current) => ({ ...current, [field.name]: value }))}
+        />
+      ))}
+      <div className="agent-session-card-actions">
+        <Button type="submit" size="sm" disabled={sending !== null}>
+          {sending === 'accept' && <Spinner size={12} />}
+          {t('accept')}
+        </Button>
+        <Button size="sm" variant="secondary" disabled={sending !== null} onClick={() => void send('decline')}>
+          {sending === 'decline' && <Spinner size={12} />}
+          {t('decline')}
+        </Button>
+        <Button size="sm" variant="ghost" disabled={sending !== null} onClick={() => void send('cancel')}>
+          {sending === 'cancel' && <Spinner size={12} />}
+          {tCommon('cancel')}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+export function QuestionCard({
+  request,
+  readOnly,
+  currentUserId,
+  onAnswer,
+}: {
+  request: QuestionRequest;
+  readOnly: boolean;
+  currentUserId: string | null;
+  onAnswer: SendAnswer;
+}) {
+  const t = useTranslations('agentSessions.requests');
+  const open = !request.answer && !request.closed;
+  const answer = request.answer;
+
+  return (
     <div className={`agent-session-card${open ? ' is-open' : ''}`} data-request-id={request.requestId} data-kind="question">
       <div className="agent-session-card-head">
         <HelpCircle size={14} aria-hidden="true" />
@@ -216,40 +264,7 @@ export function QuestionCard({
           {t('openLink')}
         </a>
       )}
-      {open && !readOnly && (
-        <form
-          className="agent-session-card-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void send('accept');
-          }}
-        >
-          {fields.map((field) => (
-            <QuestionFieldInput
-              key={field.name}
-              field={field}
-              value={values[field.name] ?? ''}
-              error={errors[field.name]}
-              disabled={sending !== null}
-              onChange={(value) => setValues((current) => ({ ...current, [field.name]: value }))}
-            />
-          ))}
-          <div className="agent-session-card-actions">
-            <Button type="submit" size="sm" disabled={sending !== null}>
-              {sending === 'accept' && <Spinner size={12} />}
-              {t('accept')}
-            </Button>
-            <Button size="sm" variant="secondary" disabled={sending !== null} onClick={() => void send('decline')}>
-              {sending === 'decline' && <Spinner size={12} />}
-              {t('decline')}
-            </Button>
-            <Button size="sm" variant="ghost" disabled={sending !== null} onClick={() => void send('cancel')}>
-              {sending === 'cancel' && <Spinner size={12} />}
-              {tCommon('cancel')}
-            </Button>
-          </div>
-        </form>
-      )}
+      {open && !readOnly && <QuestionForm request={request} onAnswer={onAnswer} />}
       {open && readOnly && <p className="agent-session-card-note">{t('waits')}</p>}
       {answer && (
         <p className="agent-session-card-answer" data-answer="">

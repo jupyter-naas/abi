@@ -10,7 +10,6 @@
 import { Fragment, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, MessageSquarePlus, X } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/input';
 import {
@@ -33,6 +32,7 @@ import {
   type RoundComment,
 } from '@/lib/work/task-changes';
 import type { ChangedFile } from '@/lib/work/types';
+import { Counts } from './diff-counts';
 import { Markdown } from './markdown';
 
 export interface DiffFileProps {
@@ -76,7 +76,7 @@ export function DiffFile(props: DiffFileProps) {
         >
           {open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
         </button>
-        <span className="work-diff-path">
+        <bdi dir="ltr" className="work-diff-path">
           {file.old_path && file.old_path !== file.path ? (
             <>
               <span className="work-diff-old-path">{file.old_path}</span> → {file.path}
@@ -84,11 +84,9 @@ export function DiffFile(props: DiffFileProps) {
           ) : (
             file.path
           )}
-        </span>
-        <Badge variant="outline">{fileStatusLabel(file.status)}</Badge>
-        <span className="work-diff-counts">
-          <span className="work-diff-add">+{file.additions}</span> <span className="work-diff-del">−{file.deletions}</span>
-        </span>
+        </bdi>
+        {file.status !== 'modified' && file.status !== 'changed' && <span className="work-panel-row-meta">{fileStatusLabel(file.status)}</span>}
+        <Counts additions={file.additions} deletions={file.deletions} />
       </header>
       {open &&
         (without ? (
@@ -129,7 +127,7 @@ function DiffTable({
   const mine = selection && selection.path === path ? selection : null;
   const anchor = mine ? anchorOf(hunks, mine) : null;
   return (
-    <div className="work-diff" role="table" aria-label={t('of', { path })}>
+    <div className="work-diff" dir="ltr" role="table" aria-label={t('of', { path })}>
       {hunks.map((hunk, h) => (
         <Fragment key={h}>
           <div className="work-diff-hunk" role="row">
@@ -259,7 +257,7 @@ function Inline({
         <p className="work-diff-inline-label">
           {label}
           {onRemove && (
-            <button type="button" className="work-diff-inline-remove" aria-label={t('removeDraft', { place: label })} onClick={onRemove}>
+            <button type="button" className="work-diff-inline-remove touch-target" aria-label={t('removeDraft', { place: label })} onClick={onRemove}>
               <X size={12} aria-hidden="true" />
             </button>
           )}

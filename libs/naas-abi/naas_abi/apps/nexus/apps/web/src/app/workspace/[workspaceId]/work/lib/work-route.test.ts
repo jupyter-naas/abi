@@ -127,8 +127,8 @@ describe('workBack', () => {
 });
 
 describe('WORK_VIEWS', () => {
-  it('lists Board, List, Projects, Workflows, Schedules and Coordinators', () => {
-    expect(WORK_VIEWS.map((v) => v.id)).toEqual(['board', 'list', 'projects', 'workflows', 'schedules', 'coordinators']);
+  it('lists Board, Projects, Workflows, Schedules and Coordinators', () => {
+    expect(WORK_VIEWS.map((v) => v.id)).toEqual(['board', 'projects', 'workflows', 'schedules', 'coordinators']);
   });
 
   it('opens each view as a detail on a phone', () => {
@@ -143,11 +143,11 @@ describe('WORK_VIEWS', () => {
     const active = (path: string, search = '') =>
       WORK_VIEWS.filter((v) => v.isActive(parseWorkRoute(path, search), search)).map((v) => v.id);
     expect(active('/workspace/ws1/work', 'view=columns')).toEqual(['board']);
-    expect(active('/workspace/ws1/work', 'view=list&project=2')).toEqual(['list']);
+    expect(active('/workspace/ws1/work', 'view=list&project=2')).toEqual(['board']);
     expect(active('/workspace/ws1/work/projects')).toEqual(['projects']);
     expect(active('/workspace/ws1/work/workflows/3')).toEqual(['workflows']);
     expect(active('/workspace/ws1/work/schedules')).toEqual(['schedules']);
     expect(active('/workspace/ws1/work/coordinators', 'tab=master')).toEqual(['coordinators']);
-    expect(active('/workspace/ws1/work/tasks/3')).toEqual([]);
+    expect(active('/workspace/ws1/work/tasks/3')).toEqual(['board']);
   });
 });

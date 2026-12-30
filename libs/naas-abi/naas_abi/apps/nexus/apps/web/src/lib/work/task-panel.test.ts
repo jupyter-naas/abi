@@ -3,12 +3,10 @@ import { describe, expect, it } from 'vitest';
 
 import {
   afterCandidates,
-  approvableEdges,
-  approvingEdges,
+    approvingEdges,
   authorLabel,
   fileRefusal,
   formatSize,
-  groupRuns,
   historyInOrder,
   historyText,
   isLiveRun,
@@ -17,7 +15,8 @@ import {
   notesInOrder,
   panelActions,
   personName,
-  runsSummary,
+  runsInOrder,
+  timeline,
   workspaceTasks,
 } from './task-panel';
 import { FAKE_DEFINITION, fakeEvent, fakeNote, fakeRun, fakeTask } from './work.testkit';
@@ -77,18 +76,18 @@ describe('the file limits, before the upload', () => {
 });
 
 describe('Approve', () => {
-  const targets = (allowed: string[] | null, definition: WorkflowDefinition | null, stage: string, lands?: boolean | null) =>
-    approvableEdges(allowed, definition, { stage, lands }).map((edge) => edge.to);
+  const to = (allowed: string[] | null, stage: string, definition: WorkflowDefinition | null = FAKE_DEFINITION, lands?: boolean | null) =>
+    approvingEdges(allowed, definition, { stage, lands }).map((edge) => edge.to);
 
-  it("shows only for a column with a person's gate and a caller who holds ApproveStage", () => {
-    expect(targets(['ApproveStage'], FAKE_DEFINITION, 'qa')).toEqual(['done']);
-    expect(targets(['MoveTask', 'LandTask'], FAKE_DEFINITION, 'qa')).toEqual([]);
-    expect(targets(null, FAKE_DEFINITION, 'qa')).toEqual([]);
+  it("is for a column with a person's gate, and a caller who holds ApproveStage", () => {
+    expect(to(['ApproveStage'], 'qa')).toEqual(['done']);
+    expect(to(['MoveTask', 'LandTask'], 'qa')).toEqual([]);
+    expect(to(null, 'qa')).toEqual([]);
     // Scoping → Review is the agents'.
-    expect(targets(['ApproveStage'], FAKE_DEFINITION, 'scoping')).toEqual([]);
+    expect(to(['ApproveStage'], 'scoping')).toEqual([]);
     // An agents' edge marked `approves` is not a person's to take.
-    expect(targets(['ApproveStage'], FAKE_DEFINITION, 'review')).toEqual([]);
-    expect(targets(['ApproveStage'], null, 'qa')).toEqual([]);
+    expect(to(['ApproveStage'], 'review')).toEqual([]);
+    expect(to(['ApproveStage'], 'qa', null)).toEqual([]);
   });
 
   it('needs the right to land, not to approve, where the approval lands the task', () => {
@@ -96,15 +95,16 @@ describe('Approve', () => {
       ...FAKE_DEFINITION,
       columns: FAKE_DEFINITION.columns.map((column) => (column.id === 'done' ? { ...column, lands: true } : column)),
     };
-    expect(targets(['MoveTask', 'LandTask'], landing, 'qa', true)).toEqual(['done']);
-    expect(targets(['MoveTask', 'ApproveStage'], landing, 'qa', true)).toEqual([]);
+    expect(to(['MoveTask', 'LandTask'], 'qa', landing, true)).toEqual(['done']);
+    expect(to(['MoveTask', 'ApproveStage'], 'qa', landing, true)).toEqual([]);
+    expect(to(['LandTask', 'ApproveStage'], 'qa', landing, true)).toEqual([]);
     // Its landing is off: nothing merges, so it is an approval as any other.
-    expect(targets(['MoveTask', 'LandTask'], landing, 'qa', false)).toEqual([]);
-    expect(targets(['ApproveStage'], landing, 'qa', false)).toEqual(['done']);
+    expect(to(['MoveTask', 'LandTask'], 'qa', landing, false)).toEqual([]);
+    expect(to(['ApproveStage'], 'qa', landing, false)).toEqual(['done']);
   });
 
-  it('gives the gates of the column', () => {
-    expect(approvingEdges(FAKE_DEFINITION, 'qa').map((edge) => edge.to)).toEqual(['done']);
+  it('is not for the edge of a person that starts the work: nothing is built yet', () => {
+    expect(to(['ApproveStage'], 'incoming')).toEqual([]);
   });
 });
 
@@ -168,30 +168,33 @@ describe('the runs', () => {
     fakeRun('c', { column: 'scoping', started_at: '2026-12-03T10:00:00Z', status: 'running' }),
   ];
 
-  it('groups them by column, newest first, the column of the newest run first', () => {
-    const groups = groupRuns(runs, FAKE_DEFINITION);
-    expect(groups.map((g) => [g.label, g.runs.map((r) => r.id)])).toEqual([
-      ['Scoping', ['c', 'a']],
-      ['Review', ['b']],
-    ]);
+  it('gives them newest first', () => {
+    expect(runsInOrder(runs).map((r) => r.id)).toEqual(['c', 'b', 'a']);
   });
 
-  it('keeps a column the workflow no longer has, by its id', () => {
-    expect(groupRuns([fakeRun('x', { column: 'gone' })], FAKE_DEFINITION)[0].label).toBe('gone');
-  });
-
-  it('knows the live ones, and sums them up for the header', () => {
+  it('knows the live ones; one that waits for a free place starts by itself', () => {
     expect(isLiveRun(fakeRun('l', { status: 'needs_you' }))).toBe(true);
+    expect(isLiveRun(fakeRun('w', { status: 'waiting', ahead: 2 }))).toBe(true);
     expect(isLiveRun(fakeRun('e', { status: 'stopped' }))).toBe(false);
-    expect(runsSummary(runs)).toEqual({ label: '1 agent runs', tone: 'info' });
-    expect(runsSummary([fakeRun('n', { status: 'needs_you' })])).toEqual({ label: 'Needs you', tone: 'warning' });
-    expect(runsSummary([fakeRun('f', { status: 'failed' })])).toEqual({ label: 'Last run: did not start', tone: 'destructive' });
-    expect(runsSummary([])).toBeNull();
-    // One that waits for a free place starts by itself: it is live, and does not count as an agent that runs.
-    const waiting = fakeRun('w', { status: 'waiting', ahead: 2 });
-    expect(isLiveRun(waiting)).toBe(true);
-    expect(runsSummary([waiting])).toEqual({ label: 'Waiting for a free place', tone: 'neutral' });
-    expect(runsSummary([waiting, fakeRun('r', { status: 'running' })])).toEqual({ label: '1 agent runs', tone: 'info' });
+  });
+});
+
+describe('the timeline', () => {
+  it('puts the starts and the ends of the agents between the events, newest first, and the task itself last', () => {
+    const lines = timeline(
+      {
+        task: fakeTask(1, { created_at: '2026-12-01T00:00:00Z' }),
+        history: [fakeEvent('moved', { at: '2026-12-01T09:00:00Z' })],
+        runs: [
+          fakeRun('done', { column: 'scoping', status: 'exited', started_at: '2026-12-01T08:00:00Z', ended_at: '2026-12-01T08:30:00Z' }),
+          fakeRun('live', { column: 'scoping', status: 'running', started_at: '2026-12-01T10:00:00Z' }),
+          // One that waits did not start; a resume that waits keeps the end of its last run.
+          fakeRun('queued', { status: 'waiting', started_at: '2026-12-01T11:00:00Z', ended_at: '2026-12-01T10:30:00Z' }),
+        ],
+      },
+      FAKE_DEFINITION,
+    );
+    expect(lines.map((line) => line.id)).toEqual(['started-live', 'event-moved', 'ended-done', 'started-done', 'made']);
   });
 });
 
