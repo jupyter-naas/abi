@@ -247,8 +247,9 @@ def world(request, work_store, object_storage, tmp_path) -> Iterator[World]:
         work_store,
         object_storage,
         sessions=runs,
-        # Long enough for a loaded test machine: a lease that runs out fences the host in the middle of a test.
-        lease_seconds=5.0,
+        # Long enough for a loaded test machine: a lease that runs out fences the host in the middle of a test, and
+        # nothing here takes it over.
+        lease_seconds=10.0,
         organisation_of=lambda w: holder[0].organisation_of(w),
     )
     history = InMemoryHistory()
