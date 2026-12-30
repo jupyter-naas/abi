@@ -1,7 +1,8 @@
 """Generic tests every TaskAgents adapter must pass. Provide an `agents` fixture holding task 44 of project 3, in
 `in_progress` on a workflow where agents move it to `review` and only the owner to `done` (which lands), with a live
-run `s7` of its `build` agent on the agent session `a7`, whose open request is "Allow? (y/n)"; and task 45 of project 3
-in `done`, landing on, whose latest landing failed because its pull request, number 7, was closed on the forge.
+run `s7` of its `build` agent on the agent session `a7`, whose open request is "Allow? (y/n)", and an ended run `s6` of
+the same agent on the agent session `a6`; and task 45 of project 3 in `done`, landing on, whose latest landing failed
+because its pull request, number 7, was closed on the forge. `s7` takes a reminder, and `s6` a resume.
 Project 3's new tasks follow Standard (Incoming, Scoping, Ready, then In progress, which builds); there is
 no project 42. Neither task comes after another yet."""
 
@@ -13,6 +14,10 @@ from naas_abi_core.services.work.coordinators.domain.models import ActionRefused
 class TaskAgentsContract:
     async def link_notes(self, agents, task_id: int) -> list[str]:
         """The notes on the task that say who linked it: each adapter's test reads them where it keeps them."""
+        raise NotImplementedError
+
+    async def run_acts(self, agents) -> list[tuple[str, str]]:
+        """The reminders and the resumes that reached the runs, `(op, run id)`, in their order."""
         raise NotImplementedError
 
     async def test_an_unknown_task_is_none(self, agents):
@@ -37,6 +42,32 @@ class TaskAgentsContract:
     async def test_an_agent_session_unknown_is_refused(self, agents):
         with pytest.raises(ActionRefused):
             await agents.session("a9", 20)
+
+    # A reminder and a resume name a task and a run of it
+
+    async def test_a_run_of_the_task_is_reminded_or_resumed(self, agents):
+        await agents.remind(44, "s7")
+        await agents.resume(44, "s6")
+
+        assert await self.run_acts(agents) == [("remind", "s7"), ("resume", "s6")]
+
+    @pytest.mark.parametrize("op", ["remind", "resume"])
+    @pytest.mark.parametrize(
+        ("task_id", "run_id"),
+        [(999, "s7"), (45, "s7"), (44, "s99"), (44, "a7")],
+        ids=[
+            "an-unknown-task",
+            "a-run-of-another-task",
+            "an-unknown-run",
+            "an-agent-session-s-id",
+        ],
+    )
+    async def test_what_is_not_a_run_of_the_task_is_refused(
+        self, agents, op, task_id, run_id
+    ):
+        with pytest.raises(ActionRefused, match=f"#{task_id}"):
+            await getattr(agents, op)(task_id, run_id)
+        assert await self.run_acts(agents) == []
 
     async def test_a_note_lands_on_the_task(self, agents):
         await agents.note(44, "coordinator", "The builder is unstuck.")

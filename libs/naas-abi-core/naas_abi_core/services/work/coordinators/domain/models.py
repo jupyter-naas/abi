@@ -80,6 +80,8 @@ class ActionRefused(CoordinatorError):
     """An operation on a task agent that the board, the runs or the agent session service refused, and why."""
 
 
+# A reminder or a resume of a run that the task it names doesn't have.
+NOT_ITS_RUN = "#{task} has no run {run}."
 # A coordinator's own write that its person may not make themself (`ActionRights`): it may not either.
 NOT_THEIR_RIGHT = (
     "Your person may not {what} themself (work:{action}), so you may not either."

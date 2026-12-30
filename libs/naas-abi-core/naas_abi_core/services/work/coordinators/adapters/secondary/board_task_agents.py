@@ -17,6 +17,7 @@ from naas_abi_core.services.work.board.domain.models import (
 )
 from naas_abi_core.services.work.board.domain.workflow import agent_moves
 from naas_abi_core.services.work.coordinators.domain.models import (
+    NOT_ITS_RUN,
     ActionRefused,
     ColumnView,
     CreatedTask,
@@ -35,7 +36,10 @@ from naas_abi_core.services.work.workflows.domain.models import Workflow as Grap
 
 
 class RunActions(Protocol):
-    """The runs' own buttons, as the web's routes call them (`runs.domain.service.RunService`)."""
+    """The runs' own buttons, as the web's routes call them (`runs.domain.service.RunService`), and the task a run works
+    for (`task_of`, None for no such run)."""
+
+    async def task_of(self, run_id: str) -> int | None: ...
 
     async def remind(self, run_id: str) -> Run: ...
 
@@ -216,9 +220,10 @@ class BoardTaskAgents:
             raise ActionRefused(str(error)) from error
         return True
 
-    async def remind(self, session_id: str) -> None:
+    async def remind(self, task_id: int, run_id: str) -> None:
+        await self._its_run(task_id, run_id)
         with _refused():
-            await self._runs.remind(session_id)
+            await self._runs.remind(run_id)
 
     async def restart(self, task_id: int, agent: str) -> None:
         with _refused():
@@ -226,11 +231,17 @@ class BoardTaskAgents:
                 task_id, agent, lift_hold=False
             )  # only the owner lifts a hold
 
-    async def resume(self, session_id: str) -> None:
+    async def resume(self, task_id: int, run_id: str) -> None:
+        await self._its_run(task_id, run_id)
         with _refused():
             await self._runs.resume(
-                session_id, lift_hold=False
+                run_id, lift_hold=False
             )  # only the owner lifts a hold
+
+    async def _its_run(self, task_id: int, run_id: str) -> None:
+        """Refuses a run of another task, or none: the caller's rights were checked on the task it named."""
+        if await self._runs.task_of(run_id) != task_id:
+            raise ActionRefused(NOT_ITS_RUN.format(run=run_id, task=task_id))
 
     async def note(self, task_id: int, author: str, body: str) -> None:
         with _refused():

@@ -2,6 +2,7 @@ import dataclasses
 
 from naas_abi_core.services.work.board.domain.models import WORK
 from naas_abi_core.services.work.coordinators.domain.models import (
+    NOT_ITS_RUN,
     ActionRefused,
     ColumnView,
     CreatedTask,
@@ -93,14 +94,14 @@ class InMemoryTaskAgents:
         self._act("tell", session_id, text)
         return True
 
-    async def remind(self, session_id: str) -> None:
-        self._act("remind", session_id)
+    async def remind(self, task_id: int, run_id: str) -> None:
+        self._act("remind", task_id, self._run(task_id, run_id))
 
     async def restart(self, task_id: int, agent: str) -> None:
         self._act("restart", self._task(task_id).id, agent)
 
-    async def resume(self, session_id: str) -> None:
-        self._act("resume", session_id)
+    async def resume(self, task_id: int, run_id: str) -> None:
+        self._act("resume", task_id, self._run(task_id, run_id))
 
     async def note(self, task_id: int, author: str, body: str) -> None:
         self._act("note", self._task(task_id).id, author, body)
@@ -269,6 +270,11 @@ class InMemoryTaskAgents:
         if task_id not in self.tasks:
             raise ActionRefused(f"No task #{task_id}.")
         return self.tasks[task_id]
+
+    def _run(self, task_id: int, run_id: str) -> str:
+        if all(session.id != run_id for session in self._task(task_id).sessions):
+            raise ActionRefused(NOT_ITS_RUN.format(run=run_id, task=task_id))
+        return run_id
 
     def _check(self, op: str) -> None:
         if op in self.refuse:

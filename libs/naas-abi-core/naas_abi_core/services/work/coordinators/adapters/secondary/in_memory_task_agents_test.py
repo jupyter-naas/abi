@@ -26,7 +26,10 @@ COLUMNS = (
 
 def task_44() -> TaskView:
     builder = SessionView("s7", "build", "Builder", "in_progress", "running", "a7")
-    return TaskView(44, 3, "Talking", "in_progress", COLUMNS, ("review",), (builder,))
+    earlier = SessionView("s6", "build", "Builder", "in_progress", "stopped", "a6")
+    return TaskView(
+        44, 3, "Talking", "in_progress", COLUMNS, ("review",), (builder, earlier)
+    )
 
 
 def task_45() -> TaskView:
@@ -39,6 +42,9 @@ def task_45() -> TaskView:
 class TestInMemoryTaskAgents(TaskAgentsContract):
     async def link_notes(self, agents, task_id):
         return [body for _, body in agents.notes.get(task_id, []) if "linked" in body]
+
+    async def run_acts(self, agents):
+        return [(op, run_id) for op, _, run_id in agents.done]
 
     @pytest.fixture
     def agents(self):
@@ -55,7 +61,7 @@ async def test_each_act_is_recorded_and_a_refusal_says_why():
     agents.refuse["remind"] = "This session has ended."
 
     with pytest.raises(Exception, match="has ended"):
-        await agents.remind("a7")
+        await agents.remind(44, "s7")
     assert agents.done == [("answer", "a7", "r1", "y")]
 
 

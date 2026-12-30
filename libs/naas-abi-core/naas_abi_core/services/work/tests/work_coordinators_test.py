@@ -181,7 +181,7 @@ def _asking(work: WorkService, prompt: str = ASKS) -> None:
 
 # A fake agent that acts on no word of a prompt (it echoes it), but for ``call`` lines: a work agent's brief and its wakes
 # are full of the fake agent's words. A test module that sets `QUIET_WORK_AGENTS = True` starts its coordinators and
-# Masters on it, so that only the test's own calls act.
+# Masters on it, so that only the test's own calls act; `QUIET_RUNS = True`, its tasks' agents.
 QUIET = dataclasses.replace(
     FAKE, id="fake-quiet", env={**FAKE.env, "FAKE_ACP_WORDS": "meta"}
 )
@@ -239,7 +239,8 @@ def world(request, work_store, object_storage, tmp_path) -> Iterator[World]:
     agent.start_runner("engine-1")
 
     holder: list[WorkService] = []
-    profiles = {"claude": FAKE.id}
+    quiet_runs = getattr(request.module, "QUIET_RUNS", False)
+    profiles = {"claude": QUIET.id if quiet_runs else FAKE.id}
     runs = AgentSessionRuns(
         agent, lambda w, p: holder[0]._project_container(w, p), profiles
     )

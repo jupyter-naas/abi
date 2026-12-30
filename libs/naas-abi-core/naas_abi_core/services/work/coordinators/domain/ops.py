@@ -920,7 +920,7 @@ class CoordinatorOps:
                     task,
                     "live agent of your person's to remind",
                 )
-                await tasks.remind(session.id)
+                await tasks.remind(task.id, session.id)
                 done = f"Reminded #{task.id}'s {session.label}."
             case "retry-landing":
                 _check_retry(task)
@@ -985,7 +985,7 @@ class CoordinatorOps:
                     task,
                     "ended session of your person's to resume",
                 )
-                await tasks.resume(session.id)
+                await tasks.resume(task.id, session.id)
                 done = f"Resumed #{task.id}'s {session.label}."
             case "note":
                 body = message_text(args.get("text"))
@@ -1590,19 +1590,23 @@ def _pick(
     keep: Callable[[SessionView], bool],
     latest: bool = False,
 ) -> list[SessionView]:
-    """The task's sessions `keep` keeps, of the agent named by `agent` (its id or label) alone when it is given: with
-    `latest`, each agent's newest session, when `keep` keeps it."""
-    wanted = str(args.get("agent") or "").strip().lower()
-    sessions = [
-        s
-        for s in task.sessions
-        if not wanted or wanted in (s.agent.lower(), s.label.lower())
-    ]
+    """The task's sessions `keep` keeps, of the agent named by `agent` (its id, label or session) alone when it is
+    given: with `latest`, each agent's newest session, when `keep` keeps it. The newest are found before the name
+    applies: the session of an agent's earlier run names nothing."""
+    sessions = list(task.sessions)
     if latest:
         newest: dict[str, SessionView] = {}
         for session in sessions:  # newest first
             newest.setdefault(session.agent, session)
         sessions = list(newest.values())
+    wanted = str(args.get("agent") or "").strip().lower()
+    if wanted:
+        sessions = [
+            s
+            for s in sessions
+            if wanted
+            in (s.agent.lower(), s.label.lower(), (s.session_id or "").lower())
+        ]
     return [s for s in sessions if keep(s)]
 
 
