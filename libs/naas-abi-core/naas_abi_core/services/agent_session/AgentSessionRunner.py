@@ -3188,7 +3188,8 @@ class AcpRunner:
             self._unrevoked[session.id] = session  # ``_revoke_again``
             logger.warning(
                 f"agent_session {session.id}: credential revocation failed "
-                f"({type(exc).__name__})"
+                f"({type(exc).__name__}): its grants stay in the sandbox until "
+                "a later check, the next start or the close"
             )
 
     def _forget(self, live: _Live) -> None:

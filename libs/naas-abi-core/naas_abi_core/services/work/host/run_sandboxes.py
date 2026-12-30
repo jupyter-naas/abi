@@ -738,7 +738,9 @@ def _reason(said: str) -> str:
     for line in lines:
         if "rejected]" in line and line.endswith(")") and "(" in line:
             why.append(line[line.rindex("(") + 1 : -1])
-    text = "; ".join(words.rstrip(".") for words in why) or (lines[-1] if lines else "no reason")
+    text = "; ".join(words.rstrip(".") for words in why) or (
+        lines[-1] if lines else "no reason"
+    )
     clean = "".join(c if c.isprintable() else "?" for c in text).rstrip(".")
     return clean if len(clean) <= 400 else f"{clean[:399]}…"
 
