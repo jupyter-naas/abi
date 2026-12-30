@@ -11,6 +11,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     REVIEW_APPROVED,
     BranchNameConflictError,
     FileWrite,
+    ForgeUser,
     MergeBlockedError,
     ProposalMergedError,
     ProposalNotFoundError,
@@ -19,6 +20,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     ValidationError,
 )
 from naas_abi_core.services.source_control.tests.source_control__secondary_adapter__generic_test import (
+    CollaboratorContract,
     ConditionalWriteContract,
     GenericSourceControlSecondaryAdapterTest,
     GitTokenContract,
@@ -43,6 +45,22 @@ class TestInMemoryAdapter(GenericSourceControlSecondaryAdapterTest, ConditionalW
     def writable(self):
         adapter = InMemoryAdapter()
         return adapter, _repo(adapter), "main"
+
+
+class TestInMemoryCollaborators(CollaboratorContract):
+    @pytest.fixture
+    def shared(self):
+        adapter = InMemoryAdapter()
+        adapter.ensure_repo(owner="acme", name="app")
+        return adapter, "acme/app", "alice"
+
+
+def test_the_forge_users_are_those_bound_to_a_principal() -> None:
+    adapter = InMemoryAdapter()
+    adapter.ensure_user(external_id="p-1", email="a@example.com", username="alice")
+    adapter.ensure_repo(owner="acme", name="app")
+    adapter.add_collaborator(repo_id="acme/app", username="by-hand")
+    assert adapter.list_forge_users() == [ForgeUser("alice", external_id="p-1")]
 
 
 class TestInMemoryGitTokens(GitTokenContract):

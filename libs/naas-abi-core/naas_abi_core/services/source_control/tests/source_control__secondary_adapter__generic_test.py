@@ -32,6 +32,8 @@ from datetime import UTC, datetime
 import pytest
 from naas_abi_core.services.source_control.names import full_repo_id
 from naas_abi_core.services.source_control.SourceControlPorts import (
+    ACCESS_LEVELS,
+    GIT_TOKEN_PREFIX,
     PROPOSAL_CLOSED,
     PROPOSAL_MERGED,
     PROPOSAL_OPEN,
@@ -61,6 +63,9 @@ REQUIRED_METHODS = (
     "list_repos",
     "delete_repo",
     "add_collaborator",
+    "remove_collaborator",
+    "list_collaborators",
+    "list_forge_users",
     "list_contents",
     "get_file",
     "upsert_file",
@@ -87,6 +92,7 @@ REQUIRED_METHODS = (
     "mint_git_token",
     "mint_revocable_git_token",
     "revoke_git_token",
+    "list_git_tokens",
     "mint_repo_token",
     "revoke_repo_token",
 )
@@ -440,6 +446,64 @@ class GitTokenContract(ABC):
         names = self.token_names(git_token_adapter, forge_user)
         assert minted.name not in names
         assert kept.name in names
+
+    def test_the_list_names_the_tokens_that_abi_minted(
+        self, git_token_adapter, forge_user
+    ):
+        assert git_token_adapter.list_git_tokens(user_id=forge_user) == []
+        minted = [
+            git_token_adapter.mint_revocable_git_token(user_id=forge_user)
+            for _ in range(3)
+        ]
+        names = git_token_adapter.list_git_tokens(user_id=forge_user)
+        assert sorted(names) == sorted(m.name for m in minted)
+        assert all(name.startswith(GIT_TOKEN_PREFIX) for name in names)
+        assert not {m.token for m in minted} & set(names)
+        git_token_adapter.revoke_git_token(user_id=forge_user, name=minted[0].name)
+        names = git_token_adapter.list_git_tokens(user_id=forge_user)
+        assert sorted(names) == sorted(m.name for m in minted[1:])
+
+
+class CollaboratorContract(ABC):
+    """Who may reach a repository, for an adapter test class that gives an adapter, a
+    repository id and the username of a user of the forge (``shared``)."""
+
+    @pytest.fixture
+    @abstractmethod
+    def shared(self) -> tuple[ISourceControlAdapter, str, str]:
+        raise NotImplementedError()
+
+    @staticmethod
+    def _access(adapter, repo_id: str, username: str) -> str | None:
+        held = {
+            c.username: c.permission
+            for c in adapter.list_collaborators(repo_id=repo_id)
+        }
+        assert set(held.values()) <= set(ACCESS_LEVELS)
+        return held.get(username)
+
+    def test_an_access_is_given_lowered_and_removed(self, shared):
+        adapter, repo_id, username = shared
+        assert self._access(adapter, repo_id, username) is None
+        for access in ("write", "read"):
+            adapter.add_collaborator(
+                repo_id=repo_id, username=username, permission=access
+            )
+            assert self._access(adapter, repo_id, username) == access
+        adapter.remove_collaborator(repo_id=repo_id, username=username)
+        assert self._access(adapter, repo_id, username) is None
+
+    def test_a_second_remove_does_no_harm(self, shared):
+        adapter, repo_id, username = shared
+        adapter.remove_collaborator(repo_id=repo_id, username=username)
+        adapter.remove_collaborator(repo_id=repo_id, username=username)
+        assert self._access(adapter, repo_id, username) is None
+
+    def test_an_unknown_repository_is_an_error(self, shared):
+        """Never an empty list: that would say that nobody has access."""
+        adapter, repo_id, _ = shared
+        with pytest.raises(RepoNotFoundError):
+            adapter.list_collaborators(repo_id=f"{repo_id}-none")
 
 
 class ConditionalWriteContract(ABC):

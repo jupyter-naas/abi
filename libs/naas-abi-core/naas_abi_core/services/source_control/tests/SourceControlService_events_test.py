@@ -96,6 +96,18 @@ class _BlockedMergeAdapter(ISourceControlAdapter):
     def list_repos(self, **kwargs) -> list[Repo]:
         return []
 
+    def remove_collaborator(self, **kwargs) -> None:
+        pass
+
+    def list_collaborators(self, **kwargs) -> list:
+        return []
+
+    def list_forge_users(self) -> list:
+        return []
+
+    def list_git_tokens(self, **kwargs) -> list[str]:
+        return []
+
     def delete_repo(self, **kwargs) -> None:
         return None
 
@@ -368,6 +380,21 @@ def test_add_collaborator_emits_repo_change_with_the_grant() -> None:
     (change,) = [e for e in events.published if isinstance(e, RepoChange)]
     assert change.operation == "add_collaborator"
     assert (change.collaborator, change.permission) == ("bob", "admin")
+
+
+def test_remove_collaborator_emits_repo_change() -> None:
+    adapter = InMemoryAdapter()
+    repo_id = _seed_repo(adapter)
+    events = _FakeEventService()
+    svc = _wired_service(adapter, events)
+    svc.add_collaborator(repo_id=repo_id, username="bob")
+    events.published.clear()
+
+    svc.remove_collaborator(repo_id=repo_id, username="bob")
+
+    (change,) = [e for e in events.published if isinstance(e, RepoChange)]
+    assert (change.operation, change.collaborator) == ("remove_collaborator", "bob")
+    assert adapter.list_collaborators(repo_id=repo_id) == []
 
 
 def test_set_branch_protection_emits_repo_change_with_the_branch() -> None:

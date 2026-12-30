@@ -38,6 +38,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     BranchNameConflictError,
     BranchNotFoundError,
     Check,
+    Collaborator,
     Comment,
     Commit,
     ContentEntry,
@@ -45,6 +46,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     DiffFile,
     FileContent,
     FileWrite,
+    ForgeUser,
     GitToken,
     ISourceControlAdapter,
     MergeBlockedError,
@@ -489,6 +491,14 @@ class GitLabAdapter(ISourceControlAdapter):
             f"revoke_git_token: {self._NO_ACCOUNTS}; it mints no user token"
         )
 
+    def list_git_tokens(
+        self, *, user_id: str, external_id: str | None = None
+    ) -> list[str]:
+        raise NotImplementedError(f"list_git_tokens: {self._NO_ACCOUNTS}")
+
+    def list_forge_users(self) -> list[ForgeUser]:
+        raise NotImplementedError(f"list_forge_users: {self._NO_ACCOUNTS}")
+
     # -- Repositories --------------------------------------------------------
 
     def ensure_repo(
@@ -572,6 +582,39 @@ class GitLabAdapter(ISourceControlAdapter):
             self._request(
                 "PUT", f"{members}/{int(user_id)}", json={"access_level": level}
             )
+
+    def remove_collaborator(self, *, repo_id: str, username: str) -> None:
+        # The project's own membership. One that comes from a group is the
+        # group's: ``list_collaborators`` still names it.
+        user_id = self._user_id(username)
+        try:
+            self._request(
+                "DELETE", f"{self._project(repo_id, '/members')}/{int(user_id)}"
+            )
+        except SourceControlError as exc:
+            if exc.status != 404:
+                raise
+            self._request("GET", self._project(repo_id))  # a missing project says so
+
+    def list_collaborators(self, *, repo_id: str) -> list[Collaborator]:
+        # ``/members/all``: the members that groups give the project too, each
+        # group once more.
+        found: dict[str, tuple[str, int]] = {}
+        members = self._pages(self._project(repo_id, "/members/all"))
+        if len(members) >= MAX_PAGES * PAGE:
+            raise SourceControlError(f"{repo_id} has too many members to list")
+        for member in members:
+            name = str(member.get("username") or "")
+            level = int(member.get("access_level") or 0)
+            if name and level > found.get(name.lower(), ("", 0))[1]:
+                found[name.lower()] = (name, level)
+        return [
+            Collaborator(
+                name,
+                "admin" if level >= 40 else "write" if level >= 30 else "read",
+            )
+            for name, level in found.values()
+        ]
 
     def _user_id(self, username: str) -> int:
         found = self._request("GET", f"/users{_query(username=username)}")

@@ -1010,7 +1010,7 @@
 
 <http://ontology.naas.ai/abi/service/source_control> a owl:NamedIndividual , abi:Service ;
     rdfs:label "source_control"@en ;
-    skos:definition "The source_control service of the ABI platform (a kernel service of the engine): the publisher of the source_control IAM action catalog, 31 actions."@en ;
+    skos:definition "The source_control service of the ABI platform (a kernel service of the engine): the publisher of the source_control IAM action catalog, 34 actions."@en ;
     abi:hasAction <http://ontology.naas.ai/abi/action/source_control/AddCollaborator> ,
         <http://ontology.naas.ai/abi/action/source_control/AddComment> ,
         <http://ontology.naas.ai/abi/action/source_control/CreateBranch> ,
@@ -1025,9 +1025,11 @@
         <http://ontology.naas.ai/abi/action/source_control/GetProposalDiff> ,
         <http://ontology.naas.ai/abi/action/source_control/ListBranches> ,
         <http://ontology.naas.ai/abi/action/source_control/ListChecks> ,
+        <http://ontology.naas.ai/abi/action/source_control/ListCollaborators> ,
         <http://ontology.naas.ai/abi/action/source_control/ListComments> ,
         <http://ontology.naas.ai/abi/action/source_control/ListCommits> ,
         <http://ontology.naas.ai/abi/action/source_control/ListContents> ,
+        <http://ontology.naas.ai/abi/action/source_control/ListGitTokens> ,
         <http://ontology.naas.ai/abi/action/source_control/ListProposalCommits> ,
         <http://ontology.naas.ai/abi/action/source_control/ListProposals> ,
         <http://ontology.naas.ai/abi/action/source_control/ListRepos> ,
@@ -1036,6 +1038,7 @@
         <http://ontology.naas.ai/abi/action/source_control/Merge> ,
         <http://ontology.naas.ai/abi/action/source_control/MintGitToken> ,
         <http://ontology.naas.ai/abi/action/source_control/MintRepoToken> ,
+        <http://ontology.naas.ai/abi/action/source_control/RemoveCollaborator> ,
         <http://ontology.naas.ai/abi/action/source_control/RevokeGitToken> ,
         <http://ontology.naas.ai/abi/action/source_control/SetBranchProtection> ,
         <http://ontology.naas.ai/abi/action/source_control/SubmitReview> ,
@@ -1057,9 +1060,11 @@
 <http://ontology.naas.ai/abi/action/source_control/GetProposalDiff> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
 <http://ontology.naas.ai/abi/action/source_control/ListBranches> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
 <http://ontology.naas.ai/abi/action/source_control/ListChecks> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
+<http://ontology.naas.ai/abi/action/source_control/ListCollaborators> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
 <http://ontology.naas.ai/abi/action/source_control/ListComments> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
 <http://ontology.naas.ai/abi/action/source_control/ListCommits> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
 <http://ontology.naas.ai/abi/action/source_control/ListContents> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
+<http://ontology.naas.ai/abi/action/source_control/ListGitTokens> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
 <http://ontology.naas.ai/abi/action/source_control/ListProposalCommits> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
 <http://ontology.naas.ai/abi/action/source_control/ListProposals> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
 <http://ontology.naas.ai/abi/action/source_control/ListRepos> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
@@ -1068,6 +1073,7 @@
 <http://ontology.naas.ai/abi/action/source_control/Merge> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
 <http://ontology.naas.ai/abi/action/source_control/MintGitToken> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
 <http://ontology.naas.ai/abi/action/source_control/MintRepoToken> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
+<http://ontology.naas.ai/abi/action/source_control/RemoveCollaborator> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
 <http://ontology.naas.ai/abi/action/source_control/RevokeGitToken> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
 <http://ontology.naas.ai/abi/action/source_control/SetBranchProtection> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .
 <http://ontology.naas.ai/abi/action/source_control/SubmitReview> abi:isActionOf <http://ontology.naas.ai/abi/service/source_control> .

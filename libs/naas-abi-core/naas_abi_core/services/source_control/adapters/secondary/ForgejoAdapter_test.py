@@ -19,7 +19,9 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     AccessDeniedError,
     BranchNameConflictError,
     BranchNotFoundError,
+    Collaborator,
     FileWrite,
+    ForgeUser,
     HeadMovedError,
     MergeBlockedError,
     MergeConflictError,
@@ -32,6 +34,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     ValidationError,
 )
 from naas_abi_core.services.source_control.tests.source_control__secondary_adapter__generic_test import (
+    CollaboratorContract,
     GenericSourceControlSecondaryAdapterTest,
     GitTokenContract,
 )
@@ -969,6 +972,8 @@ class FakeTokenForge:
         self.calls: list[dict] = []
         self._password: str | None = None
         self._n = 0
+        self.passwords_set = 0
+        self.login_name = "p-1"
 
     def request(self, method, url, headers=None, json=None, timeout=None):
         self.calls.append(
@@ -977,7 +982,11 @@ class FakeTokenForge:
         path = url.split("/api/v1", 1)[1]
         if method == "PATCH" and path == "/admin/users/alice":
             self._password = json["password"]
+            self.login_name = json["login_name"]
+            self.passwords_set += 1
             return FakeResponse(200, {})
+        if method == "GET" and path == "/users/alice":
+            return FakeResponse(200, {"login": "alice", "login_name": self.login_name})
         if not self._basic_ok(headers):
             return FakeResponse(401, {"message": "auth required"}, "auth required")
         if method == "POST" and path == "/users/alice/tokens":
@@ -985,6 +994,12 @@ class FakeTokenForge:
             value = f"value-{self._n}"
             self.tokens[json["name"]] = value
             return FakeResponse(201, {"name": json["name"], "sha1": value})
+        listed = re.fullmatch(r"/users/alice/tokens\?limit=\d+&page=(\d+)", path)
+        if method == "GET" and listed:
+            # Two on each page, whatever the limit: a server can have its own.
+            at = 2 * (int(listed.group(1)) - 1)
+            names = list(self.tokens)[at : at + 2]
+            return FakeResponse(200, [{"id": 1, "name": n} for n in names])
         found = re.fullmatch(r"/users/alice/tokens/([^/]+)", path)
         if method == "DELETE" and found:
             if self.tokens.pop(found.group(1), None) is None:
@@ -1025,6 +1040,172 @@ def test_a_revoke_deletes_the_token_by_name_as_the_user() -> None:
     patches = [c for c in forge.calls if c["method"] == "PATCH"]
     assert all(c["json"]["login_name"] == "p-1" for c in patches)
     assert forge.tokens == {}
+
+
+def test_the_token_calls_share_one_throwaway_password() -> None:
+    """A second reset would cancel the password of a mint at the same moment."""
+    forge = FakeTokenForge()
+    adapter = _adapter(forge)  # type: ignore[arg-type]
+    minted = adapter.mint_revocable_git_token(user_id="alice", external_id="p-1")
+    adapter.list_git_tokens(user_id="alice", external_id="p-1")
+    adapter.revoke_git_token(user_id="alice", name=minted.name, external_id="p-1")
+    assert forge.passwords_set == 1
+
+
+def test_a_password_that_another_process_changed_is_set_again() -> None:
+    forge = FakeTokenForge()
+    adapter = _adapter(forge)  # type: ignore[arg-type]
+    minted = adapter.mint_revocable_git_token(user_id="alice", external_id="p-1")
+    forge._password = "another"
+    assert adapter.list_git_tokens(user_id="alice") == [minted.name]
+    assert forge.passwords_set == 2
+
+
+def test_a_password_that_stays_refused_is_set_once_only() -> None:
+    forge = FakeTokenForge()
+    forge._basic_ok = lambda headers: False  # type: ignore[method-assign]
+    with pytest.raises(AccessDeniedError):
+        _adapter(forge).list_git_tokens(user_id="alice")  # type: ignore[arg-type]
+    assert forge.passwords_set == 1
+
+
+def test_a_token_list_without_a_principal_keeps_the_binding() -> None:
+    forge = FakeTokenForge()
+    _adapter(forge).list_git_tokens(user_id="alice")  # type: ignore[arg-type]
+    assert forge.login_name == "p-1"
+
+
+def test_the_token_list_leaves_out_what_abi_did_not_mint() -> None:
+    forge = FakeTokenForge()
+    forge.tokens = {"laptop": "v", "abi-alice-1": "v", "ci": "v", "abi-alice-2": "v"}
+    adapter = _adapter(forge)  # type: ignore[arg-type]
+    assert adapter.list_git_tokens(user_id="alice") == ["abi-alice-1", "abi-alice-2"]
+
+
+# -- collaborators, teams and forge users ---------------------------------------------
+
+
+class FakeAccessForge:
+    """Forgejo's collaborators and teams of ``acme/app``, one item on each page."""
+
+    RANKS = ("none", "read", "write", "admin", "owner")
+
+    def __init__(self) -> None:
+        self.users: list[dict] = [{"login": "alice"}, {"login": "bob"}]
+        self.held: dict[str, str] = {}
+        self.teams: dict[int, tuple[str, str, list[str]]] = {}  # id: name, access, who
+        self.owned_by_a_user = False
+        self.broken = ""
+
+    def request(self, method, url, headers=None, json=None, timeout=None):
+        path = url.split("/api/v1", 1)[1]
+        if self.broken and self.broken in path:
+            return FakeResponse(500, {"message": "error"}, "error")
+        route, _, query = path.partition("?")
+        page = int((re.search(r"page=(\d+)", query) or [0, 1])[1])
+
+        def listed(items: list) -> FakeResponse:
+            return FakeResponse(200, items[page - 1 : page])
+
+        if route == "/admin/users":
+            return listed(self.users)
+        if found := re.fullmatch(r"/users/(\w+)", route):
+            for user in self.users:
+                if user["login"] == found[1]:
+                    return FakeResponse(200, user)
+        if found := re.fullmatch(r"/teams/(\d+)/members(?:/(\w+))?", route):
+            members = self.teams[int(found[1])][2]
+            if method == "DELETE":
+                members.remove(found[2])
+                return FakeResponse(204)
+            return listed([{"login": name} for name in members])
+        if not route.startswith("/repos/acme/app/"):
+            return FakeResponse(404, {"message": "not found"}, "not found")
+        rest = route.removeprefix("/repos/acme/app")
+        if rest == "/teams":
+            if self.owned_by_a_user:
+                return FakeResponse(405, {"message": "not an organization"}, "no")
+            return FakeResponse(
+                200, [{"id": i, "name": t[0]} for i, t in self.teams.items()]
+            )
+        if rest == "/collaborators":
+            return listed([{"login": name} for name in self.held])
+        name = rest.split("/")[2]
+        if rest.endswith("/permission"):
+            access = [self.held.get(name, "none")]
+            access += [t[1] for t in self.teams.values() if name in t[2]]
+            return FakeResponse(
+                200, {"permission": max(access, key=self.RANKS.index), "user": {}}
+            )
+        if name not in {user["login"] for user in self.users}:
+            return FakeResponse(422, {"message": "no such user"}, "no such user")
+        if method == "PUT":
+            self.held[name] = json["permission"]
+        else:
+            self.held.pop(name, None)
+        return FakeResponse(204)
+
+
+class TestForgejoCollaborators(CollaboratorContract):
+    @pytest.fixture
+    def shared(self):
+        return _adapter(FakeAccessForge()), "acme/app", "alice"  # type: ignore[arg-type]
+
+
+def test_the_collaborators_have_the_access_of_the_teams_too() -> None:
+    forge = FakeAccessForge()
+    forge.held = {"alice": "read"}
+    forge.teams = {7: ("devs", "write", ["alice", "bob"]), 8: ("ops", "read", ["bob"])}
+    adapter = _adapter(forge)  # type: ignore[arg-type]
+
+    assert adapter.list_collaborators(repo_id="acme/app") == [
+        Collaborator("alice", "write", ("devs",)),
+        Collaborator("bob", "write", ("devs", "ops")),
+    ]
+    adapter.remove_collaborator(repo_id="acme/app", username="bob")
+    assert [c.username for c in adapter.list_collaborators(repo_id="acme/app")] == [
+        "alice"
+    ]
+    assert forge.teams[7][2] == ["alice"] and forge.teams[8][2] == []
+
+
+def test_a_repository_of_a_user_has_no_teams() -> None:
+    forge = FakeAccessForge()
+    forge.owned_by_a_user = True
+    forge.held = {"alice": "owner"}
+    adapter = _adapter(forge)  # type: ignore[arg-type]
+    assert adapter.list_collaborators(repo_id="acme/app") == [
+        Collaborator("alice", "admin")
+    ]
+
+
+def test_the_removal_of_a_user_that_forgejo_does_not_have_does_nothing() -> None:
+    adapter = _adapter(FakeAccessForge())  # type: ignore[arg-type]
+    adapter.remove_collaborator(repo_id="acme/app", username="gone")
+
+
+@pytest.mark.parametrize("part", ["/teams", "/permission", "/collaborators"])
+def test_collaborators_that_were_not_all_read_are_an_error(part: str) -> None:
+    forge = FakeAccessForge()
+    forge.held = {"alice": "read"}
+    forge.broken = part
+    with pytest.raises(SourceControlError):
+        _adapter(forge).list_collaborators(repo_id="acme/app")  # type: ignore[arg-type]
+
+
+def test_the_forge_users_are_those_that_abi_made() -> None:
+    forge = FakeAccessForge()
+    forge.users = [
+        {"login": "alice", "login_name": "usr_1", "email": "a@example.com"},
+        {"login": "old", "login_name": "old", "email": "o@example.com"},
+        {"login": "human", "login_name": "", "email": "h@example.com"},
+        {"login": "root", "login_name": "root", "is_admin": True},
+        {"login": "ldap", "login_name": "uid=ldap", "source_id": 3},
+    ]
+    assert _adapter(forge).list_forge_users() == [  # type: ignore[arg-type]
+        ForgeUser("alice", external_id="usr_1", email="a@example.com"),
+        ForgeUser("old", email="o@example.com"),
+    ]
 
 
 # -- update_proposal: PATCH /repos/{owner}/{repo}/pulls/{number} --------------------

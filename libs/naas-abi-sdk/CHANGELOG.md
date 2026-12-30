@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## Next release: a forge user's access ends
+
+- **source_control**: `remove_collaborator`, `list_collaborators` (a `Collaborator`
+  names the forge's teams that give the access) and `list_git_tokens` (the names of the
+  tokens that ABI minted for the caller, never a token).
+- **permissions**: a default manifest denies `source_control:RemoveCollaborator`, as
+  `AddCollaborator`. A module that uses `source_control` submits a new version, which an
+  administrator approves; the approved one stays in force until then.
+
 ## Next release: an agent stopped, a run that waits for a place
 
 - **agent_session**: `stop(session_id)`: the agent stops and its place among the

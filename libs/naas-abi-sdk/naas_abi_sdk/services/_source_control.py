@@ -5,6 +5,7 @@ from naas_abi_sdk.services._codec import ServiceProxy
 from naas_abi_sdk.services.models import (
     Branch,
     Check,
+    Collaborator,
     Comment,
     Commit,
     ContentEntry,
@@ -84,6 +85,17 @@ class SourceControlService(ServiceProxy):
             username=username,
             permission=permission,
         )
+
+    async def remove_collaborator(self, *, repo_id: str, username: str) -> None:
+        return await self._request(
+            "remove_collaborator", repo_id=repo_id, username=username
+        )
+
+    async def list_collaborators(self, *, repo_id: str) -> list[Collaborator]:
+        return await self._request("list_collaborators", repo_id=repo_id)
+
+    async def list_git_tokens(self, *, user_id: str | None = None) -> list[str]:
+        return await self._request("list_git_tokens", user_id=user_id)
 
     async def list_contents(
         self, *, repo_id: str, path: str = "", ref: str | None = None

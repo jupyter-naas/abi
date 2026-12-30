@@ -34,6 +34,7 @@ DOMAINS = {
             "WorkflowRun",
             "MergeResult",
             "RepoToken",
+            "Collaborator",
         ],
     ),
     "dataset": (

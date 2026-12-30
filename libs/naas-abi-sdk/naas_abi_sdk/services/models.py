@@ -206,6 +206,13 @@ class RepoToken:
 
 
 @dataclass
+class Collaborator:
+    username: str = ""
+    permission: str = ""
+    teams: list[str] = field(default_factory=list)
+
+
+@dataclass
 class ColumnSpec:
     name: str = ""
     type: str = "string"
@@ -1134,6 +1141,7 @@ DTO_TYPES = {
     "abi.source_control.v1.WorkflowRun": WorkflowRun,
     "abi.source_control.v1.MergeResult": MergeResult,
     "abi.source_control.v1.RepoToken": RepoToken,
+    "abi.source_control.v1.Collaborator": Collaborator,
     "abi.dataset.v1.ColumnSpec": ColumnSpec,
     "abi.dataset.v1.PartitionSpec": PartitionSpec,
     "abi.dataset.v1.DatasetSpec": DatasetSpec,

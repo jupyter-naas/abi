@@ -26,6 +26,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     BranchNameConflictError,
     BranchNotFoundError,
     Check,
+    Collaborator,
     Comment,
     Commit,
     ContentEntry,
@@ -33,6 +34,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     DiffFile,
     FileContent,
     FileWrite,
+    ForgeUser,
     GitToken,
     HeadMovedError,
     ISourceControlAdapter,
@@ -193,6 +195,21 @@ class _StubAdapter(ISourceControlAdapter):
         self, *, repo_id: str, username: str, permission: str = "write"
     ) -> None:
         self._repo(repo_id)["collaborators"][username] = permission
+
+    def remove_collaborator(self, *, repo_id: str, username: str) -> None:
+        self._repo(repo_id)["collaborators"].pop(username, None)
+
+    def list_collaborators(self, *, repo_id: str) -> list[Collaborator]:
+        held = self._repo(repo_id)["collaborators"]
+        return [Collaborator(name, held[name], ("devs",)) for name in held]
+
+    def list_forge_users(self) -> list[ForgeUser]:
+        raise AssertionError("not an operation of the wire contract")
+
+    def list_git_tokens(
+        self, *, user_id: str, external_id: str | None = None
+    ) -> list[str]:
+        return ["abi-alice-1a2b"]
 
     def list_contents(
         self, *, repo_id: str, path: str = "", ref: str | None = None
@@ -737,6 +754,50 @@ def test_add_collaborator_succeeds():
     )
     assert not response.HasField("error")
     assert stub.repos["alice/proj"]["collaborators"]["bob"] == "write"
+
+
+def test_collaborators_are_listed_and_removed():
+    stub = _StubAdapter()
+    stub.ensure_repo(owner="alice", name="proj")
+    stub.add_collaborator(repo_id="alice/proj", username="bob", permission="read")
+    adapter = SourceControlPrimaryAdapterNATS(stub, SECRET)
+
+    def listed():
+        response = _call(
+            adapter,
+            "list_collaborators",
+            source_control_pb2.ListCollaboratorsRequest(repo_id="alice/proj"),
+            source_control_pb2.ListCollaboratorsResponse,
+        )
+        assert not response.HasField("error")
+        return [
+            (c.username, c.permission, list(c.teams))
+            for c in response.collaborators.collaborators
+        ]
+
+    assert listed() == [("bob", "read", ["devs"])]
+    response = _call(
+        adapter,
+        "remove_collaborator",
+        source_control_pb2.RemoveCollaboratorRequest(
+            repo_id="alice/proj", username="bob"
+        ),
+        source_control_pb2.RemoveCollaboratorResponse,
+    )
+    assert not response.HasField("error")
+    assert listed() == []
+
+
+def test_list_git_tokens_gives_names():
+    adapter = SourceControlPrimaryAdapterNATS(_StubAdapter(), SECRET)
+    response = _call(
+        adapter,
+        "list_git_tokens",
+        source_control_pb2.ListGitTokensRequest(),
+        source_control_pb2.ListGitTokensResponse,
+    )
+    assert not response.HasField("error")
+    assert list(response.tokens.names) == ["abi-alice-1a2b"]
 
 
 def test_upsert_file_then_get_file_and_list_contents_round_trip():

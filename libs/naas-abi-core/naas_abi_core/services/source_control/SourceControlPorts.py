@@ -219,6 +219,35 @@ class GitToken:
     token: str = field(repr=False)
 
 
+# What a forge lets a user do with a repository, from the least to the most.
+ACCESS_LEVELS = ("read", "write", "admin")
+# Every git token that ABI mints for a forge user has a name that starts so: a
+# token with another name is a person's own, and ABI never revokes it.
+GIT_TOKEN_PREFIX = "abi-"
+
+
+@dataclass(frozen=True)
+class Collaborator:
+    """A forge user that a repository is open to, and how."""
+
+    username: str
+    permission: str  # one of ACCESS_LEVELS
+    # The teams of the forge that give the access. Empty: the user is a direct
+    # collaborator only.
+    teams: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class ForgeUser:
+    """A forge user that ABI made (``ensure_user``) or minted tokens for."""
+
+    username: str
+    # The principal it is bound to. Empty for an account that predates the
+    # binding: only its email tells whose it is.
+    external_id: str = ""
+    email: str = ""
+
+
 # ---------------------------------------------------------------------------
 # Normalized error taxonomy (part of the port contract)
 # ---------------------------------------------------------------------------
@@ -416,6 +445,29 @@ class ISourceControlAdapter(ABC):
         Required so per-user workspaces can push their branch-per-workspace
         changes to a shared monorepo they don't own.
         """
+        raise NotImplementedError()
+
+    @abstractmethod
+    def remove_collaborator(self, *, repo_id: str, username: str) -> None:
+        """Take the access to ``repo_id`` that the forge gives ``username``: as a
+        collaborator, and as a member of the teams that open the repository. A
+        user without access is not an error. Not reached: a repository that the
+        user owns, and an administrator of the forge."""
+        raise NotImplementedError()
+
+    @abstractmethod
+    def list_collaborators(self, *, repo_id: str) -> list[Collaborator]:
+        """The forge users ``repo_id`` is open to, each once with the most that
+        it may do: its collaborators, and the members of its teams. Never cut
+        short: a list that cannot be read whole is an error."""
+        raise NotImplementedError()
+
+    @abstractmethod
+    def list_forge_users(self) -> list[ForgeUser]:
+        """The forge users that are ABI's: made by ``ensure_user``, or minted a
+        token for before the accounts were bound to principals. Never an account
+        that someone made on the forge, and never an administrator. A forge
+        where ABI has no accounts raises NotImplementedError."""
         raise NotImplementedError()
 
     @abstractmethod
@@ -662,6 +714,15 @@ class ISourceControlAdapter(ABC):
         """Revoke the git token ``name`` of the forge user ``user_id``. A token
         that is gone already is not an error: False then. None: the adapter
         cannot tell (a client of the owner, which records it)."""
+        raise NotImplementedError()
+
+    @abstractmethod
+    def list_git_tokens(
+        self, *, user_id: str, external_id: str | None = None
+    ) -> list[str]:
+        """The names of the git tokens that ABI minted for the forge user
+        ``user_id`` and that are not revoked (``GIT_TOKEN_PREFIX``); never a
+        token, and never the name of one that a person made."""
         raise NotImplementedError()
 
     @abstractmethod

@@ -40,6 +40,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     PROPOSAL_CLOSED,
     AccessDeniedError,
     BranchNotFoundError,
+    ForgeUser,
     ProposalNotFoundError,
     RepoExistsError,
     RepoNotFoundError,
@@ -93,6 +94,22 @@ class TestAddCollaborator(SourceControlContract):
 
     def call(self, service):
         return service.add_collaborator(repo_id=REPO, username="bob")
+
+
+class TestRemoveCollaborator(SourceControlContract):
+    """Taking a forge user's access is an admin action, as giving it is."""
+
+    ACTION = "source_control:RemoveCollaborator"
+
+    def call(self, service):
+        return service.remove_collaborator(repo_id=REPO, username="bob")
+
+
+class TestListCollaborators(SourceControlContract):
+    ACTION = "source_control:ListCollaborators"
+
+    def call(self, service):
+        return service.list_collaborators(repo_id=REPO)
 
 
 class TestMintRepoToken(SourceControlContract):
@@ -196,6 +213,40 @@ def test_a_token_is_minted_for_the_callers_own_forge_user_only():
     with h.as_(actor="api", on_behalf_of=alice), pytest.raises(AccessDeniedError):
         # Nor can alice take over bob's forge user by naming it.
         sc.ensure_user(email="alice@example.com", username="bob")
+
+
+def test_the_token_list_is_the_callers_own_whatever_the_request_names():
+    sc, h, _ = _service()
+    alice, bob = h.user("alice"), h.user("bob")
+    with h.as_(actor="api", on_behalf_of=bob):
+        sc.ensure_user(email="bob@example.com", username="bob")
+        name = sc.mint_revocable_git_token().name
+        assert sc.list_git_tokens() == [name]
+    with h.as_(actor="api", on_behalf_of=alice):
+        assert sc.list_git_tokens(user_id="bob") == []
+
+
+def test_only_the_platform_ends_the_token_of_another_person():
+    """In process, with ``RevokeGitToken`` on the person's own forge user."""
+    sc, h, _ = _service()
+    alice, bob = h.user("alice"), h.user("bob")
+    with h.as_(actor="api", on_behalf_of=bob):
+        sc.ensure_user(email="bob@example.com", username="bob")
+        name = sc.mint_revocable_git_token().name
+    ended = {
+        "user": ForgeUser("bob", external_id=bob.id),
+        "person": bob.id,
+        "name": name,
+        "reason": "unused",
+    }
+    with (
+        h.as_(actor="api", on_behalf_of=alice),
+        pytest.raises((PermissionDeniedError, ResourceNotFoundError)),
+    ):
+        sc.end_git_token(**ended)
+    with as_service_account("api"):
+        assert sc.end_git_token(**ended) is True
+        assert sc.end_git_token(**ended) is False
 
 
 def test_minting_needs_a_forge_user_of_ones_own():

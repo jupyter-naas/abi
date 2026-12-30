@@ -42,6 +42,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     BranchNameConflictError,
     BranchNotFoundError,
     Check,
+    Collaborator,
     Comment,
     Commit,
     ContentEntry,
@@ -49,6 +50,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     DiffFile,
     FileContent,
     FileWrite,
+    ForgeUser,
     GitToken,
     HeadMovedError,
     ISourceControlAdapter,
@@ -80,6 +82,8 @@ INSTALLATION_TOKEN_USERNAME = "x-access-token"
 
 PAGE_SIZE = 100
 MAX_LIST_ITEMS = 1000
+# The collaborators of a repository are never cut short: a limit no repository has.
+MAX_COLLABORATORS = 1_000_000
 # The Contents API gives the content of a file up to 1 MB; past that, the
 # Git blobs API does.
 CONTENTS_MAX_BYTES = 1024 * 1024
@@ -125,6 +129,17 @@ _REVIEW_EVENTS = {
     "request_changes": "REQUEST_CHANGES",
     REVIEW_COMMENT: "COMMENT",
 }
+
+
+def _highest(permissions: dict) -> str:
+    """GitHub's flags of a collaborator, as the port's access level."""
+    if permissions.get("admin"):
+        return "admin"
+    if permissions.get("maintain") or permissions.get("push"):
+        return "write"
+    return "read"
+
+
 _PERMISSIONS = {
     "read": "pull",
     "write": "push",
@@ -765,6 +780,17 @@ class GitHubAdapter(ISourceControlAdapter):
             "use revoke_repo_token"
         )
 
+    def list_git_tokens(
+        self, *, user_id: str, external_id: str | None = None
+    ) -> list[str]:
+        del user_id, external_id
+        raise NotImplementedError(f"list_git_tokens is not supported: {self._NO_USERS}")
+
+    def list_forge_users(self) -> list[ForgeUser]:
+        raise NotImplementedError(
+            f"list_forge_users is not supported: {self._NO_USERS}"
+        )
+
     # -- repositories -------------------------------------------------------
 
     def ensure_repo(
@@ -846,6 +872,25 @@ class GitHubAdapter(ISourceControlAdapter):
             f"/collaborators/{_seg(username)}",
             json={"permission": level},
         )
+
+    def remove_collaborator(self, *, repo_id: str, username: str) -> None:
+        # 204 for a collaborator, and for a user that is not one. An invitation
+        # that was not accepted yet is a separate record.
+        self._on("DELETE", repo_id, f"/collaborators/{_seg(username)}")
+        for invitation in self._pages_on(repo_id, "/invitations"):
+            invitee = invitation.get("invitee") or {}
+            if str(invitee.get("login") or "").lower() == username.lower():
+                self._on("DELETE", repo_id, f"/invitations/{int(invitation['id'])}")
+
+    def list_collaborators(self, *, repo_id: str) -> list[Collaborator]:
+        # ``affiliation=all``: the members of its teams and organization too.
+        return [
+            Collaborator(str(user["login"]), _highest(user.get("permissions") or {}))
+            for user in self._pages_on(
+                repo_id, "/collaborators?affiliation=all", limit=MAX_COLLABORATORS
+            )
+            if user.get("login")
+        ]
 
     # -- files --------------------------------------------------------------
 

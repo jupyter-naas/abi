@@ -423,6 +423,54 @@ class AddCollaboratorResponse(_message.Message):
     error: _common_pb2.CallError
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
 
+class RemoveCollaboratorRequest(_message.Message):
+    __slots__ = ("context", "repo_id", "username")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    REPO_ID_FIELD_NUMBER: _ClassVar[int]
+    USERNAME_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    repo_id: str
+    username: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., repo_id: _Optional[str] = ..., username: _Optional[str] = ...) -> None: ...
+
+class RemoveCollaboratorResponse(_message.Message):
+    __slots__ = ("error",)
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
+
+class Collaborator(_message.Message):
+    __slots__ = ("username", "permission", "teams")
+    USERNAME_FIELD_NUMBER: _ClassVar[int]
+    PERMISSION_FIELD_NUMBER: _ClassVar[int]
+    TEAMS_FIELD_NUMBER: _ClassVar[int]
+    username: str
+    permission: str
+    teams: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, username: _Optional[str] = ..., permission: _Optional[str] = ..., teams: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class Collaborators(_message.Message):
+    __slots__ = ("collaborators",)
+    COLLABORATORS_FIELD_NUMBER: _ClassVar[int]
+    collaborators: _containers.RepeatedCompositeFieldContainer[Collaborator]
+    def __init__(self, collaborators: _Optional[_Iterable[_Union[Collaborator, _Mapping]]] = ...) -> None: ...
+
+class ListCollaboratorsRequest(_message.Message):
+    __slots__ = ("context", "repo_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    REPO_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    repo_id: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., repo_id: _Optional[str] = ...) -> None: ...
+
+class ListCollaboratorsResponse(_message.Message):
+    __slots__ = ("collaborators", "error")
+    COLLABORATORS_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    collaborators: Collaborators
+    error: _common_pb2.CallError
+    def __init__(self, collaborators: _Optional[_Union[Collaborators, _Mapping]] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
+
 class ListContentsRequest(_message.Message):
     __slots__ = ("context", "repo_id", "path", "ref")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]
@@ -956,6 +1004,26 @@ class RevokeGitTokenResponse(_message.Message):
     ERROR_FIELD_NUMBER: _ClassVar[int]
     error: _common_pb2.CallError
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
+
+class ListGitTokensRequest(_message.Message):
+    __slots__ = ("context",)
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ...) -> None: ...
+
+class GitTokenNames(_message.Message):
+    __slots__ = ("names",)
+    NAMES_FIELD_NUMBER: _ClassVar[int]
+    names: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, names: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class ListGitTokensResponse(_message.Message):
+    __slots__ = ("tokens", "error")
+    TOKENS_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    tokens: GitTokenNames
+    error: _common_pb2.CallError
+    def __init__(self, tokens: _Optional[_Union[GitTokenNames, _Mapping]] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
 
 class MintRepoTokenRequest(_message.Message):
     __slots__ = ("context", "repo_id", "permission", "ttl_seconds")

@@ -42,6 +42,7 @@ from naas_abi_core.services.source_control.SourceControlService import (
     SourceControlService,
 )
 from naas_abi_core.services.source_control.tests.source_control__secondary_adapter__generic_test import (
+    CollaboratorContract,
     GenericSourceControlSecondaryAdapterTest,
 )
 
@@ -2147,6 +2148,57 @@ def test_update_of_a_missing_merge_request_is_not_found() -> None:
         _adapter(session).update_proposal(repo_id="grp/proj", number=7, state="closed")
 
 
+# -- members -----------------------------------------------------------------------------------
+
+
+class FakeMembers(FakeSession):
+    """GitLab's members of ``grp/proj``; the user ``alice`` is number 7."""
+
+    def __init__(self) -> None:
+        super().__init__([])
+        self.level = 0
+
+    def request(self, method, url, headers=None, json=None, **kwargs):
+        path = url.removeprefix(API)
+        if path.startswith("/users?"):
+            return FakeResponse(200, [{"id": 7, "username": "alice"}])
+        if path.split("?")[0].split("/members")[0] != "/projects/grp%2Fproj":
+            return FakeResponse(404, {"message": "404 Project Not Found"})
+        if "/members" not in path:
+            return FakeResponse(200, _PROJECT_JSON)
+        if method == "GET":
+            member = {"id": 7, "username": "alice", "access_level": self.level}
+            return FakeResponse(200, [member] if self.level else [])
+        if method == "DELETE" and not self.level:
+            return FakeResponse(404, {"message": "404 Not found"})
+        if method == "POST" and self.level:
+            return FakeResponse(409, {"message": "Member already exists"})
+        self.level = 0 if method == "DELETE" else int((json or {})["access_level"])
+        return FakeResponse(204 if method == "DELETE" else 200, {"id": 7})
+
+
+class TestGitLabCollaborators(CollaboratorContract):
+    @pytest.fixture
+    def shared(self):
+        return _adapter(FakeMembers()), "grp/proj", "alice"
+
+
+def test_a_member_of_a_group_is_listed_once_with_the_highest_access() -> None:
+    members = [
+        {"username": "alice", "access_level": 20},
+        {"username": "alice", "access_level": 40},
+        {"username": "bob", "access_level": 30},
+        {"username": "eve", "access_level": 10},
+    ]
+    session = FakeSession([("GET", "/members/all", FakeResponse(200, members))])
+    found = _adapter(session).list_collaborators(repo_id="grp/proj")
+    assert [(c.username, c.permission) for c in found] == [
+        ("alice", "admin"),
+        ("bob", "write"),
+        ("eve", "read"),
+    ]
+
+
 # -- accounts and tokens ---------------------------------------------------------------------
 
 
@@ -2161,6 +2213,8 @@ def test_update_of_a_missing_merge_request_is_not_found() -> None:
         ("mint_git_token", {"user_id": "u"}),
         ("mint_revocable_git_token", {"user_id": "u"}),
         ("revoke_git_token", {"user_id": "u", "name": "n"}),
+        ("list_git_tokens", {"user_id": "u"}),
+        ("list_forge_users", {}),
     ],
 )
 def test_account_methods_are_not_implemented_and_call_nothing(

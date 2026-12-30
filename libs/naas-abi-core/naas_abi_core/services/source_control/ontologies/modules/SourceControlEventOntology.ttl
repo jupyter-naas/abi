@@ -63,9 +63,10 @@ sc:RepoChange a owl:Class ;
         <http://ontology.naas.ai/abi/action/source_control/AddCollaborator>,
         <http://ontology.naas.ai/abi/action/source_control/DeleteRepo>,
         <http://ontology.naas.ai/abi/action/source_control/EnsureRepo>,
+        <http://ontology.naas.ai/abi/action/source_control/RemoveCollaborator>,
         <http://ontology.naas.ai/abi/action/source_control/SetBranchProtection> ;
     rdfs:label "Repo Change"@en ;
-    rdfs:comment "A repository was ensured, created or deleted, a collaborator added to it, or one of its branches protected; the operation names which."@en .
+    rdfs:comment "A repository was ensured, created or deleted, a collaborator added to it or removed from it, or one of its branches protected; the operation names which. A change made because the person's right changed names the person and the reason."@en .
 
 sc:BranchChange a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
@@ -99,7 +100,7 @@ sc:GitTokenRevoked a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
     abi:realizesAction <http://ontology.naas.ai/abi/action/source_control/RevokeGitToken> ;
     rdfs:label "Git Token Revoked"@en ;
-    rdfs:comment "A git token of the forge user of the call's principal was revoked by its name. The record names the forge user and the token's name, never the token."@en .
+    rdfs:comment "A git token of a forge user was revoked by its name: by its owner, or because the owner's right ended or no sandbox uses it, and then the record names the person and the reason. It names the forge user and the token's name, never the token."@en .
 
 sc:ProposalUpdated a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
@@ -128,13 +129,15 @@ sc:state a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "state"@en 
 sc:sha a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "sha"@en ;
     skos:definition "Commit sha resulting from a merged proposal or from a commit of files, when known."@en .
 sc:reason a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "reason"@en ;
-    skos:definition "Why a merge attempt was blocked, for example by branch protection."@en .
+    skos:definition "Why a merge attempt was blocked, for example by branch protection, or why a forge user's access was lowered or removed or its token revoked: no_right, read_only, suspended, removed or unused."@en .
 sc:operation a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "operation"@en ;
-    skos:definition "Name of the service operation a repository or branch change ran, for example ensure_repo, delete_repo, add_collaborator, set_branch_protection, create_branch or delete_branch."@en .
+    skos:definition "Name of the service operation a repository or branch change ran, for example ensure_repo, delete_repo, add_collaborator, remove_collaborator, set_branch_protection, create_branch or delete_branch."@en .
 sc:branch a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "branch"@en ;
     skos:definition "Name of the branch a source-control change was made on."@en .
 sc:collaborator a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "collaborator"@en ;
-    skos:definition "Forge username of the collaborator a repository was opened to."@en .
+    skos:definition "Forge username of the collaborator a repository was opened to, or closed to."@en .
+sc:person a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "person"@en ;
+    skos:definition "Id of the principal whose forge user's access was changed or whose token was revoked."@en .
 sc:permission a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "permission"@en ;
     skos:definition "Forge permission granted on a repository: to a collaborator (for example read, write or admin) or by a minted repository token (read or write)."@en .
 sc:expiresAt a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "expires at"@en ;
