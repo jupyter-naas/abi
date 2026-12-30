@@ -16,8 +16,10 @@ Three adapters share one sandbox for each session:
 
 Each call to coding_environment acts for the session's owner: the engine's
 service account on behalf of the owner, in the container of the session's
-start. A call fails when the owner lost the right. No value goes to a log, an
-event or an error.
+start. A call fails when the owner lost the right, but for what ends: the
+delete of a session's sandbox and the revoke of its credentials then go as the
+engine alone (``_for_owner_or_engine``). No value goes to a log, an event or an
+error.
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ import contextlib
 import secrets
 from collections import deque
 from collections.abc import AsyncIterator, Callable
-from typing import Any, NoReturn
+from typing import Any, NoReturn, TypeVar
 
 from naas_abi_core import logger
 from naas_abi_core.engine.call_context import (
@@ -133,6 +135,8 @@ READ_OUTSIDE, READ_MISSING, READ_NOT_REGULAR, READ_TOO_BIG = 70, 71, 72, 73
 # The first line of the script's output: a size, at most this long.
 SIZE_LINE_BYTES = 24
 
+T = TypeVar("T")
+
 
 class SandboxUnavailableError(RuntimeError):
     """The engine has no ``coding_environment`` with sandboxes."""
@@ -149,15 +153,17 @@ def acting_for(session: Session) -> CallContext:
     )
 
 
-def _delete_ended(service: Any, environment_id: str, owner: CallContext) -> None:
-    """Deletes the sandbox of a session that ended (closed, failed, or gone), for its owner (``owner``). One its owner
-    may no longer delete (they lost the right to their environments, as a person who left: a sandbox they may not see
-    is not found to them) is deleted by the engine alone: the agent session service made it for the session, and
-    cleans it up. Raises when that delete fails too (a sandbox gone already is not found)."""
+def _for_owner_or_engine(owner: CallContext, clean_up: Callable[[], T]) -> T:
+    """``clean_up`` for the session's owner (``owner``), then as the engine
+    alone when the owner may not do it any more: they lost the right to their
+    environments, and a sandbox that they may not see is not found to them. The
+    agent session service made the sandbox and its grants for the session, so
+    it cleans them up. The owner goes first: the action log records what the
+    engine does for a person, not what it does alone. Any other error is
+    raised at once: it says nothing about the owner's right."""
     try:
         with use_call_context(owner):
-            service.delete(workspace_id=environment_id)
-        return
+            return clean_up()
     except (PermissionDeniedError, WorkspaceNotFoundError):
         pass
     with use_call_context(
@@ -167,7 +173,14 @@ def _delete_ended(service: Any, environment_id: str, owner: CallContext) -> None
             trace_id=owner.trace_id,
         )
     ):
-        service.delete(workspace_id=environment_id)
+        return clean_up()
+
+
+def _delete_ended(service: Any, environment_id: str, owner: CallContext) -> None:
+    """Deletes the sandbox of a session that ended (closed, failed, or gone),
+    with its grants (``_for_owner_or_engine``). Raises when the engine's delete
+    fails too (a sandbox gone already is not found)."""
+    _for_owner_or_engine(owner, lambda: service.delete(workspace_id=environment_id))
 
 
 class _CodingEnvironment:
@@ -333,22 +346,27 @@ class CredentialDeliveryOpenShellAdapter(_CodingEnvironment, CredentialDelivery)
     """The profile's secrets and the session's MCP key, granted to the
     session's own sandbox (``Session.environment_id``).
 
-    * ``launch``: each filled slot's secret (``grant_secret``) with the
-      provider type that the program's slot names, never a type of a request
-      or of a workspace profile. It returns no value: the sandbox's processes
-      see the placeholder in the slot's variable.
+    * ``launch``: first every grant that the sandbox still holds goes (a
+      revoke that failed at the last stop). Then each filled slot's secret
+      (``grant_secret``) with the provider type that the program's slot names,
+      never a type of a request or of a workspace profile. It returns no
+      value: the sandbox's processes see the placeholder in the slot's
+      variable.
+    * ``launch_login``: the same, with the session owner's own login
+      (``grant_login``: only to a sandbox of the login's owner), as the
+      provider type of the program's login source, in place of the slot's
+      secret: a sandbox never holds a login and the key it replaces.
     * ``mcp_headers``: the key goes in its own provider (``abi-mcp``, whose
-      endpoint is the host of ``mcp_url``), attached to this sandbox only. The
-      header carries the placeholder, as the sandbox's processes see it.
-    * ``rotate``: a new value under the same placeholder; a process that runs
-      sends the new value at its next request.
-    * ``launch_login``: the session owner's own login (``grant_login``: only
-      to a sandbox of the login's owner), as the provider type of the
-      program's login source, in place of the slot's secret: that secret is
-      not granted, and a grant of it that the sandbox still holds goes first.
-      ``launch`` takes away a login the sandbox still holds the same way: a
-      sandbox never holds a login and the key it replaces.
-    * ``revoke``: detach and delete each credential granted to the sandbox.
+      endpoint is the host of ``mcp_url``), attached to this sandbox only.
+      Always a new grant, which waits until the sandbox has applied it: the
+      agent's first call has this key. The header carries the placeholder, as
+      the sandbox's processes see it.
+    * ``rotate``: a new value under the same placeholder, for an agent that
+      runs: it sends the new value once the sandbox has applied it, some
+      seconds later. Nothing waits for that, so no start uses it.
+    * ``revoke``: detach and delete each credential granted to the sandbox,
+      for the session's owner, or as the engine alone when the owner lost the
+      right.
 
     It keeps nothing in memory: the grants are read from the sandbox
     (``credential_grants``), so an engine that takes the lease after a crash
@@ -385,15 +403,11 @@ class CredentialDeliveryOpenShellAdapter(_CodingEnvironment, CredentialDelivery)
     def launch(self, session: Session, profile: Profile) -> dict[str, str]:
         # Before anything: no grant_secret for a session on a machine.
         refuse_on_machine(session)
-        if not profile.secrets and not profile.logins:
-            return {}
         environment = self._environment(session)
         service = self.service
         with use_call_context(acting_for(session)):
-            # A login an earlier start of the agent got goes first.
-            self._take_away(
-                service, environment, {env for _k, env, _p, _r in profile.logins}
-            )
+            # Also with no secret now: the profile may have lost one.
+            self._take_all(service, environment)
             for env, provider, key in profile.secrets:
                 try:
                     service.grant_secret(
@@ -410,11 +424,9 @@ class CredentialDeliveryOpenShellAdapter(_CodingEnvironment, CredentialDelivery)
         environment = self._environment(session)
         service = self.service
         with use_call_context(acting_for(session)):
-            # What the sandbox may still hold from an earlier start goes
-            # first: the organisation's key it replaces (never both for one
-            # agent), and a login's grant that a failed revoke left (an
-            # older login, or this one before its token was replaced).
-            self._take_away(service, environment, {login.replaces, login.env})
+            # The organisation's key that this login replaces too (never both
+            # for one agent), and an older login or token.
+            self._take_all(service, environment)
             for env, provider, key in profile.secrets:
                 if env == login.replaces:
                     continue
@@ -432,16 +444,24 @@ class CredentialDeliveryOpenShellAdapter(_CodingEnvironment, CredentialDelivery)
         return {}
 
     @staticmethod
-    def _take_away(service: Any, environment: str, env_vars: set[str]) -> None:
-        """Detach and delete each grant of the sandbox that holds one of
-        ``env_vars``."""
-        if not env_vars:
-            return
+    def _take_all(service: Any, environment: str) -> None:
+        """Detach and delete each grant of the sandbox. Every grant is tried,
+        then a failure is raised: a refusal of the caller's right before any
+        other, so that ``revoke`` goes on as the engine with what is left."""
+        refused: Exception | None = None
+        failed: Exception | None = None
         for grant in service.credential_grants(workspace_id=environment):
-            if env_vars & set(grant.env_vars):
+            try:
                 service.revoke_credential(
                     workspace_id=environment, provider=grant.provider
                 )
+            except (PermissionDeniedError, WorkspaceNotFoundError) as exc:
+                refused = exc
+            except Exception as exc:  # noqa: BLE001 - every grant is tried
+                failed = exc
+        error = refused or failed
+        if error is not None:
+            raise error
 
     @staticmethod
     def _mcp_grant(service: Any, environment: str) -> str | None:
@@ -458,19 +478,13 @@ class CredentialDeliveryOpenShellAdapter(_CodingEnvironment, CredentialDelivery)
         environment = self._environment(session)
         service = self.service
         with use_call_context(acting_for(session)):
-            held = self._mcp_grant(service, environment)
-            if held is not None:
-                service.rotate_credential(
-                    workspace_id=environment, provider=held, value=key
-                )
-            else:
-                service.grant_credential(
-                    workspace_id=environment,
-                    profile=MCP_PROFILE,
-                    env_var=MCP_KEY_ENV,
-                    value=key,
-                    label=f"agent_session/{session.id}",
-                )
+            service.grant_credential(
+                workspace_id=environment,
+                profile=MCP_PROFILE,
+                env_var=MCP_KEY_ENV,
+                value=key,
+                label=f"agent_session/{session.id}",
+            )
             placeholder = service.credential_placeholder(
                 workspace_id=environment, env_var=MCP_KEY_ENV
             )
@@ -491,24 +505,17 @@ class CredentialDeliveryOpenShellAdapter(_CodingEnvironment, CredentialDelivery)
         return True
 
     def revoke(self, session: Session) -> None:
-        """Each grant of the sandbox goes. A grant that does not go stays in
-        the sandbox, so a later ``revoke`` tries it again; the last failure
-        is raised after every grant was tried."""
-        if not session.environment_id:
+        """Each grant of the sandbox goes, also when the owner lost the right
+        (``_for_owner_or_engine``). One that does not go stays in the sandbox
+        until the next start or the close; a failure is raised after every
+        grant was tried."""
+        environment = session.environment_id
+        if not environment:
             return
         service = self.service
-        failed: Exception | None = None
-        with use_call_context(acting_for(session)):
-            grants = service.credential_grants(workspace_id=session.environment_id)
-            for grant in grants:
-                try:
-                    service.revoke_credential(
-                        workspace_id=session.environment_id, provider=grant.provider
-                    )
-                except Exception as exc:  # noqa: BLE001 - every grant is tried
-                    failed = exc
-        if failed is not None:
-            raise failed
+        _for_owner_or_engine(
+            acting_for(session), lambda: self._take_all(service, environment)
+        )
 
 
 # -- the agent process ------------------------------------------------------------------
