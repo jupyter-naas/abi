@@ -26,6 +26,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     Branch,
     BranchNotFoundError,
     Check,
+    Collaborator,
     Comment,
     Commit,
     Diff,
@@ -395,6 +396,26 @@ def test_remove_collaborator_emits_repo_change() -> None:
     (change,) = [e for e in events.published if isinstance(e, RepoChange)]
     assert (change.operation, change.collaborator) == ("remove_collaborator", "bob")
     assert adapter.list_collaborators(repo_id=repo_id) == []
+
+
+def test_the_removal_of_a_team_member_is_refused_and_changes_nothing() -> None:
+    """The team can open repositories that the caller may not touch."""
+
+    class WithTeam(InMemoryAdapter):
+        def list_collaborators(self, *, repo_id: str) -> list[Collaborator]:
+            return [Collaborator("Bob", "write", ("devs",))]
+
+        def remove_collaborator(self, *, repo_id: str, username: str) -> None:
+            raise AssertionError("not reached")
+
+    adapter = WithTeam()
+    repo_id = _seed_repo(adapter)
+    events = _FakeEventService()
+    svc = _wired_service(adapter, events)
+    events.published.clear()
+    with pytest.raises(ValidationError, match="devs"):
+        svc.remove_collaborator(repo_id=repo_id, username="bob")
+    assert events.published == []
 
 
 def test_set_branch_protection_emits_repo_change_with_the_branch() -> None:

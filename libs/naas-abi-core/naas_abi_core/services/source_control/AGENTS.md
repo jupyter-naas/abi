@@ -332,7 +332,13 @@ Actions by resource (the NATS subject is the operation under
   Master (`WorkService._ensure_forge_user`, at each clone, for the person
   themself, never their agent's account, to the forge user bound to them then:
   `own_forge_user`).
-  `remove_collaborator` is `RemoveCollaborator`, an admin action too, and
+  `remove_collaborator` is `RemoveCollaborator`, an admin action too, and it needs
+  `AddCollaborator` as well: an approval of `source_control:*` with a Deny of
+  `AddCollaborator`, from before the action existed, does not open it. It takes what the
+  user has as a collaborator. For a member of a team that opens the repository it
+  changes nothing and is a `ValidationError`: the team can open repositories that the
+  caller may not touch. Only the engine's sweep takes a user out of a team
+  (`leave_teams`, in process only).
   `list_collaborators` is `ListCollaborators`, a list action on the repository. When
   the right ends, the engine takes the access back: "Access ends with the right".
 - Lists (`list_repos`, `list_branches`, `list_proposals`) keep the items the caller
@@ -363,7 +369,9 @@ tokens that ABI minted:
 
 - no right to a repository in IAM: the forge user loses the access to it, however they
   got it: from a clone, by hand on the forge, or as a member of a team. A user who
-  leaves a team keeps, as a collaborator, the other repositories that IAM gives them;
+  leaves a team keeps, as a collaborator, the other repositories that IAM gives them, or
+  that a group of the identity provider may give them. The others end with the team,
+  each one recorded;
 - the right to read only: the access becomes `read` (they clone, they cannot push);
 - no right to any repository, or a person who is suspended or removed: all their git
   tokens of ABI are revoked too;
@@ -398,6 +406,17 @@ pass runs again after 10 s, then after longer waits:
 | the tokens in use (a sandbox gateway, Nexus's database) | each token that looks unused |
 | whether Nexus's moves of rights at a start are done | everything |
 
+**A change that fails in the middle** leaves more access, never less than IAM gives:
+the lower access is given before the user leaves the team. The next pass finishes it.
+When the forge made a removal and its answer was lost, the next pass sees that and
+records it (in memory: not across a restart of the engine).
+
+**What a user may do** is the most of what Forgejo's permission call says and of what
+each team gives in any part of the repository (`units_map`: the code, the wiki, the
+issues). The call alone can say `read` for a member of a team that may push. Each list
+of Forgejo is read until a page is empty: a server with a small `MAX_RESPONSE_ITEMS`
+gives short pages.
+
 IAM is asked again for the one person just before each act. A right that a group of the
 identity provider gives travels in the person's sign-in only: a person who would have
 the right through a mapped group keeps the access (logged as kept).
@@ -408,7 +427,9 @@ environments and those that people took for their computer (`Engine.register_git
 the platform module only). With nobody registered, no token is called unused. A new user
 of git tokens registers itself, or its tokens end. The time of grace starts when a sweep
 first sees the token unused, because a sandbox holds its token before anything lists it;
-Forgejo gives no creation time of a token.
+Forgejo gives no creation time of a token. Nexus saves the name of a token before it
+makes the environment, and starts nothing when it cannot. The names go with the
+environment, also when an administrator deletes it on the System page.
 
 **Recorded.** `RepoChange` (`remove_collaborator`, or `add_collaborator` with the lower
 permission) and `GitTokenRevoked` hold the person, the repository and the reason
@@ -426,10 +447,14 @@ source_control:
 
 `mode: "report"` is the dry run: one log line for each change that a sweep would make,
 and nothing changes. Run it first on an installation with old tokens: the first sweep
-revokes each one that no environment names.
+revokes each one that no environment names. That includes the token in the clone of an
+environment that Nexus made before this version, on Coder or in a local directory:
+Nexus gives it no new one, so make the environment again. An OpenShell sandbox names
+its token itself, and keeps it.
 
 **Limits.** An owner of a repository on the forge keeps it (ABI's repositories belong
-to an organization). Forgejo lists tokens with BASIC auth as the user only, so
+to an organization), and so does the last member of the forge's own team of owners.
+Forgejo lists tokens with BASIC auth as the user only, so
 the token sweep sets a throwaway password for each ABI user after each start of the
 engine: with a mailer, Forgejo tells the user by email. The named forges have no user
 accounts of ABI (`NotImplementedError`): nothing runs for them, nor for a default forge

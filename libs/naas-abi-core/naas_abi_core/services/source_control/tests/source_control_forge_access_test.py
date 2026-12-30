@@ -107,9 +107,13 @@ class Forge(InMemoryAdapter):
     def remove_collaborator(self, *, repo_id: str, username: str) -> None:
         self._call("remove_collaborator")
         super().remove_collaborator(repo_id=repo_id, username=username)
+
+    def leave_teams(self, *, repo_id: str, username: str) -> None:
+        self._call("leave_teams")
         for team, repos in self.teams.items():
             if repo_id in repos:
                 self.members[team].discard(username)
+        self._call("left_teams")
 
     def list_git_tokens(self, **kwargs) -> list[str]:
         self._call("list_git_tokens")
@@ -369,6 +373,135 @@ def test_access_through_a_team_ends_and_the_other_repositories_stay_open(
     assert w.forge.access(APP, "alice") is None
     assert w.forge.access(DOCS, "alice") == "write"
     assert w.forge.members["devs"] == {"human"}
+
+
+def test_a_team_that_lets_a_reader_write_is_left(w: World) -> None:
+    """The clone gave ``read``, and a team gives more."""
+    w.may(w.person("alice"), READS, APP)
+    w.gives("alice", "read", APP)
+    w.forge.teams = {"devs": {APP: "write"}}
+    w.forge.members = {"devs": {"alice"}}
+
+    assert kinds(w.access.sweep()) == [(LOWER, "alice", READ_ONLY)]
+    assert w.forge.access(APP, "alice") == "read"
+    assert w.forge.members["devs"] == set()
+
+
+def test_each_access_that_ends_with_a_team_is_recorded(w: World) -> None:
+    alice = w.person("alice")
+    web = "acme/web"
+    with as_service_account("api"):
+        w.service.ensure_repo(owner="acme", name="web")
+    w.may(alice, READS, web)
+    # The teams open more: DOCS too, and one team is left only because of the other.
+    w.forge.teams = {
+        "devs": {APP: "write", DOCS: "write"},
+        "docs": {DOCS: "read", web: "write"},
+    }
+    w.forge.members = {"devs": {"alice"}, "docs": {"alice"}}
+    w.events.published.clear()
+
+    report = w.access.sweep()
+
+    found = {(c.kind, c.repo_id, c.reason) for c in report.changes}
+    assert found == {
+        (REMOVE, APP, NO_RIGHT),
+        (REMOVE, DOCS, NO_RIGHT),
+        (LOWER, web, READ_ONLY),
+    }
+    assert len(report.changes) == 3
+    recorded = [e for e in w.events.published if e.reason]
+    assert {(e.repo_id, e.permission) for e in recorded} == {
+        (APP, None),
+        (DOCS, None),
+        (web, "read"),
+    }
+    assert len(recorded) == 3
+    assert w.forge.access(web, "alice") == "read"
+    assert w.forge.access(DOCS, "alice") is None
+
+
+@pytest.mark.parametrize("access", ["read", None])
+@pytest.mark.parametrize(
+    "broken", ["add_collaborator", "remove_collaborator", "leave_teams", "left_teams"]
+)
+def test_a_change_that_fails_in_the_middle_is_finished_and_recorded_once(
+    w: World, access: str | None, broken: str
+) -> None:
+    """Never less than what IAM gives, and one record of what was taken, also when the
+    forge did it and its answer was lost (``left_teams``)."""
+    alice = w.person("alice")
+    if access:
+        w.may(alice, READS, APP)
+    w.gives("alice", "write", APP)
+    w.forge.teams = {"devs": {APP: "write"}}
+    w.forge.members = {"devs": {"alice"}}
+    w.uses.names = {w.token("alice")}
+    w.forge.broken = {broken}
+
+    first = w.access.sweep()
+
+    if access:
+        assert w.forge.access(APP, "alice") in ("read", "write")
+    w.forge.broken = set()
+    second = w.access.check()
+    assert w.forge.access(APP, "alice") == access
+    made = [c for c in first.changes + second.changes if c.repo_id == APP]
+    made = [c for c in made if c.kind != REVOKE]
+    assert [(c.before, c.after) for c in made] == [("write", access or "")]
+    recorded = [e for e in w.events.published if isinstance(e, RepoChange)]
+    assert [(e.repo_id, e.permission) for e in recorded] == [(APP, access)]
+    assert not [c for c in w.access.sweep().changes if c.kind != REVOKE]
+
+
+def test_a_removal_that_failed_is_not_recorded_when_the_right_is_back(w: World) -> None:
+    alice = w.person("alice")
+    w.gives("alice", "write", APP)
+    w.uses.names = {w.token("alice")}
+    w.forge.broken = {"remove_collaborator", "revoke_git_token"}
+    w.access.sweep()
+    w.may(alice, WRITES, APP)
+    w.forge.broken = set()
+
+    assert not w.access.sweep().changes
+    assert not w.events.published
+    assert w.forge.access(APP, "alice") == "write"
+
+
+def test_a_team_that_is_left_keeps_what_a_provider_group_may_give(w: World) -> None:
+    w.person("alice")
+    sales = w.h.group("sales")
+    w.may(sales, WRITES, DOCS)
+    w.h.admin("map_idp_group", "https://idp.example", "sales-team", sales.id)
+    w.forge.teams = {"devs": {APP: "write", DOCS: "write"}}
+    w.forge.members = {"devs": {"alice"}}
+
+    report = w.access.sweep()
+
+    assert kinds(report) == [(REMOVE, "alice", NO_RIGHT)]
+    assert report.undecided == [f"alice on {DOCS}"]
+    assert w.forge.access(APP, "alice") is None
+    assert w.forge.access(DOCS, "alice") == "write"
+
+
+@pytest.mark.parametrize("rights", [READS, None])
+def test_a_repository_name_that_no_caller_may_use_is_swept_too(
+    w: World, rights: list[str] | None
+) -> None:
+    """``.profile`` is a repository of the forge that ABI's own calls refuse."""
+    alice, profile = w.person("alice"), "acme/.profile"
+    InMemoryAdapter.ensure_repo(w.forge, owner="acme", name=".profile")
+    if rights:
+        w.may(alice, rights, profile)
+    w.gives("alice", "write", profile)
+
+    report = w.access.sweep()
+
+    assert report.complete
+    assert [(c.repo_id, c.after) for c in report.changes] == [
+        (profile, "read" if rights else "")
+    ]
+    assert w.forge.access(profile, "alice") == ("read" if rights else None)
 
 
 def test_an_account_without_a_binding_is_the_person_with_its_email(w: World) -> None:

@@ -97,12 +97,31 @@ class TestAddCollaborator(SourceControlContract):
 
 
 class TestRemoveCollaborator(SourceControlContract):
-    """Taking a forge user's access is an admin action, as giving it is."""
+    """Taking a forge user's access is an admin action, as giving it is, and for
+    whoever may give it."""
 
     ACTION = "source_control:RemoveCollaborator"
 
     def call(self, service):
         return service.remove_collaborator(repo_id=REPO, username="bob")
+
+    def test_a_granted_caller_succeeds(self, invoke, h, caller, owner) -> None:
+        both = [self.ACTION, "source_control:AddCollaborator"]
+        self._grant(h, caller, statement("Allow", both, [REPO_NAME]))
+        invoke()
+
+    def test_an_approval_from_before_the_action_does_not_open_it(
+        self, invoke, h, caller, owner
+    ) -> None:
+        """What a module's default manifest was approved with."""
+        self._grant(
+            h,
+            caller,
+            statement("Allow", ["source_control:*"], [REPO_NAME]),
+            statement("Deny", ["source_control:AddCollaborator"], [REPO_NAME]),
+        )
+        with pytest.raises(PermissionDeniedError):
+            invoke()
 
 
 class TestListCollaborators(SourceControlContract):

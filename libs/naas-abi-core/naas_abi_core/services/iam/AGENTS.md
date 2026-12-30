@@ -1206,7 +1206,9 @@ Rules that cut across services and are easy to get wrong:
   repository: no default manifest allows it. A `repo_id` of another workspace has
   another placement, so the caller gets `REPO_NOT_FOUND`. Nexus grants a member write
   on a workspace repo by checking `source_control:UpsertFile` for the user, then calling
-  `AddCollaborator` as `api`. `RemoveCollaborator` is an admin action too: when a right
+  `AddCollaborator` as `api`. `RemoveCollaborator` is an admin action too, for whoever
+  may `AddCollaborator` as well (a manifest approved before the action existed denies
+  only that one): when a right
   ends, the serving engine takes the access back as `api` (`source_control/forge_access.py`).
 - **Coding environment, source control.** The owner and the user are read from
   `CallContext` and the service's own records, never `request.user_id`.

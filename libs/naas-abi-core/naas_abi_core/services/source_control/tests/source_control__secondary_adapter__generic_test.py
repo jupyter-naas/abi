@@ -499,11 +499,19 @@ class CollaboratorContract(ABC):
         adapter.remove_collaborator(repo_id=repo_id, username=username)
         assert self._access(adapter, repo_id, username) is None
 
+    def test_a_user_that_the_forge_does_not_have_has_no_access_to_remove(self, shared):
+        adapter, repo_id, username = shared
+        adapter.add_collaborator(repo_id=repo_id, username=username, permission="read")
+        adapter.remove_collaborator(repo_id=repo_id, username="nobody")
+        assert self._access(adapter, repo_id, username) == "read"
+
     def test_an_unknown_repository_is_an_error(self, shared):
         """Never an empty list: that would say that nobody has access."""
         adapter, repo_id, _ = shared
         with pytest.raises(RepoNotFoundError):
             adapter.list_collaborators(repo_id=f"{repo_id}-none")
+        with pytest.raises(RepoNotFoundError):
+            adapter.remove_collaborator(repo_id=f"{repo_id}-none", username="nobody")
 
 
 class ConditionalWriteContract(ABC):

@@ -2092,6 +2092,10 @@ class FakeCollaborators(FakeSession):
             )
         if route == "/repos/o/r/invitations":
             return FakeResponse(200, [])
+        if route == "/repos/o/r":
+            return FakeResponse(200, {})
+        if route.endswith("/collaborators/nobody"):
+            return FakeResponse(404, {"message": "Not Found"})
         found = re.fullmatch(r"/repos/o/r/collaborators/(\w+)", route)
         if not found:
             return FakeResponse(404, {"message": "Not Found"})

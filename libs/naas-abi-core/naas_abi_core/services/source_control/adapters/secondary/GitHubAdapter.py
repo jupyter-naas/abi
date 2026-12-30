@@ -874,9 +874,13 @@ class GitHubAdapter(ISourceControlAdapter):
         )
 
     def remove_collaborator(self, *, repo_id: str, username: str) -> None:
-        # 204 for a collaborator, and for a user that is not one. An invitation
-        # that was not accepted yet is a separate record.
-        self._on("DELETE", repo_id, f"/collaborators/{_seg(username)}")
+        # 204 for a collaborator, and for a user that is not one; 404 for a user
+        # that GitHub does not have, as for a missing repository, which the next
+        # call names. An invitation that was not accepted yet is a separate record.
+        try:
+            self._on("DELETE", repo_id, f"/collaborators/{_seg(username)}")
+        except RepoNotFoundError:
+            self._on("GET", repo_id, "")
         for invitation in self._pages_on(repo_id, "/invitations"):
             invitee = invitation.get("invitee") or {}
             if str(invitee.get("login") or "").lower() == username.lower():

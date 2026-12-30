@@ -586,7 +586,11 @@ class GitLabAdapter(ISourceControlAdapter):
     def remove_collaborator(self, *, repo_id: str, username: str) -> None:
         # The project's own membership. One that comes from a group is the
         # group's: ``list_collaborators`` still names it.
-        user_id = self._user_id(username)
+        try:
+            user_id = self._user_id(username)
+        except ValidationError:  # GitLab does not have the user: no access either
+            self._request("GET", self._project(repo_id))
+            return
         try:
             self._request(
                 "DELETE", f"{self._project(repo_id, '/members')}/{int(user_id)}"

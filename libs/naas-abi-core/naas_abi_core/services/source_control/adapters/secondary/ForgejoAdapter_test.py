@@ -159,9 +159,25 @@ def test_get_file_decodes_base64() -> None:
     assert f.data == b"# Hello\n"
 
 
+def test_list_repos_reads_until_a_page_is_empty() -> None:
+    """The server's own limit can be smaller than the page that is asked for: a
+    short page is not the last one."""
+
+    class SmallPages:
+        def request(self, method, url, headers=None, json=None, timeout=None):
+            page = int(re.search(r"page=(\d+)", url)[1])  # type: ignore[index]
+            names = [["app", "docs"], ["web"], []][page - 1]
+            data = [{"id": 1, "name": n, "owner": {"login": "acme"}} for n in names]
+            return FakeResponse(200, {"ok": True, "data": data})
+
+    repos = _adapter(SmallPages()).list_repos()  # type: ignore[arg-type]
+    assert [r.name for r in repos] == ["app", "docs", "web"]
+
+
 def test_list_repos_maps_search_results() -> None:
     session = FakeSession(
         [
+            ("GET", "page=2", FakeResponse(200, {"ok": True, "data": []})),
             (
                 "GET",
                 "/repos/search",
@@ -1094,6 +1110,8 @@ class FakeAccessForge:
         self.users: list[dict] = [{"login": "alice"}, {"login": "bob"}]
         self.held: dict[str, str] = {}
         self.teams: dict[int, tuple[str, str, list[str]]] = {}  # id: name, access, who
+        self.units: dict[int, dict[str, str]] = {}  # team: its access for each part
+        self.says: dict[str, str] = {}  # what the permission call says, when wrong
         self.owned_by_a_user = False
         self.broken = ""
 
@@ -1126,7 +1144,16 @@ class FakeAccessForge:
             if self.owned_by_a_user:
                 return FakeResponse(405, {"message": "not an organization"}, "no")
             return FakeResponse(
-                200, [{"id": i, "name": t[0]} for i, t in self.teams.items()]
+                200,
+                [
+                    {
+                        "id": i,
+                        "name": t[0],
+                        "permission": t[1],
+                        "units_map": self.units.get(i, {"repo.code": t[1]}),
+                    }
+                    for i, t in self.teams.items()
+                ],
             )
         if rest == "/collaborators":
             return listed([{"login": name} for name in self.held])
@@ -1134,9 +1161,8 @@ class FakeAccessForge:
         if rest.endswith("/permission"):
             access = [self.held.get(name, "none")]
             access += [t[1] for t in self.teams.values() if name in t[2]]
-            return FakeResponse(
-                200, {"permission": max(access, key=self.RANKS.index), "user": {}}
-            )
+            most = self.says.get(name) or max(access, key=self.RANKS.index)
+            return FakeResponse(200, {"permission": most, "user": {}})
         if name not in {user["login"] for user in self.users}:
             return FakeResponse(422, {"message": "no such user"}, "no such user")
         if method == "PUT":
@@ -1162,11 +1188,52 @@ def test_the_collaborators_have_the_access_of_the_teams_too() -> None:
         Collaborator("alice", "write", ("devs",)),
         Collaborator("bob", "write", ("devs", "ops")),
     ]
-    adapter.remove_collaborator(repo_id="acme/app", username="bob")
+    adapter.leave_teams(repo_id="acme/app", username="bob")
     assert [c.username for c in adapter.list_collaborators(repo_id="acme/app")] == [
         "alice"
     ]
     assert forge.teams[7][2] == ["alice"] and forge.teams[8][2] == []
+
+
+@pytest.mark.parametrize(
+    ("permission", "units", "expected"),
+    [
+        ("write", {"repo.code": "write"}, "write"),
+        ("read", {"repo.code": "write", "repo.issues": "read"}, "write"),
+        ("none", {"repo.code": "none", "repo.wiki": "write"}, "write"),
+        ("owner", {"repo.code": "owner"}, "admin"),
+        ("read", None, "read"),
+    ],
+)
+def test_the_most_that_a_team_gives_counts_whatever_the_permission_says(
+    permission: str, units: dict | None, expected: str
+) -> None:
+    """Forgejo's permission call can say ``read`` while a team lets the user push."""
+    forge = FakeAccessForge()
+    forge.held = {"alice": "read"}
+    forge.says = {"alice": "read"}
+    forge.teams = {7: ("devs", permission, ["alice"])}
+    forge.units = {7: units}  # type: ignore[dict-item]
+    (alice,) = _adapter(forge).list_collaborators(repo_id="acme/app")  # type: ignore[arg-type]
+    assert alice == Collaborator("alice", expected, ("devs",))
+
+
+def test_a_team_without_a_known_access_is_an_error() -> None:
+    forge = FakeAccessForge()
+    forge.teams = {7: ("devs", "new-level", ["alice"])}
+    with pytest.raises(SourceControlError):
+        _adapter(forge).list_collaborators(repo_id="acme/app")  # type: ignore[arg-type]
+
+
+def test_a_direct_removal_leaves_the_teams_alone() -> None:
+    forge = FakeAccessForge()
+    forge.held = {"alice": "admin"}
+    forge.teams = {7: ("devs", "write", ["alice"])}
+    adapter = _adapter(forge)  # type: ignore[arg-type]
+    adapter.remove_collaborator(repo_id="acme/app", username="alice")
+    assert adapter.list_collaborators(repo_id="acme/app") == [
+        Collaborator("alice", "write", ("devs",))
+    ]
 
 
 def test_a_repository_of_a_user_has_no_teams() -> None:

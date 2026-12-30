@@ -4,7 +4,9 @@
 
 - **source_control**: `remove_collaborator`, `list_collaborators` (a `Collaborator`
   names the forge's teams that give the access) and `list_git_tokens` (the names of the
-  tokens that ABI minted for the caller, never a token).
+  tokens that ABI minted for the caller, never a token). `remove_collaborator` needs
+  `source_control:AddCollaborator` too, and refuses a user whose access comes from a
+  team of the forge.
 - **permissions**: a default manifest denies `source_control:RemoveCollaborator`, as
   `AddCollaborator`. A module that uses `source_control` submits a new version, which an
   administrator approves; the approved one stays in force until then.

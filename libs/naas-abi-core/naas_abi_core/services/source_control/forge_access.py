@@ -34,7 +34,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Final, Literal, Protocol
 
 from naas_abi_core import logger
@@ -170,6 +170,9 @@ class ForgeAccess:
         self._ended: set[str] = set()
         # Unused tokens: name -> when a sweep first saw it unused.
         self._unused_since: dict[str, float] = {}
+        # Removals that raised: (username, repository) -> what was to be done. The
+        # forge may have made one all the same: the next pass sees it, and records it.
+        self._unsure: dict[tuple[str, str], Change] = {}
         self.stopped = threading.Event()
 
     @property
@@ -224,6 +227,11 @@ class ForgeAccess:
             known = {user.username for user in users}
             self._settled = {n: a for n, a in self._settled.items() if n in known}
             self._ended &= known
+            self._unsure = {
+                (name, repo): change
+                for (name, repo), change in self._unsure.items()
+                if change.username in known and repo in repos
+            }
         return report
 
     def _repositories(self) -> list[str]:
@@ -351,6 +359,7 @@ class ForgeAccess:
             held = {c.username.lower(): c for c in collaborators}
             for name, person in by_name.items():
                 collaborator = held.get(name)
+                self._confirm(person, repo, collaborator, report)
                 if collaborator is None:
                     self._settle(person, repo, None, report)
                     continue
@@ -360,7 +369,7 @@ class ForgeAccess:
         """Whether IAM gives less on ``repo`` than the last pass left there. A user or a
         pass that is not known yet: it may."""
         settled = self._settled.get(rights.user.username)
-        if settled is None:
+        if settled is None or (rights.user.username.lower(), repo) in self._unsure:
             return True
         return _rank(settled.get(repo)) > _rank(rights.access.get(repo))
 
@@ -416,37 +425,110 @@ class ForgeAccess:
             return now.access.get(repo) == access and not now.possible
 
         if not self._do(
-            change, report, still, lambda: self._apply(rights, held, change)
+            change,
+            report,
+            still,
+            lambda: self._apply(rights, held, change, groups, report),
         ):
             self._settle(rights, repo, held.permission, report)
             return
         self._settle(rights, repo, access, report)
 
-    def _apply(self, rights: _Rights, held: Collaborator, change: Change) -> bool:
-        if held.teams:
-            # The team can open other repositories that IAM still gives the person:
-            # they keep those as a collaborator, so that no clone of theirs stops.
-            for repo, access in rights.access.items():
-                if repo != change.repo_id:
-                    self._keep_without_team(repo, held.username, access)
-        self._service.reduce_access(
-            repo_id=change.repo_id,
-            username=held.username,
-            permission=change.after or None,
-            person=rights.person,
-            reason=change.reason,
-            leave_teams=bool(held.teams),
-        )
+    def _apply(
+        self,
+        rights: _Rights,
+        held: Collaborator,
+        change: Change,
+        groups: frozenset[str],
+        report: Report,
+    ) -> bool:
+        """Make ``change``. A team that gives the access can open other repositories
+        too. First the person becomes a collaborator of those that IAM gives them, or
+        may give them, so that no clone of theirs stops. The others end with this one,
+        each recorded."""
+        ends: list[Change] = []
+        others = self._opened_too(held, change.repo_id) if held.teams else []
+        if others:  # as IAM says now
+            rights = self._rights(rights.user, [o.repo_id for o in others], groups)
+        for other in others:
+            repo, access = other.repo_id, rights.access.get(other.repo_id)
+            most = max(access, rights.possible.get(repo), key=_rank)
+            after = min(most, other.before, key=_rank)
+            if after:
+                self._service.keep_access(
+                    repo_id=repo, username=held.username, permission=after
+                )
+            if _rank(after) < _rank(other.before):
+                ends.append(
+                    replace(
+                        other,
+                        kind=LOWER if after else REMOVE,
+                        person=rights.person,
+                        reason=rights.reason(access),
+                        after=after or "",
+                    )
+                )
+        ends.append(change)
+        name = held.username.lower()
+        self._unsure.update({(name, end.repo_id): end for end in ends})
+        for end in ends:
+            self._service.reduce_access(
+                repo_id=end.repo_id,
+                username=end.username,
+                permission=end.after or None,
+                person=end.person,
+                reason=end.reason,
+                leave_teams=bool(held.teams),
+            )
+            del self._unsure[(name, end.repo_id)]
+            if end is not change:
+                self._made(end, report)
         return True
 
-    def _keep_without_team(self, repo: str, username: str, access: str) -> None:
-        for other in self.adapter.list_collaborators(repo_id=repo):
-            if other.username.lower() == username.lower() and other.teams:
-                self._service.add_collaborator(
-                    repo_id=repo,
-                    username=username,
-                    permission=min(access, other.permission, key=_rank),
+    def _opened_too(self, held: Collaborator, repo_id: str) -> list[Change]:
+        """The other repositories that the teams of ``held`` open, with the access that
+        the user has there now: also those of a team that the user leaves because of
+        another one of them. A team is of one organization: the same owner."""
+        owner = repo_id.rpartition("/")[0].lower()
+        opened: list[tuple[str, Collaborator]] = []
+        for repo in self._repositories():
+            if repo != repo_id and repo.rpartition("/")[0].lower() == owner:
+                for other in self.adapter.list_collaborators(repo_id=repo):
+                    if other.username.lower() == held.username.lower() and other.teams:
+                        opened.append((repo, other))
+        return [
+            Change(LOWER, held.username, "", "", repo, before=other.permission)
+            for repo, other in opened
+        ]
+
+    def _confirm(
+        self, rights: _Rights, repo: str, held: Collaborator | None, report: Report
+    ) -> None:
+        """Record a removal that raised, when the forge shows that it was made."""
+        if report.dry_run:
+            return
+        change = self._unsure.get((rights.user.username.lower(), repo))
+        if change is None:
+            return
+        now = _rank(held.permission if held is not None else None)
+        if now <= _rank(change.after or None):
+            try:
+                with as_service_account(ACTOR):
+                    self._service.record_reduced_access(
+                        repo_id=repo,
+                        username=change.username,
+                        permission=change.after or None,
+                        person=change.person,
+                        reason=change.reason,
+                    )
+            except Exception as exc:  # noqa: BLE001 - the next pass tries again
+                report.failures.append(
+                    f"the end of the access to {repo} was not recorded "
+                    f"({type(exc).__name__})"
                 )
+                return
+            self._made(change, report)
+        del self._unsure[(rights.user.username.lower(), repo)]
 
     # -- tokens --------------------------------------------------------------------------
 
@@ -594,10 +676,15 @@ class ForgeAccess:
             )
             return False
         if made:
-            report.changes.append(change)
-            detail = change.token_name or f"{change.before} -> {change.after or 'none'}"
-            logger.info(
-                f"Forge access: {change.kind} of {what} for {change.person or 'nobody'}: "
-                f"{detail} ({change.reason})"
-            )
+            self._made(change, report)
         return True
+
+    @staticmethod
+    def _made(change: Change, report: Report) -> None:
+        report.changes.append(change)
+        detail = change.token_name or f"{change.before} -> {change.after or 'none'}"
+        logger.info(
+            f"Forge access: {change.kind} of {change.username} on "
+            f"{change.repo_id or 'the forge'} for {change.person or 'nobody'}: "
+            f"{detail} ({change.reason})"
+        )

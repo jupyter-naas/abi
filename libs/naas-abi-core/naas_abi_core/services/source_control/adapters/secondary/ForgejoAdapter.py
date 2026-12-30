@@ -14,7 +14,6 @@ from typing import Any
 from urllib.parse import quote
 
 from naas_abi_core.services.source_control.SourceControlPorts import (
-    ACCESS_LEVELS,
     CHECK_FAILURE,
     CHECK_PENDING,
     CHECK_SUCCESS,
@@ -88,6 +87,8 @@ _UPSERT_MAX_ATTEMPTS = 3
 # A list endpoint's page: Forgejo's default MAX_RESPONSE_ITEMS. A list stops after MAX_PAGES pages.
 PAGE_SIZE = 50
 MAX_PAGES = 100
+# What Forgejo lets a user or a team do, from the least to the most.
+_TEAM_LEVELS = ("none", "read", "write", "admin", "owner")
 # get_diff reads the two trees: at most MAX_DIFF_FILES files (then ``Diff.truncated``), and a patch only for a blob
 # of at most MAX_DIFF_BLOB bytes on each side. A blob with a NUL byte in its first BINARY_PROBE bytes is binary
 # (git's rule).
@@ -458,18 +459,7 @@ class ForgejoAdapter(ISourceControlAdapter):
         return self._to_repo(created)
 
     def list_repos(self) -> list[Repo]:
-        # Every page: the server caps a page (MAX_RESPONSE_ITEMS, 50 by default).
-        repos: list[Repo] = []
-        page = 1
-        while True:
-            result = self._request("GET", f"/repos/search?limit=50&page={page}")
-            items = (
-                result.get("data", []) if isinstance(result, dict) else result
-            ) or []
-            repos += [self._to_repo(r) for r in items]
-            if len(items) < 50:
-                return repos
-            page += 1
+        return [self._to_repo(r) for r in self._all("/repos/search", key="data")]
 
     def _pages(self, path: str) -> list[dict]:
         """Every item of a list endpoint, page by page: the server caps a page (MAX_RESPONSE_ITEMS, 50 by default),
@@ -497,14 +487,17 @@ class ForgejoAdapter(ISourceControlAdapter):
             json={"permission": permission},
         )
 
-    def _all(self, path: str) -> list[dict]:
+    def _all(self, path: str, key: str = "") -> list[dict]:
         """Every item of a list endpoint, until a page is empty: never cut
-        short, whatever the server's page size is."""
+        short, whatever the server's page size is (MAX_RESPONSE_ITEMS). ``key``:
+        where the answer has the list, when it is not the list itself."""
         found: list[dict] = []
         joiner = "&" if "?" in path else "?"
         page = 1
         while True:
             items = self._request("GET", f"{path}{joiner}limit={PAGE_SIZE}&page={page}")
+            if key and isinstance(items, dict):
+                items = items.get(key, [])
             if not isinstance(items, list):
                 raise SourceControlError(f"Forgejo gave no list for {_route(path)}")
             if not items:
@@ -532,7 +525,8 @@ class ForgejoAdapter(ISourceControlAdapter):
         except ValidationError:
             if self._user(username) is not None:
                 raise
-            return
+
+    def leave_teams(self, *, repo_id: str, username: str) -> None:
         for team in self._teams(repo_id):
             members = self._all(f"/teams/{int(team['id'])}/members")
             if any(_same(member.get("login"), username) for member in members):
@@ -540,31 +534,49 @@ class ForgejoAdapter(ISourceControlAdapter):
                     "DELETE", f"/teams/{int(team['id'])}/members/{_seg(username)}"
                 )
 
+    @staticmethod
+    def _team_access(team: dict) -> str:
+        """The most that a team lets its members do in one part of a repository.
+        ``permission`` alone can be the least: a team has an access for each
+        part (``units_map``: the code, the wiki, the issues...)."""
+        given = [team.get("permission"), *(team.get("units_map") or {}).values()]
+        levels = [str(level) for level in given if level]
+        if not levels or not set(levels) <= set(_TEAM_LEVELS):
+            raise SourceControlError(f"Forgejo gave no access of team {team['id']}")
+        return max(levels, key=_TEAM_LEVELS.index)
+
     def list_collaborators(self, *, repo_id: str) -> list[Collaborator]:
         teams: dict[str, list[str]] = {}  # username -> the teams that open it
+        through: dict[str, list[str]] = {}  # username -> what these teams give
         for team in self._teams(repo_id):
+            access = self._team_access(team)
             for member in self._all(f"/teams/{int(team['id'])}/members"):
                 name = str(member.get("login") or "")
                 teams.setdefault(name, []).append(str(team.get("name") or team["id"]))
+                through.setdefault(name, []).append(access)
         names = {
             str(user.get("login") or "")
             for user in self._all(self._repo(repo_id, "/collaborators"))
         }
         found = []
         for name in sorted((names | set(teams)) - {""}):
-            # The list has no permission: this is the most the user may do.
+            # The list has no permission. This answer is not always the most that
+            # the user may do: it can say ``read`` when a team gives write.
             held = self._request(
                 "GET", self._repo(repo_id, f"/collaborators/{_seg(name)}/permission")
             )
             permission = str(held.get("permission") or "")
-            if permission == "owner":
-                permission = "admin"
-            if permission in ACCESS_LEVELS:
-                found.append(Collaborator(name, permission, tuple(teams.get(name, ()))))
-            elif permission != "none":
+            if permission not in _TEAM_LEVELS:
                 raise SourceControlError(
                     f"Forgejo gave no permission of {name} on {repo_id}"
                 )
+            permission = max(
+                permission, *through.get(name, ()), "none", key=_TEAM_LEVELS.index
+            )
+            if permission == "owner":
+                permission = "admin"
+            if permission != "none":
+                found.append(Collaborator(name, permission, tuple(teams.get(name, ()))))
         return found
 
     def list_forge_users(self) -> list[ForgeUser]:

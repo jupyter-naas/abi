@@ -2161,7 +2161,8 @@ class FakeMembers(FakeSession):
     def request(self, method, url, headers=None, json=None, **kwargs):
         path = url.removeprefix(API)
         if path.startswith("/users?"):
-            return FakeResponse(200, [{"id": 7, "username": "alice"}])
+            found = [{"id": 7, "username": "alice"}] if "alice" in path else []
+            return FakeResponse(200, found)
         if path.split("?")[0].split("/members")[0] != "/projects/grp%2Fproj":
             return FakeResponse(404, {"message": "404 Project Not Found"})
         if "/members" not in path:

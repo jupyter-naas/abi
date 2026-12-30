@@ -449,11 +449,17 @@ class ISourceControlAdapter(ABC):
 
     @abstractmethod
     def remove_collaborator(self, *, repo_id: str, username: str) -> None:
-        """Take the access to ``repo_id`` that the forge gives ``username``: as a
-        collaborator, and as a member of the teams that open the repository. A
-        user without access is not an error. Not reached: a repository that the
-        user owns, and an administrator of the forge."""
+        """Take the access to ``repo_id`` that ``username`` has as a collaborator.
+        A user without access, or that the forge does not have, is not an error.
+        Not reached: a repository that the user owns, an administrator of the
+        forge, and what a team gives (``leave_teams``)."""
         raise NotImplementedError()
+
+    def leave_teams(self, *, repo_id: str, username: str) -> None:
+        """Take ``username`` out of each team that opens ``repo_id``. Such a team
+        can open other repositories too, and the user loses these as well. Only a
+        forge whose ``list_collaborators`` names teams has it."""
+        raise NotImplementedError("leave_teams is not supported: no teams are known")
 
     @abstractmethod
     def list_collaborators(self, *, repo_id: str) -> list[Collaborator]:

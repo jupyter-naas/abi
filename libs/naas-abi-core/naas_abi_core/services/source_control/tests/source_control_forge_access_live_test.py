@@ -224,9 +224,30 @@ class Live:
         for repo in (self.app, self.docs):
             self.api("DELETE", f"/repos/{repo}")
         self.api("DELETE", f"/orgs/{self.org}")
-        for user in self.api("GET", "/admin/users?limit=50").json():
-            if user["login"].endswith(f"-{self.run}"):
-                self.api("DELETE", f"/admin/users/{user['login']}?purge=true")
+        for name in self.users:
+            self.api("DELETE", f"/admin/users/{name}?purge=true")
+
+    @property
+    def users(self) -> list[str]:
+        """The forge users of this run, on every page."""
+        found: list[str] = []
+        for page in range(1, 1000):
+            users = self.api("GET", f"/admin/users?limit=50&page={page}").json()
+            if not users:
+                break
+            found += [u["login"] for u in users if u["login"].endswith(f"-{self.run}")]
+        return found
+
+    def team(self, name: str, *members: str, **access: Any) -> int:
+        made = self.api(
+            "POST",
+            f"/orgs/{self.org}/teams",
+            json={"name": name, "includes_all_repositories": True, **access},
+        )
+        assert made.status_code == 201, made.text
+        for member in members:
+            assert self.api("PUT", f"/teams/{made.json()['id']}/members/{member}").ok
+        return int(made.json()["id"])
 
 
 @pytest.fixture
@@ -311,18 +332,8 @@ def test_an_access_given_by_hand_ends_and_a_hand_made_user_keeps_theirs(
         timeout=30,
     ).json()["sha1"]
     # By hand: alice as a collaborator of one repository, and in a team that opens both.
-    team = live.api(
-        "POST",
-        f"/orgs/{live.org}/teams",
-        json={
-            "name": "devs",
-            "permission": "write",
-            "units": ["repo.code"],
-            "includes_all_repositories": True,
-        },
-    ).json()
+    live.team("devs", alice.username, human, permission="write", units=["repo.code"])
     for name in (alice.username, human):
-        assert live.api("PUT", f"/teams/{team['id']}/members/{name}").ok
         assert live.api(
             "PUT",
             f"/repos/{live.app}/collaborators/{name}",
@@ -344,6 +355,70 @@ def test_an_access_given_by_hand_ends_and_a_hand_made_user_keeps_theirs(
     assert not alice.clones(live.app)
     assert alice.clones(live.docs) and alice.pushes(docs)
     assert by_hand.clones(live.app) and by_hand.pushes(kept)
+
+
+@pytest.mark.parametrize(
+    "gives",
+    [
+        {"permission": "write", "units": ["repo.code"]},
+        {
+            "permission": "read",
+            "units_map": {"repo.code": "write", "repo.issues": "read"},
+        },
+    ],
+    ids=["a team that writes", "a team that writes the code and reads the issues"],
+)
+def test_a_reader_cannot_push_through_a_team(live: Live, gives: dict) -> None:
+    """The clone gives ``read``, and the forge's permission call says ``read``."""
+    access = live.by_request()
+    alice = Person(live, "alice")
+    alice.may(READS, live.app, live.docs)
+    alice.starts(live.app)
+    live.team("devs", alice.username, **gives)
+    alice.starts(live.app)  # a clone after that
+    folder = alice.checkout(live.app)
+    assert alice.pushes(folder)
+
+    changes = access.sweep().changes
+
+    assert {(c.repo_id, c.after) for c in changes} == {
+        (live.app, "read"),
+        (live.docs, "read"),
+    }
+    assert not alice.pushes(folder)
+    assert alice.clones(live.app) and alice.clones(live.docs)
+    assert not access.sweep().changes
+
+
+def test_a_right_on_the_last_repository_keeps_the_token(live: Live) -> None:
+    """More repositories than one page: with ``MAX_RESPONSE_ITEMS=2`` on the server this
+    is a page that is shorter than the one that was asked for. ``.profile`` is a name
+    that ABI's own calls refuse."""
+    access = live.by_request()
+    for name in (".profile", "zoo"):
+        made = live.api(
+            "POST",
+            f"/orgs/{live.org}/repos",
+            json={"name": name, "private": True, "auto_init": True},
+        )
+        assert made.status_code == 201, made.text
+    zoo, profile = f"{live.org}/zoo", f"{live.org}/.profile"
+    alice = Person(live, "alice")
+    alice.may(WRITES, zoo)
+    alice.starts(zoo)
+    by_hand = f"/repos/{profile}/collaborators/{alice.username}"
+    assert live.api("PUT", by_hand, json={"permission": "write"}).ok
+    folder = alice.checkout(zoo)
+    assert alice.clones(profile)
+
+    report = access.sweep()
+
+    assert report.complete
+    assert [(c.repo_id, c.after) for c in report.changes] == [(profile, "")]
+    assert not alice.clones(profile)
+    assert alice.pushes(folder)
+    for name in (".profile", "zoo"):
+        live.api("DELETE", f"/repos/{live.org}/{name}")
 
 
 def test_a_live_clone_works_during_and_after_the_sweeps(live: Live) -> None:

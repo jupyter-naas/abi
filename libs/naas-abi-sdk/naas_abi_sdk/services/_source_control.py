@@ -94,8 +94,8 @@ class SourceControlService(ServiceProxy):
     async def list_collaborators(self, *, repo_id: str) -> list[Collaborator]:
         return await self._request("list_collaborators", repo_id=repo_id)
 
-    async def list_git_tokens(self, *, user_id: str | None = None) -> list[str]:
-        return await self._request("list_git_tokens", user_id=user_id)
+    async def list_git_tokens(self) -> list[str]:
+        return await self._request("list_git_tokens")
 
     async def list_contents(
         self, *, repo_id: str, path: str = "", ref: str | None = None
