@@ -1801,6 +1801,13 @@ in a worker thread. It never raises: a failure is a warning with the key alone, 
   in the organisation. A coordinator's request and a Master's write request go to its person. They also go to the
   request approvers of the project when a step needs a right that the person does not hold. The recipients are the
   ids that `call_subject()` gives. The first answer settles a request, and its key closes every recipient's item.
+- **A landing goes to who may land it.** Some waits are for the landing of a task: its agents are done where a person's
+  approval leads to the column that lands (`ready`, `vote`, `ended`), or its landing failed (`landing`). Such a wait
+  goes to its person alone when they may land it. When they may not, the same item also goes to each member of the
+  project, its workspace or the organisation who sees the task (`GetTask`) and may land it (`MoveTask`, `LandTask` and
+  `source_control:Merge` on its repository; for a project with no repository, `ApproveStage`), and its text says so.
+  `LandingGates.landing_steps` (`OrganisationStageGates`) gives the steps, `RequestApprovers.able` the members. When a
+  read fails, the item keeps the recipients it has; a new one goes to its person.
 - **One item per wait.** The wait of the open requests of a run's session has one item. When a request opens, the
   `agent_session` runner asks the host (`WaitNotifier.taken`, bound by `WorkService.organisation_binding` to
   `WorkHost.takes_session_wait`; async, at most 2 s). If a coordinator or a thread of the owner holds the wait or

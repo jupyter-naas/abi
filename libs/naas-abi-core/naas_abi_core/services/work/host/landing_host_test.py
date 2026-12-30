@@ -639,6 +639,30 @@ def test_a_protection_the_forge_refuses_shows_on_the_project_until_it_takes_it(w
     assert protections(world, repository) == {"main": True}
 
 
+def test_what_the_landing_of_a_waiting_task_needs(world):
+    """`needs_you.LandingGates` on real boards: the right to land for a task in QA, the approval of the stage where the
+    project names no repository, and nothing where no approval of a person leads to Done."""
+    project = project_on(world, "acme/web")
+    with world.h.as_(world.people["admin"]):
+        bare = world.work.create_project(WS, NewProject("notes")).id
+        tasks = [
+            world.work.create_task(where, NewTask("Fix", stage=stage)).id
+            for where, stage in ((project, "qa"), (bare, "qa"), (project, "review"))
+        ]
+
+    async def steps(work):
+        organisation = world.host._organisation_of(WS) or ""
+        gates = OrganisationStageGates(_HostScope(world.host, organisation))
+        return [await gates.landing_steps(task_id) for task_id in (*tasks, 9999)]
+
+    assert world.work._in(WS, steps) == [
+        ("move:done", "land"),
+        ("move:done", "approve:done"),
+        (),
+        (),
+    ]
+
+
 def test_a_viewer_lands_nothing(world):
     repository = "acme/web"
     project = project_on(world, repository)

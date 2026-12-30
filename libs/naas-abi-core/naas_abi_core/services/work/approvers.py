@@ -52,6 +52,13 @@ class RequestApprovers(Protocol):
         `approvers_of` asks for the organisation's when the project has none."""
         ...
 
+    async def able(
+        self, project_id: int, steps: Iterable[str], task_id: int
+    ) -> frozenset[str]:
+        """The members of the project, its workspace and the organisation who see the task and hold the right each of
+        `steps` needs on it (`may`), by the id that `holders` gives."""
+        ...
+
 
 @dataclass(frozen=True)
 class Approvers:
@@ -166,6 +173,7 @@ class InMemoryRequestApprovers:
         }
         self.asked: list[tuple[str, int | None, str]] = []
         self.denied: set[tuple[str, int, str]] = set()
+        self.blind: set[tuple[str, int]] = set()  # (person, task) they don't see
 
     async def may(
         self, person: str, project_id: int | None, step: str, task_id: int | None = None
@@ -178,3 +186,16 @@ class InMemoryRequestApprovers:
 
     async def holders(self, project_id: int | None) -> frozenset[str]:
         return frozenset(self.approvers.get(project_id, set()))
+
+    async def able(
+        self, project_id: int, steps: Iterable[str], task_id: int
+    ) -> frozenset[str]:
+        rights = tuple(steps)
+        return frozenset(
+            [
+                person
+                for person in self.rights
+                if (person, task_id) not in self.blind
+                and await lacking(self, person, project_id, rights, task_id) is None
+            ]
+        )

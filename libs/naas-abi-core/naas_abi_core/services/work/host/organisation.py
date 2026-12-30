@@ -1000,6 +1000,7 @@ def compose_organisation(
         has_role = await asyncio.to_thread(member, key.person, None)
         return None if has_role else NOT_A_MEMBER
 
+    gates = OrganisationStageGates(scope)
     master = Master(
         master_sessions,
         request_log,
@@ -1010,7 +1011,7 @@ def compose_organisation(
         coordinators=ConversationsMasterCoordinators(conversations, master_agent),
         agents=master_agent,
         approvers=approvers,
-        gates=OrganisationStageGates(scope),
+        gates=gates,
         gone=master_gone,
     )
 
@@ -1027,6 +1028,7 @@ def compose_organisation(
         clock=clock,
         every=timings.needs_you_every,
         member=member,
+        landing=gates,
     )
 
     # Who hears whom.

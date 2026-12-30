@@ -244,3 +244,53 @@ def test_a_step_on_no_project_is_asked_on_the_organisation_s_new_task_never_a_ta
     assert approvers._task_resource(7, 44) == (
         "abi:nexus:workspace/w1/work:project/7/work:task/44"
     )
+
+
+ON_44 = "abi:nexus:workspace/w1/work:project/7/work:task/44"
+
+
+async def test_who_may_land_a_task_sees_it_and_holds_each_right():
+    """The members of the project, its workspace and the organisation, each asked on the task: none who doesn't see
+    it, none who may not merge where it lands, whatever else they hold."""
+    held = {
+        "ada": {"work:GetTask", "work:MoveTask", "work:LandTask"},
+        "blind": {"work:MoveTask", "work:LandTask"},
+        "max": {"work:GetTask", "work:MoveTask", "work:LandTask", "work:ApproveStage"},
+        "vic": {"work:GetTask"},
+    }
+    merges = {("ada", "acme/web#12"), ("blind", "acme/web#12"), ("vic", "acme/web#12")}
+    asked: list[list[str]] = []
+
+    class Rights:
+        def check(self, context, action, resource):
+            who = context.principal.id
+            if action == "source_control:Merge":
+                return SimpleNamespace(allowed=(who, resource) in merges)
+            assert resource == ON_44
+            return SimpleNamespace(allowed=action in held[who])
+
+    async def nowhere(project_id, task_id):
+        return (None, None)
+
+    def on(lands_in):
+        approvers = approvers_on(Rights(), lands_in)
+        approvers._members = lambda containers: asked.append(containers) or set(held)
+        approvers._workspace_containers = lambda project: ["abi:nexus:workspace/w1"]
+        return approvers
+
+    steps = ("move:done", "land")
+    assert await on(in_acme).able(7, steps, 44) == {"ada"}
+    assert asked[0] == [
+        "abi:nexus:workspace/w1/work:project/7",
+        "abi:nexus:workspace/w1",
+        "abi:nexus:organization/o1",
+    ]
+    # With no repository, the approval of the stage: an administrator's.
+    assert await on(nowhere).able(7, steps, 44) == {"max"}
+    assert await on(nowhere).able(7, ("move:done", "approve:done"), 44) == {"max"}
+
+    async def unread(project_id, task_id):
+        raise ConnectionError("no answer")
+
+    with pytest.raises(ConnectionError):
+        await on(unread).able(7, steps, 44)

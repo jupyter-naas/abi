@@ -280,20 +280,42 @@ class IamRequestApprovers:
 
         def check() -> bool:
             resource = self._task_resource(project_id, task_id)
-            if resource is None or not self._allowed(person, action, resource):
-                return False
-            if lands is None:
-                return True
-            repository, number = lands
-            if repository is None:
-                return self._allowed(person, "work:ApproveStage", resource)
-            return self._allowed(
-                person,
-                "source_control:Merge",
-                self._merge_resource(repository, number),
-            )
+            return resource is not None and self._holds(person, action, resource, lands)
 
         return await asyncio.to_thread(check)
+
+    def _holds(
+        self,
+        person: str,
+        action: str,
+        resource: str,
+        lands: tuple[str | None, int | None] | None,
+    ) -> bool:
+        """Whether they hold `action` on the task; for a landing (`lands`: where), the right to merge there too."""
+        if not self._allowed(person, action, resource):
+            return False
+        if action != LAND or lands is None:
+            return True
+        repository, number = lands
+        if repository is None:
+            return self._allowed(person, "work:ApproveStage", resource)
+        return self._allowed(
+            person, "source_control:Merge", self._merge_resource(repository, number)
+        )
+
+    def _candidates(self, project_id: int | None) -> set[str]:
+        """The members of the project, of its workspace and of the organisation."""
+        containers = [
+            c
+            for c in (
+                self._project_container(project_id) if project_id is not None else None,
+                *self._workspace_containers(project_id),
+                self._organisation_container(),
+            )
+            if c is not None
+        ]
+        with as_service_account("engine"):
+            return self._members(containers)
 
     async def holders(self, project_id: int | None) -> frozenset[str]:
         def read() -> frozenset[str]:
@@ -306,21 +328,31 @@ class IamRequestApprovers:
                 resource = None
             if resource is None:
                 return frozenset()
-            containers = [
-                c
-                for c in (
-                    resource if project_id is not None else None,
-                    *self._workspace_containers(project_id),
-                    organisation,
-                )
-                if c is not None
-            ]
-            with as_service_account("engine"):
-                candidates = self._members(containers)
             return frozenset(
                 person
-                for person in candidates
+                for person in self._candidates(project_id)
                 if self._allowed(person, "work:ApproveRequest", resource)
+            )
+
+        return await asyncio.to_thread(read)
+
+    async def able(
+        self, project_id: int, steps: Iterable[str], task_id: int
+    ) -> frozenset[str]:
+        actions = [a for a in map(step_action, steps) if a is not None]
+        lands = await self._lands_in(project_id, task_id) if LAND in actions else None
+
+        def read() -> frozenset[str]:
+            resource = self._task_resource(project_id, task_id)
+            if resource is None:
+                return frozenset()
+            return frozenset(
+                person
+                for person in self._candidates(project_id)
+                if all(
+                    self._holds(person, action, resource, lands)
+                    for action in ("work:GetTask", *actions)
+                )
             )
 
         return await asyncio.to_thread(read)

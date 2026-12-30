@@ -23,6 +23,7 @@ from datetime import datetime
 from typing import Any, Protocol
 
 from naas_abi_core.services.work.actor import Actor
+from naas_abi_core.services.work.approvers import LAND, approve_right
 from naas_abi_core.services.work.board.domain.models import (
     AfterKind,
     Task,
@@ -615,6 +616,21 @@ class OrganisationStageGates:
             return None
         place = await lands_on_entering(work, task, workflow, target)
         return target if place is not None else None
+
+    async def landing_steps(self, task_id: int) -> tuple[str, ...]:
+        """`needs_you.LandingGates`: read once, on the task's own workflow, where it is now."""
+        found = await self._task(task_id)
+        if found is None:
+            return ()
+        work, task, workflow = found
+        target = workflow.landing
+        if target is None or not approvals(workflow, task.stage, target):
+            return ()
+        if await lands_on_entering(work, task, workflow, target) is not None:
+            return (f"move:{target}", LAND)
+        if crosses_a_gate(workflow, task.stage, target):
+            return (f"move:{target}", approve_right(target))
+        return ()
 
     async def _task(self, task_id: int) -> tuple[WorkspaceWork, Task, Workflow] | None:
         work = await self._scope.of_task(task_id)
