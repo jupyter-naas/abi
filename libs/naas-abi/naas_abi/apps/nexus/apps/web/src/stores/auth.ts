@@ -116,6 +116,8 @@ const SIGN_OUT_TIMEOUT_MS = 10_000;
 let signingOut: Promise<SignOut> | null = null;
 /** Counts the sessions this page forgot: a session read begun before one never brings it back. */
 let forgotten = 0;
+/** This page forgot its session and has had none since: there is nothing more to forget. */
+let signedOut = false;
 
 /** What the API says of the cookie's session now: gone, its CSRF token, or neither (no answer, a failure). */
 async function readSessionToken(): Promise<{ gone: boolean; token: string | null }> {
@@ -215,6 +217,7 @@ export const useAuthStore = create<AuthState>()(
       // Clears the auth state and ALL persisted store data
       forgetSession: () => {
         forgotten += 1;
+        signedOut = true;
         usePermissionCache.getState().invalidate();
         clearAuthFlagCookie();
         // This host's own routes stop answering for the browser at once.
@@ -360,6 +363,9 @@ export const useAuthStore = create<AuthState>()(
     }
   )
 );
+useAuthStore.subscribe((state) => {
+  if (state.isAuthenticated) signedOut = false;
+});
 
 /** No token in a cache key. CSRF/session replacement advances the separate generation. */
 // The provider is not part of it: a restored user gains it when the session read of the page
@@ -672,6 +678,9 @@ async function sessionFetch(
   // The session could not be re-read (the API is failing, or offline): it may
   // still be good, so keep it. Only an API that no longer knows it ends it.
   if (useAuthStore.getState().isAuthenticated) return response;
+  // Once: the parts of the page still open read again when it is cleared, and their 401s would
+  // clear it again, without end, and restart the way to the sign-in page each time.
+  if (signedOut) return response;
   useAuthStore.getState().forgetSession();
   if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/auth/')) {
     window.location.href = '/auth/login';

@@ -214,4 +214,43 @@ describe('sign-out', () => {
     expect(location.href).toBe('https://idp.example.test/end');
     expect(signedIn()).toBe(false);
   });
+
+  // What is still open reads again when the page is cleared: its 401s end nothing more.
+  const cleared = () => {
+    const seen = { times: 0, signedIn: true };
+    const stop = useAuthStore.subscribe((state) => {
+      if (seen.signedIn !== state.isAuthenticated) seen.times += Number(!state.isAuthenticated);
+      seen.signedIn = state.isAuthenticated;
+      if (!state.isAuthenticated && ++reads <= 20) void authFetch('/api/organizations');
+    });
+    let reads = 0;
+    return { seen, stop, reads: () => reads };
+  };
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+  it('does not clear the page again and again for the 401s after it', async () => {
+    const location = { pathname: '/account/profile', href: '' };
+    vi.stubGlobal('window', { location });
+    vi.mocked(fetch).mockImplementation(async (input) =>
+      String(input).endsWith('/logout') ? response(200, { status: 'logged out' }) : response(401),
+    );
+    const page = cleared();
+    expect(await useAuthStore.getState().logout()).toBe('ended');
+    await settled();
+    page.stop();
+    expect(page.reads()).toBe(1);
+    expect(location.href).toBe(''); // the caller leaves the page, or the provider's sign-out does
+  });
+
+  it('is forgotten once, with one way to the sign-in page, when several requests get a 401', async () => {
+    const hrefs: string[] = [];
+    vi.stubGlobal('window', {
+      location: { pathname: '/account/profile', set href(to: string) { hrefs.push(to); } },
+    });
+    vi.mocked(fetch).mockImplementation(async () => response(401));
+    await Promise.all([authFetch('/api/organizations'), authFetch('/api/workspaces'), authFetch('/api/auth/me')]);
+    await settled();
+    expect(signedIn()).toBe(false);
+    expect(hrefs).toEqual(['/auth/login']);
+  });
 });
