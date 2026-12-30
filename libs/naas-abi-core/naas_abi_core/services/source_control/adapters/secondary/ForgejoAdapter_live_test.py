@@ -264,3 +264,59 @@ def test_live_merge_conflict() -> None:
         for name in (clash, clean, base):
             with contextlib.suppress(Exception):
                 adapter.delete_branch(repo_id=repo, name=name)
+
+
+def test_live_branch_protection_for_the_service_only() -> None:
+    """Made, then changed (a second call finds the rule), and the adapter's own
+    account still writes on the branch and merges into it."""
+    adapter = _adapter()
+    repo = _live()[2]
+    run = uuid.uuid4().hex[:12]
+    target, work = f"protect-base/{run}", f"protect-task/{run}"
+    default = next(
+        b.name
+        for b in adapter.list_branches(repo_id=repo)
+        if b.name in ("main", "master")
+    )
+    rule = adapter._repo(repo, f"/branch_protections/{target.replace('/', '%2F')}")
+    try:
+        adapter.create_branch(repo_id=repo, name=target, from_ref=default)
+        adapter.set_branch_protection(
+            repo_id=repo, branch=target, required_approvals=0, required_checks=[]
+        )
+        for _ in range(2):
+            adapter.set_branch_protection(
+                repo_id=repo, branch=target, service_only=True
+            )
+        held = adapter._request("GET", rule)
+        me = [adapter._own_login()]
+        assert held["push_whitelist_usernames"] == me
+        assert held["merge_whitelist_usernames"] == me
+        assert held["enable_push_whitelist"] and held["enable_merge_whitelist"]
+        assert held["apply_to_admins"]
+
+        write = FileWrite(f"protect-{run}.txt", "one\n")
+        adapter.upsert_files(
+            repo_id=repo, files=[write], message="own account", branch=target
+        )
+        adapter.create_branch(repo_id=repo, name=work, from_ref=target)
+        adapter.upsert_files(
+            repo_id=repo,
+            files=[FileWrite(f"protect-{run}-2.txt", "two\n")],
+            message="work",
+            branch=work,
+        )
+        proposal = adapter.create_proposal(
+            repo_id=repo,
+            title=f"Protection {run}",
+            body="",
+            source_branch=work,
+            target_branch=target,
+        )
+        assert adapter.merge(repo_id=repo, number=proposal.number).merged
+    finally:
+        with contextlib.suppress(Exception):
+            adapter._request("DELETE", rule)
+        for name in (work, target):
+            with contextlib.suppress(Exception):
+                adapter.delete_branch(repo_id=repo, name=name)

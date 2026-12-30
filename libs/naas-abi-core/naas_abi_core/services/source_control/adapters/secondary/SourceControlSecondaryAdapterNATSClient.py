@@ -812,15 +812,19 @@ class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapt
         *,
         repo_id: str,
         branch: str,
-        required_approvals: int,
-        required_checks: list[str],
+        required_approvals: int | None = None,
+        required_checks: list[str] | None = None,
+        service_only: bool = False,
     ) -> None:
         request = source_control_pb2.SetBranchProtectionRequest(
             context=self._context(),
             repo_id=repo_id,
             branch=branch,
-            required_approvals=required_approvals,
-            required_checks=list(required_checks),
+            required_approvals=required_approvals or 0,
+            required_checks=list(required_checks or ()),
+            service_only=service_only,
+            keep_approvals=required_approvals is None,
+            keep_checks=required_checks is None,
         )
         response = self._call(
             f"{SUBJECT_PREFIX}.set_branch_protection",

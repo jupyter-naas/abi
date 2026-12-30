@@ -1744,6 +1744,46 @@ def test_set_branch_protection_replaces_the_protection_and_requires_the_pipeline
     }
 
 
+def test_set_branch_protection_for_the_service_only_lets_maintainers_merge() -> None:
+    session = FakeSession(
+        [
+            ("GET", "/protected_branches/main", FakeResponse(200, _WANTED_PROTECTION)),
+            ("DELETE", "/protected_branches/main", FakeResponse(204)),
+            (
+                "POST",
+                f"{PROJECT}/protected_branches",
+                FakeResponse(201, {"id": 32, "name": "main"}),
+            ),
+        ]
+    )
+    _adapter(session).set_branch_protection(
+        repo_id="grp/proj", branch="main", service_only=True
+    )
+    assert session.one("POST", "/protected_branches")["json"] == {
+        "name": "main",
+        "push_access_level": 40,
+        "merge_access_level": 40,
+    }
+    # The approvals and the pipeline stay as they are.
+    assert session.find("GET", "/approval_rules") is None
+    assert session.find("PUT", PROJECT) is None
+
+
+@pytest.mark.parametrize("service_only", [True, False])
+def test_set_branch_protection_leaves_one_for_the_service_only_as_it_is(
+    service_only,
+) -> None:
+    held = {**_WANTED_PROTECTION, "merge_access_levels": [{"access_level": 40}]}
+    session = FakeSession(
+        [("GET", "/protected_branches/main", FakeResponse(200, held))]
+    )
+    _adapter(session).set_branch_protection(
+        repo_id="grp/proj", branch="main", service_only=service_only
+    )
+    assert session.find("DELETE", "/protected_branches") is None
+    assert session.find("POST", "/protected_branches") is None
+
+
 def test_set_branch_protection_of_an_unprotected_branch_and_no_rules() -> None:
     session = FakeSession(
         [

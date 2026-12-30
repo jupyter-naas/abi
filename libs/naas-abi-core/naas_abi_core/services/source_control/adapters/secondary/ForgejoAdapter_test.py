@@ -1983,3 +1983,97 @@ def test_a_conditional_write_on_a_missing_branch_is_not_found() -> None:
     session = FakeSession([])
     with pytest.raises(BranchNotFoundError):
         _conditional(_adapter(session))
+
+
+# -- branch protection --------------------------------------------------------
+
+_RULES = "/repos/abi/web/branch_protections"
+_SERVICE_ONLY = {
+    "enable_push": True,
+    "enable_push_whitelist": True,
+    "push_whitelist_usernames": ["abi-bot"],
+    "push_whitelist_teams": [],
+    "push_whitelist_deploy_keys": False,
+    "unprotected_file_patterns": "",
+    "enable_merge_whitelist": True,
+    "merge_whitelist_usernames": ["abi-bot"],
+    "merge_whitelist_teams": [],
+    "apply_to_admins": True,
+}
+_ME = ("GET", "/api/v1/user", FakeResponse(200, {"login": "abi-bot"}))
+
+
+def test_set_branch_protection_makes_the_rule_of_a_branch_that_has_none() -> None:
+    session = FakeSession([_ME, ("POST", _RULES, FakeResponse(201, {}))])
+    _adapter(session).set_branch_protection(
+        repo_id="abi/web", branch="release/1", service_only=True
+    )
+    read = session.find("GET", _RULES)
+    assert read is not None and read["url"].endswith("/release%2F1")
+    made = session.find("POST", _RULES)
+    assert made is not None
+    assert made["json"] == {
+        "branch_name": "release/1",
+        "rule_name": "release/1",
+        **_SERVICE_ONLY,
+    }
+
+
+def test_set_branch_protection_changes_the_rule_that_exists_and_only_what_it_names() -> (
+    None
+):
+    session = FakeSession(
+        [
+            _ME,
+            ("GET", f"{_RULES}/main", FakeResponse(200, {"rule_name": "main"})),
+            ("PATCH", f"{_RULES}/main", FakeResponse(200, {})),
+        ]
+    )
+    adapter = _adapter(session)
+    adapter.set_branch_protection(repo_id="abi/web", branch="main", service_only=True)
+    adapter.set_branch_protection(
+        repo_id="abi/web", branch="main", required_approvals=2, required_checks=["ci"]
+    )
+    changes = [c["json"] for c in session.calls if c["method"] == "PATCH"]
+    assert changes == [
+        _SERVICE_ONLY,  # the approvals and the checks stay as they are
+        {
+            "enable_approvals_whitelist": False,
+            "required_approvals": 2,
+            "enable_status_check": True,
+            "status_check_contexts": ["ci"],
+        },
+    ]
+    assert session.find("POST", _RULES) is None
+
+
+def test_set_branch_protection_that_another_writer_just_made_is_changed() -> None:
+    session = SequencingSession(
+        [
+            (
+                "GET",
+                f"{_RULES}/main",
+                [FakeResponse(404, {"message": "x"}), FakeResponse(200, {})],
+            ),
+            (
+                "POST",
+                _RULES,
+                [FakeResponse(403, {"message": "Branch protection already exist"})],
+            ),
+            ("PATCH", f"{_RULES}/main", [FakeResponse(200, {})]),
+        ]
+    )
+    _adapter(session).set_branch_protection(
+        repo_id="abi/web", branch="main", required_approvals=1
+    )
+    assert [c["method"] for c in session.calls] == ["GET", "POST", "GET", "PATCH"]
+
+
+def test_set_branch_protection_that_the_forge_refuses_is_an_error() -> None:
+    session = FakeSession(
+        [_ME, ("POST", _RULES, FakeResponse(403, {"message": "must be an admin"}))]
+    )
+    with pytest.raises(AccessDeniedError):
+        _adapter(session).set_branch_protection(
+            repo_id="abi/web", branch="main", service_only=True
+        )

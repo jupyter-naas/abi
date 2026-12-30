@@ -766,10 +766,11 @@ class LocalGitAdapter(ISourceControlAdapter):
         *,
         repo_id: str,
         branch: str,
-        required_approvals: int,
-        required_checks: list[str],
+        required_approvals: int | None = None,
+        required_checks: list[str] | None = None,
+        service_only: bool = False,
     ) -> None:
-        del repo_id, branch, required_approvals, required_checks
+        del repo_id, branch, required_approvals, required_checks, service_only
         self._unsupported("set_branch_protection")
 
     def merge(

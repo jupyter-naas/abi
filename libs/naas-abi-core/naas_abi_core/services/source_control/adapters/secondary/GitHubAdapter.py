@@ -237,6 +237,56 @@ class _Response:
         self.headers = headers
 
 
+def _enabled(setting: Any) -> bool:
+    return isinstance(setting, dict) and bool(setting.get("enabled"))
+
+
+def _status_checks(checks: Any) -> dict | None:
+    """The checks of a protection as its PUT takes them; None: none required."""
+    if not isinstance(checks, dict) or not checks.get("contexts"):
+        return None
+    return {
+        "strict": bool(checks.get("strict")),
+        "contexts": [str(c) for c in checks["contexts"]],
+    }
+
+
+def _names(found: Any, key: str) -> list[str]:
+    return [str(f[key]) for f in found or [] if isinstance(f, dict) and f.get(key)]
+
+
+def _restrictions(found: Any) -> dict[str, list[str]] | None:
+    """Who may push to a branch, as a protection's PUT takes it; None: anyone."""
+    if not isinstance(found, dict):
+        return None
+    return {
+        "users": _names(found.get("users"), "login"),
+        "teams": _names(found.get("teams"), "slug"),
+        "apps": _names(found.get("apps"), "slug"),
+    }
+
+
+def _reviews(reviews: Any) -> dict | None:
+    """The reviews of a protection as its PUT takes them; None: none required.
+    What a GET gives beside them (URLs) is no field of the PUT."""
+    if not isinstance(reviews, dict):
+        return None
+    kept = {
+        key: reviews[key]
+        for key in (
+            "dismiss_stale_reviews",
+            "require_code_owner_reviews",
+            "require_last_push_approval",
+            "required_approving_review_count",
+        )
+        if reviews.get(key)
+    }
+    for key in ("dismissal_restrictions", "bypass_pull_request_allowances"):
+        if (names := _restrictions(reviews.get(key))) is not None:
+            kept[key] = names
+    return kept or None
+
+
 class GitHubAdapter(ISourceControlAdapter):
     """Secondary adapter for GitHub over its REST API (one bot).
 
@@ -294,6 +344,7 @@ class GitHubAdapter(ISourceControlAdapter):
         # owner (lowercase) -> installation id
         self._installations: dict[str, str] = {}
         self._login: str | None = None
+        self._slug: str | None = None
         # Masked in every message; each request also masks its own bearer.
         self._masked: tuple[str, ...] = tuple(
             _secret_strings(private_key) + _secret_strings(token)
@@ -1469,30 +1520,71 @@ class GitHubAdapter(ISourceControlAdapter):
         *,
         repo_id: str,
         branch: str,
-        required_approvals: int,
-        required_checks: list[str],
+        required_approvals: int | None = None,
+        required_checks: list[str] | None = None,
+        service_only: bool = False,
     ) -> None:
-        payload: dict[str, Any] = {
-            "required_status_checks": (
-                {"strict": False, "contexts": list(required_checks)}
-                if required_checks
-                else None
-            ),
-            "enforce_admins": None,
-            "required_pull_request_reviews": (
-                {"required_approving_review_count": int(required_approvals)}
-                if required_approvals
-                else None
-            ),
-            "restrictions": None,
-        }
+        # The PUT replaces the whole protection: what it keeps is read first.
+        old = self._protection(repo_id, branch)
+        checks = old.get("required_status_checks")
+        if required_checks is not None:
+            checks = {"strict": False, "contexts": list(required_checks)}
+        reviews = old.get("required_pull_request_reviews")
+        if required_approvals is not None:
+            reviews = {"required_approving_review_count": int(required_approvals)}
+        restrictions = _restrictions(old.get("restrictions"))
+        if service_only:
+            restrictions = {"users": [], "teams": [], "apps": []}
+            if self._auth == AUTH_APP:
+                restrictions["apps"] = [self._app_slug()]
+            else:
+                restrictions["users"] = [self._own_login()]
+        enforced = service_only or _enabled(old.get("enforce_admins"))
         self._on(
             "PUT",
             repo_id,
             f"/branches/{_segs(branch)}/protection",
-            json=payload,
+            json={
+                "required_status_checks": _status_checks(checks),
+                "enforce_admins": enforced or None,
+                "required_pull_request_reviews": _reviews(reviews),
+                "restrictions": restrictions,
+                **{
+                    rule: True
+                    for rule in (
+                        "required_linear_history",
+                        "required_conversation_resolution",
+                    )
+                    if _enabled(old.get(rule))
+                },
+            },
             not_found=BranchNotFoundError,
         )
+
+    def _protection(self, repo_id: str, branch: str) -> dict:
+        """The branch's protection as GitHub gives it; empty without one (GitHub
+        answers 404 for it and for a branch it has not: the PUT tells them
+        apart)."""
+        try:
+            found = self._on(
+                "GET",
+                repo_id,
+                f"/branches/{_segs(branch)}/protection",
+                not_found=BranchNotFoundError,
+            )
+        except BranchNotFoundError:
+            return {}
+        return found if isinstance(found, dict) else {}
+
+    def _app_slug(self) -> str:
+        """The name GitHub gives the App, as a protection names it."""
+        if self._slug is None:
+            app = self._app_request("GET", "/app", not_found=AccessDeniedError)
+            slug = str((app or {}).get("slug") or "")
+            if not slug:
+                raise SourceControlError("GitHub did not name the App")
+            self._slug = slug
+        return self._slug
 
     def merge(
         self,

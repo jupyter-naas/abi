@@ -1609,6 +1609,9 @@ def test_list_workflow_runs_maps_github_actions_runs() -> None:
     assert session.calls[0]["url"].endswith("/actions/runs?per_page=2")
 
 
+_PROTECTION = "/repos/o/r/branches/main/protection"
+
+
 def test_set_branch_protection_puts_reviews_and_checks() -> None:
     session = FakeSession().on(
         "PUT", "/repos/o/r/branches/main/protection", FakeResponse(200, {})
@@ -1616,12 +1619,94 @@ def test_set_branch_protection_puts_reviews_and_checks() -> None:
     _adapter(session).set_branch_protection(
         repo_id="o/r", branch="main", required_approvals=1, required_checks=["ci/a"]
     )
-    assert session.calls[0]["json"] == {
+    assert session.find("PUT", _PROTECTION)["json"] == {
         "required_status_checks": {"strict": False, "contexts": ["ci/a"]},
         "enforce_admins": None,
         "required_pull_request_reviews": {"required_approving_review_count": 1},
         "restrictions": None,
     }
+
+
+def test_set_branch_protection_for_the_service_only_keeps_reviews_and_checks() -> None:
+    old = {
+        "url": f"{API}/repos/o/r/branches/main/protection",
+        "required_status_checks": {
+            "url": "u",
+            "strict": True,
+            "contexts": ["ci/a"],
+            "checks": [{"context": "ci/a", "app_id": 1}],
+        },
+        "enforce_admins": {"url": "u", "enabled": False},
+        "required_pull_request_reviews": {
+            "url": "u",
+            "dismiss_stale_reviews": True,
+            "require_code_owner_reviews": False,
+            "required_approving_review_count": 2,
+            "dismissal_restrictions": {"users": [{"login": "ada"}], "teams": []},
+        },
+        "restrictions": {"users": [{"login": "mia"}], "teams": [{"slug": "web"}]},
+        "required_linear_history": {"enabled": True},
+    }
+    session = (
+        FakeSession()
+        .on("GET", "/user", FakeResponse(200, {"login": "abi-bot"}))
+        .on("GET", _PROTECTION, FakeResponse(200, old))
+        .on("PUT", _PROTECTION, FakeResponse(200, {}))
+    )
+    _adapter(session).set_branch_protection(
+        repo_id="o/r", branch="main", service_only=True
+    )
+    assert session.find("PUT", _PROTECTION)["json"] == {
+        "required_status_checks": {"strict": True, "contexts": ["ci/a"]},
+        "enforce_admins": True,
+        "required_pull_request_reviews": {
+            "dismiss_stale_reviews": True,
+            "required_approving_review_count": 2,
+            "dismissal_restrictions": {"users": ["ada"], "teams": [], "apps": []},
+        },
+        "restrictions": {"users": ["abi-bot"], "teams": [], "apps": []},
+        "required_linear_history": True,
+    }
+
+
+def test_set_branch_protection_keeps_who_may_push_when_it_does_not_say() -> None:
+    old = {
+        "enforce_admins": {"enabled": True},
+        "restrictions": {"users": [], "teams": [], "apps": [{"slug": "abi-app"}]},
+    }
+    session = (
+        FakeSession()
+        .on("GET", _PROTECTION, FakeResponse(200, old))
+        .on("PUT", _PROTECTION, FakeResponse(200, {}))
+    )
+    _adapter(session).set_branch_protection(
+        repo_id="o/r", branch="main", required_approvals=1
+    )
+    sent = session.find("PUT", _PROTECTION)["json"]
+    assert sent["enforce_admins"] is True
+    assert sent["restrictions"] == {"users": [], "teams": [], "apps": ["abi-app"]}
+
+
+def test_set_branch_protection_of_an_app_names_the_app(rsa_key) -> None:
+    session = (
+        FakeSession()
+        .on("GET", "/app", FakeResponse(200, {"slug": "abi-app"}))
+        .on("GET", "/repos/o/r/installation", FakeResponse(200, {"id": 1}))
+        .on(
+            "POST",
+            "/app/installations/1/access_tokens",
+            FakeResponse(
+                201, {"token": "installation", "expires_at": "2099-01-01T00:00:00Z"}
+            ),
+        )
+        .on("PUT", _PROTECTION, FakeResponse(200, {}))
+    )
+    _app(session, rsa_key[0]).set_branch_protection(
+        repo_id="o/r", branch="main", service_only=True
+    )
+    sent = session.find("PUT", _PROTECTION)["json"]
+    assert sent["restrictions"] == {"users": [], "teams": [], "apps": ["abi-app"]}
+    assert sent["enforce_admins"] is True
 
 
 def test_set_branch_protection_on_a_plan_without_it_is_access_denied() -> None:

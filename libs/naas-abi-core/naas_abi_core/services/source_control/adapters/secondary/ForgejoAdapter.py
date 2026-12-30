@@ -210,6 +210,7 @@ class ForgejoAdapter(ISourceControlAdapter):
         self._organization = organization
         self._timeout = timeout
         self._session = session if session is not None else _default_session()
+        self._login: str | None = None
 
     # -- HTTP plumbing ------------------------------------------------------
 
@@ -801,7 +802,9 @@ class ForgejoAdapter(ISourceControlAdapter):
 
     def _branch_head(self, repo_id: str, branch: str) -> str | None:
         try:
-            found = self._request("GET", self._repo(repo_id, f"/branches/{_segs(branch)}"))
+            found = self._request(
+                "GET", self._repo(repo_id, f"/branches/{_segs(branch)}")
+            )
         except BranchNotFoundError:
             return None
         if not isinstance(found, dict):
@@ -833,11 +836,15 @@ class ForgejoAdapter(ISourceControlAdapter):
         if head is None:
             raise BranchNotFoundError(f"{repo_id}@{branch}")
         if head != expected_head:
-            raise HeadMovedError(f"{branch} is at {head}, not {expected_head}", head=head)
+            raise HeadMovedError(
+                f"{branch} is at {head}, not {expected_head}", head=head
+            )
         ops = self._change_ops(repo_id, files, ref=expected_head)
         payload = self._change_payload(ops, message, branch, author_name, author_email)
         try:
-            result = self._request("POST", self._repo(repo_id, "/contents"), json=payload)
+            result = self._request(
+                "POST", self._repo(repo_id, "/contents"), json=payload
+            )
         except SourceControlError as exc:
             head = self._branch_head(repo_id, branch)
             if head != expected_head:
@@ -1378,20 +1385,67 @@ class ForgejoAdapter(ISourceControlAdapter):
         *,
         repo_id: str,
         branch: str,
-        required_approvals: int,
-        required_checks: list[str],
+        required_approvals: int | None = None,
+        required_checks: list[str] | None = None,
+        service_only: bool = False,
     ) -> None:
-        self._request(
-            "POST",
-            self._repo(repo_id, "/branch_protections"),
-            json={
-                "branch_name": branch,
-                "enable_approvals_whitelist": False,
-                "required_approvals": required_approvals,
-                "enable_status_check": bool(required_checks),
-                "status_check_contexts": required_checks,
-            },
-        )
+        rule: dict[str, Any] = {}
+        if required_approvals is not None:
+            rule["enable_approvals_whitelist"] = False
+            rule["required_approvals"] = required_approvals
+        if required_checks is not None:
+            rule["enable_status_check"] = bool(required_checks)
+            rule["status_check_contexts"] = list(required_checks)
+        if service_only:
+            me = self._own_login()
+            rule.update(
+                {
+                    "enable_push": True,
+                    "enable_push_whitelist": True,
+                    "push_whitelist_usernames": [me],
+                    "push_whitelist_teams": [],
+                    "push_whitelist_deploy_keys": False,
+                    # A pattern here opens its files to every writer.
+                    "unprotected_file_patterns": "",
+                    "enable_merge_whitelist": True,
+                    "merge_whitelist_usernames": [me],
+                    "merge_whitelist_teams": [],
+                    "apply_to_admins": True,
+                }
+            )
+        rules = self._repo(repo_id, "/branch_protections")
+        if self._protected(repo_id, branch):
+            self._request("PATCH", f"{rules}/{_seg(branch)}", json=rule)
+            return
+        try:
+            self._request(
+                "POST", rules, json={"branch_name": branch, "rule_name": branch, **rule}
+            )
+        except AccessDeniedError:
+            # "Branch protection already exist": another writer made it.
+            if not self._protected(repo_id, branch):
+                raise
+            self._request("PATCH", f"{rules}/{_seg(branch)}", json=rule)
+
+    def _protected(self, repo_id: str, branch: str) -> bool:
+        """Whether the branch has a protection rule of its own name."""
+        try:
+            self._request(
+                "GET", self._repo(repo_id, f"/branch_protections/{_seg(branch)}")
+            )
+        except (RepoNotFoundError, BranchNotFoundError):
+            return False
+        return True
+
+    def _own_login(self) -> str:
+        """The name of the account whose token this adapter holds."""
+        if self._login is None:
+            me = self._request("GET", "/user")
+            login = str((me or {}).get("login") or "")
+            if not login:
+                raise SourceControlError("Forgejo did not name the adapter's account")
+            self._login = login
+        return self._login
 
     def merge(
         self,

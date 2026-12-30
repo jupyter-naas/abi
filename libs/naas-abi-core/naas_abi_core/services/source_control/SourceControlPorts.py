@@ -614,9 +614,17 @@ class ISourceControlAdapter(ABC):
         *,
         repo_id: str,
         branch: str,
-        required_approvals: int,
-        required_checks: list[str],
+        required_approvals: int | None = None,
+        required_checks: list[str] | None = None,
+        service_only: bool = False,
     ) -> None:
+        """Protect a branch, or change the protection it has.
+
+        ``required_approvals`` and ``required_checks``: what a merge into it
+        needs; None keeps what the protection has (nothing for a new one).
+        ``service_only``: only the account of this adapter pushes to it and
+        merges into it on the forge, administrators of the repository too; a
+        protection that is so stays so without it. Safe to repeat."""
         raise NotImplementedError()
 
     @abstractmethod

@@ -247,7 +247,7 @@ class InMemoryAdapter(ISourceControlAdapter):
                 "default_branch": "main" if auto_init else "",
                 "branches": branches,
                 "proposals": [],
-                "protection": {},  # branch -> {required_approvals, required_checks}
+                "protection": {},  # branch -> {required_approvals, required_checks, service_only}
                 "private": private,
                 "empty": not auto_init,
                 "files": {"README.md": f"# {name}\n"} if auto_init else {},
@@ -704,13 +704,23 @@ class InMemoryAdapter(ISourceControlAdapter):
         *,
         repo_id: str,
         branch: str,
-        required_approvals: int,
-        required_checks: list[str],
+        required_approvals: int | None = None,
+        required_checks: list[str] | None = None,
+        service_only: bool = False,
     ) -> None:
         repo = self._repo(repo_id)
+        kept = repo["protection"].get(
+            branch,
+            {"required_approvals": 0, "required_checks": [], "service_only": False},
+        )
         repo["protection"][branch] = {
-            "required_approvals": required_approvals,
-            "required_checks": list(required_checks),
+            "required_approvals": kept["required_approvals"]
+            if required_approvals is None
+            else required_approvals,
+            "required_checks": list(
+                kept["required_checks"] if required_checks is None else required_checks
+            ),
+            "service_only": service_only or kept["service_only"],
         }
 
     def merge(

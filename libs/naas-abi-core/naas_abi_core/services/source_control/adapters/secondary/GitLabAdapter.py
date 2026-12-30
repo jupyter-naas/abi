@@ -1171,10 +1171,11 @@ class GitLabAdapter(ISourceControlAdapter):
         *,
         repo_id: str,
         branch: str,
-        required_approvals: int,
-        required_checks: list[str],
+        required_approvals: int | None = None,
+        required_checks: list[str] | None = None,
+        service_only: bool = False,
     ) -> None:
-        rule = self._protect(repo_id, branch)
+        rule = self._protect(repo_id, branch, service_only)
         if required_checks:
             # GitLab cannot require named checks: a merge waits for the
             # pipeline to succeed, project-wide.
@@ -1183,13 +1184,17 @@ class GitLabAdapter(ISourceControlAdapter):
                 self._project(repo_id),
                 json={"only_allow_merge_if_pipeline_succeeds": True},
             )
-        self._set_approval_rule(
-            repo_id, branch, max(0, int(required_approvals)), rule.get("id")
-        )
+        if required_approvals is not None:
+            self._set_approval_rule(
+                repo_id, branch, max(0, int(required_approvals)), rule.get("id")
+            )
 
-    def _protect(self, repo_id: str, branch: str) -> dict:
+    def _protect(self, repo_id: str, branch: str, service_only: bool = False) -> dict:
         """The branch protected with push 40 (Maintainers) and merge 30
-        (Developers). A protection that is already so stays as it is; another
+        (Developers), or merge 40 with ``service_only``: ABI gives people and
+        repository tokens Developer at most, so only its own account and the
+        project's Maintainers pass (GitLab names one account only on Premium).
+        A protection that is already so, or merge 40, stays as it is; another
         one is replaced, and put back when GitLab refuses the new one."""
         protected = self._project(repo_id, "/protected_branches")
         one = f"{protected}/{_seg(branch)}"
@@ -1197,8 +1202,11 @@ class GitLabAdapter(ISourceControlAdapter):
             old = self._request("GET", one, kind="branch")
         except BranchNotFoundError:
             old = None
-        if isinstance(old, dict) and _is_wanted_protection(old):
-            return old
+        if isinstance(old, dict):
+            if _is_wanted_protection(old, _PUSH_LEVEL):
+                return old
+            if not service_only and _is_wanted_protection(old, _MERGE_LEVEL):
+                return old
         if old is not None:
             self._request("DELETE", one, kind="branch")
         try:
@@ -1208,7 +1216,7 @@ class GitLabAdapter(ISourceControlAdapter):
                 json={
                     "name": branch,
                     "push_access_level": _PUSH_LEVEL,
-                    "merge_access_level": _MERGE_LEVEL,
+                    "merge_access_level": _PUSH_LEVEL if service_only else _MERGE_LEVEL,
                 },
             )
         except (SourceControlError, OSError):
@@ -1577,9 +1585,9 @@ def _in_group(owner: str, group: str) -> bool:
     return owner == group or owner.startswith(f"{group}/")
 
 
-def _is_wanted_protection(protection: dict) -> bool:
-    """A protection that is push 40 and merge 30 for roles only, with no
-    force push: what ``set_branch_protection`` makes."""
+def _is_wanted_protection(protection: dict, merge: int) -> bool:
+    """A protection that is push 40 and merge ``merge`` for roles only, with
+    no force push: what ``set_branch_protection`` makes."""
 
     def levels(key: str) -> set:
         return {
@@ -1592,7 +1600,7 @@ def _is_wanted_protection(protection: dict) -> bool:
 
     return (
         levels("push_access_levels") == {_PUSH_LEVEL}
-        and levels("merge_access_levels") == {_MERGE_LEVEL}
+        and levels("merge_access_levels") == {merge}
         and not protection.get("allow_force_push")
     )
 
