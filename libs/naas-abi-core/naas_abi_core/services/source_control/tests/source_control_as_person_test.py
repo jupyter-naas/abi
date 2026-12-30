@@ -351,9 +351,8 @@ def test_over_nats_the_person_is_the_verified_caller(world: World) -> None:
             url, SourceControlPrimaryAdapterNATS(world.sc, JWT_SECRET)
         )
         server.start()
-        remote = SourceControlService(
-            SourceControlSecondaryAdapterNATSClient(url, TEST_TOKENS.source("api"))
-        )
+        client = SourceControlSecondaryAdapterNATSClient(url, TEST_TOKENS.source("api"))
+        remote = SourceControlService(client)
         try:
             with world.h.as_(actor="api", on_behalf_of=world.bob):
                 opened = world.open(service=remote, reviewers=["alice"])
@@ -361,10 +360,8 @@ def test_over_nats_the_person_is_the_verified_caller(world: World) -> None:
                 named = world.open(f"github:{REPO}", service=remote)
                 # The client has no way to name another one.
                 for call in (
-                    lambda: remote.adapter.merge(
-                        repo_id=REPO, number=1, as_user="alice"
-                    ),
-                    lambda: remote.adapter.create_proposal(
+                    lambda: client.merge(repo_id=REPO, number=1, as_user="alice"),
+                    lambda: client.create_proposal(
                         repo_id=REPO,
                         title="t",
                         body="b",
@@ -376,7 +373,7 @@ def test_over_nats_the_person_is_the_verified_caller(world: World) -> None:
                     with pytest.raises(NotImplementedError):
                         call()
         finally:
-            remote.adapter.close()
+            client.close()
             server.stop()
     assert (opened.author, world.merger()) == ("bob", "bob")
     assert named.body == "The work.\n\nOpened for Bob Stone."

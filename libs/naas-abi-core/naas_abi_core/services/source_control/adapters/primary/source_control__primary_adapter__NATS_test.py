@@ -303,6 +303,7 @@ class _StubAdapter(ISourceControlAdapter):
         source_branch: str,
         target_branch: str,
         reviewers: list[str] | None = None,
+        as_user: str | None = None,
     ) -> Proposal:
         repo = self._repo(repo_id)
         number = repo["next_pr_number"]
@@ -423,6 +424,7 @@ class _StubAdapter(ISourceControlAdapter):
         number: int,
         method: str = "merge",
         head_sha: str | None = None,
+        as_user: str | None = None,
     ) -> MergeResult:
         repo = self._repo(repo_id)
         record = self._proposal(repo_id, number)
@@ -1216,6 +1218,7 @@ def test_merge_conflict_maps_to_call_error_with_status():
             number: int,
             method: str = "merge",
             head_sha: str | None = None,
+            as_user: str | None = None,
         ) -> MergeResult:
             raise MergeConflictError("conflicting changes", status=409)
 
@@ -1287,6 +1290,7 @@ def test_merge_without_head_sha_passes_none():
             number: int,
             method: str = "merge",
             head_sha: str | None = None,
+            as_user: str | None = None,
         ) -> MergeResult:
             seen.append(head_sha)
             return MergeResult(merged=True)
@@ -1476,6 +1480,7 @@ def test_merge_blocked_maps_to_call_error_with_status():
             number: int,
             method: str = "merge",
             head_sha: str | None = None,
+            as_user: str | None = None,
         ) -> MergeResult:
             raise MergeBlockedError("not enough approvals", status=423)
 
