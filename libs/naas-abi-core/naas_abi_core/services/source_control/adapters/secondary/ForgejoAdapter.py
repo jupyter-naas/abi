@@ -545,21 +545,34 @@ class ForgejoAdapter(ISourceControlAdapter):
             raise SourceControlError(f"Forgejo gave no access of team {team['id']}")
         return max(levels, key=_TEAM_LEVELS.index)
 
+    @staticmethod
+    def _team_code(team: dict) -> str:
+        """What a team lets its members do on the code (after ``_team_access``)."""
+        level = str(team.get("permission") or "none")
+        if level in ("admin", "owner"):
+            return level
+        if team.get("units_map"):
+            return str(team["units_map"].get("repo.code") or "none")
+        units = team.get("units")
+        return level if units is None or "repo.code" in units else "none"
+
     def list_collaborators(self, *, repo_id: str) -> list[Collaborator]:
         teams: dict[str, list[str]] = {}  # username -> the teams that open it
         through: dict[str, list[str]] = {}  # username -> what these teams give
+        code: dict[str, list[str]] = {}  # username -> what they give on the code
         for team in self._teams(repo_id):
-            access = self._team_access(team)
+            access, on_code = self._team_access(team), self._team_code(team)
             for member in self._all(f"/teams/{int(team['id'])}/members"):
                 name = str(member.get("login") or "")
                 teams.setdefault(name, []).append(str(team.get("name") or team["id"]))
                 through.setdefault(name, []).append(access)
-        names = {
+                code.setdefault(name, []).append(on_code)
+        direct = {
             str(user.get("login") or "")
             for user in self._all(self._repo(repo_id, "/collaborators"))
         }
         found = []
-        for name in sorted((names | set(teams)) - {""}):
+        for name in sorted((direct | set(teams)) - {""}):
             # The list has no permission. This answer is not always the most that
             # the user may do: it can say ``read`` when a team gives write.
             held = self._request(
@@ -570,14 +583,31 @@ class ForgejoAdapter(ISourceControlAdapter):
                 raise SourceControlError(
                     f"Forgejo gave no permission of {name} on {repo_id}"
                 )
+            # The answer is about the code for a direct collaborator only.
+            on_code = max(
+                permission if name in direct else "none",
+                *code.get(name, ()),
+                "none",
+                key=_TEAM_LEVELS.index,
+            )
             permission = max(
                 permission, *through.get(name, ()), "none", key=_TEAM_LEVELS.index
             )
-            if permission == "owner":
-                permission = "admin"
             if permission != "none":
-                found.append(Collaborator(name, permission, tuple(teams.get(name, ()))))
+                found.append(
+                    Collaborator(
+                        name,
+                        self._level(permission),
+                        tuple(teams.get(name, ())),
+                        self._level(on_code) if name in teams else "",
+                    )
+                )
         return found
+
+    @staticmethod
+    def _level(level: str) -> str:
+        """Forgejo's level as the port's."""
+        return {"owner": "admin", "none": ""}.get(level, level)
 
     def list_forge_users(self) -> list[ForgeUser]:
         # ``ensure_user`` writes the principal in ``login_name`` (local source

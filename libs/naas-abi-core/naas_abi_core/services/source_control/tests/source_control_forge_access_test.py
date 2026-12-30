@@ -67,6 +67,8 @@ class Forge(InMemoryAdapter):
         super().__init__()
         self.teams: dict[str, dict[str, str]] = {}  # team -> repository -> access
         self.members: dict[str, set[str]] = {}  # team -> usernames
+        # Where a team gives another access on the code than in another part.
+        self.code: dict[str, dict[str, str]] = {}
         self.unbound: dict[str, str] = {}  # username -> email
         self.broken: set[str] = set()
         self.calls: list[str] = []
@@ -97,7 +99,15 @@ class Forge(InMemoryAdapter):
             for name in self.members.get(team, ()) if repo_id in repos else ():
                 own = held.get(name, Collaborator(name, repos[repo_id]))
                 best = max(own.permission, repos[repo_id], key=["read", "write"].index)
-                held[name] = replace(own, permission=best, teams=(*own.teams, team))
+                code = max(
+                    # What a user has as a collaborator is on the code.
+                    own.code if own.teams or name not in held else own.permission,
+                    self.code.get(team, {}).get(repo_id, repos[repo_id]),
+                    key=["", "read", "write"].index,
+                )
+                held[name] = replace(
+                    own, permission=best, teams=(*own.teams, team), code=code
+                )
         return list(held.values())
 
     def add_collaborator(self, **kwargs) -> None:
@@ -482,6 +492,47 @@ def test_a_team_that_is_left_keeps_what_a_provider_group_may_give(w: World) -> N
     assert report.undecided == [f"alice on {DOCS}"]
     assert w.forge.access(APP, "alice") is None
     assert w.forge.access(DOCS, "alice") == "write"
+
+
+@pytest.mark.parametrize("on_code", ["", "read"])
+@pytest.mark.parametrize("iam_gives", [None, "read"])
+def test_a_right_that_is_only_possible_gives_nothing_new(
+    w: World, on_code: str, iam_gives: str | None
+) -> None:
+    """The team gives ``write`` on the issues, and less on the code."""
+    alice = w.person("alice")
+    sales = w.h.group("sales")
+    w.may(sales, WRITES, DOCS)
+    w.h.admin("map_idp_group", "https://idp.example", "sales-team", sales.id)
+    if iam_gives:
+        w.may(alice, READS, DOCS)
+    w.forge.teams = {"devs": {APP: "write", DOCS: "write"}}
+    w.forge.code = {"devs": {DOCS: on_code}}
+    w.forge.members = {"devs": {"alice"}}
+
+    report = w.access.sweep()
+
+    assert not report.failures
+    assert w.forge.access(APP, "alice") is None
+    assert (w.forge.access(DOCS, "alice") or "") == (iam_gives or on_code)
+
+
+def test_a_right_that_comes_back_while_the_organization_is_read_stays(w: World) -> None:
+    alice = w.person("alice")
+    w.may(alice, READS, DOCS)
+    w.forge.teams = {"devs": {APP: "write", DOCS: "write"}}
+    w.forge.members = {"devs": {"alice"}}
+    w.access.sweep(dry_run=True)
+
+    def read_again() -> None:  # the second read of DOCS is for the team
+        w.forge.before[f"list_collaborators {DOCS}"] = lambda: w.may(alice, WRITES, APP)
+
+    w.forge.before[f"list_collaborators {APP}"] = read_again
+    report = w.access.sweep()
+
+    assert [c.repo_id for c in report.changes if c.repo_id == APP] == []
+    assert any("IAM changed" in failure for failure in report.failures)
+    assert w.forge.access(APP, "alice") == "write"
 
 
 @pytest.mark.parametrize("rights", [READS, None])

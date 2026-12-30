@@ -235,6 +235,10 @@ class Collaborator:
     # The teams of the forge that give the access. Empty: the user is a direct
     # collaborator only.
     teams: tuple[str, ...] = ()
+    # With ``teams``: what the user may do on the code. ``permission`` is the most in
+    # any part of the repository (the wiki, the issues). Empty: nothing, or the
+    # adapter does not say. In process only: it does not go over NATS.
+    code: str = ""
 
 
 @dataclass(frozen=True)

@@ -338,7 +338,8 @@ Actions by resource (the NATS subject is the operation under
   user has as a collaborator. For a member of a team that opens the repository it
   changes nothing and is a `ValidationError`: the team can open repositories that the
   caller may not touch. Only the engine's sweep takes a user out of a team
-  (`leave_teams`, in process only).
+  (`leave_teams`, in process only). Only the Forgejo adapter names teams: on GitHub and
+  GitLab nothing is refused, and an access through a team or a group stays.
   `list_collaborators` is `ListCollaborators`, a list action on the repository. When
   the right ends, the engine takes the access back: "Access ends with the right".
 - Lists (`list_repos`, `list_branches`, `list_proposals`) keep the items the caller
@@ -369,9 +370,9 @@ tokens that ABI minted:
 
 - no right to a repository in IAM: the forge user loses the access to it, however they
   got it: from a clone, by hand on the forge, or as a member of a team. A user who
-  leaves a team keeps, as a collaborator, the other repositories that IAM gives them, or
-  that a group of the identity provider may give them. The others end with the team,
-  each one recorded;
+  leaves a team keeps, as a collaborator, the other repositories that IAM gives them.
+  Those that a group of the identity provider may give them stay too, with at most what
+  they can do on the code now. The others end with the team, each one recorded;
 - the right to read only: the access becomes `read` (they clone, they cannot push);
 - no right to any repository, or a person who is suspended or removed: all their git
   tokens of ABI are revoked too;
@@ -401,7 +402,7 @@ pass runs again after 10 s, then after longer waits:
 | IAM's store (its revision, asked before each act too) | everything |
 | the forge's users or repositories | everything |
 | the rights of one person | that person's access and tokens |
-| the collaborators or teams of one repository | the access to that repository |
+| the collaborators or teams of one repository | the access to that repository, and in its organization each access through a team, for this pass |
 | the tokens of one person | that person's tokens |
 | the tokens in use (a sandbox gateway, Nexus's database) | each token that looks unused |
 | whether Nexus's moves of rights at a start are done | everything |
@@ -417,7 +418,8 @@ issues). The call alone can say `read` for a member of a team that may push. Eac
 of Forgejo is read until a page is empty: a server with a small `MAX_RESPONSE_ITEMS`
 gives short pages.
 
-IAM is asked again for the one person just before each act. A right that a group of the
+IAM is asked again for the one person just before each act, and once more after the
+other repositories of a team were read. A right that a group of the
 identity provider gives travels in the person's sign-in only: a person who would have
 the right through a mapped group keeps the access (logged as kept).
 
@@ -428,8 +430,14 @@ the platform module only). With nobody registered, no token is called unused. A 
 of git tokens registers itself, or its tokens end. The time of grace starts when a sweep
 first sees the token unused, because a sandbox holds its token before anything lists it;
 Forgejo gives no creation time of a token. Nexus saves the name of a token before it
-makes the environment, and starts nothing when it cannot. The names go with the
-environment, also when an administrator deletes it on the System page.
+makes the environment, and starts nothing when it cannot. A name conflict gives back the
+environment that has the name: it keeps the token of its clone, and the new one ends at
+once. A backend that takes no URL to clone (OpenShell) gets no token from Nexus.
+
+The names go with the environment, also when an administrator deletes it on the System
+page, and when it was gone already. A deletion holds no transaction while the backend
+works: the tokens first get an end in 30 days, which a deletion that fails takes back
+(`git_tokens.ending`).
 
 **Recorded.** `RepoChange` (`remove_collaborator`, or `add_collaborator` with the lower
 permission) and `GitTokenRevoked` hold the person, the repository and the reason
@@ -459,6 +467,11 @@ the token sweep sets a throwaway password for each ABI user after each start of 
 engine: with a mailer, Forgejo tells the user by email. The named forges have no user
 accounts of ABI (`NotImplementedError`): nothing runs for them, nor for a default forge
 like that.
+
+A provision or a start whose result is not known (a timeout) counts as failed: its token
+ends at once, and a backend that makes the clone all the same (Coder) leaves one that
+cannot push. Make the environment again. A deletion that is cut off and leaves the
+environment there (the process ends, or the database stops) leaves its token 30 days.
 
 Tests: `tests/source_control_forge_access_test.py`; on a real Forgejo and a real NATS
 broker, with `git`: `tests/source_control_forge_access_live_test.py`.

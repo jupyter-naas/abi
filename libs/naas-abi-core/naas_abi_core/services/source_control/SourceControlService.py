@@ -767,7 +767,9 @@ class SourceControlService(ServiceBase):
         permission that was approved with a Deny of that one, before this action
         existed, does not open this one). A user without access is not an error.
         One who has the access through a team of the forge is refused, and nothing
-        changes: a team can open other repositories, that the caller may not touch."""
+        changes: a team can open other repositories, that the caller may not touch.
+        Only the Forgejo adapter names teams: on GitHub and GitLab, an access through a
+        team or a group is not refused, and stays."""
         _check_username(username)
         self._repo("AddCollaborator", repo_id)
         adapter, local = self._repo("RemoveCollaborator", repo_id)

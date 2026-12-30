@@ -1185,8 +1185,8 @@ def test_the_collaborators_have_the_access_of_the_teams_too() -> None:
     adapter = _adapter(forge)  # type: ignore[arg-type]
 
     assert adapter.list_collaborators(repo_id="acme/app") == [
-        Collaborator("alice", "write", ("devs",)),
-        Collaborator("bob", "write", ("devs", "ops")),
+        Collaborator("alice", "write", ("devs",), "write"),
+        Collaborator("bob", "write", ("devs", "ops"), "write"),
     ]
     adapter.leave_teams(repo_id="acme/app", username="bob")
     assert [c.username for c in adapter.list_collaborators(repo_id="acme/app")] == [
@@ -1196,26 +1196,28 @@ def test_the_collaborators_have_the_access_of_the_teams_too() -> None:
 
 
 @pytest.mark.parametrize(
-    ("permission", "units", "expected"),
+    ("permission", "units", "expected", "on_code"),
     [
-        ("write", {"repo.code": "write"}, "write"),
-        ("read", {"repo.code": "write", "repo.issues": "read"}, "write"),
-        ("none", {"repo.code": "none", "repo.wiki": "write"}, "write"),
-        ("owner", {"repo.code": "owner"}, "admin"),
-        ("read", None, "read"),
+        ("write", {"repo.code": "write"}, "write", "write"),
+        ("read", {"repo.code": "write", "repo.issues": "read"}, "write", "write"),
+        ("none", {"repo.code": "none", "repo.wiki": "write"}, "write", ""),
+        ("none", {"repo.code": "read", "repo.wiki": "write"}, "write", "read"),
+        ("none", {"repo.wiki": "write"}, "write", ""),
+        ("owner", {"repo.code": "owner"}, "admin", "admin"),
+        ("admin", {"repo.code": "read"}, "admin", "admin"),
+        ("read", None, "read", "read"),
     ],
 )
 def test_the_most_that_a_team_gives_counts_whatever_the_permission_says(
-    permission: str, units: dict | None, expected: str
+    permission: str, units: dict | None, expected: str, on_code: str
 ) -> None:
     """Forgejo's permission call can say ``read`` while a team lets the user push."""
     forge = FakeAccessForge()
-    forge.held = {"alice": "read"}
     forge.says = {"alice": "read"}
     forge.teams = {7: ("devs", permission, ["alice"])}
     forge.units = {7: units}  # type: ignore[dict-item]
     (alice,) = _adapter(forge).list_collaborators(repo_id="acme/app")  # type: ignore[arg-type]
-    assert alice == Collaborator("alice", expected, ("devs",))
+    assert alice == Collaborator("alice", expected, ("devs",), on_code)
 
 
 def test_a_team_without_a_known_access_is_an_error() -> None:
@@ -1232,7 +1234,7 @@ def test_a_direct_removal_leaves_the_teams_alone() -> None:
     adapter = _adapter(forge)  # type: ignore[arg-type]
     adapter.remove_collaborator(repo_id="acme/app", username="alice")
     assert adapter.list_collaborators(repo_id="acme/app") == [
-        Collaborator("alice", "write", ("devs",))
+        Collaborator("alice", "write", ("devs",), "write")
     ]
 
 

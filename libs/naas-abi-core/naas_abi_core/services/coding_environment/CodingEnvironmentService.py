@@ -875,6 +875,13 @@ class CodingEnvironmentService(ServiceBase):
             lambda env: [self._owners.get(env.id, UNKNOWN_OWNER), env.id],
         )
 
+    def clones_from_params(self) -> bool:
+        """Whether a provision can clone the ``repo_url`` of its ``params``: a git token
+        in that URL is then in use. A sandbox adapter reads no ``params``: it clones
+        ``repository``, with a credential that the service mints. In process only: a
+        facade on another engine's service says True."""
+        return not isinstance(self._adapter, ISandboxAdapter)
+
     def held_git_tokens(self) -> set[str]:
         """The names of the ``user`` git tokens in every sandbox of this backend, for
         the engine's own sweep of the unused ones (``source_control.forge_access``).

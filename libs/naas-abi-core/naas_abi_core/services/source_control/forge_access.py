@@ -143,6 +143,10 @@ def _rank(access: str | None) -> int:
     return ACCESS_LEVELS.index(access) + 1 if access else 0
 
 
+class _IamChanged(Exception):
+    """IAM says something else than when the change was decided: nothing is taken."""
+
+
 class ForgeAccess:
     """Compares the default forge with IAM, and takes away what IAM does not give.
 
@@ -444,16 +448,28 @@ class ForgeAccess:
     ) -> bool:
         """Make ``change``. A team that gives the access can open other repositories
         too. First the person becomes a collaborator of those that IAM gives them, or
-        may give them, so that no clone of theirs stops. The others end with this one,
-        each recorded."""
+        may give them, so that no clone of theirs stops. A right that IAM only may give
+        keeps what the person can do on the code now, never more. The others end with
+        this one, each recorded."""
         ends: list[Change] = []
         others = self._opened_too(held, change.repo_id) if held.teams else []
-        if others:  # as IAM says now
-            rights = self._rights(rights.user, [o.repo_id for o in others], groups)
-        for other in others:
+        if held.teams:
+            # As IAM says now: to read an organization can take long, and the right to
+            # this repository can be back.
+            asked = [change.repo_id, *(other.repo_id for other, _code in others)]
+            rights = self._rights(rights.user, asked, groups)
+            if (
+                rights.access.get(change.repo_id) != (change.after or None)
+                or change.repo_id in rights.possible
+            ):
+                raise _IamChanged
+        for other, code in others:
             repo, access = other.repo_id, rights.access.get(other.repo_id)
-            most = max(access, rights.possible.get(repo), key=_rank)
-            after = min(most, other.before, key=_rank)
+            after = max(
+                min(access, other.before, key=_rank),
+                min(rights.possible.get(repo), code, key=_rank),
+                key=_rank,
+            )
             if after:
                 self._service.keep_access(
                     repo_id=repo, username=held.username, permission=after
@@ -485,9 +501,9 @@ class ForgeAccess:
                 self._made(end, report)
         return True
 
-    def _opened_too(self, held: Collaborator, repo_id: str) -> list[Change]:
+    def _opened_too(self, held: Collaborator, repo_id: str) -> list[tuple[Change, str]]:
         """The other repositories that the teams of ``held`` open, with the access that
-        the user has there now: also those of a team that the user leaves because of
+        the user has there now, and what they may do on the code: also those of a team that the user leaves because of
         another one of them. A team is of one organization: the same owner."""
         owner = repo_id.rpartition("/")[0].lower()
         opened: list[tuple[str, Collaborator]] = []
@@ -497,7 +513,10 @@ class ForgeAccess:
                     if other.username.lower() == held.username.lower() and other.teams:
                         opened.append((repo, other))
         return [
-            Change(LOWER, held.username, "", "", repo, before=other.permission)
+            (
+                Change(LOWER, held.username, "", "", repo, before=other.permission),
+                other.code,
+            )
             for repo, other in opened
         ]
 
@@ -670,6 +689,9 @@ class ForgeAccess:
                 return False
             with as_service_account(ACTOR):
                 made = act()
+        except _IamChanged:
+            report.failures.append(f"IAM changed before {what} was decided")
+            return False
         except Exception as exc:  # noqa: BLE001 - the next pass tries again
             report.failures.append(
                 f"{change.kind} of {what} failed ({type(exc).__name__})"
