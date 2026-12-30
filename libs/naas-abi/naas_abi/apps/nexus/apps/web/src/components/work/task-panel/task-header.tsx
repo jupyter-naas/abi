@@ -21,13 +21,14 @@ import { StageLine } from '@/components/ui/stage-progress';
 import { onlyCopyLines, readOnlyCopies, warns, type OnlyCopies } from '@/lib/work/only-copy';
 import { stageSteps, type TaskSign } from '@/lib/work/board-model';
 import { may, type Project } from '@/lib/work/types';
+import { moveChoices } from '@/components/work/board/move-dialog';
 import { useOnlyCopies } from '@/components/work/use-only-copies';
 import { workPath, workTaskBackPath, workTaskPath } from '@/app/workspace/[workspaceId]/work/lib/work-route';
 import { StaleEditNotice } from './stale-edit-notice';
 import type { PanelState } from './panel-state';
 import type { TextEdit } from './use-text-edit';
 
-/** Move to…: the columns of the task's workflow. */
+/** Move to…: the columns of the task's workflow. As in the board's dialog, one that the caller may not reach says why, and moves nothing. */
 export function MoveMenu({ panel, open, onOpenChange }: { panel: PanelState; open: boolean; onOpenChange: (open: boolean) => void }) {
   const t = useTranslations('work.task');
   const { api, task, definition, allowed } = panel;
@@ -44,12 +45,13 @@ export function MoveMenu({ panel, open, onOpenChange }: { panel: PanelState; ope
       setBusy(false);
     }
   };
-  const items: MenuEntry[] = (definition?.columns ?? []).map((target) => ({
-    id: target.id,
-    label: target.label,
-    checked: target.id === task.stage,
-    disabled: target.id === task.stage || busy,
-    onSelect: () => void move(target.id),
+  const items: MenuEntry[] = moveChoices(task, definition, allowed).map((choice) => ({
+    id: choice.id,
+    label: choice.label,
+    title: choice.refused ?? undefined,
+    checked: choice.here,
+    disabled: choice.here || Boolean(choice.refused) || busy,
+    onSelect: () => void move(choice.id),
   }));
   return (
     <Menu

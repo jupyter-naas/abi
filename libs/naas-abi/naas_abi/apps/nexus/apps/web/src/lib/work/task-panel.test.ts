@@ -20,8 +20,8 @@ import {
   workspaceTasks,
 } from './task-panel';
 import { FAKE_DEFINITION, fakeEvent, fakeNote, fakeRun, fakeTask } from './work.testkit';
-import { registerTestCatalog } from '@/i18n/testing';
 import type { WorkflowDefinition } from './types';
+import { registerTestCatalog } from '@/i18n/testing';
 
 registerTestCatalog();
 
@@ -76,18 +76,31 @@ describe('the file limits, before the upload', () => {
 });
 
 describe('Approve', () => {
-  const to = (allowed: string[] | null, stage: string, definition: WorkflowDefinition | null = FAKE_DEFINITION) =>
-    approvingEdges(allowed, definition, stage).map((edge) => edge.to);
+  const to = (allowed: string[] | null, stage: string, definition: WorkflowDefinition | null = FAKE_DEFINITION, lands?: boolean | null) =>
+    approvingEdges(allowed, definition, { stage, lands }).map((edge) => edge.to);
 
   it("is for a column with a person's gate, and a caller who holds ApproveStage", () => {
     expect(to(['ApproveStage'], 'qa')).toEqual(['done']);
-    expect(to(['MoveTask'], 'qa')).toEqual([]);
+    expect(to(['MoveTask', 'LandTask'], 'qa')).toEqual([]);
     expect(to(null, 'qa')).toEqual([]);
     // Scoping → Review is the agents'.
     expect(to(['ApproveStage'], 'scoping')).toEqual([]);
     // An agents' edge marked `approves` is not a person's to take.
     expect(to(['ApproveStage'], 'review')).toEqual([]);
     expect(to(['ApproveStage'], 'qa', null)).toEqual([]);
+  });
+
+  it('needs the right to land, not to approve, where the approval lands the task', () => {
+    const landing: WorkflowDefinition = {
+      ...FAKE_DEFINITION,
+      columns: FAKE_DEFINITION.columns.map((column) => (column.id === 'done' ? { ...column, lands: true } : column)),
+    };
+    expect(to(['MoveTask', 'LandTask'], 'qa', landing, true)).toEqual(['done']);
+    expect(to(['MoveTask', 'ApproveStage'], 'qa', landing, true)).toEqual([]);
+    expect(to(['LandTask', 'ApproveStage'], 'qa', landing, true)).toEqual([]);
+    // Its landing is off: nothing merges, so it is an approval as any other.
+    expect(to(['MoveTask', 'LandTask'], 'qa', landing, false)).toEqual([]);
+    expect(to(['ApproveStage'], 'qa', landing, false)).toEqual(['done']);
   });
 
   it('is not for the edge of a person that starts the work: nothing is built yet', () => {

@@ -23,6 +23,13 @@ action here either: IAM's ``filter`` applies the cap as its ``authorize`` does.
 ``StartRun`` shows only when the caller may also start an agent session under the
 task's project (``agent_session:StartSession``): ``WorkService.start_run`` checks both.
 
+``LandTask`` shows only when the caller holds the whole right to land there, as
+``WorkService`` checks it: ``work:LandTask`` and the right to merge into the project's
+repository (``source_control:Merge``, on its next pull request), or ``ApproveStage`` in a
+project with no repository. A page needs no other rule: a move or an approval that lands
+the task needs ``LandTask``, any other one over a gate needs ``ApproveStage``. A refusal
+on one pull request alone shows when the service refuses the write.
+
 The cost of a read: one ``filter`` for each action, and one lookup of each project's
 container (``iam.container``) the read names, kept for that read only. A list of 300
 projects makes 300 lookups, on each read of the list (each connect of the live board
@@ -31,15 +38,17 @@ reads it again).
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from fastapi.concurrency import run_in_threadpool
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi_core.engine.call_context import CallContext, call_subject, use_call_context
-from naas_abi_core.services.iam.guard import NEW_ID
+from naas_abi_core.services.iam.guard import NEW_ID, ServiceGuard
 from naas_abi_core.services.iam.names import container_name, resource_name
+from naas_abi_core.services.source_control.iam_catalog import CATALOG as SOURCE_CONTROL
+from naas_abi_core.services.source_control.SourceControlService import repo_key
 from naas_abi_core.services.work.iam_catalog import PROJECT, SCHEDULE, SERVICE, TASK, WORKFLOW
 
 # The actions on a project, on its container.
@@ -73,6 +82,11 @@ WORKFLOW_ACTIONS: tuple[str, ...] = ("GetWorkflow", "UpdateWorkflow", "DeleteWor
 AGENT_SESSION = "agent_session"
 SESSION_START_ACTIONS: tuple[str, ...] = ("StartSession",)
 START_RUN = "StartRun"
+# A landing merges: the caller must also hold the right to merge into the repository.
+MERGE_ACTIONS: tuple[str, ...] = ("Merge",)
+LAND, APPROVE = "LandTask", "ApproveStage"
+# Each project's repository, by project id; none for a project that names none.
+Repositories = Mapping[int, str | None]
 # The actions on the workspace's new project and new workflow.
 NEW_PROJECT_ACTIONS: tuple[str, ...] = ("CreateProject",)
 NEW_WORKFLOW_ACTIONS: tuple[str, ...] = ("CreateWorkflow",)
@@ -108,16 +122,24 @@ def decide(asks: Sequence[Ask]) -> list[list[str]]:
     return [[a for a in ask.actions if ask.name in allowed[f"{ask.service}:{a}"]] for ask in asks]
 
 
-def _with_session_start(task: list[str], session: list[str]) -> list[str]:
-    """A task's actions, without ``StartRun`` when the caller may not start its session."""
-    return task if session else [a for a in task if a != START_RUN]
+def _task_actions(task: list[str], session: list[str], merge: list[str]) -> list[str]:
+    """A task's actions, without ``StartRun`` when the caller may not start its session, and
+    without ``LandTask`` when they may not merge (``merge``: what they may do there)."""
+    held = set(task)
+    if not session:
+        held.discard(START_RUN)
+    if not merge:
+        held.discard(LAND)
+    return [a for a in task if a in held]
 
 
 class Names:
-    """The service's names in one workspace, looked up once (in the call's thread)."""
+    """The service's names in one workspace, looked up once (in the call's thread).
+    ``repositories``: where each project's tasks land."""
 
-    def __init__(self, workspace: str) -> None:
+    def __init__(self, workspace: str, repositories: Repositories | None = None) -> None:
         self.workspace = workspace
+        self._repositories = repositories or {}
         self._projects: dict[int, str] = {}
 
     def project(self, project_id: int) -> str:
@@ -158,15 +180,29 @@ class Names:
             container=self.project(project_id),
         )
 
+    def merge_ask(self, project_id: int, task_id: int | None) -> Ask:
+        """What a landing in the project needs beside ``LandTask``: a merge into its repository
+        (on its next pull request), else ``ApproveStage`` (no repository, or no
+        ``source_control`` here: nothing lands, so nothing is merged)."""
+        repository = self._repositories.get(project_id)
+        if not repository or _iam().catalogs.get(SOURCE_CONTROL.service) is None:
+            return Ask((APPROVE,), self.task(project_id, task_id))
+        name = ServiceGuard(SOURCE_CONTROL, _iam).name("proposal", [repo_key(repository), NEW_ID])
+        return Ask(MERGE_ACTIONS, name, SOURCE_CONTROL.service)
+
     def task_asks(self, project_id: int, task_id: int | None) -> list[Ask]:
-        """A task's actions, then the session start its ``StartRun`` needs."""
+        """A task's actions, then the session start its ``StartRun`` needs, then what its
+        ``LandTask`` needs (``_task_actions``)."""
         return [
             Ask(TASK_ACTIONS, self.task(project_id, task_id)),
             Ask(SESSION_START_ACTIONS, self.new_session(project_id), AGENT_SESSION),
+            self.merge_ask(project_id, task_id),
         ]
 
 
-async def _run(user: Any, workspace_id: str, build: Any) -> list[list[str]] | None:
+async def _run(
+    user: Any, workspace_id: str, build: Any, repositories: Repositories | None = None
+) -> list[list[str]] | None:
     """``build(names)`` gives the asks; their decisions, as the caller, in a worker
     thread. None when IAM does not know the workspace."""
     workspace = await authz.AUTHZ.container_of(workspace_id)
@@ -176,7 +212,7 @@ async def _run(user: Any, workspace_id: str, build: Any) -> list[list[str]] | No
 
     def run() -> list[list[str]]:
         with use_call_context(context):
-            return decide(build(Names(workspace)))
+            return decide(build(Names(workspace, repositories)))
 
     return await run_in_threadpool(run)
 
@@ -205,7 +241,10 @@ async def for_projects(
 
 
 async def for_tasks(
-    user: Any, workspace_id: str, tasks: Iterable[tuple[int, int]]
+    user: Any,
+    workspace_id: str,
+    tasks: Iterable[tuple[int, int]],
+    repositories: Repositories,
 ) -> dict[int, list[str]]:
     """Each task's allowed actions; ``tasks`` are ``(project id, task id)`` pairs."""
     pairs = list(dict.fromkeys(tasks))
@@ -215,16 +254,14 @@ async def for_tasks(
     def build(names: Names) -> list[Ask]:
         return [ask for pid, tid in pairs for ask in names.task_asks(pid, tid)]
 
-    found = await _run(user, workspace_id, build)
+    found = await _run(user, workspace_id, build, repositories)
     if found is None:
         return {tid: [] for _, tid in pairs}
-    return {
-        tid: _with_session_start(found[2 * i], found[2 * i + 1]) for i, (_, tid) in enumerate(pairs)
-    }
+    return {tid: _task_actions(*found[3 * i : 3 * i + 3]) for i, (_, tid) in enumerate(pairs)}
 
 
 async def for_project_tasks(
-    user: Any, workspace_id: str, project_ids: Iterable[int]
+    user: Any, workspace_id: str, project_ids: Iterable[int], repositories: Repositories
 ) -> dict[int, list[str]]:
     """By project, the task actions the caller holds on its tasks (on its new task's
     name: what its roles give on every task of it)."""
@@ -235,10 +272,10 @@ async def for_project_tasks(
     def build(names: Names) -> list[Ask]:
         return [ask for pid in ids for ask in names.task_asks(pid, None)]
 
-    found = await _run(user, workspace_id, build)
+    found = await _run(user, workspace_id, build, repositories)
     if found is None:
         return {pid: [] for pid in ids}
-    return {pid: _with_session_start(found[2 * i], found[2 * i + 1]) for i, pid in enumerate(ids)}
+    return {pid: _task_actions(*found[3 * i : 3 * i + 3]) for i, pid in enumerate(ids)}
 
 
 async def for_schedules(

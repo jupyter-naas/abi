@@ -38,7 +38,7 @@ LEVELS = {
     "StopRun": "write",
     "DeleteTask": "admin",
     "ApproveStage": "admin",
-    "LandTask": "admin",
+    "LandTask": "write",
     "TakeOverWork": "admin",
     "ListWorkflows": "list",
     "GetWorkflow": "read",
@@ -60,7 +60,7 @@ LEVELS = {
 
 def test_every_action_of_the_design_at_its_level():
     assert {a.name: a.level for a in CATALOG.actions} == LEVELS
-    assert (CATALOG.service, CATALOG.version) == ("work", 6)
+    assert (CATALOG.service, CATALOG.version) == ("work", 7)
 
 
 def test_each_action_names_its_subjects_under_the_prefix():
@@ -103,10 +103,10 @@ def test_a_file_s_bytes_travel_on_the_transfer_stream():
 
 
 def test_land_task_names_every_landing_write_and_nothing_else():
-    """Land, retry, reopen and retry, discard and open the pull request again are `LandTask`'s, an admin action on the
-    task."""
+    """Land, retry, reopen and retry, discard and open the pull request again are `LandTask`'s, a write on the
+    task: the right to merge into its repository decides (`source_control:Merge`)."""
     [land] = [a for a in CATALOG.actions if a.name == "LandTask"]
-    assert land.level == "admin"
+    assert land.level == "write"
     assert set(land.subjects) == {
         f"{SUBJECT_PREFIX}.{op}"
         for op in ("land_task", "discard_landing", "open_pull_request")

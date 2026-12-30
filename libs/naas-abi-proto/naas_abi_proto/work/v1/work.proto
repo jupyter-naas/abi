@@ -61,6 +61,9 @@ message Project {
   int64 version = 12;
   // The source_control id of the repository its tasks land in (acme/app, github:acme/app); unset: none.
   optional string repository = 13;
+  // Why a branch its tasks land on is not protected on the forge; unset: each one is, or it has no repository.
+  // The work service tries again.
+  optional string unprotected = 14;
 }
 
 // Every field is sent: a reader takes them as they are (no proto default).
@@ -114,6 +117,9 @@ message Task {
   int64 version = 19;
   // How many times each text field was edited (TaskChanges.versions).
   map<string, int64> edits = 20;
+  // Its landing is on and it has not landed: with a repository, a move into the column that lands lands it.
+  // Unset: an older engine, which does not say.
+  optional bool lands = 21;
 }
 
 message NewTask {

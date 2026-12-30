@@ -23,8 +23,18 @@ from datetime import datetime
 from typing import Any, Protocol
 
 from naas_abi_core.services.work.actor import Actor
-from naas_abi_core.services.work.board.domain.models import AfterKind, TaskNotFound
-from naas_abi_core.services.work.board.domain.workflow import crosses_a_gate
+from naas_abi_core.services.work.approvers import LAND, approve_right
+from naas_abi_core.services.work.board.domain.models import (
+    AfterKind,
+    Task,
+    TaskNotFound,
+    Workflow,
+)
+from naas_abi_core.services.work.board.domain.workflow import (
+    approvals,
+    creates_past_a_gate,
+    crosses_a_gate,
+)
 from naas_abi_core.services.work.coordinators.adapters.secondary.board_proposal_tasks import (
     BoardProposalTasks,
 )
@@ -575,6 +585,54 @@ class OrganisationStageGates:
     async def gate(
         self, task_id: int, *, stage: str | None = None, agent: str | None = None
     ) -> str | None:
+        found = await self._task(task_id)
+        if found is None:
+            return None
+        work, task, workflow = found
+        target = stage if stage is not None else _column_of(workflow, agent)
+        if target is None:
+            return None
+        lands = await lands_on_entering(work, task, workflow, target) is not None
+        crosses = crosses_a_gate(workflow, task.stage, target, lands=lands)
+        return target if crosses else None
+
+    async def approval(self, task_id: int, stage: str | None = None) -> str | None:
+        found = await self._task(task_id)
+        if found is None:
+            return None
+        _, task, workflow = found
+        targets = approvals(workflow, task.stage, stage)
+        return targets[0] if len(targets) == 1 else None
+
+    async def lands(
+        self, task_id: int, *, stage: str | None = None, agent: str | None = None
+    ) -> str | None:
+        found = await self._task(task_id)
+        if found is None:
+            return None
+        work, task, workflow = found
+        target = stage if stage is not None else _column_of(workflow, agent)
+        if target is None:
+            return None
+        place = await lands_on_entering(work, task, workflow, target)
+        return target if place is not None else None
+
+    async def landing_steps(self, task_id: int) -> tuple[str, ...]:
+        """`needs_you.LandingGates`: read once, on the task's own workflow, where it is now."""
+        found = await self._task(task_id)
+        if found is None:
+            return ()
+        work, task, workflow = found
+        target = workflow.landing
+        if target is None or not approvals(workflow, task.stage, target):
+            return ()
+        if await lands_on_entering(work, task, workflow, target) is not None:
+            return (f"move:{target}", LAND)
+        if crosses_a_gate(workflow, task.stage, target):
+            return (f"move:{target}", approve_right(target))
+        return ()
+
+    async def _task(self, task_id: int) -> tuple[WorkspaceWork, Task, Workflow] | None:
         work = await self._scope.of_task(task_id)
         if work is None:
             return None
@@ -582,20 +640,7 @@ class OrganisationStageGates:
             task = await work.board.task(task_id)
         except TaskNotFound:
             return None
-        workflow = await work.board.workflow_of(task)
-        target = stage
-        if target is None and agent is not None:
-            target = next(
-                (
-                    c.id
-                    for c in workflow.columns
-                    if any(a.id == agent for a in c.agents)
-                ),
-                None,
-            )
-        if target is None or not crosses_a_gate(workflow, task.stage, target):
-            return None
-        return target
+        return work, task, await work.board.workflow_of(task)
 
     async def create_gate(
         self, project_id: int, stage: str, workflow_id: int | None = None
@@ -606,7 +651,14 @@ class OrganisationStageGates:
         # The workflow a new task follows, as the create reads it (`WorkService.create_task`): the one named, else the
         # project's.
         workflow = await work.board.new_workflow(project_id, workflow_id)
-        return stage if crosses_a_gate(workflow, workflow.first, stage) else None
+        return stage if creates_past_a_gate(workflow, stage) else None
+
+
+def _column_of(workflow: Workflow, agent: str | None) -> str | None:
+    """The column of the workflow's agent of that id, which a start of it moves the task to."""
+    return next(
+        (c.id for c in workflow.columns if any(a.id == agent for a in c.agents)), None
+    )
 
 
 class OrganisationProposalTasks:

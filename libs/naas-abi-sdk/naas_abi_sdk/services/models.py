@@ -578,6 +578,7 @@ class Project:
     default_branch: str | None = None
     version: int = 0
     repository: str | None = None
+    unprotected: str | None = None
 
 
 @dataclass
@@ -602,6 +603,7 @@ class Task:
     idempotency_key: str | None = None
     version: int = 0
     edits: dict[str, int] = field(default_factory=dict)
+    lands: bool | None = None
 
 
 @dataclass

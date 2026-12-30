@@ -104,9 +104,9 @@ async def read_feature_access(
     service: FeatureAccessService = Service,
     policy_id: str | None = PolicyParam,
 ) -> dict[str, Any]:
-    """Each enabled feature: who may use it here (Everyone, Only…, Nobody), the
-    other policies naming it, whether the workspace offers it, and whether the caller
-    may change it."""
+    """Each enabled feature: whether the workspace offers it (``everyone``) or not
+    (``nobody``), the levels that then have it (``levels``: admin, member, viewer,
+    external_viewer), the other policies naming it, and whether the caller may change it."""
     return await _call(service.read(user, workspace_id, policy_id))
 
 

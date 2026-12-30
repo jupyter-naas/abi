@@ -22,6 +22,9 @@ written as the caller, and IAM decides every call.
 - **One policy, the workspace's access.** Everyone is the feature in the `OfferFeatures` section of
   "<W> access", Nobody out of it. No "Feature · X" policy is made; those an older version made are
   listed with the other policies naming the feature until the access migration retires them.
+- **Each row names who gets the feature** (`levels`): the levels whose policy has it (`admin`, `member`,
+  `viewer`, `external_viewer`; `iam/levels.levels_with`, so a deployment's `level_features`). A feature
+  offered to a workspace reaches those levels, not everyone in it: the pages show them by name.
 - **Only… is refused** (named in `errors`): a feature is offered to the workspace or not; a group
   holding a policy for it gives it to some people.
 - **A save first asks the read guard of its page, then IAM decides the write as the caller.** Each

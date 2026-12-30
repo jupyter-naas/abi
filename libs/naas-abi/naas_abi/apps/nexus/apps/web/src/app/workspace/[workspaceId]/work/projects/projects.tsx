@@ -4,7 +4,8 @@
  * /workspace/<id>/work/projects: the workspace's projects, each with its workflow. Who may
  * make a project (`CreateProject` on the list) sees "New project"; who may change one
  * (`UpdateProject` on it) sees "Rename" and picks its workflow. Each write tells the shared
- * list (`noteProject`), so the sidebar shows it at once.
+ * list (`noteProject`), so the sidebar shows it at once. A project says when a branch its tasks
+ * land on is not protected on the forge, with the server's words.
  *
  * A 409 (someone changed the project first) reads the list again and says so; a 422 shows
  * the server's words at the field it names.
@@ -115,7 +116,7 @@ export default function WorkProjectsRoute() {
   );
 }
 
-function ProjectRow({
+export function ProjectRow({
   shared,
   project,
   workflows,
@@ -194,6 +195,12 @@ function ProjectRow({
           <Pencil size={14} aria-hidden="true" />
           {tCommon('rename')}
         </Button>
+      )}
+      {project.unprotected && (
+        <Notice tone="warning" className="work-projects-unprotected">
+          <p>{project.unprotected}</p>
+          <p>{t('unprotectedRetry')}</p>
+        </Notice>
       )}
     </li>
   );

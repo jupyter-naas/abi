@@ -19,8 +19,10 @@ Paths (under ``/api/work``):
   ``/archive``, ``/unarchive`` and ``/approve``; its landing: ``/landing`` (read),
   ``/land`` (land, retry, or reopen and retry), ``/landing/discard`` and
   ``/pull-request`` (open it again), each a write of ``LandTask``. A move into the
-  column that lands needs ``LandTask`` too, and ``source_control:Merge`` on the
-  project's repository (a 403 that names it); each forge call is the caller's;
+  column that lands, or an approval into it, needs ``LandTask`` too. The right to merge
+  into the project's repository (``source_control:Merge``) is the right to land there: a
+  403 names it, and ``ApproveStage`` is needed only for a task with no repository or with
+  its landing off. Each forge call is the caller's;
 * ``/tasks/{task_id}/changes``, ``/tasks/{task_id}/rounds`` and
   ``/tasks/{task_id}/send-back``: a task's changes on the forge and its review
   rounds, ``work__primary_adapter__review``, which ``handlers`` joins to this router;
@@ -431,10 +433,23 @@ async def _workflow_out(
     )
 
 
-async def _tasks_out(user: User, workspace_id: str, tasks: Any) -> list[TaskResponse]:
+async def _repositories(service: Work, workspace_id: str) -> dict[int, str | None]:
+    """The repository of each project the caller lists: where its tasks land."""
+    found = await _call(service.list_projects, workspace_id)
+    return {project.id: project.repository for project in found}
+
+
+async def _tasks_out(
+    user: User, workspace_id: str, tasks: Any, service: Work
+) -> list[TaskResponse]:
     """The tasks, each with the caller's actions on it (one IAM filter per action)."""
     found = list(tasks)
-    allowed = await may.for_tasks(user, workspace_id, [(t.project_id, t.id) for t in found])
+    allowed = await may.for_tasks(
+        user,
+        workspace_id,
+        [(t.project_id, t.id) for t in found],
+        await _repositories(service, workspace_id),
+    )
     return [
         TaskResponse.model_validate(t).model_copy(update={"allowed": allowed.get(t.id, [])})
         for t in found
@@ -642,7 +657,9 @@ async def board(
         projects.add(project_id)
     return BoardResponse(
         tasks=[TaskResponse.model_validate(t) for t in found.tasks],
-        allowed=await may.for_project_tasks(user, workspace_id, sorted(projects)),
+        allowed=await may.for_project_tasks(
+            user, workspace_id, sorted(projects), await _repositories(service, workspace_id)
+        ),
         states=[TaskStateResponse.model_validate(s) for s in found.states],
         you=call_subject(),
     )
@@ -740,7 +757,7 @@ async def get_task(
     detail = await _task(service, user, task_id)
     found = TaskDetailResponse.model_validate(detail)
     workspace_id = detail.task.workspace_id
-    (task,) = await _tasks_out(user, workspace_id, [detail.task])
+    (task,) = await _tasks_out(user, workspace_id, [detail.task], service)
     ids = [n.by_id for n in found.notes] + [e.by_id for e in found.history]
     names = await people(user, workspace_id, ids)
     return found.model_copy(
@@ -800,7 +817,8 @@ async def move_task(
     service: Work = Depends(_service),
 ) -> TaskResponse:
     """To ``stage``, in front of ``before``. A move that approves a stage (over an
-    edge that waits for you, after the work started) needs ``ApproveStage`` too."""
+    edge that waits for you, after the work started) needs ``ApproveStage`` too. A move that
+    lands the task needs the right to merge into its repository instead: it is the approval."""
     await _task(service, user, task_id)
     moved = await _call(
         service.move_task, task_id, body.stage, body.before, stored=_stored_task(service, task_id)
@@ -821,7 +839,8 @@ async def approve_stage(
     service: Work = Depends(_service),
 ) -> TaskResponse:
     """Over the edge of the task's column that waits for you: to ``stage``, or the
-    only one."""
+    only one. An approval that lands the task needs ``MoveTask`` and the right to merge into
+    its repository, not ``ApproveStage``."""
     await _task(service, user, task_id)
     stage = body.stage if body is not None else None
     moved = await _call(

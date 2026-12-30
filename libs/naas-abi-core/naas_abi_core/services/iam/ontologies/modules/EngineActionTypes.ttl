@@ -2261,10 +2261,10 @@
 <http://ontology.naas.ai/abi/action/work/LandTask> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
     rdfs:label "work:LandTask"@en ;
-    skos:definition "A run of the IAM action work:LandTask, a admin action on task."@en ;
-    rdfs:comment "Land a task's work, or retry or discard its landing, or open its pull request again."@en ;
+    skos:definition "A run of the IAM action work:LandTask, a write action on task."@en ;
+    rdfs:comment "Land a task's work, or retry or discard its landing, or open its pull request again. It needs source_control:Merge on the task's repository too (with no repository: ApproveStage)."@en ;
     abi:iamAction "work:LandTask" ;
-    abi:actionLevel "admin" .
+    abi:actionLevel "write" .
 
 <http://ontology.naas.ai/abi/action/work/LinkTasks> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;

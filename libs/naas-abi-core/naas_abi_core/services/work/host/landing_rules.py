@@ -3,8 +3,11 @@ on one workspace's work (`WorkspaceWork`)."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from naas_abi_core.services.work.board.domain import models as board_models
 from naas_abi_core.services.work.host.composition import WorkspaceWork
+from naas_abi_core.services.work.projects.domain import models as project_models
 
 
 async def landing_target(
@@ -17,6 +20,20 @@ async def landing_target(
         if record is not None and record.number is not None and record.forge:
             return record.forge.repository, record.number
     return (await work.projects.project(card.project_id)).repository, None
+
+
+def says_it_lands(
+    task: board_models.Task, projects: Mapping[int, project_models.Project]
+) -> bool:
+    """What a task says of itself (`WorkPorts.Task.lands`): it has not landed, its landing is on, and its project names a
+    repository to land in. A project that `projects` leaves out names none."""
+    project = projects.get(task.project_id)
+    return (
+        task.lands
+        and not task.landed
+        and project is not None
+        and project.repository is not None
+    )
 
 
 async def landable(

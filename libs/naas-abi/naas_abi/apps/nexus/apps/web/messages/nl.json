@@ -6346,8 +6346,15 @@
         "columns": {
           "feature": "Functie",
           "access": "Toegang",
+          "who": "Wie krijgt dit",
           "key": "Sleutel",
           "offeredHere": "Hier aangeboden"
+        },
+        "who": {
+          "admin": "Beheerders van de werkruimte",
+          "member": "Leden",
+          "viewer": "Lezers",
+          "external_viewer": "Externe lezers"
         },
         "search": {
           "notOffered": "niet aangeboden",
@@ -6356,8 +6363,8 @@
         "choices": {
           "offer": {
             "everyone": {
-              "label": "Iedereen",
-              "hint": "Aangeboden door de werkruimte: aan iedereen erin, ook nieuwkomers."
+              "label": "Aangeboden",
+              "hint": "Aangeboden door de werkruimte: aan iedereen van wie het niveau deze functie bevat, ook aan nieuwkomers."
             },
             "nobody": {
               "label": "Niemand",
@@ -10920,7 +10927,7 @@
       "offerItem": "{label} aanbieden",
       "aria": "Aanbod van de werkruimte",
       "title": "Wat deze werkruimte aanbiedt",
-      "intro": "Iedereen in {who} heeft toegang tot wat hier aanstaat; het niveau (Lezer, Lid, Beheerder van de werkruimte) bepaalt wat iemand ermee mag doen. Dit is ook de bovengrens van de werkruimte: niets wat hier wordt gegeven, gaat verder. Een module die aan het platform wordt toegevoegd, wordt nergens aangeboden totdat ze hier wordt ingeschakeld.",
+      "intro": "Wat hier aanstaat, wordt aangeboden in {who}. Het niveau van elke persoon (Lezer, Lid, Beheerder van de werkruimte) bepaalt welke functies die krijgt en wat die met de rest mag doen. Dit is ook de bovengrens van de werkruimte: niets wat hier wordt gegeven, gaat verder. Een module die aan het platform wordt toegevoegd, wordt nergens aangeboden totdat ze hier wordt ingeschakeld.",
       "readOnly": "Alleen-lezen: volgens IAM mag u {name} niet wijzigen.",
       "noPolicy": "Deze werkruimte heeft nog geen toegangsmachtiging.",
       "features": {
@@ -11614,7 +11621,7 @@
         "title": "Toegekend aan",
         "description": "Wie deze machtiging heeft, op elk niveau dat u mag bekijken.",
         "region": "Wie deze machtiging heeft",
-        "bound": "Iedereen in {name} heeft toegang tot wat hier wordt aangeboden: dit is het aanbod van de werkruimte, te wijzigen in de instellingen van de werkruimte (Functies, Bestanden, Agents, Apps, Workflows, Modellen, Zoeken, Grafen, Kaarten, Ontologieën). Alleen-lezen.",
+        "bound": "Dit is wat {name} aanbiedt. Het niveau van elke persoon bepaalt welke functies die krijgt. Het aanbod is te wijzigen in de instellingen van de werkruimte (Functies, Bestanden, Agents, Apps, Workflows, Modellen, Zoeken, Grafen, Kaarten, Ontologieën). Alleen-lezen.",
         "none": "Nergens gekoppeld waar u het mag bekijken.",
         "columns": {
           "scopeHint": "Waar deze geldt"

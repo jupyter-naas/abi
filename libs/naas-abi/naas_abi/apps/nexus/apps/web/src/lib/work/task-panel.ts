@@ -16,7 +16,7 @@ import type {
   WorkflowEdge,
   WorkAction,
 } from './types';
-import { columnOf, crossesGate } from './board-model';
+import { columnOf, crossesGate, mayTake } from './board-model';
 import { may } from './types';
 
 // -- limits (the work service's own, checked again here before a write) ----------------
@@ -83,17 +83,20 @@ export function panelActions(
 }
 
 /**
- * The approvals that the caller may give from `stage` (`ApproveStage`): the edges that wait for a person
+ * The approvals that the caller may give where the task is (`mayTake`): the edges that wait for a person
  * (`by: you`) and approve what was built (`crossesGate`), as QA → Done on Standard. A person's edge
  * before the build starts the work and approves nothing; an agents' edge marked `approves` is theirs.
  */
 export function approvingEdges(
   allowed: readonly string[] | null | undefined,
   definition: WorkflowDefinition | null | undefined,
-  stage: string,
+  task: Pick<Task, 'stage'> & Partial<Pick<Task, 'lands'>>,
 ): WorkflowEdge[] {
-  if (!may(allowed, 'ApproveStage')) return [];
-  return definition?.edges.filter((edge) => edge.from === stage && edge.by === 'you' && crossesGate(definition, stage, edge.to)) ?? [];
+  return (
+    definition?.edges.filter(
+      (edge) => edge.from === task.stage && edge.by === 'you' && crossesGate(definition, task.stage, edge.to) && mayTake(allowed, definition, task, edge.to),
+    ) ?? []
+  );
 }
 
 /** The agents of `stage` that start by hand (Start). */

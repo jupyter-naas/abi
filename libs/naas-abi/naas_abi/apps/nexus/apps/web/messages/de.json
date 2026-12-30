@@ -6346,8 +6346,15 @@
         "columns": {
           "feature": "Funktion",
           "access": "Zugriff",
+          "who": "Wer sie erhält",
           "key": "Schlüssel",
           "offeredHere": "Hier angeboten"
+        },
+        "who": {
+          "admin": "Workspace-Administratoren",
+          "member": "Mitglieder",
+          "viewer": "Betrachter",
+          "external_viewer": "Externe Betrachter"
         },
         "search": {
           "notOffered": "nicht angeboten",
@@ -6356,8 +6363,8 @@
         "choices": {
           "offer": {
             "everyone": {
-              "label": "Alle",
-              "hint": "Vom Workspace angeboten: für alle darin, auch für neue Mitglieder."
+              "label": "Angeboten",
+              "hint": "Vom Workspace angeboten: für alle, deren Ebene sie enthält, auch für neue Mitglieder."
             },
             "nobody": {
               "label": "Niemand",
@@ -10920,7 +10927,7 @@
       "offerItem": "{label} anbieten",
       "aria": "Workspace-Angebot",
       "title": "Was dieser Workspace anbietet",
-      "intro": "Alle in {who} haben Zugriff auf das, was hier eingeschaltet ist; ihre Ebene (Betrachter, Mitglied, Workspace-Administrator) legt fest, was sie damit tun dürfen. Das Angebot ist zugleich die Obergrenze des Workspace: Nichts, was hier vergeben wird, geht darüber hinaus. Ein der Plattform hinzugefügtes Modul wird erst angeboten, wenn es hier eingeschaltet wird.",
+      "intro": "Was hier eingeschaltet ist, wird in {who} angeboten. Die Ebene jeder Person (Betrachter, Mitglied, Workspace-Administrator) legt fest, welche Funktionen sie erhält und was sie mit dem Übrigen tun darf. Das Angebot ist zugleich die Obergrenze des Workspace: Nichts, was hier vergeben wird, geht darüber hinaus. Ein der Plattform hinzugefügtes Modul wird erst angeboten, wenn es hier eingeschaltet wird.",
       "readOnly": "Schreibgeschützt: IAM erlaubt Ihnen nicht, {name} zu ändern.",
       "noPolicy": "Dieser Workspace hat noch keine Zugriffsrichtlinie.",
       "features": {
@@ -11614,7 +11621,7 @@
         "title": "Inhaber",
         "description": "Wer sie hat, auf allen Ebenen, die Sie auflisten dürfen.",
         "region": "Wer sie hat",
-        "bound": "Alle in {name} haben Zugriff auf das, was hier angeboten wird: Dies ist das Angebot des Workspace, das in seinen Einstellungen geändert wird (Funktionen, Dateien, Agenten, Apps, Workflows, Modelle, Suche, Graphen, Karten, Ontologien). Schreibgeschützt.",
+        "bound": "Das ist das Angebot von {name}. Die Ebene jeder Person legt fest, welche Funktionen sie erhält. Das Angebot wird in den Workspace-Einstellungen geändert (Funktionen, Dateien, Agenten, Apps, Workflows, Modelle, Suche, Graphen, Karten, Ontologien). Schreibgeschützt.",
         "none": "Nirgends zugewiesen, wo Sie auflisten dürfen.",
         "columns": {
           "scopeHint": "Wo sie gilt"

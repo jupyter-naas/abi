@@ -104,6 +104,11 @@ class ProjectResponse(_Response):
     default_branch: str | None
     version: int
     repository: str | None = None
+    unprotected: str | None = Field(
+        default=None,
+        description="Why a branch its tasks land on is not protected on the forge; null: each one is, or it "
+        "names no repository. The work service tries again.",
+    )
     allowed: list[str] = Field(
         default_factory=list,
         description="The caller's actions on the project (GetProject, UpdateProject, "
@@ -227,6 +232,12 @@ class TaskResponse(_Response):
     idempotency_key: str | None
     version: int
     edits: dict[str, int]
+    lands: bool | None = Field(
+        default=None,
+        description="A move into the column that lands lands it, which needs `LandTask` in "
+        "`allowed`: its landing is on, it has not landed, and its project names a repository. "
+        "null: the engine does not say.",
+    )
     allowed: list[str] | None = Field(
         default=None,
         description="The caller's actions on the task, given by its read (GET a task); "

@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import base64
+import contextlib
+import fnmatch
 import re
 import sys
 from typing import Any
+from urllib.parse import unquote
 
 import pytest
 import requests
@@ -1983,3 +1986,493 @@ def test_a_conditional_write_on_a_missing_branch_is_not_found() -> None:
     session = FakeSession([])
     with pytest.raises(BranchNotFoundError):
         _conditional(_adapter(session))
+
+
+# -- branch protection --------------------------------------------------------
+
+_RULES = "/repos/abi/web/branch_protections"
+_SERVICE_ONLY = {
+    "enable_push": True,
+    "enable_push_whitelist": True,
+    "push_whitelist_usernames": ["abi-bot"],
+    "push_whitelist_teams": [],
+    "push_whitelist_deploy_keys": False,
+    "unprotected_file_patterns": "",
+    "enable_merge_whitelist": True,
+    "merge_whitelist_usernames": ["abi-bot"],
+    "merge_whitelist_teams": [],
+    "apply_to_admins": True,
+}
+_ME = ("GET", "/api/v1/user", FakeResponse(200, {"login": "abi-bot"}))
+
+
+class RulesForge:
+    """The protection rules of one repository as Forgejo 9 and 11 keep them (read
+    on both): the exact name wins over each pattern, and the older pattern over the
+    younger one. `renames`: Forgejo 11, which has the call that renames a branch."""
+
+    def __init__(self, *branches: str, renames: bool = False):
+        self.branches, self.renames = set(branches), renames
+        self.rules: dict[str, dict] = {}
+        self.calls: list[tuple[str, str]] = []
+
+    def rule(self, name: str, **settings) -> None:
+        made = f"2026-12-01T09:00:{len(self.calls):02}Z"
+        self.calls.append(("made", name))
+        self.rules[name] = {**settings, "rule_name": name, "created_at": made}
+
+    def wins(self, branch: str) -> str:
+        if branch in self.rules:
+            return branch
+        special = [n for n in self.rules if set(n) & set("*[")]
+        held = [n for n in special if fnmatch.fnmatchcase(branch, n)]
+        return min(held, key=lambda n: self.rules[n]["created_at"], default="")
+
+    def request(self, method, url, headers=None, json=None, timeout=None):
+        path = unquote(url.split("/api/v1", 1)[1])
+        what, _, name = path.removeprefix("/repos/abi/web/").partition("/")
+        if path == "/user":
+            return FakeResponse(200, {"login": "abi-bot"})
+        if what == "branches" and method == "PATCH":
+            return FakeResponse(404 if self.renames else 405, {}, "x")
+        if what == "branches" and name in self.branches:
+            wins = self.wins(name)
+            return FakeResponse(200, {"effective_branch_protection_name": wins})
+        if what == "branch_protections" and not name:
+            if method == "GET":
+                return FakeResponse(200, list(self.rules.values()))
+            self.rule(json["rule_name"], **json)
+            return FakeResponse(201, {})
+        if what == "branch_protections" and name in self.rules:
+            self.calls.append((method, name))
+            if method == "DELETE":
+                del self.rules[name]
+                return FakeResponse(204, None)
+            if method == "PATCH":
+                self.rules[name].update(json)
+            return FakeResponse(200, dict(self.rules[name]))
+        return FakeResponse(404 if path != "/repos/abi/web" else 200, {}, "x")
+
+
+def _guard(forge: RulesForge, branch: str = "main") -> None:
+    ForgejoAdapter(
+        base_url="https://forge.example.com", admin_token="t", session=forge
+    ).set_branch_protection(repo_id="abi/web", branch=branch, service_only=True)
+
+
+def _held(forge: RulesForge, name: str) -> dict:
+    made = {"branch_name", "rule_name", "created_at"}
+    return {k: v for k, v in forge.rules[name].items() if k not in made}
+
+
+@pytest.mark.parametrize(
+    ("branch", "rule"),
+    [
+        ("main", "[m]ain"),
+        ("release/1", "[r]elease/1"),
+        ("_x", "_[x]"),
+        ("x{y},z", "[x]\\{y\\}\\,z"),
+        ("a]b", "[a]\\]b"),
+    ],
+)
+def test_the_rule_for_the_service_only_is_a_pattern_of_the_one_branch(
+    branch, rule
+) -> None:
+    """A rule of the exact name goes with a rename of the branch on Forgejo 11."""
+    session = FakeSession(
+        [
+            _ME,
+            ("GET", "/branches/", FakeResponse(200, {"name": branch})),
+            ("POST", _RULES, FakeResponse(201, {})),
+        ]
+    )
+    with contextlib.suppress(SourceControlError):  # this forge says nothing wins
+        _guard(session, branch)  # type: ignore[arg-type]
+    made = session.find("POST", _RULES)
+    assert made is not None
+    assert made["json"] == {"branch_name": rule, "rule_name": rule, **_SERVICE_ONLY}
+
+
+def test_a_branch_with_no_letter_or_digit_gets_no_rule_for_the_service_only() -> None:
+    with pytest.raises(ValidationError):
+        _guard(RulesForge("é"), "é")
+
+
+@pytest.mark.parametrize("renames", [False, True])
+def test_a_rule_of_the_exact_name_becomes_the_pattern(renames) -> None:
+    forge = RulesForge("main", renames=renames)
+    forge.rule("main", required_approvals=2, enable_push=True)
+    for _ in range(2):
+        _guard(forge)
+    assert list(forge.rules) == ["[m]ain"]
+    assert _held(forge, "[m]ain") == {"required_approvals": 2, **_SERVICE_ONLY}
+
+
+def test_an_older_pattern_keeps_the_rule_of_the_exact_name_too() -> None:
+    """`release/*` wins over a younger pattern: only the exact name wins over it.
+    Each call leaves the rules as they are, with no moment without them."""
+    forge = RulesForge("release/1")
+    forge.rule("release/*", required_approvals=2, enable_push=True)
+    for _ in range(3):
+        _guard(forge, "release/1")
+    assert set(forge.rules) == {"release/*", "[r]elease/1", "release/1"}
+    assert forge.wins("release/1") == "release/1"
+    for name in ("[r]elease/1", "release/1"):
+        assert _held(forge, name) == {"required_approvals": 2, **_SERVICE_ONLY}
+    assert not [c for c in forge.calls if c[0] == "DELETE"]
+
+
+def test_an_older_pattern_is_an_error_where_a_branch_can_be_renamed() -> None:
+    forge = RulesForge("release/1", renames=True)
+    forge.rule("release/*", enable_push=True)
+    for _ in range(2):  # and the branch is protected all the same
+        with pytest.raises(SourceControlError, match="makes it again"):
+            _guard(forge, "release/1")
+        assert forge.wins("release/1") == "release/1"
+    # An administrator does what it says.
+    del forge.rules["release/*"]
+    forge.rule("release/*", enable_push=True)
+    _guard(forge, "release/1")
+    assert set(forge.rules) == {"release/*", "[r]elease/1"}
+    assert forge.wins("release/1") == "[r]elease/1"
+
+
+def test_a_pattern_of_other_branches_does_not_keep_the_exact_name() -> None:
+    forge = RulesForge("main", renames=True)
+    forge.rule("release/*", enable_push=True)
+    forge.rule("main", enable_push=True)
+    _guard(forge)
+    assert set(forge.rules) == {"release/*", "[m]ain"}
+
+
+def test_a_forge_that_can_t_say_whether_it_renames_is_an_error(monkeypatch) -> None:
+    forge = RulesForge("release/1")
+    forge.rule("release/*", enable_push=True)
+    request = forge.request
+
+    def down(method, url, **kwargs):
+        if method == "PATCH" and "/branches/" in url:
+            return FakeResponse(502, {}, "bad gateway")
+        return request(method, url, **kwargs)
+
+    monkeypatch.setattr(forge, "request", down)
+    with pytest.raises(SourceControlError, match="502"):
+        _guard(forge, "release/1")
+
+
+def test_set_branch_protection_changes_the_rules_that_exist_and_only_what_it_names() -> (
+    None
+):
+    forge = RulesForge("main")
+    forge.rule("main", required_approvals=0, block_on_rejected_reviews=True)
+    adapter = _adapter(forge)  # type: ignore[arg-type]
+    for _ in range(2):
+        adapter.set_branch_protection(
+            repo_id="abi/web",
+            branch="main",
+            required_approvals=2,
+            required_checks=["ci"],
+        )
+        _guard(forge)  # the approvals and the checks stay as they are
+    assert _held(forge, "[m]ain") == {
+        "block_on_rejected_reviews": True,
+        "enable_approvals_whitelist": False,
+        "required_approvals": 2,
+        "enable_status_check": True,
+        "status_check_contexts": ["ci"],
+        **_SERVICE_ONLY,
+    }
+    assert list(forge.rules) == ["[m]ain"]
+
+
+def test_set_branch_protection_keeps_what_the_pattern_rule_of_the_branch_asks() -> None:
+    """The rule named as the branch wins over `release/*`: it starts as that rule."""
+    held = {
+        "branch_name": "",
+        "rule_name": "release/*",
+        "enable_push": False,
+        "push_whitelist_teams": ["web"],
+        "required_approvals": 2,
+        "enable_status_check": True,
+        "status_check_contexts": ["ci"],
+        "block_on_rejected_reviews": True,
+        "created_at": "2026-12-01T09:00:00Z",
+        "updated_at": "2026-12-01T09:00:00Z",
+    }
+    branch = {"name": "release/1", "effective_branch_protection_name": "release/*"}
+    session = FakeSession(
+        [
+            _ME,
+            ("GET", "/branches/release%2F1", FakeResponse(200, branch)),
+            ("GET", f"{_RULES}/release%2F%2A", FakeResponse(200, held)),
+            ("POST", _RULES, FakeResponse(201, {})),
+        ]
+    )
+    _adapter(session).set_branch_protection(
+        repo_id="abi/web", branch="release/1", required_checks=[]
+    )
+    [made] = (c["json"] for c in session.calls if c["method"] == "POST")
+    assert made == {
+        "branch_name": "release/1",
+        "rule_name": "release/1",
+        "required_approvals": 2,
+        "block_on_rejected_reviews": True,
+        "enable_push": False,
+        "push_whitelist_teams": ["web"],
+        "enable_status_check": False,  # what the call names wins
+        "status_check_contexts": [],
+    }
+
+
+def test_set_branch_protection_makes_no_rule_when_the_pattern_s_can_t_be_read() -> None:
+    branch = {"name": "release/1", "effective_branch_protection_name": "release/*"}
+    session = FakeSession(
+        [
+            _ME,
+            ("GET", "/branches/release%2F1", FakeResponse(200, branch)),
+            ("GET", f"{_RULES}/release%2F%2A", FakeResponse(500, {"message": "x"})),
+            ("POST", _RULES, FakeResponse(201, {})),
+        ]
+    )
+    with pytest.raises(SourceControlError):
+        _adapter(session).set_branch_protection(
+            repo_id="abi/web", branch="release/1", service_only=True
+        )
+    assert session.find("POST", _RULES) is None
+
+
+@pytest.mark.parametrize(
+    ("repository", "raised"),
+    [
+        (FakeResponse(200, {"name": "web"}), BranchNotFoundError),
+        (FakeResponse(404, {"message": "x"}), RepoNotFoundError),
+    ],
+    ids=["no branch", "no repository"],
+)
+def test_set_branch_protection_makes_no_rule_for_a_branch_that_is_not_there(
+    repository, raised
+) -> None:
+    """Forgejo does not say which pattern will hold it, and a rule of its name
+    would take that pattern's approvals from it the day it comes."""
+    session = FakeSession(
+        [
+            _ME,
+            ("GET", _RULES, FakeResponse(404, {"message": "x"})),
+            ("GET", "/branches/release%2F2", FakeResponse(404, {"message": "x"})),
+            ("GET", "/repos/abi/web", repository),
+            ("POST", _RULES, FakeResponse(201, {})),
+        ]
+    )
+    with pytest.raises(raised):
+        _adapter(session).set_branch_protection(
+            repo_id="abi/web", branch="release/2", service_only=True
+        )
+    assert session.find("POST", _RULES) is None
+
+
+def test_set_branch_protection_that_another_writer_just_made_is_changed() -> None:
+    session = SequencingSession(
+        [
+            ("GET", "/branches/main", [FakeResponse(200, {"name": "main"})]),
+            (
+                "GET",
+                f"{_RULES}/main",
+                [FakeResponse(404, {"message": "x"}), FakeResponse(200, {})],
+            ),
+            (
+                "POST",
+                _RULES,
+                [FakeResponse(403, {"message": "Branch protection already exist"})],
+            ),
+            ("PATCH", f"{_RULES}/main", [FakeResponse(200, {})]),
+        ]
+    )
+    _adapter(session).set_branch_protection(
+        repo_id="abi/web", branch="main", required_approvals=1
+    )
+    assert [c["method"] for c in session.calls if "branch_protections" in c["url"]] == [
+        "GET",
+        "GET",
+        "POST",
+        "GET",
+        "PATCH",
+    ]
+
+
+def test_set_branch_protection_that_the_forge_refuses_is_an_error() -> None:
+    session = FakeSession(
+        [
+            _ME,
+            ("GET", "/branches/main", FakeResponse(200, {"name": "main"})),
+            ("POST", _RULES, FakeResponse(403, {"message": "must be an admin"})),
+        ]
+    )
+    with pytest.raises(AccessDeniedError):
+        _adapter(session).set_branch_protection(
+            repo_id="abi/web", branch="main", service_only=True
+        )
+
+
+# -- acting as a user -----------------------------------------------------------
+
+
+def _open(adapter: ForgejoAdapter, **values: Any):
+    return adapter.create_proposal(
+        repo_id="alice/proj",
+        title="Add feature",
+        body="body",
+        source_branch="feature",
+        target_branch="main",
+        **values,
+    )
+
+
+def test_a_proposal_is_opened_and_merged_as_a_user_with_sudo() -> None:
+    session = FakeSession(
+        [
+            ("POST", "/pulls/7/merge", FakeResponse(200, {"sha": "abc"})),
+            ("POST", "/pulls", FakeResponse(201, _PULL)),
+        ]
+    )
+    adapter = _adapter(session)
+    assert adapter.acts_as_users is True
+    _open(adapter, as_user="alice")
+    adapter.merge(repo_id="alice/proj", number=7, head_sha="a" * 40, as_user="alice")
+    _open(adapter)
+    adapter.merge(repo_id="alice/proj", number=7)
+    assert [call["headers"].get("Sudo") for call in session.calls] == [
+        "alice",
+        "alice",
+        None,
+        None,
+    ]
+    # The administrator's token carries it: no token of the user is used.
+    assert {c["headers"]["Authorization"] for c in session.calls} == {
+        "token admin-token"
+    }
+    assert session.calls[1]["json"] == {"Do": "merge", "head_commit_id": "a" * 40}
+
+
+@pytest.mark.parametrize(
+    ("status", "text"),
+    [
+        (403, "Only administrators allowed to sudo."),
+        (404, "The target couldn't be found."),
+        (405, "User not allowed to merge PR"),
+    ],
+)
+def test_what_forgejo_refuses_to_the_user_is_access_denied(status, text) -> None:
+    adapter = _adapter(
+        FakeSession([("POST", "/pulls", FakeResponse(status, {}, text))])
+    )
+    with pytest.raises(AccessDeniedError) as refused:
+        adapter.merge(repo_id="alice/proj", number=7, as_user="alice")
+    assert refused.value.status == status
+    if status != 405:
+        with pytest.raises(AccessDeniedError):
+            _open(adapter, as_user="alice")
+
+
+@pytest.mark.parametrize(
+    ("status", "text", "error"),
+    [
+        (405, "not allowed to merge [reason: Not enough approvals]", MergeBlockedError),
+        (409, "head out of date", ProposalHeadChangedError),
+        (409, "conflict", MergeConflictError),
+        (502, "bad gateway", SourceControlError),
+    ],
+)
+def test_any_other_refused_merge_as_a_user_is_the_merge_s_own(
+    status, text, error
+) -> None:
+    adapter = _adapter(
+        FakeSession([("POST", "/pulls/7/merge", FakeResponse(status, {}, text))])
+    )
+    with pytest.raises(error) as refused:
+        adapter.merge(repo_id="alice/proj", number=7, as_user="alice")
+    assert not isinstance(refused.value, AccessDeniedError)
+
+
+def test_an_answer_that_is_no_list_does_not_say_that_there_is_no_user() -> None:
+    adapter = _adapter(FakeSession([("GET", "/admin/users", FakeResponse(200))]))
+    with pytest.raises(SourceControlError, match="list of users"):
+        adapter.find_user(external_id="p-1")
+    adapter = _adapter(FakeSession([("GET", "/admin/users", FakeResponse(200, []))]))
+    assert adapter.find_user(external_id="p-1") is None
+
+
+@pytest.mark.parametrize(
+    ("answer", "held"),
+    [("owner", "admin"), ("admin", "admin"), ("write", "write"), ("read", "read")]
+    + [("none", None)],
+)
+def test_the_permission_of_a_user(answer, held) -> None:
+    session = FakeSession(
+        [("GET", "/permission", FakeResponse(200, {"permission": answer}))]
+    )
+    found = _adapter(session).permission_of(repo_id="alice/proj", username="bob")
+    assert found == held
+    assert session.calls[0]["url"].endswith(
+        "/repos/alice/proj/collaborators/bob/permission"
+    )
+
+
+def test_only_an_answer_says_that_a_user_has_no_permission() -> None:
+    def ask(answer: FakeResponse) -> str | None:
+        adapter = _adapter(FakeSession([("GET", "/permission", answer)]))
+        return adapter.permission_of(repo_id="alice/proj", username="bob")
+
+    assert ask(FakeResponse(404, {}, "user does not exist")) is None
+    for odd in (
+        FakeResponse(502, {}, "bad gateway"),
+        FakeResponse(200, {}),
+        FakeResponse(200, []),
+        FakeResponse(200, {"permission": "?"}),
+    ):
+        with pytest.raises(SourceControlError):
+            ask(odd)
+
+
+def _opened_by(users: Any, pull: Any) -> bool:
+    session = FakeSession(
+        [
+            ("GET", "/admin/users", FakeResponse(200, users)),
+            ("GET", "/pulls/7", FakeResponse(200, pull)),
+        ]
+    )
+    return _adapter(session).opened_by(
+        repo_id="alice/proj", number=7, external_id="usr_1"
+    )
+
+
+def test_who_opened_a_proposal_is_told_by_the_account_s_id() -> None:
+    alice = {"id": 8, "login": "alice-2", "login_name": "usr_1"}
+    # Renamed since, or between the two reads: the id stays.
+    assert _opened_by([alice], {"user": {"id": 8, "login": "alice"}}) is True
+    # Another account that took the name.
+    assert _opened_by([alice], {"user": {"id": 9, "login": "alice-2"}}) is False
+    # An older account that is still bound to the principal is theirs too.
+    older = {"id": 3, "login": "old", "login_name": "usr_1"}
+    assert _opened_by([older, alice], {"user": {"id": 3, "login": "old"}}) is True
+    # An account of the list that is bound to someone else, one that is deleted.
+    other = {"id": 9, "login": "bob", "login_name": "usr_2"}
+    assert _opened_by([alice, other], {"user": {"id": 9, "login": "bob"}}) is False
+    assert _opened_by([alice], {"user": {"id": -1, "login": "Ghost"}}) is False
+    assert _opened_by([], {"user": {"id": 8, "login": "alice"}}) is False
+
+
+@pytest.mark.parametrize(
+    ("users", "pull"),
+    [
+        ({}, {"user": {"id": 8}}),
+        ([{"login": "alice", "login_name": "usr_1"}], {"user": {"id": 8}}),
+        ([{"id": 0, "login_name": "usr_1"}], {"user": {"id": 0}}),
+        ([{"id": 8, "login_name": "usr_1"}], {"user": {"login": "alice"}}),
+        ([{"id": 8, "login_name": "usr_1"}], {"user": None}),
+        ([{"id": 8, "login_name": "usr_1"}], {}),
+        ([{"id": 8, "login_name": "usr_1"}], []),
+    ],
+)
+def test_an_answer_without_an_id_does_not_say_who_opened_it(users, pull) -> None:
+    with pytest.raises(SourceControlError):
+        _opened_by(users, pull)

@@ -407,7 +407,7 @@ export function TaskPanel({
     </>
   );
   const shownRun = openRun !== null ? (runs.find((run) => run.id === openRun && run.session_id) ?? null) : null;
-  const reviews = canSendBack(allowed, definition, task.stage) || approvingEdges(allowed, definition, task.stage).length > 0;
+  const reviews = canSendBack(allowed, definition, task.stage) || approvingEdges(allowed, definition, task).length > 0;
   // On Changes, the review is the box at the end; without one, the next step, a note and the way on.
   const footer = shownRun === null && !(tab === 'changes' && reviews);
   const mySession = runsInOrder(runs).find((run) => isLiveRun(run) && ownsRun(run, readSessions, you) === true)?.session_id ?? null;

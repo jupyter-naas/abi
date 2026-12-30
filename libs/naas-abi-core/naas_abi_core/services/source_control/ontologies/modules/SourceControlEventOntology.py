@@ -131,6 +131,7 @@ class RepoChange(_SourceControlEvent):
             "collaborator": f"{_NS}collaborator",
             "permission": f"{_NS}permission",
             "required_approvals": f"{_NS}requiredApprovals",
+            "service_only": f"{_NS}serviceOnly",
         }
     )
     _object_properties: ClassVar[set[str]] = set()
@@ -141,6 +142,7 @@ class RepoChange(_SourceControlEvent):
     collaborator: Annotated[str, Field(description="Forge username added (add_collaborator).")] | None = None
     permission: Annotated[str, Field(description="Permission granted (add_collaborator).")] | None = None
     required_approvals: Annotated[int, Field(description="Approvals required (set_branch_protection).")] | None = None
+    service_only: Annotated[bool, Field(description="Only ABI's own account pushes and merges there (set_branch_protection).")] | None = None
 
 
 class BranchChange(_SourceControlEvent):

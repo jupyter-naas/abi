@@ -62,6 +62,7 @@ from naas_abi.apps.nexus.apps.api.app.services.iam import (
     given_graphs,
     given_maps,
     given_vectors,
+    levels,
     ontologies_offer,
     platform_offer,
 )
@@ -1493,6 +1494,8 @@ class FeatureAccessService:
             "key": key,
             "label": label,
             "choice": choice,
+            # Who gets it where it is offered: the levels that have it.
+            "levels": levels.levels_with(key),
             "principals": [],
             "policy": _ref(access) if access is not None else None,
             "hand_edited": by_hand,

@@ -89,6 +89,7 @@ from naas_abi_core.services.work.board.domain.subtasks import (
 )
 from naas_abi_core.services.work.board.domain.workflow import (
     agent_edge,
+    agent_may_choose,
     agent_of,
     approved,
     approving_edge,
@@ -434,6 +435,7 @@ class TaskBoard:
         self._family_listeners: list[Callable[[int], None]] = []
         self._halt_listeners: list[Callable[[Task], None]] = []
         self._landing_listeners: list[Callable[[Task], None]] = []
+        self._target_listeners: list[Callable[[Task], None]] = []
         self._workflow_listeners: list[Callable[[Task, Task], None]] = []
         self._owner_listeners: list[Callable[[Task, str | None], None]] = []
         self._leaving_listeners: list[
@@ -483,6 +485,10 @@ class TaskBoard:
     def on_landing_choice(self, listener: Callable[[Task], None]) -> None:
         """Hears each task whose landing you turned off or back on."""
         self._landing_listeners.append(listener)
+
+    def on_target(self, listener: Callable[[Task], None]) -> None:
+        """Hears each task whose branch to land on you chose or changed (`choose_target`), as it is now."""
+        self._target_listeners.append(listener)
 
     def on_workflow(self, listener: Callable[[Task, Task], None]) -> None:
         """Hears each task put on another workflow: as it is now, and as it was. One that entered the first column
@@ -646,7 +652,8 @@ class TaskBoard:
     async def agent_workflow(self, agent: AgentLink, workflow_id: int) -> Task:
         """The agent puts its own task on another workflow, as you do, during the stay it was linked for: Scoping
         picks it while scoping. The agent's session goes on when the column it works in has its agent in the new
-        workflow too."""
+        workflow too. Never one that takes your approval away: where agents land a task alone, when its own workflow
+        waits for you between the build and the landing. Only you choose that, for a task you make."""
         async with self._lock:
             task = await self.task_of_agent(agent)
             if task.archived:
@@ -666,7 +673,8 @@ class TaskBoard:
         enters the workflow's first column otherwise, as a move does. Its edge counts, votes and dispute belong to the
         old workflow's edges and agents, and are cleared; its choices stay for the agents the new workflow has. A change
         that would leave it in a column that lands is refused, and so is one after its build started (see
-        `workflow_fixed`). Changing to the workflow it follows changes nothing."""
+        `workflow_fixed`), and an agent's (`by_hand` False) that takes your approval away (`agent_may_choose`). Changing
+        to the workflow it follows changes nothing."""
         workflows = await self._all_workflows()
         if (new := workflows.get(workflow_id)) is None:
             raise InvalidTask(_unknown_workflow(workflow_id))
@@ -678,6 +686,11 @@ class TaskBoard:
             task, old, workflows.get(old.subtasks or -1), bool(children)
         ):
             raise InvalidTask(reason)
+        if not by_hand and not agent_may_choose(old, new):
+            raise InvalidTask(
+                f"On {new.name}, agents land a task with no approval of a person after the build, and {old.name} waits "
+                "for one: only a person chooses it, for a task they make."
+            )
         keeps = new.column(task.stage) is not None
         stage = task.stage if keeps else new.first
         column = new.column(stage)
@@ -2215,6 +2228,23 @@ class TaskBoard:
         new_from: str | None = None,
         *,
         create: bool = False,
+    ) -> Task:
+        """`_choose_target`, then the listeners of `on_target` hear the task."""
+        chosen = await self._choose_target(
+            task_id, target, new_branch, new_from, create=create
+        )
+        for hear_target in self._target_listeners:
+            hear_target(chosen)
+        return chosen
+
+    async def _choose_target(
+        self,
+        task_id: int,
+        target: str | None,
+        new_branch: bool,
+        new_from: str | None,
+        *,
+        create: bool,
     ) -> Task:
         """The branch the task's work lands on; None, the project's default branch: the one set on the project,
         else the remote's default when the build starts, else the branch the project checkout has checked out then.

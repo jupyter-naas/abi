@@ -335,6 +335,10 @@ class WorkHost:
         self._tick_after = after
 
     @property
+    def store(self) -> WorkStore:
+        return self._store
+
+    @property
     def owner(self) -> str:
         return self._lease.owner
 
@@ -490,6 +494,8 @@ class WorkHost:
                     # it. Its start makes its task at once: `_close`, which sets `_closing` first, stops it.
                     with as_service_account(WORK_ACCOUNT):
                         await work.start_refresh()
+                    if work.branches is not None:
+                        work.branches.start()
                 try:
                     await self._follow_up(workspace, work)
                 except Exception:
@@ -1487,6 +1493,8 @@ class WorkHost:
                 await work.sweep(now)
             except Exception:
                 log.exception("work host: the sweep of workspace %s failed", workspace)
+            if work.branches is not None:
+                work.branches.sweep()
             try:
                 await self._follow_up(workspace, work)
             except Exception:

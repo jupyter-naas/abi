@@ -17,7 +17,9 @@ operations of ``WorkPorts.WorkSchedules``; ``UpdateSchedule`` covers a hand over
 schedule owner's, not the caller's). A schedule's file bytes travel on the transfer stream too (operations
 ``add_schedule_file`` and ``read_schedule_file``): ``UpdateSchedule`` names its subjects with the upload's ``write``,
 ``GetSchedule`` without it. ``GetTask`` names a task's landing read (``get_landing``) too; ``LandTask`` names its
-landing writes (land, retry, reopen and retry, discard, open the pull request again). The coordinators' and Masters'
+landing writes (land, retry, reopen and retry, discard, open the pull request again). ``LandTask`` alone lands
+nothing: the right to merge into the task's repository (``source_control:Merge``) is the right to land there, and the
+service asks for both. The coordinators' and Masters'
 subjects name the operations of
 ``WorkPorts.WorkCoordinators``: ``GetCoordinator`` its reads (the lists of requests too, whose items the service
 keeps to the caller's own and to those that name the caller as an approver), ``TalkToCoordinator`` a message, a read
@@ -134,8 +136,9 @@ CATALOG = ActionCatalog(
     # 3: the subjects of each coordinator's and Master's operation.
     # 4: each write and admin action names its audit event (``ActionSpec.events``).
     # 5: ``CreateTask`` also names ``WorkTaskProposed`` (a run's agent's task, a proposal to the coordinator).
-    # 6: ``TakeOverWork``.
-    version=6,
+    # 6: ``LandTask`` is a write: the right to merge into the task's repository (``source_control:Merge``) decides.
+    # 7: ``TakeOverWork``.
+    version=7,
     resource_types=(
         ResourceType(
             PROJECT,
@@ -242,12 +245,13 @@ CATALOG = ActionCatalog(
         ),
         _action(
             "LandTask",
-            "admin",
+            "write",
             TASK,
             "land_task",
             "discard_landing",
             "open_pull_request",
-            description="Land a task's work, or retry or discard its landing, or open its pull request again.",
+            description="Land a task's work, or retry or discard its landing, or open its pull request again. It "
+            "needs source_control:Merge on the task's repository too (with no repository: ApproveStage).",
         ),
         _action(
             "TakeOverWork",

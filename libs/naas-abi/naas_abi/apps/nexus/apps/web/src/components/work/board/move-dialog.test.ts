@@ -55,6 +55,24 @@ describe('MoveDialog', () => {
     expect(onMove).not.toHaveBeenCalled();
   });
 
+  it('gives the column that lands to who may land, and says what the others lack', async () => {
+    const landing = {
+      ...definition,
+      columns: definition.columns.map((column) => (column.id === 'done' ? { ...column, lands: true } : column)),
+    };
+    const built = { ...task, stage: 'build', lands: true } as Task;
+    const done = () => document.querySelector('[data-stage="done"]') as HTMLButtonElement;
+    const props = { task: built, definition: landing, onMove: vi.fn(), onClose: vi.fn() };
+    mounted = await mount(MoveDialog, { ...props, allowed: ['MoveTask', 'LandTask'] });
+    await mounted.flush();
+    expect(done().disabled).toBe(false);
+    await mounted.unmount();
+    mounted = await mount(MoveDialog, { ...props, allowed: ['MoveTask', 'ApproveStage'] });
+    await mounted.flush();
+    expect(done().disabled).toBe(true);
+    expect(document.body.textContent).toMatch(/right to merge/);
+  });
+
   it('moves with a number key, never to where it is or to a refused column', async () => {
     const onMove = vi.fn();
     mounted = await mount(MoveDialog, { task, definition, allowed: ['MoveTask'], onMove, onClose: vi.fn() });
