@@ -240,8 +240,9 @@ _INVALID: tuple[type[BaseException], ...] = (
 )
 # The most due times a preview gives.
 MAX_PREVIEW = 20
-# Why a coordinator stops when its person may no longer have it act for them.
+# A project whose sandboxes are not all gone yet is not deleted.
 SANDBOXES_LEFT = "The sandboxes of the deleted tasks of project {project} are still being removed: try again in a minute."
+# Why a coordinator stops when its person may no longer have it act for them.
 LOST_RIGHT = "its person no longer holds work:ConfigureCoordinator on it"
 NO_ROLE = "its person has no role in its workspace or organisation any more"
 

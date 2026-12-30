@@ -5,7 +5,8 @@ import contextvars
 import re
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath
@@ -94,6 +95,17 @@ _KEY_LIKE = re.compile(r"sk-ant-[A-Za-z0-9_\-]+")
 # gives one hour), and how long before its end it is renewed.
 REPO_TOKEN_SECONDS = 3600
 REPO_TOKEN_RENEW_BEFORE = timedelta(minutes=15)
+
+
+@dataclass
+class _Use:
+    """The short uses of one sandbox by the engine (``borrow``), in this process."""
+
+    lock: threading.RLock = field(default_factory=threading.RLock)
+    borrowers: int = 0
+    # A borrower started it, and nobody else took it since: it stops with the last borrower.
+    woken: bool = False
+    waiting: int = 0  # the calls that hold the lock, or wait for it
 
 
 @dataclass
@@ -214,6 +226,10 @@ class CodingEnvironmentService(ServiceBase):
         # One lock for each sandbox: a renewal, a renewal on adopt and a delete of the same sandbox run one at a
         # time, so none keeps a token the other revoked or replaced.
         self._sandbox_token_locks: dict[str, threading.Lock] = {}
+        # Who uses a sandbox that was stopped (``borrow``), and one lock for each: a stop and a start of the same
+        # sandbox run one at a time.
+        self._uses: dict[str, _Use] = {}
+        self._uses_lock = threading.Lock()
 
     def set_services(self, services: IEngine.Services) -> None:
         super().set_services(services)
@@ -517,11 +533,13 @@ class CodingEnvironmentService(ServiceBase):
     def _adopt_sandbox(
         self, existing: WorkspaceStatus, repository: str | None = None
     ) -> WorkspaceStatus:
-        if existing.phase in (PHASE_STOPPED, "stopping"):
-            status = self.start(workspace_id=existing.id)
-        else:
+        with self._using(existing.id) as use:
+            use.woken = False  # from now on it is its owner's again
             status = self.get_status(workspace_id=existing.id)
-            self._sandbox_started(existing.id)
+            if status.phase in (PHASE_STOPPED, "stopping"):
+                status = self.start(workspace_id=existing.id)
+            else:
+                self._sandbox_started(existing.id)
         self._renew_on_adopt(existing.id)
         self._give_git_again(existing.id, repository)
         return status
@@ -899,7 +917,9 @@ class CodingEnvironmentService(ServiceBase):
         self, *, workspace_id: str, params: dict[str, str] | None = None
     ) -> WorkspaceStatus:
         self._check("Start", workspace_id)
-        status = self._adapter.start(workspace_id=workspace_id, params=params)
+        with self._using(workspace_id) as use:
+            use.woken = False
+            status = self._adapter.start(workspace_id=workspace_id, params=params)
         self._sandbox_started(workspace_id)
         self.__publish_event(
             WorkspaceStarted(workspace_id=workspace_id, phase=status.phase)
@@ -913,6 +933,45 @@ class CodingEnvironmentService(ServiceBase):
             WorkspaceStopped(workspace_id=workspace_id, phase=status.phase)
         )
         return status
+
+    @contextmanager
+    def _using(self, workspace_id: str) -> Iterator[_Use]:
+        """The sandbox's own lock, and what is known of its use."""
+        with self._uses_lock:
+            use = self._uses.setdefault(workspace_id, _Use())
+            use.waiting += 1
+        try:
+            with use.lock:
+                yield use
+        finally:
+            with self._uses_lock:
+                use.waiting -= 1
+                if not (use.waiting or use.borrowers or use.woken):
+                    self._uses.pop(workspace_id, None)
+
+    def borrow(self, *, workspace_id: str) -> None:
+        """The sandbox runs, for a short use of the engine (a look into it, a save) that is not its agent's: one that
+        is stopped starts. Each ``borrow`` has a ``give_back``. Checks ``GetStatus`` and ``Start``. In process only."""
+        with self._using(workspace_id) as use:
+            status = self.get_status(workspace_id=workspace_id)
+            if status.phase == PHASE_ERROR:
+                self.stop(workspace_id=workspace_id)
+            if status.phase in (PHASE_ERROR, PHASE_STOPPED, "stopping"):
+                self.start(workspace_id=workspace_id)
+                use.woken = True
+            use.borrowers += 1
+
+    def give_back(self, *, workspace_id: str, idle: Callable[[], bool]) -> None:
+        """The end of a ``borrow``. A sandbox that one started stops again with the last of them, unless its owner took
+        it meanwhile (a start, a ``provision``: an agent that resumes) or ``idle`` says that it is in use. A resume that
+        comes during the stop waits for it, and starts the sandbox again. Checks ``Stop``. In process only."""
+        with self._using(workspace_id) as use:
+            use.borrowers -= 1
+            if use.borrowers or not use.woken:
+                return
+            use.woken = False
+            if idle():
+                self.stop(workspace_id=workspace_id)
 
     def delete(self, *, workspace_id: str) -> None:
         """Delete an environment. A sandbox's git tokens are revoked first: by

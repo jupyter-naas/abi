@@ -2652,14 +2652,20 @@ class AcpRunner:
     async def _revoke_again(self) -> None:
         """The checks' try again of the credentials that a stopped agent's
         sandbox still holds. A session whose agent runs again holds new ones:
-        the end of that agent takes them away."""
+        the end of that agent takes them away. Under the sandbox's lock: an
+        agent that starts meanwhile gets its sandbox, then its credentials,
+        after the revoke."""
         for session_id, session in list(self._unrevoked.items()):
-            with self._lock:
-                live = self._lives.get(session_id)
-            if live is not None and not live.stopping:
-                self._unrevoked.pop(session_id, None)
-                continue
-            await asyncio.to_thread(self._revoke_credentials, session)
+            lock = self._sandbox_lock(session_id)
+            if lock.locked():
+                continue  # it starts now: the next check sees what came of it
+            async with lock:
+                with self._lock:
+                    live = self._lives.get(session_id)
+                if live is not None and not live.stopping:
+                    self._unrevoked.pop(session_id, None)
+                    continue
+                await asyncio.to_thread(self._revoke_credentials, session)
 
     def _sandbox_kept(self, session_id: str) -> bool:
         """For the sweep: a sandbox stays while its session is not final. One

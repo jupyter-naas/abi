@@ -381,13 +381,19 @@ coding_environment_adapter:
   each forge".
 - **A person who left.** `revoke_git_credential` takes the git credential out of
   a sandbox that stays, and revokes its token at the forge. The engine alone
-  may do it for another person (`SourceControlService` takes the owner of the
-  token from the engine, from no one else). `git_credential_held` says if one is
+  may do it for another person: it revokes the token on behalf of the person
+  whose token it is. `git_credential_held` says if one is
   left, so that a failed revoke is tried again.
 - **A loan for one push.** `lend_git_credential(workspace_id, repository, lender)`
   gives a sandbox of another person a git credential of `lender`, for the
   engine alone: a workspace administrator who takes work over. The caller
   revokes it (`revoke_git_credential`) once the push ended.
+- **A short use by the engine.** `borrow(workspace_id)` has a sandbox run for a
+  look or a save, and `give_back(workspace_id, idle=...)` ends that. A sandbox
+  that a borrow started stops with the last borrower, but not when its owner
+  took it meanwhile (`provision`, `start`) or `idle()` says no. One lock for
+  each sandbox: a resume that comes during that stop waits, then starts the
+  sandbox again. In this process only, so `idle` asks the session's state too.
 - **Limit: a delete by another principal** (an administrator, not the engine)
   cannot revoke the owner's tokens: `revoke_git_token` reaches the caller's own tokens only. The
   sandbox and its git provider are deleted, and the token names are only in a

@@ -15,15 +15,19 @@ the work of its task is settled, or once its task is archived or deleted. `fate`
 Two cases need more than the landing's record. A build with no clone keeps its sandbox whatever the record says, but
 for a discard: once its project names a repository, a Retry, a new landing or a landing turned off writes a record that
 no longer says that the work was never on a branch. (An agent that builds nothing never has a clone when it works on no
-branch, as in Scoping: the record alone decides. And a run that ended before its sandbox came has none to keep.) And a landing that ended before the task was built again says nothing
-of that new work: the sandbox goes only once a look finds none in it.
+branch, as in Scoping: the record alone decides. And a run that ended before its sandbox came has none to keep.) A
+build stored before that was recorded (`builds.cloned`) is looked into, whatever landed since. And a landing that ended
+before the task was built again says nothing of that new work: the sandbox goes only once a look finds none in it.
 
 A person who has no role left in the workspace: their agent stops, and their keys, logins and git tokens leave the
 sandbox. The sandbox itself goes by the same rule; a workspace admin can take its work over (`Closing.take_over`).
+While that runs, nothing else here touches the sandboxes of the task: no check takes the credential of the push away,
+no look starts, no session closes.
 
 **A read error decides nothing.** `Closing` reads the task, its runs and its landing again under the engine's lock
 before each close. A read that fails closes nothing, takes nothing away and gives nothing back: the next check tries
-again. A look that fails keeps the sandbox and says so (`Kept.UNREAD`). A session that a person linked by hand is
+again. What the first read found has to be so still: a close that needed no look is not good for a task that needs one
+now. A look that fails keeps the sandbox and says so (`Kept.UNREAD`). A session that a person linked by hand is
 theirs: it never closes here."""
 
 from __future__ import annotations
@@ -66,6 +70,8 @@ Member = Callable[[str], Awaitable[bool]]
 # How long the answer "it holds work that is not on the forge" is good for, while its agent did not run since: a look
 # starts a sandbox that is stopped.
 LOOK_AGAIN = timedelta(hours=6)
+# How long a sandbox that could not be looked into waits for the next look: twice as long each time.
+UNREAD_AGAIN = (timedelta(minutes=1), timedelta(hours=1))
 # A task that finishes is checked at once, then after these waits while something of it still has to close: its agents
 # may end their turn first. After them, each sweep checks it.
 SOON = (0.0, 5.0, 30.0, 120.0)
@@ -75,6 +81,8 @@ NOTHING = (
 )
 # How long a call waits for a look or a take-over: the work goes on after it, and the task's page follows it.
 CALL_WAIT = 20.0
+# How many agents of people who left are stopped at the same time.
+ENDS_AT_ONCE = 8
 TAKING = "Its work is being taken over already."
 NONE_KEPT = (
     "#{task} has no sandbox of a person who left: there is nothing to take over."
@@ -83,6 +91,7 @@ CAME_BACK = "The person of this work has a role in this workspace again: it is t
 NOT_NOW = (
     "The sandbox can't be read now, so nothing was taken over: try again in a minute."
 )
+SAVED_ONLY = "Its work is saved, but the task could not be given to you: try again in a minute. The sandbox stays."
 TAKEN_NOTE = "{name} took over the work of a person who left the workspace: {where}."
 ON_BRANCH = "it is on `{branch}` at {commit}. The next run of a build starts from there"
 IN_FILE = "its work folder is in the files of the task, as `{file}`"
@@ -140,6 +149,8 @@ def fate(
         or (landing is not None and landing.nothing == NO_REPOSITORY)
     ):
         return ONLY_COPY
+    if run.role is Role.BUILDS and not cloned(run):
+        return LOOK  # nobody recorded whether it had a clone
     if landing is None:
         if build_to_land(runs) is None or not task.workflow.lands_in(task.stage):
             return LOOK
@@ -151,6 +162,11 @@ def fate(
     # A task lands once: what was built after that lands no more. And the work of a person who left may have gone on
     # without them, in a new build: theirs is what an admin takes over.
     return LOOK if anew or run.left_at is not None else GOES
+
+
+def _ended(run: Run) -> bool:
+    """Whether nothing of its person, who left, acts in the run's sandbox any more."""
+    return run.left_at is not None and run.stripped and not run.live
 
 
 def _finished(task: TaskInfo) -> bool:
@@ -232,11 +248,18 @@ class Closing:
         self._call_wait = call_wait
         # The runs whose sandbox holds work: when it was last looked into, and when its agent had ended then.
         self._looked: dict[str, tuple[datetime, datetime | None]] = {}
+        # The runs whose sandbox was not read: when, how long to wait then, and when its agent had ended.
+        self._unread: dict[str, tuple[datetime, timedelta, datetime | None]] = {}
         self._pending: dict[int, asyncio.Task[None]] = {}
         self._sweeping: asyncio.Task[None] | None = None
-        self._busy = 0  # the checks that run now (tests wait for them)
+        # The checks that run now (tests and shutdown wait for them), not those that wait to try again.
+        self._busy: set[object] = set()
+        # The agents of people who left that are being ended, by run, a few at once.
+        self._ending: dict[str, asyncio.Task[bool]] = {}
+        self._ends = asyncio.Semaphore(ENDS_AT_ONCE)
         # The take-overs that run, by task, and why the last one of a task did not end.
         self._taking: dict[int, asyncio.Task[TakeOver]] = {}
+        self._refused: dict[str, str] = {}  # by run, when the store did not take it
         self._looking: set[asyncio.Task[Look | None]] = set()
 
     # Once a task is settled
@@ -246,54 +269,45 @@ class Closing:
         background."""
         if (waits := self._pending.get(task_id)) is not None:
             waits.cancel()  # this one starts at once
-        self._busy += 1
-        job = asyncio.ensure_future(self._settle_soon(task_id))
+        check = object()
+        self._busy.add(check)
+        job = asyncio.ensure_future(self._settle_soon(task_id, check))
         self._pending[task_id] = job
 
         def over(done: asyncio.Task[None]) -> None:
+            self._busy.discard(check)  # also when it was cancelled before it started
             if self._pending.get(task_id) is done:
                 del self._pending[task_id]
 
         job.add_done_callback(over)
 
-    async def _settle_soon(self, task_id: int) -> None:
-        busy = True
-        try:
-            for wait in self._soon:
-                if wait:
-                    self._busy -= 1
-                    busy = False
-                    await asyncio.sleep(wait)
-                    self._busy += 1
-                    busy = True
-                try:
-                    if await self.settle_task(task_id):
-                        return
-                except Exception:
-                    log.exception("the sessions of #%s were not closed", task_id)
-        finally:
-            if busy:
-                self._busy -= 1
+    async def _settle_soon(self, task_id: int, check: object) -> None:
+        for wait in self._soon:
+            if wait:
+                self._busy.discard(check)
+                await asyncio.sleep(wait)
+                self._busy.add(check)
+            try:
+                if await self.settle_task(task_id):
+                    return
+            except Exception:
+                log.exception("the sessions of #%s were not closed", task_id)
 
     def sweep(self, project_ids: Iterable[int]) -> None:
         """Checks each project in the background, one at a time: what an event, a restart or an earlier failure left,
         and the tasks settled before their sessions closed at all. Nothing while the last sweep still runs."""
         if self._sweeping is not None and not self._sweeping.done():
             return
-        self._busy += 1
         self._sweeping = asyncio.ensure_future(self._sweep(list(project_ids)))
+        self._busy.add(self._sweeping)
+        self._sweeping.add_done_callback(self._busy.discard)
 
     async def _sweep(self, project_ids: Sequence[int]) -> None:
-        try:
-            for project_id in project_ids:
-                try:
-                    await self.settle(project_id)
-                except Exception:
-                    log.exception(
-                        "the sessions of project %s were not read", project_id
-                    )
-        finally:
-            self._busy -= 1
+        for project_id in project_ids:
+            try:
+                await self.settle(project_id)
+            except Exception:
+                log.exception("the sessions of project %s were not read", project_id)
 
     async def settled(self) -> None:
         """Waits for the checks that run now (tests, shutdown), not for those that wait to try again."""
@@ -303,7 +317,8 @@ class Closing:
     def stop(self) -> None:
         """The host stops: the checks end. The next sweep, there or here, does them."""
         jobs = (*self._pending.values(), *self._taking.values(), *self._looking)
-        for job in (*jobs, *filter(None, (self._sweeping,))):
+        ends = (*self._ending.values(), *filter(None, (self._sweeping,)))
+        for job in (*jobs, *ends):
             job.cancel()
 
     async def settle(self, project_id: int) -> bool:
@@ -328,10 +343,14 @@ class Closing:
         return done
 
     async def _settle_run(self, run_id: str, task_id: int) -> bool:
+        if task_id in self._taking:
+            return False  # its end settles the task
         read = await self._read(run_id, task_id)
         if read is None:
             return True
         run, what = read
+        if what.goes:
+            return await self._close(run, task_id, None)
         if what.why is Kept.ONLY_COPY:
             there = await self._there(run)
             if there is not False:
@@ -340,9 +359,9 @@ class Closing:
             found = await self._look(run)
             if found is not True:
                 return found is False  # not read: again soon
-        elif not what.goes:
+        else:
             return True
-        return await self._close(run, task_id)
+        return await self._close(run, task_id, what)
 
     async def _read(self, run_id: str, task_id: int) -> tuple[Run, Fate] | None:
         """The run and what becomes of its sandbox, all read now. None when there is nothing to close. A read that
@@ -372,6 +391,13 @@ class Closing:
                 and self._clock() - at < self._look_again
             ):
                 return False
+        tried, wait, end = self._unread.get(run.id, (None, UNREAD_AGAIN[0], None))
+        if tried is None or end != run.ended_at:
+            wait = UNREAD_AGAIN[0]
+        elif self._clock() - tried < wait:
+            return None
+        else:
+            wait = min(wait * 2, UNREAD_AGAIN[1])
         found = await self.look(run)
         kept = None
         if found is None:
@@ -380,7 +406,9 @@ class Closing:
             kept = Kept.UNPUSHED if found.clone else Kept.ONLY_COPY
         await self._engine.note_kept(run.id, kept)
         if found is None:
+            self._unread[run.id] = self._clock(), wait, run.ended_at
             return None
+        self._unread.pop(run.id, None)
         if found.work:
             self._looked[run.id] = self._clock(), run.ended_at
         return not found.work
@@ -405,34 +433,47 @@ class Closing:
             log.info("the sandbox of %s was not read: %s", run.id, unread)
             return None
 
-    async def _close(self, run: Run, task_id: int) -> bool:
+    async def _close(self, run: Run, task_id: int, looked: Fate | None) -> bool:
+        """`looked`: the fate that the look into the sandbox answered; None when it goes with no look."""
+        again_soon = False
+
         async def still() -> bool:
             """Under the engine's lock, so that no resume of the run starts meanwhile: is it still to close? A look is
-            good only while the agent did not run since."""
+            good only for what it answered, and only while the agent did not run since."""
+            nonlocal again_soon
+            if task_id in self._taking:
+                again_soon = True
+                return False
             again = await self._read(run.id, task_id)
             if again is None:
                 return False
             now, what = again
-            return what.goes or (what.look and now.ended_at == run.ended_at)
+            if what.goes or (what == looked and now.ended_at == run.ended_at):
+                return True
+            again_soon = what.look
+            return False
 
         try:
             closed = await self._engine.close_session(run.id, still)
         except SessionFailed as failed:
             log.warning("the session of %s was not closed: %s", run.id, failed)
             return False
-        if closed:
+        if closed and not again_soon:
             self._looked.pop(run.id, None)
-        return closed
+            self._unread.pop(run.id, None)
+        return closed and not again_soon
 
     # The people who left
 
     async def check_people(self, project_ids: Iterable[int]) -> None:
         """Each person of a run whose session is not closed: one with no role left in the workspace has their agent
         stopped and their keys taken away, until none is left; one who came back has their runs back. A role that is
-        not read changes nothing."""
+        not read changes nothing. Each run ends by itself, so that one that takes long holds up no other person, nor
+        the next check; what becomes of its sandbox is settled after, in the background."""
         if self._member is None:
             return
         roles: dict[str, bool | None] = {}
+        ends: set[asyncio.Task[bool]] = set()
         for project_id in project_ids:
             try:
                 runs = await self._runs.of_project(project_id)
@@ -448,18 +489,18 @@ class Closing:
                 if person not in roles:
                     roles[person] = await self._has_role(person)
                 has_role = roles[person]
-                if has_role is None:
-                    continue
-                try:
-                    if has_role:
-                        if run.left_at is not None:
-                            await self._engine.person_back(run.id)
-                    else:
-                        await self._person_left(run)
-                except Exception:
-                    log.exception(
-                        "the run %s of a person who left was not ended", run.id
-                    )
+                if has_role is None or run.task_id in self._taking:
+                    continue  # a take-over ends the run itself, and takes away what it lent
+                if not has_role:
+                    if run.id not in self._ending and not _ended(run):
+                        ends.add(self._end_soon(run))
+                elif run.left_at is not None and run.id not in self._ending:
+                    try:
+                        await self._engine.person_back(run.id)
+                    except Exception:
+                        log.exception("the run %s was not given back", run.id)
+        if ends:
+            await asyncio.wait(ends, timeout=self._call_wait)
 
     async def _person_of(self, run: Run) -> str | None:
         """The owner of the session of a run stored before it named its person; None when it can't be read."""
@@ -481,9 +522,28 @@ class Closing:
             log.exception("the role of %s was not read", person)
             return None
 
-    async def _person_left(self, run: Run) -> None:
-        if await self._end_for(run):
-            await self._settle_run(run.id, run.task_id)
+    def _end_soon(self, run: Run) -> asyncio.Task[bool]:
+        async def end() -> bool:
+            try:
+                async with self._ends:
+                    ended = await self._end_for(run)
+            except Exception:
+                log.exception("the run %s of a person who left was not ended", run.id)
+                return False
+            if ended:
+                self.task_settled(run.task_id)
+            return ended
+
+        job = asyncio.ensure_future(end())
+        self._ending[run.id] = job
+        self._busy.add(job)
+
+        def over(done: asyncio.Task[bool]) -> None:
+            self._busy.discard(done)
+            del self._ending[run.id]
+
+        job.add_done_callback(over)
+        return job
 
     async def _end_for(self, run: Run) -> bool:
         """Whether nothing of the person who left acts there any more: their agent is stopped, and their keys, logins
@@ -525,7 +585,7 @@ class Closing:
                 what.why or run.kept,
                 left,
                 taking=left and task_id in self._taking,
-                refused=run.not_taken if left else None,
+                refused=run.not_taken or self._refused.get(run.id) if left else None,
             )
             if look:
                 found.append(stays)
@@ -538,13 +598,15 @@ class Closing:
             return found
 
         async def only_copy(kept: KeptSandbox) -> KeptSandbox:
+            known = True if kept.why is Kept.ONLY_COPY else None
+            if task_id in self._taking:
+                return dataclasses.replace(kept, only_copy=known)
             # A sandbox that takes long to start is looked into all the same, and stops again: only the answer is late.
             job = asyncio.ensure_future(self.look(kept.run))
             self._looking.add(job)
             job.add_done_callback(self._looking.discard)
             done, _ = await asyncio.wait({job}, timeout=self._call_wait)
             seen = job.result() if done else None
-            known = True if kept.why is Kept.ONLY_COPY else None
             return dataclasses.replace(
                 kept, only_copy=known if seen is None else bool(seen.work)
             )
@@ -572,6 +634,7 @@ class Closing:
                 del self._taking[task_id]
             if not done.cancelled():
                 done.exception()  # the caller, or the run, says it
+                self.task_settled(task_id)  # what waited for its end
 
         job.add_done_callback(over)
         done, _ = await asyncio.wait({job}, timeout=self._call_wait)
@@ -588,14 +651,22 @@ class Closing:
         run = next((r for r in left if r.role is Role.BUILDS), next(iter(left), None))
         if run is None or run.session_id is None or run.person is None:
             raise TakeOverRefused(NONE_KEPT.format(task=task_id))
+        if ends := [self._ending[r.id] for r in left if r.id in self._ending]:
+            # A check that takes the keys away would take the credential of the push too.
+            await asyncio.wait(ends)
+            run = await self._runs.get(run.id) or run
+        self._refused.pop(run.id, None)
         await self._engine.not_taken(run.id, None)
         try:
             return await self._take(task_id, taker, run, left, sandboxes, member)
         except TakeOverRefused as refusal:
-            self._taking.pop(
-                task_id, None
-            )  # the page that reads the refusal can ask again
-            await self._engine.not_taken(run.id, str(refusal))
+            # The page that reads the refusal can ask again.
+            self._taking.pop(task_id, None)
+            try:
+                await self._engine.not_taken(run.id, str(refusal))
+            except Exception:
+                log.exception("could not record why #%s was not taken over", task_id)
+                self._refused[run.id] = str(refusal)
             raise
 
     async def _take(
@@ -642,15 +713,22 @@ class Closing:
         except Exception as error:
             log.warning("#%s was not taken over", task_id, exc_info=True)
             raise TakeOverRefused(NOT_NOW) from error
-        await self._hand_over(task_id, taker.person)
-        # Saved, and read back: nothing is only in the old sandbox any more. One that holds more stays.
-        if not taken.left:
-            await self._engine.work_saved(run.id, file or taken.commit or NOTHING)
+        try:
+            await self._hand_over(task_id, taker.person)
+            # Saved, and read back: nothing is only in the old sandbox any more. One that holds more stays.
+            if not taken.left:
+                await self._engine.work_saved(run.id, file or taken.commit or NOTHING)
+        except Exception as error:
+            log.warning("#%s was saved and not handed over", task_id, exc_info=True)
+            raise TakeOverRefused(SAVED_ONLY) from error
         for other in left:
             if other.id != run.id and not other.live:
                 seen = await self.look(other)
                 if seen is not None and not seen.work:
-                    await self._engine.work_saved(other.id, NOTHING)
+                    try:
+                        await self._engine.work_saved(other.id, NOTHING)
+                    except Exception:
+                        log.exception("%s was not recorded as empty", other.id)
         where = (
             IN_FILE.format(file=file)
             if file is not None
@@ -664,5 +742,4 @@ class Closing:
             await self._tasks.add_note(task_id, note)
         except Exception:
             log.exception("could not note that #%s was taken over", task_id)
-        self.task_settled(task_id)
         return TakeOver(run, taken.commit, file, taken.left)

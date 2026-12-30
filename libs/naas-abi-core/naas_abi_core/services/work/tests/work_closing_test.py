@@ -168,6 +168,29 @@ def test_an_administrator_takes_the_work_over_and_gets_no_session(world, project
     assert str(task_id) in repr(event.__dict__)
 
 
+def test_a_second_try_adds_no_second_archive(world, project, monkeypatch):
+    task_id, _ = _left_behind(world, project)
+
+    async def served() -> Any:
+        return (await world.work.host.workspace(WS)).closing
+
+    closing = world.work.host.run(served)
+
+    async def fails(*_: Any) -> None:
+        raise ConnectionError("the store does not answer")
+
+    monkeypatch.setattr(closing, "_hand_over", fails)
+    with world.as_("ada"), pytest.raises(WorkInvalid, match="is saved"):
+        world.work.take_over_work(task_id)
+    [kept] = _kept(world, task_id)
+    assert "is saved" in kept.refused
+    monkeypatch.undo()
+    with world.as_("ada"):
+        taken = world.work.take_over_work(task_id)
+        files = world.work.get_task(task_id).files
+    assert [f.name for f in files] == [taken.file]
+
+
 def test_a_member_does_not_take_work_over(world, project):
     task_id, session_id = _left_behind(world, project)
     with world.as_("max"), pytest.raises(WorkRefused, match="administrator"):

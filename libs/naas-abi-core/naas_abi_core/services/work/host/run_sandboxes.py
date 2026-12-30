@@ -6,17 +6,24 @@ container of the session's start: never on behalf of its person, who may have no
 who has none on a personal sandbox. The checks of the caller come before (`WorkService.take_over`).
 
 **The sandbox is its person's, so nothing in it is trusted.** Each command runs with a clean environment, the image's
-own programs, and no git settings of the person or of the clone: the save reads the clone's objects and files into a
-git folder of its own, so no hook, filter, monitor or credential helper of the clone runs. For the one push of a save,
-the sandbox holds a git credential of the admin (`lend_git_credential`), whose value no process sees. Every other
-process of the sandbox is frozen meanwhile. The credential is taken away before anything else of the clone is read.
+own programs, and no git settings of the person: the files are read into a git folder of the script's own, so no hook,
+filter, monitor or credential helper of the clone, or of a repository nested in it, runs. Git reads the clone's settings
+for its commits and its list of files alone; it then fetches nothing (`ENVIRONMENT`), so a remote that they name starts
+no program either.
+
+A save has two steps. `PREPARE` reads all that it takes of the clone, with every other process of the sandbox frozen.
+Only then does the sandbox get a git credential of the admin (`lend_git_credential`), whose value no process sees, and
+`SAVE` pushes from a repository of its own: no git command reads the clone's settings while the credential is there. It
+is taken away before anything else of the clone is read.
 
 **What counts as work**: files of the clone that differ from its last commit or that git does not track, commits of a
-branch, of a detached head or of a stash that no remote branch holds, and the same in a repository nested in the clone
-and in each other work tree. Files that git ignores, tags, and files next to the clone do not count. In a sandbox with
-no clone, every file of the home counts, but for the agent's own (`AGENTS_OWN`).
+branch, of the head of each work tree or of a stash that no remote branch holds, and the same in a repository nested in
+the clone. A file that git ignores counts once it was added (`git add -f`). Files that git ignores, tags, files next to
+the clone, and what was only staged (its file is gone since, or is another now) do not count. In a sandbox with no
+clone, every file of the home counts, but for the agent's own (`AGENTS_OWN`).
 
-A sandbox that is stopped starts for the command, and stops again after it."""
+A sandbox that is stopped starts for the command, and stops again once nobody uses it: an agent that took it meanwhile
+keeps it (`CodingEnvironmentService.borrow`)."""
 
 from __future__ import annotations
 
@@ -36,9 +43,8 @@ from naas_abi_core.engine.call_context import (
     use_call_context,
     user,
 )
+from naas_abi_core.services.agent_session.AgentSessionPorts import LIVE_STATES
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
-    PHASE_ERROR,
-    PHASE_RUNNING,
     WorkspaceNotFoundError,
     repository_folder,
 )
@@ -62,6 +68,10 @@ ENVIRONMENT = {
     "GIT_CONFIG_SYSTEM": "/dev/null",
     "GIT_CONFIG_NOSYSTEM": "1",
     "GIT_TERMINAL_PROMPT": "0",
+    # A clone's settings can name a program as the way to a remote (`ext::`, an ssh command), and a missing object can
+    # make git fetch it: no way is allowed, but the one of the push itself (`SAVE`).
+    "GIT_NO_LAZY_FETCH": "1",
+    "GIT_ALLOW_PROTOCOL": "none",
 }
 READY_SECONDS = 180.0
 COMMAND_SECONDS = 120.0
@@ -100,34 +110,71 @@ AGENTS_OWN = frozenset(
     )
 )
 
+# What `LOOK` and `PREPARE` begin with.
+READ = r"""set -eu
+safe() { git -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@"; }
+head_of() { (cd "$1" && safe rev-parse --quiet --verify 'HEAD^{commit}'); }
+paths() { sed -z 's/^[^\t]*\t//' "$1"; }
+# The files of the work tree $1 as they are, in the index of a new repository $2; $3 its last commit ("" for none).
+index() {
+  objects=$(cd "$1" && cd "$(safe rev-parse --git-common-dir)" && pwd)/objects
+  (cd "$1" && safe ls-files --stage -z) > "$2.tracked"
+  git init --quiet --bare "$2"
+  printf '%s\n' "$objects" > "$2/objects/info/alternates"
+  git --git-dir="$2" config core.bare false
+  (
+    export GIT_DIR="$2" GIT_WORK_TREE="$1" GIT_INDEX_FILE="$2/index"
+    cd "$1"
+    if [ -n "$3" ]; then git read-tree "$3"; fi
+    # Git runs `git status` in each submodule of the index, with the settings of that one: they leave the index first.
+    # The `add` finds those that are there again, as nested repositories; an empty one is as it was.
+    git ls-files --stage -z > "$2.index"
+    grep -az '^160000 ' "$2.index" > "$2.modules" || [ $? = 1 ]
+    paths "$2.modules" | git update-index -z --force-remove --stdin
+    git -c advice.addEmbeddedRepo=false add -A -- .
+    xargs -0 -r sh -c 'for m; do
+      p=${m#*"$(printf "\t")"}; if [ -d "$p" ] && [ -z "$(ls -A "$p")" ]; then printf "%s\0" "$m"; fi
+    done' sh < "$2.modules" > "$2.empty"
+    git update-index -z --index-info < "$2.empty"
+    # What the clone tracks and git ignores: added with `-f`, and not committed.
+    grep -azv '^160000 ' "$2.tracked" > "$2.files" || [ $? = 1 ]
+    paths "$2.files" | sort -zu > "$2.theirs"
+    git ls-files -z | sort -zu > "$2.ours"
+    comm -z -23 "$2.theirs" "$2.ours" | xargs -0 -r sh -c 'for p; do
+      if [ -f "$p" ] || [ -L "$p" ]; then printf "%s\0" "$p"; fi
+    done' sh > "$2.forced"
+    git update-index -z --add --stdin < "$2.forced"
+  )
+}
+"""
+
 # One line for each thing found, `<kind> <count> <path>`; `end` last, so that an answer cut short is never "nothing".
 # $1 the clone; $2 a new folder; $3 the commit of the clone that is on the forge already, with its files ("" for none).
-LOOK = r"""set -eu
-clone=$1 own=$2 saved=$3
+LOOK = (
+    READ
+    + r"""clone=$1 own=$2 saved=$3
 [ -e "$clone/.git" ] || { echo "none 0 ."; echo end; exit 0; }
 mkdir -m 700 "$own"; trap 'rm -rf "$own"' EXIT
 n=0
-safe() { git -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@"; }
 files() {
-  # The tree of the files as they are, against the last commit, with none of the clone's settings.
   n=$((n+1)); at=$own/$n
-  objects=$(cd "$1" && cd "$(safe rev-parse --git-common-dir)" && pwd)/objects
-  git init --quiet --bare "$at"
-  printf '%s\n' "$objects" > "$at/objects/info/alternates"
-  git --git-dir="$at" config core.bare false
-  head=$(cd "$1" && safe rev-parse --quiet --verify 'HEAD^{commit}' || true)
+  head=$(head_of "$1" || true)
+  index "$1" "$at" "$head"
   (
-    export GIT_DIR="$at" GIT_WORK_TREE="$1" GIT_INDEX_FILE="$at/index"
-    cd "$1"
-    if [ -n "$head" ]; then git read-tree "$head"; fi
-    git -c advice.addEmbeddedRepo=false add -A -- . 2> /dev/null
+    export GIT_DIR="$at" GIT_INDEX_FILE="$at/index"
     if [ -n "$head" ]; then git diff-index --cached --name-only "$head" --; else git ls-files; fi > "$at/changed"
   )
   count=$(wc -l < "$at/changed")
   [ "$count" -eq 0 ] || echo "files $count $1"
 }
 commits() {
-  tips=$(cd "$1" && { safe rev-parse --quiet --verify 'HEAD^{commit}' || true; safe for-each-ref --format='%(objectname)' refs/heads; })
+  # The branches, and the head of each work tree: a tree whose folder is gone still has its head here.
+  (cd "$1" && safe worktree list --porcelain) > "$own/heads"
+  tips=$(
+    head_of "$1" || true
+    sed -n 's/^HEAD //p' "$own/heads" | grep -v '^0*$' || true
+    cd "$1" && safe for-each-ref --format='%(objectname)' refs/heads
+  )
   if [ -n "$tips" ]; then
     count=$(cd "$1" && safe rev-list --count $tips --not --remotes $2)
     [ "$count" -eq 0 ] || echo "commits $count $1"
@@ -152,23 +199,32 @@ while IFS= read -r inner; do
 done < "$own/nested"
 echo end
 """
+)
 
-# $1 the clone, $2 the forge's URL, $3 the branch, $4 the token's user, $5 a new folder, $6 the message
-SAVE = r"""set -eu
-clone=$1 url=$2 branch=$3 user=$4 own=$5 message=$6
-cd /
-real=$(git -c core.fsmonitor=false -c core.hooksPath=/dev/null --git-dir="$clone/.git" rev-parse --verify 'HEAD^{commit}')
+# The first step of a save, before the sandbox gets the credential of the push: `ready <last commit> <tree>`.
+# $1 the clone, $2 a new folder, which stays for `SAVE`
+PREPARE = (
+    READ
+    + r"""clone=$1 own=$2
+real=$(head_of "$clone")
 mkdir -m 700 "$own"
-trap 'rm -rf "$own"' EXIT
-git init --quiet --bare "$own/repo"
-printf '%s\n' "$clone/.git/objects" > "$own/repo/objects/info/alternates"
-export GIT_DIR="$own/repo" GIT_WORK_TREE="$clone" GIT_INDEX_FILE="$own/index"
-git config core.bare false
-cd "$clone"
-git read-tree "$real"
-git -c advice.addEmbeddedRepo=false add -A -- .
-tree=$(git write-tree)
-cd /
+index "$clone" "$own/work" "$real"
+tree=$(GIT_DIR="$own/work" GIT_INDEX_FILE="$own/work/index" git write-tree)
+printf 'ready %s %s\n' "$real" "$tree"
+"""
+)
+
+# The second one: from a repository of its own, which has the objects of the first, and never the clone's settings.
+# $1 the forge's URL, $2 the branch, $3 the token's user, $4 the folder of `PREPARE`, $5 the message, $6 the clone's
+# last commit, $7 the tree of its files
+SAVE = r"""set -eu
+url=$1 branch=$2 user=$3 own=$4 message=$5 real=$6 tree=$7
+cd "$own"
+git init --quiet --bare "$own/push"
+printf '%s\n' "$own/work/objects" > "$own/push/objects/info/alternates"
+export GIT_DIR="$own/push"
+case $url in *://*) GIT_ALLOW_PROTOCOL=${url%%://*};; *) GIT_ALLOW_PROTOCOL=file;; esac
+export GIT_ALLOW_PROTOCOL
 remote() { git -c "credential.helper=!f() { test \"\$1\" = get || exit 0; echo username=$user; echo \"password=\$ABI_GIT_TOKEN\"; }; f" "$@"; }
 new=
 if [ "$tree" = "$(git rev-parse "$real^{tree}")" ]; then new=$real
@@ -178,8 +234,9 @@ elif remote fetch --quiet --no-tags "$url" "refs/heads/$branch:refs/tip" 2>/dev/
 fi
 [ -n "$new" ] || new=$(git commit-tree "$tree" -p "$real" -m "$message")
 remote push --quiet "$url" "$new:refs/heads/$branch"
-printf 'saved %s %s\n' "$new" "$real"
+printf 'saved %s\n' "$new"
 """
+CLEAR = r"""rm -rf -- "$1" """
 
 # Freezes each other process of the sandbox (pid 1 is its runtime), until two passes in a row find none that runs. The
 # processes that started this script stay: they give its end to the gateway. No process can make itself one of them.
@@ -210,7 +267,7 @@ THAW = r"""for d in /proc/[0-9]*; do
 done; exit 0"""
 # The entries of the home, each ended by a NUL.
 ENTRIES = r"""cd "$1" && find . -mindepth 1 -maxdepth 1 -printf '%f\0'"""
-PACK = r"""cd "$1" && shift && exec tar --create --gzip --file=- -- "$@" """
+PACK = r"""cd "$1" && shift && exec tar --create --gzip --sort=name --file=- -- "$@" """
 
 NOT_HERE = "this engine runs no sandboxes"
 TOO_LARGE = (
@@ -384,10 +441,13 @@ class EngineRunSandboxes:
             raise TakeOverRefused(
                 NO_GIT.format(repository=repository, why=refused)
             ) from refused
+        own = _new_folder()
         try:
-            code, *_ = await self._run(session, FREEZE)
-            if code != 0:
-                raise SandboxUnread("its processes did not stop")
+            await self._freeze(session)
+            real, tree = await self._prepare(session, own)
+            # Nothing of the clone ran in that. Should a git to come run something of it all the same, it is frozen
+            # too before the credential is there.
+            await self._freeze(session)
             try:
                 loan = await self._call(
                     session,
@@ -398,12 +458,13 @@ class EngineRunSandboxes:
                 code, out, said, _ = await self._run(
                     session,
                     SAVE,
-                    self._clone(session),
                     loan.url,
                     branch,
                     loan.username,
-                    _new_folder(),
+                    own,
                     message,
+                    real,
+                    tree,
                     env={
                         "GIT_AUTHOR_NAME": taker.name,
                         "GIT_AUTHOR_EMAIL": taker.email,
@@ -415,17 +476,35 @@ class EngineRunSandboxes:
             finally:
                 await self._take_back(session)
         finally:
+            await self._run_quietly(session, CLEAR, own)
             await self._run_quietly(session, THAW)
         words = out.decode("utf-8", "replace").split()
-        if code == 0 and len(words) == 3 and words[0] == "saved":
-            return words[1], words[2]
+        if code == 0 and len(words) == 2 and words[0] == "saved":
+            return words[1], real
         log.warning("work: the save of %s ended with %s: %s", session.id, code, said)
         if "non-fast-forward" in said or "fetch first" in said:
             raise TakeOverRefused(MOVED_ON.format(branch=branch))
         if "rejected" in said or "403" in said or "denied" in said.lower():
-            why = said.strip().splitlines()[-1][:200].rstrip(".")
-            raise TakeOverRefused(NOT_PUSHED.format(branch=branch, why=why))
+            raise TakeOverRefused(NOT_PUSHED.format(branch=branch, why=_reason(said)))
         raise SandboxUnread("the push did not end")
+
+    async def _freeze(self, session: Any) -> None:
+        code, *_ = await self._run(session, FREEZE)
+        if code != 0:
+            raise SandboxUnread("its processes did not stop")
+
+    async def _prepare(self, session: Any, own: str) -> tuple[str, str]:
+        """The clone's last commit, and the tree of its files as they are."""
+        code, out, said, _ = await self._run(
+            session, PREPARE, self._clone(session), own, timeout=SAVE_SECONDS
+        )
+        words = out.decode("utf-8", "replace").split()
+        if code != 0 or len(words) != 3 or words[0] != "ready":
+            log.warning(
+                "work: the read of %s ended with %s: %s", session.id, code, said
+            )
+            raise SandboxUnread("its work was not read")
+        return words[1], words[2]
 
     async def _take_back(self, session: Any) -> None:
         """The admin's credential leaves the sandbox, whatever became of the push: asked a few times, and shielded from
@@ -509,22 +588,33 @@ class EngineRunSandboxes:
             yield False
             return
 
-        def wake(service: Any) -> bool:
-            status = service.get_status(workspace_id=environment)
-            if status.phase == PHASE_RUNNING and status.agent_ready:
-                return False
-            if status.phase == PHASE_ERROR:
-                service.stop(workspace_id=environment)
-            woken = status.phase != PHASE_RUNNING
-            if woken:
-                service.start(workspace_id=environment)
-            service.wait_until_ready(
-                workspace_id=environment, timeout_seconds=self._ready
-            )
-            return woken
+        def borrow(service: Any) -> None:
+            service.borrow(workspace_id=environment)
+            try:
+                service.wait_until_ready(
+                    workspace_id=environment, timeout_seconds=self._ready
+                )
+            except BaseException:
+                give_back(service)
+                raise
+
+        def idle() -> bool:
+            """Whether no agent is live in it, as its session says now: when that is not read, it stays up."""
+            with as_service_account(WORK_ACCOUNT):
+                return self._sessions.get(session.id).state not in LIVE_STATES
+
+        def give_back(service: Any) -> None:
+            try:
+                service.give_back(workspace_id=environment, idle=idle)
+            except Exception:
+                log.warning(
+                    "work: the sandbox %s was not stopped again",
+                    environment,
+                    exc_info=True,
+                )
 
         try:
-            woken = await self._call(session, wake)
+            await self._call(session, borrow)
         except WorkspaceNotFoundError:
             yield False
             return
@@ -535,17 +625,7 @@ class EngineRunSandboxes:
         try:
             yield True
         finally:
-            if woken:
-                try:
-                    await self._call(
-                        session, lambda service: service.stop(workspace_id=environment)
-                    )
-                except Exception:
-                    log.warning(
-                        "work: the sandbox %s was not stopped again",
-                        environment,
-                        exc_info=True,
-                    )
+            await self._call(session, give_back)
 
     def _engine(self, session: Any) -> CallContext:
         return CallContext(
@@ -628,11 +708,12 @@ class EngineRunSandboxes:
             cut,
         )
 
-    async def _run_quietly(self, session: Any, script: str) -> None:
+    async def _run_quietly(self, session: Any, script: str, *arguments: str) -> None:
         try:
-            await self._run(session, script)
+            await self._run(session, script, *arguments)
         except SandboxUnread:
-            log.warning("work: the processes of %s stay frozen", session.id)
+            what = "processes stay frozen" if script == THAW else "copy stays"
+            log.warning("work: after the save of %s, its %s", session.id, what)
 
 
 def _is_work(name: str) -> bool:
@@ -643,6 +724,23 @@ def _is_work(name: str) -> bool:
 def _new_folder() -> str:
     # In the sandbox, not on the host; the script makes it, for itself alone.
     return f"/tmp/abi-work-{secrets.token_hex(8)}"  # nosec B108
+
+
+def _reason(said: str) -> str:
+    """Why the forge refused a push, in its own words: what it wrote (`remote: …`), and what git says of the branch
+    (`! [remote rejected] … (reason)`)."""
+    lines = [line.strip() for line in said.splitlines() if line.strip()]
+    why = [
+        words
+        for line in lines
+        if line.startswith("remote:") and (words := line[len("remote:") :].strip())
+    ]
+    for line in lines:
+        if "rejected]" in line and line.endswith(")") and "(" in line:
+            why.append(line[line.rindex("(") + 1 : -1])
+    text = "; ".join(words.rstrip(".") for words in why) or (lines[-1] if lines else "no reason")
+    clean = "".join(c if c.isprintable() else "?" for c in text).rstrip(".")
+    return clean if len(clean) <= 400 else f"{clean[:399]}…"
 
 
 def _shown(name: str) -> str:

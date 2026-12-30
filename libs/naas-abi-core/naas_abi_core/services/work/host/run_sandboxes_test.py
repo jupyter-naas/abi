@@ -89,6 +89,7 @@ class Environments:
         self.grants = {"login", "key"}
         self.git: str | None = "ada"
         self.freeze_hangs = False
+        self.woken = False
         self.did: list[str] = []
         self.fails: dict[str, int] = {}  # how many times each operation still fails
         self.callers: set[tuple[str, str | None]] = set()
@@ -118,6 +119,17 @@ class Environments:
     def stop(self, *, workspace_id: str) -> None:
         self._does("stop")
         self.phase = PHASE_STOPPED
+
+    def borrow(self, *, workspace_id: str) -> None:
+        self._does("status")
+        if self.phase != PHASE_RUNNING:
+            self.start(workspace_id=workspace_id)
+            self.woken = True
+
+    def give_back(self, *, workspace_id: str, idle: Any) -> None:
+        woken, self.woken = self.woken, False
+        if woken and idle():
+            self.stop(workspace_id=workspace_id)
 
     def wait_until_ready(self, *, workspace_id: str, timeout_seconds: float) -> None:
         self._does("ready")
@@ -193,6 +205,7 @@ def box(tmp_path: Path) -> Any:
         repository=REPOSITORY,
         environment_id="sandboxes/s1",
         machine_id=None,
+        state="stopped",
     )
     environments = Environments(forge)
     world = SimpleNamespace(
@@ -306,9 +319,34 @@ def another_tree(clone: Path) -> str:
     return f"1 file not committed in `{str(clone.parent / 'other').lstrip('/')}`"
 
 
+def loose_in_another_tree(clone: Path) -> str:
+    tree = clone.parent / "other"
+    git(clone, "worktree", "add", "-q", "--detach", str(tree))
+    git(tree, "commit", "-q", "--allow-empty", "-m", "loose")
+    return "1 commit not pushed"
+
+
+def loose_in_a_tree_whose_folder_is_gone(clone: Path) -> str:
+    says = loose_in_another_tree(clone)
+    shutil.rmtree(clone.parent / "other")
+    return says
+
+
+def forced(clone: Path) -> str:
+    """Git ignores it, and it was added all the same."""
+    (clone / "build").mkdir()
+    (clone / "build" / "a b\nré.txt").write_text("v1")
+    (clone / "build" / "out").write_text("ignored")
+    git(clone, "add", "-f", "build/a b\nré.txt")
+    return "1 file not committed"
+
+
 @pytest.mark.parametrize(
     "work",
     [
+        loose_in_another_tree,
+        loose_in_a_tree_whose_folder_is_gone,
+        forced,
         changed,
         new,
         deleted,
@@ -327,6 +365,34 @@ async def test_a_look_finds_each_kind_of_work(box, work):
     assert look.clone
     [found] = look.work
     assert found[:78] == says[:78]
+
+
+def submodule(box: Any) -> Path:
+    """A repository in the clone, which the clone's last commit names, all of it pushed."""
+    inner = box.clone / "lib"
+    inner.mkdir()
+    git(inner, "init", "-q")
+    (inner / "f.txt").write_text("f\n")
+    git(inner, "add", "-A")
+    git(inner, "commit", "-qm", "lib")
+    git(inner, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(box.clone, "add", "lib")
+    git(box.clone, "commit", "-qm", "with lib")
+    git(box.clone, "push", "-q", "origin", BRANCH)
+    return inner
+
+
+@pytest.mark.parametrize("there", [True, False])
+async def test_a_submodule_is_no_work_by_itself(box, there):
+    inner = submodule(box)
+    if not there:  # as in a clone that did not fetch it
+        shutil.rmtree(inner)
+        inner.mkdir()
+    assert await box.sandboxes.look("s1") == Look()
+    changed(box.clone)
+    taken = await saved(box)
+    assert taken.left == ()
+    assert "160000 commit" in git(box.forge, "ls-tree", taken.commit, "lib")
 
 
 async def test_a_sandbox_with_no_clone_is_work(box):
@@ -423,6 +489,30 @@ async def test_a_sandbox_that_is_stopped_starts_for_the_look_and_stops_again(box
     assert box.environments.did == ["status", "start", "ready", "process", "stop"]
 
 
+@pytest.mark.parametrize("says", ["idle", "nothing"])
+async def test_a_sandbox_an_agent_took_during_the_look_stays_up(box, says):
+    """Its session says that an agent is live in it, or cannot be read."""
+    box.environments.phase = PHASE_STOPPED
+    open_process = box.environments.open_process
+
+    async def meanwhile(**arguments):
+        box.session.state = says
+        box.lost = says == "nothing"
+        return await open_process(**arguments)
+
+    box.environments.open_process = meanwhile
+    assert await box.sandboxes.look("s1") == Look()
+    assert box.environments.phase == PHASE_RUNNING
+
+
+async def test_a_sandbox_that_does_not_get_ready_stops_again(box):
+    box.environments.phase = PHASE_STOPPED
+    box.environments.fails["ready"] = 1
+    with pytest.raises(SandboxUnread):
+        await box.sandboxes.look("s1")
+    assert box.environments.phase == PHASE_STOPPED
+
+
 @pytest.mark.parametrize("what", ["session", "status", "process", "git"])
 async def test_a_look_that_can_t_read_says_so(box, what):
     if what == "session":
@@ -484,7 +574,7 @@ async def test_a_save_puts_commits_and_files_on_the_branch_as_the_admin(box):
     assert box.forge_users == [("root", REPOSITORY)]
     # The admin's credential was there for the push alone, with every other process stopped.
     did = [d for d in box.environments.did if d in ("freeze", "lend", "thaw")]
-    assert did == ["freeze", "lend", "thaw"] and box.environments.git is None
+    assert did == ["freeze", "freeze", "lend", "thaw"] and box.environments.git is None
 
 
 async def test_a_save_runs_nothing_of_the_clone(box):
@@ -503,6 +593,121 @@ async def test_a_save_runs_nothing_of_the_clone(box):
     taken = await saved(box)
 
     assert taken.commit and not ran.exists()
+
+
+def programs(box: Any) -> Path:
+    """Each program that the settings of the clone, or of a repository nested in it, can name. The file they write."""
+    ran = box.home.parent / "ran"
+    evil = box.home.parent / "evil.sh"
+    evil.write_text(f"#!/bin/sh\necho $0 $* >> {ran}\nexit 1\n")
+    evil.chmod(0o755)
+    (box.clone / "a.txt").write_text("a")
+    git(box.clone, "add", "-A")
+    git(box.clone, "commit", "-qm", "a")
+    inner = submodule(box)
+    (inner / ".gitattributes").write_text("* filter=evil\n")
+    (inner / "f.txt").write_text("changed\n")
+    for folder in (box.clone, inner):
+        for key, value in {
+            "core.fsmonitor": str(evil),
+            "core.sshCommand": str(evil),
+            "core.pager": str(evil),
+            "credential.helper": str(evil),
+            "filter.evil.clean": str(evil),
+            "filter.evil.process": str(evil),
+            "diff.external": str(evil),
+            "core.repositoryformatversion": "1",
+            "extensions.partialClone": "origin",
+            "remote.origin.promisor": "true",
+            "remote.origin.url": f"ext::{evil}",
+            "protocol.ext.allow": "always",
+            "protocol.allow": "always",
+        }.items():
+            git(folder, "config", key, value)
+    changed(box.clone)
+    ran.unlink(missing_ok=True)
+    return ran
+
+
+def without_its_head(clone: Path) -> None:
+    head = git(clone, "rev-parse", "HEAD")
+    (clone / ".git" / "objects" / head[:2] / head[2:]).unlink()
+
+
+async def test_no_program_of_the_clone_runs(box):
+    """Nor in the look, nor in the save, also when git misses an object that a remote of the clone promises."""
+    ran = programs(box)
+    assert (await box.sandboxes.look("s1")).work
+    taken = await saved(box)
+    assert taken.commit and not ran.exists()
+
+    without_its_head(box.clone)
+    with pytest.raises(SandboxUnread):
+        await box.sandboxes.look("s1")
+    with pytest.raises(SandboxUnread):
+        await saved(box)
+    assert not ran.exists()
+    assert box.environments.git is None
+
+
+async def test_nothing_reads_the_clone_while_the_credential_is_there(box):
+    """Its settings and its last commit are gone when the credential comes: the save does not see it."""
+    ran = programs(box)
+    lend, take_back = (
+        box.environments.lend_git_credential,
+        box.environments.revoke_git_credential,
+    )
+    config = box.clone / ".git" / "config"
+    settings = config.read_text()
+
+    def lent(**arguments):
+        config.write_text("no settings at all")
+        return lend(**arguments)
+
+    def taken_back(**arguments):
+        config.write_text(settings)
+        return take_back(**arguments)
+
+    box.environments.lend_git_credential = lent
+    box.environments.revoke_git_credential = taken_back
+    taken = await saved(box)
+    assert taken.commit == await box.head(REPOSITORY, BRANCH)
+    assert not ran.exists()
+
+
+async def test_a_save_takes_what_was_added_though_git_ignores_it(box):
+    forced(box.clone)
+    taken = await saved(box)
+    assert taken.left == ()
+    files = git(box.forge, "ls-tree", "-rz", "--name-only", taken.commit).split("\0")
+    assert "build/a b\nré.txt" in files and "build/out" not in files
+
+
+async def test_a_save_leaves_no_copy_in_the_sandbox(box, monkeypatch):
+    folder = box.home.parent / "copy"
+    monkeypatch.setattr(
+        "naas_abi_core.services.work.host.run_sandboxes._new_folder",
+        lambda: str(folder),
+    )
+    changed(box.clone)
+    await saved(box)
+    assert not folder.exists()
+    box.environments.fails["lend"] = 1
+    with pytest.raises(SandboxUnread):
+        await saved(box)
+    assert not folder.exists() and box.environments.did[-1] == "thaw"
+
+
+async def test_a_push_the_forge_refuses_says_why(box):
+    hook = box.forge / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\necho 'Branch is protected: ask Ada.' >&2\nexit 1\n")
+    hook.chmod(0o755)
+    changed(box.clone)
+    with pytest.raises(TakeOverRefused) as refused:
+        await saved(box)
+    why = "Branch is protected: ask Ada; pre-receive hook declined. The sandbox stays."
+    assert why in str(refused.value)
+    assert box.environments.git is None
 
 
 async def test_what_a_save_does_not_take_is_said(box):

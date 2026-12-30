@@ -128,6 +128,9 @@ L = LandingStatus
         (a_run(cloned=False), DONE, a_landing(L.FAILED), ONLY_COPY),
         (a_run(cloned=False), DONE, None, ONLY_COPY),
         (a_run(cloned=False), OFF, a_landing(L.NOT_LANDED), ONLY_COPY),
+        # A build stored before that was recorded: a look finds whether it had a clone.
+        (a_run(cloned=None, base=None), DONE, a_landing(L.LANDED), LOOK),
+        (a_run(cloned=None), DONE, a_landing(L.LANDED), GOES),
         # An agent that works on no branch has no clone in a project with a repository either: the record decides.
         (a_plan(), DONE, a_landing(L.LANDED), GOES),
         (a_plan(), DONE, a_landing(L.LANDED, onto="abc"), LOOK),
@@ -338,7 +341,14 @@ async def test_a_look_that_fails_closes_nothing_and_is_tried_again():
     [kept] = await w.closing.kept(12)
     assert kept.why is Kept.UNREAD
 
+    # The next look waits, twice as long each time: a sandbox that does not start is not started at each check.
+    for minutes, looks in ((0.5, 1), (0.6, 2), (1.5, 2), (0.6, 3)):
+        w.now += timedelta(minutes=minutes)
+        assert not await w.closing.settle(10)
+        assert len(w.boxes.looks) == looks
+
     w.boxes.fails.clear()
+    w.now += timedelta(minutes=5)
     assert await w.closing.settle(10)
     assert w.sessions.closed == [build.session_id]
 
@@ -401,6 +411,38 @@ async def test_a_run_that_worked_since_the_look_is_not_closed_on_it(monkeypatch)
     monkeypatch.setattr(w.boxes, "look", meanwhile)
     await settle(w)
     assert not w.sessions.closed
+
+
+@pytest.mark.parametrize("cloned", [True, False])
+async def test_a_task_taken_back_from_its_archive_keeps_its_work(cloned):
+    """The archive needed no look, and the close waited for the task: now it needs one."""
+    w = await world()
+    build = await built(w, cloned=cloned, base="main" if cloned else None)
+    if cloned:
+        w.boxes.work[build.session_id] = ("1 commit not pushed",)
+    else:
+        w.boxes.without_clone.add(build.session_id)
+    await landed(w, onto="abc", nothing=None if cloned else NO_REPOSITORY)
+    in_done(w, archived=True)
+    async with w.service._task_lock(12):
+        w.closing.task_settled(12)
+        await asyncio.sleep(0.05)
+        w.tasks.by_id[12] = dataclasses.replace(w.tasks.by_id[12], archived=False)
+    await w.closing.settled()
+    assert not w.sessions.closed
+
+    await settle(w)
+    assert not w.sessions.closed
+    [kept] = await w.closing.kept(12)
+    assert kept.why is (Kept.UNPUSHED if cloned else Kept.ONLY_COPY)
+
+
+async def test_a_check_given_up_before_it_began_is_not_waited_for():
+    w = await world()
+    await built(w)
+    w.closing.task_settled(12)
+    w.closing.stop()
+    await asyncio.wait_for(w.closing.settled(), 1)
 
 
 async def test_the_only_copy_goes_with_its_task_alone():
@@ -500,7 +542,41 @@ async def test_settled_work_of_a_person_who_left_goes():
     await landed(w)
     w.gone.add("ada")
     await w.closing.check_people([10])
+    await w.closing.settled()
     assert w.sessions.closed == [build.session_id]
+
+
+@pytest.mark.parametrize("slow", ["look", "strip"])
+async def test_a_slow_sandbox_holds_up_no_other_person(slow):
+    w = await world(task(stage="in_progress"), task(id=13, stage="in_progress"))
+    first = await built(w)
+    in_done(w)
+    await landed(w)
+    second = await started(w, task_id=13)
+    second = await w.service.stop(second.id)
+    await w.runs.save(dataclasses.replace(second, person="bob"))
+    w.boxes.keys = {first.session_id: {"ada"}, second.session_id: {"bob"}}
+    w.gone |= {"ada", "bob"}
+    w.closing._call_wait = 0.05
+    go = asyncio.Event()
+    real = getattr(w.boxes, slow)
+
+    async def waits(session_id):
+        if session_id == first.session_id:
+            await go.wait()
+        return await real(session_id)
+
+    setattr(w.boxes, slow, waits)
+    await w.closing.check_people([10])
+    assert second.session_id not in w.boxes.keys
+    assert (await w.runs.get(second.id)).stripped
+    await w.closing.check_people(
+        [10]
+    )  # the next one does not wait for it, nor doubles it
+    assert len(w.closing._ending) == (slow == "strip")
+    go.set()
+    await w.closing.settled()
+    assert not w.boxes.keys and w.sessions.closed == [first.session_id]
 
 
 async def test_only_the_runs_of_that_person_change():
@@ -653,6 +729,98 @@ async def test_a_take_over_that_fails_changes_nothing_and_the_keys_go_at_the_nex
     await w.closing.check_people([10])
     assert (await w.runs.get(build.id)).stripped
     await w.closing.take_over(12, ADMIN)
+
+
+async def test_nothing_touches_a_sandbox_whose_work_is_being_taken_over():
+    """No check takes the credential of the push away, gives the run back, looks into the sandbox or closes it."""
+    w = await world()
+    build = await left_behind(w)
+    save, seen = w.boxes.save_on_branch, []
+
+    async def during(session_id, *arguments):
+        w.boxes.keys[session_id] = {"the push"}
+        await w.closing.check_people([10])
+        w.gone.clear()
+        await w.closing.check_people([10])
+        in_done(w, archived=True)
+        assert not await w.closing.settle_task(12)
+        [asked] = await w.closing.kept(12, look=True)
+        run = await w.runs.get(build.id)
+        seen.append((set(w.boxes.keys[session_id]), run.stripped, run.left_at is None))
+        assert asked.only_copy is None
+        in_done(w, archived=False)
+        w.gone.add("ada")
+        return await save(session_id, *arguments)
+
+    w.boxes.save_on_branch = during
+    await w.closing.take_over(12, ADMIN)
+    assert seen == [({"the push"}, False, False)]
+    assert not w.boxes.keys and not w.boxes.looks
+    await w.closing.settled()
+    assert w.sessions.closed == [build.session_id]
+
+
+async def test_a_take_over_waits_for_the_check_that_takes_the_keys_away():
+    w = await world()
+    build = await built(w)
+    w.boxes.keys[build.session_id] = {"ada"}
+    w.gone.add("ada")
+    w.closing._call_wait = 0.01
+    go, strip, order = asyncio.Event(), w.boxes.strip, []
+
+    async def slow(session_id):
+        order.append("strip")
+        await go.wait()
+        order.append("stripped")
+        await strip(session_id)
+
+    async def save(*_arguments):
+        order.append("save")
+        raise TakeOverRefused("enough")
+
+    w.boxes.strip, w.boxes.save_on_branch = slow, save
+    await w.closing.check_people([10])
+    assert await w.closing.take_over(12, ADMIN) is None
+    go.set()
+    await w.closing.settled()
+    await asyncio.wait({w.closing._taking[12]}) if 12 in w.closing._taking else None
+    assert order[:3] == ["strip", "stripped", "save"]
+
+
+@pytest.mark.parametrize("what", ["task", "run", "refusal"])
+async def test_a_take_over_saved_but_not_handed_over_says_so_and_ends_at_the_next_try(
+    what, monkeypatch
+):
+    w = await world()
+    build = await left_behind(w)
+
+    async def fails(*_arguments):
+        raise ConnectionError("the store does not answer")
+
+    if what == "run":
+        monkeypatch.setattr(w.service, "work_saved", fails)
+    else:
+        monkeypatch.setattr(w.closing, "_hand_over", fails)
+    if what == "refusal":
+        record = w.service.not_taken
+
+        async def not_taken(run_id, why):
+            return await (record(run_id, why) if why is None else fails())
+
+        monkeypatch.setattr(w.service, "not_taken", not_taken)
+
+    with pytest.raises(TakeOverRefused, match="is saved"):
+        await w.closing.take_over(12, ADMIN)
+    await w.closing.settled()
+    [kept] = await w.closing.kept(12)
+    assert "is saved" in kept.refused and not kept.taking
+    assert (await w.runs.get(build.id)).saved is None and not w.sessions.closed
+
+    monkeypatch.undo()
+    assert await w.closing.take_over(12, ADMIN)
+    await w.closing.settled()
+    assert w.board.owners == {12: "root"}
+    assert w.sessions.closed == [build.session_id]
 
 
 async def test_what_a_take_over_could_not_save_keeps_the_sandbox():

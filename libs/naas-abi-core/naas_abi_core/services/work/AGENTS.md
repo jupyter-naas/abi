@@ -947,21 +947,33 @@ does it, and `fate` there is the one rule (`closing_test.py` has a test for each
   and a task that comes back from Done starts a new session.
 - **When.** At the event (a move, an archive, a delete, a landing that ends), again after 5, 30 and 120 s, and at each
   sweep of the host while something is left. The sweep also closes the sessions of tasks settled before this rule. A
-  project is deleted only once its sessions are closed, else the delete is refused (`WorkUnavailable`).
+  project is deleted only once its sessions are closed, else the delete is refused (`WorkUnavailable`). The close reads
+  the task again under its lock, and holds only for what the first read said: a task taken back from its archive while
+  the close waited gets the look that the archive did not need.
 - **No clone.** A build with no clone (`Run.cloned` is False) keeps its sandbox whatever the landing's record says, but
   for a discard: its project named no repository when it ran. An agent that works on no branch (Scoping) has no clone in
-  any project: the record alone decides. A run that ended before its sandbox came has none to keep, and closes.
-- **What counts as work** (`EngineRunSandboxes.look`): commits on no branch of the forge, files that are not committed,
+  any project: the record alone decides. A run that ended before its sandbox came has none to keep, and closes. A build
+  stored before `Run.cloned`, with no base, is looked into, whatever landed since.
+- **What counts as work** (`EngineRunSandboxes.look`): commits on no branch of the forge (of the branches, and of the
+  head of each work tree), files that are not committed (also one that git ignores, once it was added with `-f`),
   stashes, and a nested repository that can't be read. Not work: files that git ignores, tags, and files outside the
-  clone. With no clone, every file of the home but the agent's own (`AGENTS_OWN`). The look runs in the sandbox as the engine, with a git that runs no hook, filter or helper of the clone. A
-  sandbox that holds work is looked into again after its agent ran, or after 6 hours.
+  clone. With no clone, every file of the home but the agent's own (`AGENTS_OWN`). The look runs in the sandbox as the
+  engine, with a git that starts no program of the clone or of a repository nested in it: no hook, filter, monitor or
+  helper, and no remote. A sandbox that holds work is looked into again after its agent ran, or after 6 hours. One that
+  could not be read is looked into again after a minute, then twice as long each time, an hour at most.
+- **Limits of the look.** A branch that was pushed, then deleted at the forge, still counts as on the forge: the clone
+  has its remote reference. What was only staged (its file is gone since, or is another now) is not seen. In a sparse
+  checkout, the files left out look deleted: the sandbox stays, and a take-over would commit their deletion.
+- **A look at a stopped sandbox** starts it (`CodingEnvironmentService.borrow`), and stops it again only when no other
+  look, take-over or agent uses it. An agent that resumes meanwhile keeps the sandbox.
 - **The task page says what stays, and why** (`TaskDetail.kept`, `KeptSandbox.why`): `only_copy`, `unpushed`, `unread`,
   `landing`, `failed`, `conflict`, `not_landed`, `in_work`.
 
 **A person who left the workspace** (no role left in it: each workspace on its own). The host checks the people of the
 runs every `rights_every` (60 s). Their agent stops, then the engine takes away each key, login and git token of the
 sandbox and revokes the token at the forge (`RunSandboxes.strip`), again at each check until all are gone
-(`Run.stripped`). The sandbox goes by the table; not settled, it stays. Its runs start and resume for nobody. A person
+(`Run.stripped`). Each run ends by itself, so a sandbox that does not answer holds up no other person, and what becomes
+of the sandboxes is settled after, in the background. The sandbox goes by the table; not settled, it stays. Its runs start and resume for nobody. A person
 who comes back has their runs back. The threads of their coordinators are marked closed in `coordinator_threads`, also
 those of a person who left before the records said it.
 
@@ -970,12 +982,20 @@ never the session, its chat or its logins:
 
 - With a clone: the sandbox's processes are frozen, everything that is not committed goes in one commit of the
   administrator on top of the last commit, and it is pushed to the task's branch with a git token of the administrator
-  for this push only. The branch is never forced: when the forge has commits that the sandbox does not have, the
+  for this push only. All that is read of the clone is read before the token comes in (`PREPARE`), and the push goes from
+  a repository of its own (`SAVE`): no git command reads the settings of the clone while the token is there. No program
+  of the clone runs in either. The branch is never forced: when the forge has commits that the sandbox does not have, the
   take-over is refused. The head of the branch is then read at the forge before anything goes.
 - With no clone: the work folder goes in the task's files as `task-<id>-work.tar.gz`, without the agent's own hidden
   folders. Over 25 MB it is refused, and the sandbox stays.
 - The task is then the administrator's, a note says who took it over and where it is, and the next run is a new session
   that starts from the branch. What could not be saved is named, and keeps the old sandbox.
+- While it runs, nothing else touches the sandboxes of the task (`Closing._taking`): no check of the people takes the
+  token of the push away, no look starts, no session closes. If ABI stops in the middle, the next check takes the token
+  away (`Run.stripped` is False).
+- Saved, but the task could not change hands (the store failed): the page says so, and the next try ends it. It finds
+  the commit on the branch, or the same archive in the files, and adds no second one.
+- A push that the forge refuses says why, in the words of the forge.
 - A call answers within 20 s. A take-over that takes longer goes on: `kept` says `taking`, then why it did not end
   (`Run.not_taken`). Started again after its answer was lost, it finds its own commit on the branch.
 

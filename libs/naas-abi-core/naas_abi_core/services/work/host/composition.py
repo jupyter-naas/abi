@@ -28,6 +28,7 @@ The ports of later phases stay on in-memory or refusing adapters (the work servi
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -584,6 +585,11 @@ def compose(
         return await asyncio.to_thread(member, organisation, workspace, person)
 
     async def add_archive(task_id: int, name: str, data: bytes) -> str:
+        """The name of the file: of the one that is there already, when a take-over that did not end added it."""
+        digest = hashlib.sha256(data).hexdigest()
+        for file in await board.files(task_id):
+            if file.sha256 == digest and file.size == len(data):
+                return file.name
         [added] = await board.add_files(
             task_id, [FileUpload(name, "application/gzip", data)]
         )

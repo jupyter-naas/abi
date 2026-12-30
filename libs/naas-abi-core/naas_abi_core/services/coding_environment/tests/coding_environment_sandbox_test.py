@@ -5,12 +5,13 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 
 import pytest
 from naas_abi_core import logger
-from naas_abi_core.engine.call_context import use_call_context
+from naas_abi_core.engine.call_context import as_service_account, use_call_context
 from naas_abi_core.services.coding_environment.adapters.secondary.InMemoryAdapter import (
     InMemoryAdapter,
 )
@@ -658,3 +659,91 @@ def test_a_process_and_each_credential_are_recorded_never_a_value_or_an_argument
         recorded = event.model_dump_json()
         for hidden in (VALUE, MCP_VALUE, "a-new-session-key", hidden_argument):
             assert hidden not in recorded
+
+
+# -- borrow and give_back ---------------------------------------------------------------
+
+
+def _phase(world: World, env: str) -> str:
+    with as_service_account("engine"):
+        return world.ce.get_status(workspace_id=env).phase
+
+
+def _stopped(world: World, alice) -> str:
+    env = _provision(world, alice)
+    with as_service_account("engine"):
+        world.ce.stop(workspace_id=env)
+    assert _phase(world, env) == "stopped"
+    return env
+
+
+def test_a_borrowed_sandbox_stops_with_the_last_borrower(world):
+    env = _stopped(world, _owner(world, "alice"))
+    with as_service_account("engine"):
+        world.ce.borrow(workspace_id=env)
+        world.ce.borrow(workspace_id=env)
+        world.ce.give_back(workspace_id=env, idle=lambda: True)
+        assert _phase(world, env) == "running"
+        world.ce.give_back(workspace_id=env, idle=lambda: True)
+    assert _phase(world, env) == "stopped" and world.ce._uses == {}
+
+
+def test_a_borrowed_sandbox_that_ran_before_goes_on(world):
+    env = _provision(world, _owner(world, "alice"))
+    with as_service_account("engine"):
+        world.ce.borrow(workspace_id=env)
+        world.ce.give_back(workspace_id=env, idle=lambda: True)
+    assert _phase(world, env) == "running" and world.ce._uses == {}
+
+
+@pytest.mark.parametrize("taken", ["provision", "start", "in use"])
+def test_a_borrowed_sandbox_its_owner_took_meanwhile_stays_up(world, taken):
+    alice = _owner(world, "alice")
+    env = _stopped(world, alice)
+    with as_service_account("engine"):
+        world.ce.borrow(workspace_id=env)
+    if taken == "provision":
+        assert _provision(world, alice) == env
+    elif taken == "start":
+        # The gateway says that it runs already; it is its owner's from now on.
+        with _for(world, alice), pytest.raises(InvalidRequestError):
+            world.ce.start(workspace_id=env)
+    with as_service_account("engine"):
+        world.ce.give_back(workspace_id=env, idle=lambda: taken != "in use")
+    assert _phase(world, env) == "running"
+
+
+def test_an_agent_that_comes_during_the_stop_starts_the_sandbox_again(
+    world, monkeypatch
+):
+    alice = _owner(world, "alice")
+    env = _stopped(world, alice)
+    stop, coming = world.ce._adapter.stop, threading.Event()
+    came: list[str] = []
+
+    def take() -> None:
+        coming.set()
+        came.append(_provision(world, alice))
+
+    agent = threading.Thread(target=take)
+
+    def slow(**arguments):
+        agent.start()
+        assert coming.wait(5)
+        time.sleep(0.2)  # it is at the lock by now
+        assert not came
+        return stop(**arguments)
+
+    with as_service_account("engine"):
+        world.ce.borrow(workspace_id=env)
+        monkeypatch.setattr(world.ce._adapter, "stop", slow)
+        world.ce.give_back(workspace_id=env, idle=lambda: True)
+    agent.join(10)
+    assert came == [env] and _phase(world, env) == "running"
+
+
+def test_only_who_may_start_a_sandbox_borrows_it(world):
+    env = _stopped(world, _owner(world, "alice"))
+    with _for(world, _owner(world, "bob")), pytest.raises(WorkspaceNotFoundError):
+        world.ce.borrow(workspace_id=env)
+    assert _phase(world, env) == "stopped"
