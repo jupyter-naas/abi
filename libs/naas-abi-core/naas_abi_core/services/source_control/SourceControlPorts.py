@@ -423,6 +423,12 @@ class ISourceControlAdapter(ABC):
         """
         raise NotImplementedError()
 
+    def permission_of(self, *, repo_id: str, username: str) -> str | None:
+        """What the forge says that ``username`` may do with the repository:
+        ``read``, ``write`` or ``admin`` (its owner too), None for nothing. Only an
+        adapter with ``acts_as_users`` has it."""
+        raise NotImplementedError()
+
     @abstractmethod
     def list_contents(
         self, *, repo_id: str, path: str = "", ref: str | None = None

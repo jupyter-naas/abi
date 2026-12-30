@@ -426,6 +426,12 @@ class InMemoryAdapter(ISourceControlAdapter):
         if repo.get("collaborators", {}).get(as_user) not in ("write", "admin"):
             raise AccessDeniedError(f"{as_user} may not write to {repo_id}", status=404)
 
+    def permission_of(self, *, repo_id: str, username: str) -> str | None:
+        repo = self._repo(repo_id)
+        if username == repo["owner"]:
+            return "admin"
+        return repo.get("collaborators", {}).get(username)
+
     @staticmethod
     def _to_repo(record: dict) -> Repo:
         repo_id = f"{record['owner']}/{record['name']}"

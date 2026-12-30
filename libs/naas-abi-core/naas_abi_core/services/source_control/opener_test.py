@@ -18,16 +18,28 @@ from naas_abi_core.services.source_control.opener import (
     [
         ("Zoé Martin-O’Neil", "zoe@example.com", "Zoé Martin-O’Neil"),
         ("प्रिया शर्मा", None, "प्रिया शर्मा"),
-        (None, "zoe.martin@example.com", "zoe.martin"),
+        (None, "zoe.martin@example.com", "zoe martin"),
         ("  ", "zoe@example.com", "zoe"),
         # A display name that is the email is shown as the email would be.
         ("zoe@example.com", "zoe@example.com", "zoe"),
+        ("zoe@example.com", None, "zoe"),
+        ("zoe\uff20example.com", None, "zoe"),
+        # An email in a longer name goes too.
+        ("Alice Martin (alice@example.com)", "alice@example.com", "Alice Martin"),
+        ("Alice <alice@example.com>", "alice@example.com", "Alice"),
+        ("(alice@example.com)", "alice@example.com", "alice"),
         # Nothing a forge acts on: no mention, no reference, no markup, no new line.
         ("@acme/admins", None, "acme admins"),
         ("Zoe\n\nCloses #12", None, "Zoe Closes 12"),
         ("[Zoe](https://x.test) <b>_*`", None, "Zoe (https x.test) b"),
         ("Zoe \u202eevil", None, "Zoe evil"),
+        ("www.evil.test", None, "www evil test"),
+        ("Zoe WWW.evil.test/a", None, "Zoe WWW evil test a"),
+        ("Closes GH-12", None, "Closes GH 12"),
+        ("Zoe ABC-12", None, "Zoe ABC 12"),
+        # A name keeps its own dots and hyphens.
         ("John Smith Jr.", None, "John Smith Jr"),
+        ("J.R. Martin-Smith", None, "J.R. Martin-Smith"),
         ("...", None, None),
         (None, None, None),
     ],

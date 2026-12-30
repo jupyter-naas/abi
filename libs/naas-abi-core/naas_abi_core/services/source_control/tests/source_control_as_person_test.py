@@ -45,6 +45,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     MergeBlockedError,
     ProposalHeadChangedError,
     SourceControlError,
+    ValidationError,
 )
 from naas_abi_core.services.source_control.SourceControlService import (
     SourceControlService,
@@ -79,6 +80,14 @@ class Forge(InMemoryAdapter):
     def add_collaborator(self, **values):
         self._step("add_collaborator")
         return super().add_collaborator(**values)
+
+    def permission_of(self, **values):
+        self._step("permission_of")
+        return super().permission_of(**values)
+
+    def get_proposal(self, **values):
+        self._step("get_proposal")
+        return super().get_proposal(**values)
 
     def create_proposal(self, **values):
         self.seen.append(("create", values.get("as_user")))
@@ -139,6 +148,23 @@ class World:
 
     def access(self) -> dict[str, str]:
         return self.forge._repo(REPO).get("collaborators", {})
+
+    def approve(self, number: int, repo: str = REPO, service=None, event="approve"):
+        return (service or self.sc).submit_review(
+            repo_id=repo, number=number, event=event
+        )
+
+    def approvals(self, number: int) -> int:
+        return len(self.forge._proposal(REPO, number)["reviews"])
+
+    def agent_of(self, person, actions) -> CallContext:
+        """The call of an agent's account that acts for ``person``."""
+        agent = self.h.service_account(f"agent-of-{person.id}")
+        self.h.grant(agent.id, statement("Allow", list(actions), ["*"]))
+        return CallContext(
+            principal=Principal(id=agent.id, kind="service_account", name=agent.name),
+            on_behalf_of=user(person.id),
+        )
 
     def merger(self, forge: Forge | None = None) -> str:
         [commit] = (forge or self.forge).list_commits(repo_id=REPO, ref="main", limit=1)
@@ -283,6 +309,35 @@ def test_a_forge_that_refuses_the_grant_says_itself_who_has_access(
         assert world.open().author == "alice"  # it has: another way gave it
 
 
+@pytest.mark.parametrize("held", ["admin", "write"])
+def test_an_access_that_is_write_or_more_stays_as_it_is(
+    world: World, held: str
+) -> None:
+    world.on_the_forge(world.alice, "alice")
+    world.forge._repo(REPO)["collaborators"] = {"alice": held}
+    # Not even asked again: a grant would set it to write.
+    world.forge.fails = {"add_collaborator": AssertionError("granted")}
+    with world.h.as_(actor="api", on_behalf_of=world.alice):
+        assert world.merge(world.open().number).merged
+    assert world.merger() == "alice" and world.access() == {"alice": held}
+
+
+def test_a_reader_on_the_forge_gets_the_write_access_iam_gives(world: World) -> None:
+    world.on_the_forge(world.alice, "alice")
+    world.forge._repo(REPO)["collaborators"] = {"alice": "read"}
+    with world.h.as_(actor="api", on_behalf_of=world.alice):
+        assert world.open().author == "alice"
+    assert world.access() == {"alice": "write"}
+
+
+def test_an_administrator_on_the_forge_needs_iam_too(world: World) -> None:
+    dave = world.person("dave", "Dave Hill", PROPOSALS)
+    world.on_the_forge(dave, "dave")
+    world.forge._repo(REPO)["collaborators"] = {"dave": "admin"}
+    with world.h.as_(actor="api", on_behalf_of=dave):
+        assert world.open().author == BOT
+
+
 def test_a_token_that_is_not_an_administrator_s_acts_as_the_bot(world: World) -> None:
     world.on_the_forge(world.alice, "alice")
     world.forge.fails = {"find_user": AccessDeniedError("no scope", status=403)}
@@ -311,13 +366,8 @@ def test_a_caller_cannot_act_as_another_person(world: World) -> None:
 def test_an_agent_s_account_acts_as_its_person_only(world: World) -> None:
     world.on_the_forge(world.alice, "alice")
     world.on_the_forge(world.bob, "bob")
-    agent = world.h.service_account("agent-of-alice")
     # Less than its person: it may open and merge, not write files.
-    world.h.grant(agent.id, statement("Allow", PROPOSALS, ["*"]))
-    as_agent = CallContext(
-        principal=Principal(id=agent.id, kind="service_account", name=agent.name),
-        on_behalf_of=user(world.alice.id),
-    )
+    as_agent = world.agent_of(world.alice, PROPOSALS)
     with use_call_context(as_agent):
         opened = world.open(reviewers=["bob"])
         assert world.merge(opened.number).merged
@@ -332,12 +382,7 @@ def test_an_agent_s_account_acts_as_its_person_only(world: World) -> None:
 
 def test_an_agent_s_account_may_do_no_more_than_iam_lets_it(world: World) -> None:
     world.on_the_forge(world.alice, "alice")
-    agent = world.h.service_account("reader-of-alice")
-    world.h.grant(agent.id, statement("Allow", ["source_control:ListProposals"], ["*"]))
-    as_agent = CallContext(
-        principal=Principal(id=agent.id, kind="service_account", name=agent.name),
-        on_behalf_of=user(world.alice.id),
-    )
+    as_agent = world.agent_of(world.alice, ["source_control:ListProposals"])
     with use_call_context(as_agent), pytest.raises(Exception):
         world.open()
     assert world.forge.seen == [] and world.access() == {}
@@ -356,6 +401,8 @@ def test_over_nats_the_person_is_the_verified_caller(world: World) -> None:
         try:
             with world.h.as_(actor="api", on_behalf_of=world.bob):
                 opened = world.open(service=remote, reviewers=["alice"])
+                with pytest.raises(ValidationError, match="another person"):
+                    world.approve(opened.number, service=remote)
                 assert world.merge(opened.number, service=remote).merged
                 named = world.open(f"github:{REPO}", service=remote)
                 # The client has no way to name another one.
@@ -382,7 +429,9 @@ def test_over_nats_the_person_is_the_verified_caller(world: World) -> None:
 # No answer
 
 
-@pytest.mark.parametrize("step", ["find_user", "add_collaborator", "create"])
+@pytest.mark.parametrize(
+    "step", ["find_user", "permission_of", "add_collaborator", "create"]
+)
 @pytest.mark.parametrize(
     "error",
     [
@@ -409,13 +458,16 @@ def test_a_forge_that_does_not_answer_does_not_change_who_opens(
         assert world.open().author == "alice"
 
 
-@pytest.mark.parametrize("step", ["find_user", "add_collaborator", "merge"])
+@pytest.mark.parametrize(
+    "step", ["find_user", "permission_of", "add_collaborator", "merge"]
+)
 def test_a_forge_that_does_not_answer_does_not_change_who_merges(
     world: World, step: str
 ) -> None:
     world.on_the_forge(world.alice, "alice")
     with world.h.as_(actor="api", on_behalf_of=world.alice):
         number = world.open().number
+        world.access().clear()  # so that the merge gives it again
         world.forge.fails = {step: ConnectionError("no route")}
         with pytest.raises(ConnectionError):
             world.merge(number)
@@ -493,3 +545,118 @@ def test_a_refused_merge_is_not_tried_again_as_the_bot(world: World) -> None:
         ("merge", "alice"),
         ("merge", "alice"),
     ]
+
+
+# A person does not approve their own proposal
+
+
+APPROVALS = ["approve", "approved", "APPROVED", "Approve", "anything else"]
+
+
+def protected(world: World) -> int:
+    """``main`` needs one approval; the number of a proposal that alice opened."""
+    world.on_the_forge(world.alice, "alice")
+    world.on_the_forge(world.bob, "bob")
+    with as_service_account("engine"):
+        world.sc.set_branch_protection(
+            repo_id=REPO, branch="main", required_approvals=1, required_checks=[]
+        )
+    with world.h.as_(actor="api", on_behalf_of=world.alice):
+        opened = world.open()
+    assert opened.author == "alice"
+    return opened.number
+
+
+@pytest.mark.parametrize("event", APPROVALS)
+def test_a_person_cannot_approve_what_they_opened(world: World, event: str) -> None:
+    number = protected(world)
+    with world.h.as_(actor="api", on_behalf_of=world.alice):
+        with pytest.raises(ValidationError, match="another person") as refused:
+            world.approve(number, event=event)
+        with pytest.raises(MergeBlockedError, match="approvals"):
+            world.merge(number)
+    assert refused.value.status == 422
+    assert world.approvals(number) == 0
+
+
+def test_an_agent_s_account_cannot_approve_what_its_person_opened(
+    world: World,
+) -> None:
+    number = protected(world)
+    review = ["source_control:SubmitReview"]
+    with (
+        use_call_context(world.agent_of(world.alice, review)),
+        pytest.raises(ValidationError, match="another person"),
+    ):
+        world.approve(number)
+    assert world.approvals(number) == 0
+    with use_call_context(world.agent_of(world.bob, review)):
+        assert world.approve(number).state == "approved"
+
+
+def test_another_person_approves_it_and_the_author_merges(world: World) -> None:
+    number = protected(world)
+    with world.h.as_(actor="api", on_behalf_of=world.bob):
+        assert world.approve(number).state == "approved"
+    with world.h.as_(actor="api", on_behalf_of=world.alice):
+        assert world.merge(number).merged
+
+
+def test_a_person_with_no_forge_user_approves(world: World) -> None:
+    number = protected(world)
+    carol = world.person("carol", "Carol Reed")
+    with world.h.as_(actor="api", on_behalf_of=carol):
+        assert world.approve(number).state == "approved"
+
+
+@pytest.mark.parametrize("event", ["comment", "request_changes", "REQUEST_CHANGES"])
+def test_a_person_still_comments_on_what_they_opened(world: World, event: str) -> None:
+    number = protected(world)
+    with world.h.as_(actor="api", on_behalf_of=world.alice):
+        assert world.approve(number, event=event).state != "approved"
+
+
+def test_a_username_in_another_letter_case_is_the_same_user(
+    world: World, monkeypatch
+) -> None:
+    number = protected(world)
+    monkeypatch.setattr(world.forge, "find_user", lambda **_: "Alice")
+    with (
+        world.h.as_(actor="api", on_behalf_of=world.alice),
+        pytest.raises(ValidationError, match="another person"),
+    ):
+        world.approve(number)
+
+
+@pytest.mark.parametrize("step", ["find_user", "get_proposal"])
+@pytest.mark.parametrize(
+    "error",
+    [
+        ConnectionError("no route"),
+        SourceControlError("bad gateway", status=502),
+        AccessDeniedError("no scope", status=403),
+    ],
+    ids=["no connection", "gateway", "not allowed"],
+)
+def test_a_read_that_fails_approves_nothing(
+    world: World, step: str, error: Exception
+) -> None:
+    number = protected(world)
+    # For the author, and for another person: it is not known who they are.
+    for person in (world.alice, world.bob):
+        world.forge.fails = {step: error}
+        with (
+            world.h.as_(actor="api", on_behalf_of=person),
+            pytest.raises(type(error)),
+        ):
+            world.approve(number)
+    assert world.approvals(number) == 0
+
+
+def test_on_a_forge_with_no_accounts_a_review_is_as_before(world: World) -> None:
+    repo = f"github:{REPO}"
+    world.on_the_forge(world.alice, "alice")
+    with world.h.as_(actor="api", on_behalf_of=world.alice):
+        opened = world.open(repo)
+        world.forge.fails = {"find_user": AssertionError("asked")}
+        assert world.approve(opened.number, repo).state == "approved"

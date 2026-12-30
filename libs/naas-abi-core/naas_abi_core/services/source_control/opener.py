@@ -4,7 +4,8 @@ account (the bot) opened it.
 ``SourceControlService.create_proposal`` ends the proposal's text with it. A caller that
 replaces the text later keeps the line: ``with_opener(new_text, opener_of(old_text))``.
 The line has the person's name, never their email, and nothing a forge acts on: no
-mention (``@name``), no reference (``#12``), no link and no markup.
+mention (``@name``), no reference (``#12``, ``GH-12``), no link (``www.x.test`` too) and
+no markup.
 """
 
 from __future__ import annotations
@@ -12,18 +13,26 @@ from __future__ import annotations
 import re
 import unicodedata
 
+from naas_abi_core.services.iam.person_name import without_emails
+
 MAX_NAME = 100
 # What a name keeps besides letters, their marks and digits.
 _KEPT = frozenset(" .,'\u2019-()")
+# What a forge makes a link or a reference of, with those signs only: the dot of a host
+# (not of an initial, "J.R. Smith") and the hyphen before a number ("GH-12").
+_JOINS = re.compile(r"(?<=\w\w)\.(?=\w)|(?<=\w)-(?=\d)")
 _LINE = re.compile(r"(?:\A|\r?\n\r?\n)(Opened for [^\r\n]+\.)\s*\Z")
 
 
 def person_name(display_name: str | None, email: str | None) -> str | None:
-    """The name to show for a person: their display name, or else the part of their email
-    before the ``@``. A display name that is an email counts as one. None when nothing
-    of it can be shown."""
-    for text in (display_name, email):
-        shown = _plain(_local_part(text or ""))
+    """The name to show for a person: their display name without any email in it, or else
+    the part of their email before the ``@``. None when nothing of it can be shown."""
+    for text in (
+        without_emails(display_name),
+        _before_at(email),
+        _before_at(display_name),  # no email in IAM, and a name that is one
+    ):
+        shown = _plain(text)
         if shown:
             return shown
     return None
@@ -48,10 +57,8 @@ def opener_of(body: str) -> str | None:
     return found.group(1) if found else None
 
 
-def _local_part(text: str) -> str:
-    """The part before the ``@`` of a text that is an email; another text as it is."""
-    text = text.strip()
-    return text.split("@", 1)[0] if re.fullmatch(r"[^\s@]+@[^\s@]+", text) else text
+def _before_at(text: str | None) -> str:
+    return re.split("[@\uff20]", text or "", maxsplit=1)[0]
 
 
 def _plain(text: str) -> str:
@@ -59,6 +66,7 @@ def _plain(text: str) -> str:
         char if char in _KEPT or unicodedata.category(char)[0] in "LMN" else " "
         for char in unicodedata.normalize("NFC", text)
     )
+    shown = _JOINS.sub(" ", " ".join(shown.split()))
     shown = " ".join(shown.split())[:MAX_NAME].strip()
     # At least one letter or digit: punctuation alone names no one.
     return shown.rstrip(" .") if any(char.isalnum() for char in shown) else ""

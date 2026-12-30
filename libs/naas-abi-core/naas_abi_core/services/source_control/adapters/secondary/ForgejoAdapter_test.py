@@ -2071,3 +2071,35 @@ def test_an_answer_that_is_no_list_does_not_say_that_there_is_no_user() -> None:
         adapter.find_user(external_id="p-1")
     adapter = _adapter(FakeSession([("GET", "/admin/users", FakeResponse(200, []))]))
     assert adapter.find_user(external_id="p-1") is None
+
+
+@pytest.mark.parametrize(
+    ("answer", "held"),
+    [("owner", "admin"), ("admin", "admin"), ("write", "write"), ("read", "read")]
+    + [("none", None)],
+)
+def test_the_permission_of_a_user(answer, held) -> None:
+    session = FakeSession(
+        [("GET", "/permission", FakeResponse(200, {"permission": answer}))]
+    )
+    found = _adapter(session).permission_of(repo_id="alice/proj", username="bob")
+    assert found == held
+    assert session.calls[0]["url"].endswith(
+        "/repos/alice/proj/collaborators/bob/permission"
+    )
+
+
+def test_only_an_answer_says_that_a_user_has_no_permission() -> None:
+    def ask(answer: FakeResponse) -> str | None:
+        adapter = _adapter(FakeSession([("GET", "/permission", answer)]))
+        return adapter.permission_of(repo_id="alice/proj", username="bob")
+
+    assert ask(FakeResponse(404, {}, "user does not exist")) is None
+    for odd in (
+        FakeResponse(502, {}, "bad gateway"),
+        FakeResponse(200, {}),
+        FakeResponse(200, []),
+        FakeResponse(200, {"permission": "?"}),
+    ):
+        with pytest.raises(SourceControlError):
+            ask(odd)

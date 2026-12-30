@@ -92,10 +92,13 @@ bot) acts. This is for each caller, in process and over NATS.
   alone fills. The NATS client refuses it (`NotImplementedError`): the owning service
   reads the person of the verified caller.
 - **The order.** IAM decides the operation (`CreateProposal`, `Merge`). Then the
-  service reads the forge user bound to the person's id (`find_user`), and gives it
-  write access by the one rule (`grant_repository_access`, `need=WRITE`), with the
-  person's own rights: an agent's account with fewer rights does not lower the access
-  of its person. Then the forge user acts.
+  service reads the forge user bound to the person's id (`find_user`), and asks IAM
+  if the person may write to the repository, with the person's own rights: an agent's
+  account with fewer rights does not lower the access of its person. Then it reads
+  what the forge lets that user do (`permission_of`). Below `write`, it gives write
+  access by the one rule (`grant_repository_access`, `need=WRITE`). It does not touch
+  `write` or more: an administrator of the repository stays one. Then the forge user
+  acts.
 - **The bot acts** when an answer says so: the forge has no user accounts (GitHub,
   GitLab) or is a named forge, the person has no forge user, IAM does not let them
   write to the repository (nothing is granted), the forge refuses that user
@@ -107,11 +110,24 @@ bot) acts. This is for each caller, in process and over NATS.
   the bot does nothing. The caller tries again.
 - **The bot's proposals name the person.** The text ends with "Opened for <name>."
   (`opener.py`): the display name from IAM, else the part of the email before the `@`,
-  never the email. The name is plain text: what a forge acts on (`@`, `#`, links,
-  markup, new lines) is removed. The name is read before the proposal opens. A caller
+  never the email, also when the display name has one in it (`without_emails`,
+  `services/iam/person_name.py`). The name is plain text: what a forge acts on is
+  removed or broken (`@`, `#12`, `GH-12`, links, `www.` hosts, markup, new lines). The
+  name is read before the proposal opens. A caller
   that replaces the text keeps the line: `with_opener(new, opener_of(old))`.
 - `update_proposal`, `add_comment`, `submit_review` and `delete_branch` stay the
   bot's.
+- **A person does not approve their own proposal.** The forge refuses an approval by
+  the author, but the bot submits each review, so the forge cannot see that the
+  person is the author. `submit_review` checks it: an approval (each event that is not
+  a comment or a request for changes) is `ValidationError` (422) when the author is
+  the forge user of the call's person, also when an agent's account acts for them. If
+  the forge user or the proposal cannot be read, the call raises and approves nothing.
+  So on Forgejo an approval needs an administrator's token. The forge itself still
+  refuses an approval of a proposal that the bot opened.
+- **Over NATS**, `create_proposal` and `submit_review` have a deadline of 30 s
+  (`AS_PERSON_TIMEOUT_SECONDS`), as they are up to five calls of the forge, and `merge`
+  one of 45 s (`MERGE_TIMEOUT_SECONDS`); or the client's own when it is longer.
 - The merge commit has the name and the email of the forge user, as Forgejo writes
   them. A forge user that a forge administrator blocked (`prohibit_login`) still opens
   and merges this way: take the person's rights away in IAM.
@@ -478,8 +494,8 @@ adapter test class runs (subclass `GenericSourceControlSecondaryAdapterTest`):
   GitLab can run it live in `GitLabAdapter_live_test.py`, but that run has not
   been done yet (see "GitLab adapter"). Forgejo runs it live in
   `ForgejoAdapter_live_test.py` (with a branch diff, see "Forgejo diff",
-  a merge conflict, `test_live_merge_conflict`, and a proposal as a user, which
-  needs an administrator's token). It
+  a merge conflict, `test_live_merge_conflict`, and a proposal as a user and the rules
+  of a protected branch, which need an administrator's token). It
   passes on Forgejo 9.0.3 and 11.0.16 with the token of a user who is not an
   administrator (the repository token step is skipped). See "Forgejo answers
   of the landing scenario".
@@ -564,7 +580,7 @@ the port's contract (checked live on both versions):
   rebases. A conflict's merge takes about 8.3 seconds (live: 7.5 s of waits,
   then the reads).
 - **The deadline of a merge over NATS.** `SourceControlSecondaryAdapterNATSClient`
-  gives `merge` a deadline of `MERGE_TIMEOUT_SECONDS` (30 s), or the client's
+  gives `merge` a deadline of `MERGE_TIMEOUT_SECONDS` (45 s), or the client's
   own `timeout_seconds` when it is longer; the other calls keep the client's
   (10 s by default). With 10 s, a merge that goes through at its last try or a
   conflict's reads can pass the deadline while the forge merged: the caller

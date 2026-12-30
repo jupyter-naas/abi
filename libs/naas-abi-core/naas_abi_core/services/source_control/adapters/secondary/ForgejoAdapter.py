@@ -512,6 +512,24 @@ class ForgejoAdapter(ISourceControlAdapter):
             json={"permission": permission},
         )
 
+    def permission_of(self, *, repo_id: str, username: str) -> str | None:
+        try:
+            held = self._request(
+                "GET",
+                self._repo(repo_id, f"/collaborators/{_seg(username)}/permission"),
+            )
+        except RepoNotFoundError:  # 404: no such user, or no such repository
+            return None
+        permission = held.get("permission") if isinstance(held, dict) else None
+        if permission in ("owner", "admin"):
+            return "admin"
+        if permission in ("read", "write"):
+            return str(permission)
+        if permission == "none":
+            return None
+        # Not Forgejo's answer: it does not say that there is no access.
+        raise SourceControlError(f"Forgejo gave no permission of {username}")
+
     def list_contents(
         self, *, repo_id: str, path: str = "", ref: str | None = None
     ) -> list[ContentEntry]:

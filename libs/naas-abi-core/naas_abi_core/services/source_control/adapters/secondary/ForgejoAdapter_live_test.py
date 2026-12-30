@@ -28,6 +28,10 @@ access opens and merges a pull request, which shows them as its author and as th
 who merged it, and its merge commit as author and committer. One with no access, and
 one who may only read, are refused with ``AccessDeniedError``.
 
+The rules of a protected branch go through the service, with an IAM in memory, and also
+need an administrator's token: one user opens a proposal and cannot approve it, another
+one approves it. It deletes its users, branches and branch protection at the end.
+
 On Forgejo 9.0.3 and 11.0.16, with a token of a user who is not an
 administrator, all pass: the landing scenario (all its steps), the branch
 diff and the merge conflict. The repository token step is skipped: Forgejo
@@ -39,8 +43,11 @@ from __future__ import annotations
 import contextlib
 import os
 import uuid
+from urllib.parse import quote
 
 import pytest
+from naas_abi_core.services.iam.tests.authorization_contract import contract_iam, wire
+from naas_abi_core.services.iam.tests.iam_harness import NEXUS, IAMHarness, statement
 from naas_abi_core.services.source_control.adapters.secondary.ForgejoAdapter import (
     ForgejoAdapter,
 )
@@ -52,6 +59,9 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     MergeBlockedError,
     MergeConflictError,
     ValidationError,
+)
+from naas_abi_core.services.source_control.SourceControlService import (
+    SourceControlService,
 )
 from naas_abi_core.services.source_control.tests.source_control__secondary_adapter__generic_test import (
     GenericSourceControlSecondaryAdapterTest,
@@ -339,5 +349,78 @@ def test_live_a_proposal_is_opened_and_merged_as_a_user() -> None:
             with contextlib.suppress(Exception):
                 adapter.delete_branch(repo_id=repo, name=branch)
         for name in (writer, reader, stranger):
+            with contextlib.suppress(Exception):
+                adapter._request("DELETE", f"/admin/users/{name}?purge=true")
+
+
+def test_live_the_service_keeps_the_rules_of_a_protected_branch() -> None:
+    """Through the service, on a branch that needs one approval: the person who opened
+    a proposal cannot approve it, another one can, and the first one then merges it. A
+    person who is an administrator of the repository stays one."""
+    adapter = _adapter()
+    repo = _live()[2]
+    run = uuid.uuid4().hex[:8]
+    try:
+        adapter.find_user(external_id=run)
+    except AccessDeniedError:
+        pytest.skip("acting as a user needs an administrator's token")
+    iam = contract_iam()
+    iam._register_catalog(NEXUS)
+    h = IAMHarness(iam)
+    service = wire(SourceControlService(adapter), iam)
+    people, names = {}, {}
+    base, head = f"rule-base/{run}", f"rule-head/{run}"
+    try:
+        for name in ("alice", "bob"):
+            names[name] = f"live-{name}-{run}"
+            people[name] = h.user(name, email=f"{names[name]}@example.com")
+            h.grant(people[name].id, statement("Allow", ["source_control:*"], ["*"]))
+            with h.as_(actor="api", on_behalf_of=people[name]):
+                service.ensure_user(email=people[name].email, username=names[name])
+        adapter.add_collaborator(
+            repo_id=repo, username=names["alice"], permission="admin"
+        )
+        default = adapter._request("GET", f"/repos/{repo}")["default_branch"]
+        for branch in (base, head):
+            adapter.create_branch(repo_id=repo, name=branch, from_ref=default)
+        adapter.upsert_file(
+            repo_id=repo,
+            path=f"rule-{run}.txt",
+            content="one",
+            message="one",
+            branch=head,
+        )
+        adapter.set_branch_protection(
+            repo_id=repo, branch=base, required_approvals=1, required_checks=[]
+        )
+        with h.as_(actor="api", on_behalf_of=people["alice"]):
+            opened = service.create_proposal(
+                repo_id=repo,
+                title="A rule",
+                body="",
+                source_branch=head,
+                target_branch=base,
+            )
+            assert opened.author == names["alice"]
+            with pytest.raises(ValidationError, match="another person"):
+                service.submit_review(
+                    repo_id=repo, number=opened.number, event="approve"
+                )
+            with pytest.raises(MergeBlockedError, match="approvals"):
+                service.merge(repo_id=repo, number=opened.number)
+        with h.as_(actor="api", on_behalf_of=people["bob"]):
+            service.submit_review(repo_id=repo, number=opened.number, event="approve")
+        with h.as_(actor="api", on_behalf_of=people["alice"]):
+            assert service.merge(repo_id=repo, number=opened.number).merged
+        assert adapter.permission_of(repo_id=repo, username=names["alice"]) == "admin"
+    finally:
+        with contextlib.suppress(Exception):
+            adapter._request(
+                "DELETE", f"/repos/{repo}/branch_protections/{quote(base, safe='')}"
+            )
+        for branch in (head, base):
+            with contextlib.suppress(Exception):
+                adapter.delete_branch(repo_id=repo, name=branch)
+        for name in names.values():
             with contextlib.suppress(Exception):
                 adapter._request("DELETE", f"/admin/users/{name}?purge=true")

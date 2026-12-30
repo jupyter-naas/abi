@@ -66,6 +66,8 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     PROPOSAL_OPEN,
     REPO_TOKEN_READ,
     REPO_TOKEN_WRITE,
+    REVIEW_CHANGES_REQUESTED,
+    REVIEW_COMMENT,
     AccessDeniedError,
     Branch,
     BranchNotFoundError,
@@ -93,6 +95,8 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
 )
 
 T = TypeVar("T")
+# The review events that approve nothing. Any other one counts as an approval.
+_NO_APPROVAL = frozenset({REVIEW_CHANGES_REQUESTED, "request_changes", REVIEW_COMMENT})
 
 
 def _invalid(what: str, value: object) -> ValidationError:
@@ -587,16 +591,25 @@ class SourceControlService(ServiceBase):
         if username is None:
             return None
         _check_username(username)
-        return username if self._may_write(person, username, repo_id) else None
+        may = self._may_write(adapter, person, username, repo_id)
+        return username if may else None
 
-    def _may_write(self, person: str, username: str, repo_id: str) -> bool:
-        """Give the person's forge user the write access IAM lets the person have
-        (``repo_access``: their own rights, never those of an account that acts for
-        them, which could lower it). False when IAM lets them not write."""
+    def _may_write(
+        self,
+        adapter: ISourceControlAdapter,
+        person: str,
+        username: str,
+        repo_id: str,
+    ) -> bool:
+        """Whether IAM lets the person write to the repository (``repo_access``: their
+        own rights, never those of an account that acts for them). Their forge user
+        then gets write access, unless it has that or more: an administrator of the
+        repository stays one."""
         from naas_abi_core.services.source_control.repo_access import (
             WRITE,
             RepositoryAccessRefused,
             grant_repository_access,
+            repository_access,
         )
 
         iam = self._guard.iam
@@ -613,7 +626,11 @@ class SourceControlService(ServiceBase):
         )
         try:
             with use_call_context(themself):
-                grant_repository_access(self, iam, repo_id, username, need=WRITE)
+                if repository_access(iam, repo_id) != WRITE:
+                    return False
+                held = adapter.permission_of(repo_id=repo_id, username=username)
+                if held not in ("write", "admin"):
+                    grant_repository_access(self, iam, repo_id, username, need=WRITE)
         except RepositoryAccessRefused:
             return False
         except (PermissionDeniedError, ResourceNotFoundError, RepoNotFoundError) as no:
@@ -624,6 +641,30 @@ class SourceControlService(ServiceBase):
                 raise
             logger.info(f"source_control: no grant on {repo_id} for {username}: {exc}")
         return True
+
+    def _check_not_own(
+        self, adapter: ISourceControlAdapter, repo_id: str, number: int
+    ) -> None:
+        """Refuse to approve a proposal that the call's person opened. The forge's own
+        account submits each review, so the forge cannot see that it is their own. A
+        read that fails is raised: nothing is approved. A proposal that the forge's
+        account opened needs no check: the forge refuses its approval itself."""
+        person = self._person()
+        if (
+            person is None
+            or adapter is not self._adapter
+            or not _acts_as_users(adapter)
+        ):
+            return
+        username = adapter.find_user(external_id=person)
+        if username is None:
+            return
+        author = adapter.get_proposal(repo_id=repo_id, number=number).author
+        # A forge ignores the letter case of a username.
+        if author.lower() == username.lower():
+            raise ValidationError(
+                "You opened this proposal: another person must approve it", status=422
+            )
 
     def _opener_line(self) -> str | None:
         """The line that names the call's person in what the forge's own account
@@ -1161,7 +1202,12 @@ class SourceControlService(ServiceBase):
     def submit_review(
         self, *, repo_id: str, number: int, event: str, body: str = ""
     ) -> Review:
+        """Review a proposal, as the forge's own account. A person cannot approve a
+        proposal that they opened, also through an account that acts for them
+        (``ValidationError``)."""
         adapter, local = self._on_proposal("SubmitReview", repo_id, number)
+        if event.lower() not in _NO_APPROVAL:
+            self._check_not_own(adapter, local, number)
         review = adapter.submit_review(
             repo_id=local, number=number, event=event, body=body
         )
