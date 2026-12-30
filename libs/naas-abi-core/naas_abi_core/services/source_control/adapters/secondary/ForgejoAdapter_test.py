@@ -2145,7 +2145,7 @@ def test_a_pattern_of_other_branches_does_not_keep_the_exact_name() -> None:
     assert set(forge.rules) == {"release/*", "[m]ain"}
 
 
-def test_a_forge_that_can_t_say_whether_it_renames_is_an_error() -> None:
+def test_a_forge_that_can_t_say_whether_it_renames_is_an_error(monkeypatch) -> None:
     forge = RulesForge("release/1")
     forge.rule("release/*", enable_push=True)
     request = forge.request
@@ -2155,7 +2155,7 @@ def test_a_forge_that_can_t_say_whether_it_renames_is_an_error() -> None:
             return FakeResponse(502, {}, "bad gateway")
         return request(method, url, **kwargs)
 
-    forge.request = down  # type: ignore[method-assign]
+    monkeypatch.setattr(forge, "request", down)
     with pytest.raises(SourceControlError, match="502"):
         _guard(forge, "release/1")
 
