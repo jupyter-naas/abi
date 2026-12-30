@@ -3,6 +3,8 @@ the forge user is always the call's, never a request field."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from types import SimpleNamespace
 from typing import ClassVar
 
 import pytest
@@ -465,6 +467,13 @@ def test_writing_a_branch_needs_the_branch_action():
         write()
 
 
+def _work_says(
+    sc: SourceControlService, h: IAMHarness, lands_on: Callable[[str, str], bool]
+) -> None:
+    """The engine's work service, which says on which branches tasks land."""
+    wire(sc, h.iam, work=SimpleNamespace(tasks_land_on=lands_on))
+
+
 def _landing_on(*branches: str) -> tuple[SourceControlService, IAMHarness]:
     """`acme/a` with the branches `main`, `release` and `free`; tasks land on `branches`."""
     sc, h, _ = _service()
@@ -472,7 +481,7 @@ def _landing_on(*branches: str) -> tuple[SourceControlService, IAMHarness]:
         sc.ensure_repo(owner="acme", name="a")
         for name in ("release", "free"):
             sc.create_branch(repo_id="acme/a", name=name, from_ref="main")
-    sc.use_landing_branches(lambda repo, name: repo == "acme/a" and name in branches)
+    _work_says(sc, h, lambda repo, name: repo == "acme/a" and name in branches)
     return sc, h
 
 
@@ -531,7 +540,7 @@ def test_a_write_is_refused_for_now_when_nobody_can_say_where_tasks_land():
     def unread(repo: str, name: str) -> bool:
         raise ConnectionError("the document service is down")
 
-    sc.use_landing_branches(unread)
+    _work_says(sc, h, unread)
     writer = h.user("writer")
     h.grant(
         writer.id,

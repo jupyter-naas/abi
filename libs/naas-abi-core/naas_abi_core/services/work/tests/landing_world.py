@@ -681,6 +681,7 @@ def landing_world(
     work.set_services(
         IEngine.Services(iam=iam, source_control=sc, agent_session=agent, **services)
     )
+    sc.set_services(IEngine.Services(iam=iam, work=work))
     AgentSessionRunEvents(bus).follow(host.session_reported, freed=host.place_free)
     host.start()  # with its own short sweep (`Times.sweep_every`), which tries a missed stop again
     wait_for(lambda: host.serving, what="the work lease")

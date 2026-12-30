@@ -902,7 +902,7 @@ administrator of the repository neither: people merge in the Code app or in Work
 - *On the forge*: `source_control.set_branch_protection(service_only=True)`, as the `api` account. The approvals and
   the checks that a protection asks for stay as they are.
 - *In `source_control`*: a write on such a branch (a file, a new branch of that name, its deletion) also needs
-  `source_control:Merge` (`SourceControlService.use_landing_branches`, given by the host). This is for each caller: the
+  `source_control:Merge` (it asks `WorkService.tasks_land_on` at each write, also before the host starts). This is for each caller: the
   Code app, NATS, the SDK, an API key, an agent. The platform's own publishing (Slides, Documents, Apps) runs as `api`
   or `engine`, which hold that right. While the forge has not named a repository's default branch, each branch may be
   the one; when the records can't be read, the write is refused for now (503).

@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import replace
 from types import MappingProxyType
-from typing import Any, cast
+from typing import Any, Protocol, cast
 
 from naas_abi_core import logger
 from naas_abi_core.engine.call_context import (
@@ -162,12 +162,14 @@ def repo_key(repo_id: str) -> str:
     return repo_id.lower()
 
 
-# Whether the work service lands tasks on a branch, by the repository's full id
-# and the branch's name.
-LandsOn = Callable[[str, str], bool]
-
 # ``list_repos(forge=ALL_FORGES)`` lists the repositories of every forge.
 ALL_FORGES = "*"
+
+
+class LandsTasks(Protocol):
+    """What this service asks the work service of its engine, in process only."""
+
+    def tasks_land_on(self, repository: str, branch: str) -> bool: ...
 
 
 def _forwards_forges(adapter: object) -> bool:
@@ -240,7 +242,6 @@ class SourceControlService(ServiceBase):
         self._adapter = adapter
         self._forges = named
         self._guard = ServiceGuard.of(CATALOG, self)
-        self._lands_on: LandsOn | None = None
 
     @property
     def adapter(self) -> ISourceControlAdapter:
@@ -332,12 +333,13 @@ class SourceControlService(ServiceBase):
         )
         return routed
 
-    def use_landing_branches(self, lands_on: LandsOn | None) -> None:
-        """The work service of this engine says on which branches it lands
-        tasks: a write on one of them (a file, a new branch of that name, its
-        deletion) needs the right to merge, as a landing does
-        (``_writes_branch``)."""
-        self._lands_on = lands_on
+    def _tasks_land_on(self, repo_id: str, name: str) -> bool:
+        """Whether the work service of this engine lands tasks on the branch.
+        Asked at each write: the services wired here hold the work service
+        itself, with or without NATS, and it answers before it serves too."""
+        if not self.services_wired or not self.services.work_available():
+            return False
+        return cast(LandsTasks, self.services.work).tasks_land_on(repo_id, name)
 
     def _writes_branch(
         self, action: str, repo_id: str, name: str
@@ -348,13 +350,13 @@ class SourceControlService(ServiceBase):
         there, the write is refused for now (503). A facade does not check:
         the service it calls does."""
         routed = self._on_branch(action, repo_id, name)
-        if self._lands_on is None or self._forwarding:
+        if self._forwarding:
             return routed
         merges = _proposal(repo_id, NEW_ID)
         if self._guard.allowed("Merge", "proposal", merges):
             return routed
         try:
-            lands = self._lands_on(repo_id, name)
+            lands = self._tasks_land_on(repo_id, name)
         except Exception as exc:
             logger.warning(
                 "source_control: could not read whether tasks land on "

@@ -178,7 +178,6 @@ def world(work_store, object_storage) -> Iterator[World]:
     iam._register_catalog(SC_CATALOG)
     h = IAMHarness(iam)
     forge = SourceControlWorld()
-    forge.source_control.set_services(IEngine.Services(iam=iam))
     reads: list[tuple[str, str]] = []
     get_proposal = forge.source_control.get_proposal
 
@@ -210,6 +209,7 @@ def world(work_store, object_storage) -> Iterator[World]:
         work.set_services(
             IEngine.Services(iam=iam, source_control=forge.source_control)
         )
+        forge.source_control.set_services(IEngine.Services(iam=iam, work=work))
         host.start()
         wait_for(lambda: host.serving)
         return host, work

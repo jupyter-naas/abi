@@ -274,11 +274,12 @@ Actions by resource (the NATS subject is the operation under
   refuses any other (`NotImplementedError`). Its subject is in the catalog's
   `EnsureUser` action, so a module that holds `EnsureUser` may call it.
 - **A write where the work service lands tasks needs the right to merge.**
-  `use_landing_branches(lands_on)` gives the service who says it (the work host
-  of the same engine). `UpsertFile`, `UpsertFiles`, `CreateBranch` and
+  At each write the service asks the work service of its engine
+  (`services.work.tasks_land_on`), which is the service itself with or without
+  NATS, and which answers before it serves too. `UpsertFile`, `UpsertFiles`, `CreateBranch` and
   `DeleteBranch` on such a branch also need `Merge` on `proposal/<repo>/-`: a
   write there is a landing with no pull request. A caller who may merge is not
-  asked about (one more check, no read). When `lands_on` fails, the write is
+  asked about (one more check, no read). When the work service can't say it, the write is
   refused for now (503), never let through. Nexus's own publishing calls as
   `api`, which may merge. A NATS facade does not check: the owner does.
 - **The principal is the call's**, never a request field: the call's user, or the

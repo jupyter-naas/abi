@@ -84,9 +84,6 @@ from naas_abi_core.services.work.host.organisation_adapters import (
 from naas_abi_core.services.work.projects.adapters.secondary.document_project_repository import (
     PROJECTS,
 )
-from naas_abi_core.services.work.protection.adapters.secondary.document_landing_branches import (
-    lands_on,
-)
 from naas_abi_core.services.work.runs.adapters.secondary.call_acting import (
     CallActing,
     Delegation,
@@ -241,11 +238,6 @@ class WorkHost:
         self.recipes = recipes or RecipeBinding()
         self._binding = organisations
         self.landing = landing
-        if landing is not None and hasattr(
-            landing.source_control, "use_landing_branches"
-        ):
-            # A write through `source_control` on a branch where tasks land needs the right to merge.
-            landing.source_control.use_landing_branches(partial(lands_on, store))
         self._heads = heads
         self._places_every = places_every
         self._acting = CallActing(delegation)
@@ -338,6 +330,10 @@ class WorkHost:
         `after` seconds later (`TICK_AFTER_JOB_SECONDS` next to the kernel job); None: never."""
         self._tick_seconds = seconds
         self._tick_after = after
+
+    @property
+    def store(self) -> WorkStore:
+        return self._store
 
     @property
     def owner(self) -> str:

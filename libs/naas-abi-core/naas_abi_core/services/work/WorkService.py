@@ -390,6 +390,22 @@ class WorkService(CoordinatorOperations, ServiceBase):
             raise WorkUnavailable(UNAVAILABLE)
         return self._host
 
+    def tasks_land_on(self, repository: str, branch: str) -> bool:
+        """Whether tasks of any workspace land on `branch` of the repository. For `source_control` of the same engine,
+        at a write there: it needs the right to merge. Read in the caller's thread, also before `start` and in an engine
+        that stands by; an error of the document service is raised."""
+        from naas_abi_core.services.work.protection.adapters.secondary.document_landing_branches import (
+            lands_on,
+        )
+        from naas_abi_core.services.work.store.documents import WorkStore
+
+        store = (
+            self._host.store
+            if self._host is not None
+            else WorkStore.on(self.services.document)
+        )
+        return lands_on(store, repository, branch)
+
     def _build_host(self, owner: str | None) -> WorkHost:
         """Runs start agent sessions of the engine's `agent_session` service, and hear their states on the bus.
         Without the service, each start is refused (`RefusingRuns`)."""
