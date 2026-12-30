@@ -23,6 +23,7 @@ from collections.abc import Callable, Sequence
 from typing import Any, Protocol, TypeVar
 
 from naas_abi_core.services.iam.IAMPorts import IAMError
+from naas_abi_core.services.source_control.opener import opener_of, with_opener
 from naas_abi_core.services.source_control.SourceControlPorts import (
     CHECK_FAILURE,
     CHECK_PENDING,
@@ -288,9 +289,12 @@ class SourceControlForges:
                     source_branch=head,
                     target_branch=base,
                 )
-            elif (proposal.title, proposal.body) != (title, body):
+                return _status(proposal, self._checks(repo, proposal.number))
+            # The line that names the person the forge's own account opened it for stays.
+            text = with_opener(body, opener_of(proposal.body))
+            if (proposal.title, proposal.body) != (title, text):
                 proposal = self._source_control.update_proposal(
-                    repo_id=repo, number=proposal.number, title=title, body=body
+                    repo_id=repo, number=proposal.number, title=title, body=text
                 )
             return _status(proposal, self._checks(repo, proposal.number))
 

@@ -1443,7 +1443,14 @@ source_control_branch_lister.py`, `runs/adapters/secondary/secret_service_scan.p
 **The caller.** Each `source_control` call and each scan runs with the `CallContext` of the work operation: the adapter
 calls the sync service in a worker thread (`asyncio.to_thread` copies the context). The domain holds no context. No
 token passes: `source_control` holds each forge's login, and IAM decides each step (the person who moves a task to
-Done needs `source_control:Merge` on the repository). The scan is the one exception: it is the work service's own check,
+Done needs `source_control:Merge` on the repository). On the default forge, when it has user accounts (Forgejo),
+`source_control` opens and merges each pull request of a landing as the forge user of that same person: the one who
+moved the task or asked for the landing (`TaskLanding.acting_for`), also when an agent's account acts for them. So the
+person who opened it at QA and the one who merged it at Done can be two people. Else the forge's own account does it,
+and `source_control` ends the pull request's text with "Opened for <name>." (`source_control/AGENTS.md`, "Who opens
+and merges a proposal"). `SourceControlForges.open_or_update` keeps that line when the task's title or text changes. A
+forge or an IAM that does not answer never changes who opens or merges: the step fails, for a Retry. A close, a reopen,
+a comment and a change of the base stay the forge account's. The scan is the one exception: it is the work service's own check,
 so each call of `Secret.scan` runs as the work service's account (`work`, which holds `secret:Scan` and no `Get` or
 `Use`), and the person who moves or lands the task needs no `secret:Scan`. Only the landing path asks it (before a pull
 request opens and before anything lands), over the files the branch brings, for the keys the task's runs got: only

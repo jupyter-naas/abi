@@ -100,6 +100,9 @@ BINARY_PROBE = 8000
 # (``_still_refused``).
 MERGE_CHECKING_WAITS = (0.5, 1.0, 2.0, 4.0)
 _MERGE_CHECKING = "try again later"
+# The 405 of a merge that this user may not do (no write access, not in the
+# branch's merge whitelist), whoever else may: not a refusal of the merge itself.
+_MERGE_NOT_THEIRS = "user not allowed to merge"
 # A merge conflict's message names at most this many of its paths.
 _CONFLICT_PATHS_SHOWN = 5
 # The reads that tell a conflict (``_still_refused``) stop after this many
@@ -246,7 +249,12 @@ class ForgejoAdapter(ISourceControlAdapter):
     behalf of users. The ``session`` is injectable (anything with a
     ``requests``-style ``.request()``), so the adapter is unit-testable without
     a network. ``repo_id`` is the ``"owner/name"`` string.
+
+    A proposal is opened and merged as a forge user (``as_user``) with the
+    ``Sudo`` header, which Forgejo takes from an administrator's token only.
     """
+
+    acts_as_users = True
 
     def __init__(
         self,
@@ -309,6 +317,28 @@ class ForgejoAdapter(ISourceControlAdapter):
         if not getattr(response, "content", b""):
             return {}
         return response.json()
+
+    def _request_as(
+        self, as_user: str | None, method: str, path: str, *, json: dict
+    ) -> Any:
+        """``_request`` as the forge user ``as_user`` (None: the token's own
+        account). What Forgejo refuses to that user is ``AccessDeniedError``:
+        403 (also for a token that is not an administrator's, which cannot act
+        as another user), 404 (a private repository they cannot reach, or a user
+        who is gone) and the merge's "User not allowed to merge PR". A 4xx did
+        nothing."""
+        if as_user is None:
+            return self._request(method, path, json=json)
+        try:
+            return self._request(
+                method, path, json=json, extra_headers={"Sudo": as_user}
+            )
+        except SourceControlError as exc:
+            if exc.status in (403, 404) or (
+                exc.status == 405 and _MERGE_NOT_THEIRS in str(exc).lower()
+            ):
+                raise AccessDeniedError(str(exc), status=exc.status) from exc
+            raise
 
     @staticmethod
     def _raise_for_status(status: int, detail: str, path: str) -> None:
@@ -447,16 +477,19 @@ class ForgejoAdapter(ISourceControlAdapter):
             json={"login_name": external_id, "source_id": 0, **fields},
         )
 
-    def find_user(self, *, external_id: str) -> str | None:
+    def _bound_users(self, external_id: str) -> list[dict]:
+        """The accounts bound to a principal (``login_name``)."""
         found = self._request(
             "GET",
             f"/admin/users?source_id=0&login_name={quote(external_id, safe='')}",
         )
-        users = [
-            u
-            for u in (found if isinstance(found, list) else [])
-            if str(u.get("login_name") or "") == external_id
-        ]
+        if not isinstance(found, list):
+            # Not Forgejo's answer: it does not say that there is no user.
+            raise SourceControlError("Forgejo did not answer with a list of users")
+        return [u for u in found if str(u.get("login_name") or "") == external_id]
+
+    def find_user(self, *, external_id: str) -> str | None:
+        users = self._bound_users(external_id)
         if not users:
             return None
         # Newest binding wins, should an older account still carry it.
@@ -535,6 +568,24 @@ class ForgejoAdapter(ISourceControlAdapter):
             self._repo(repo_id, f"/collaborators/{_seg(username)}"),
             json={"permission": permission},
         )
+
+    def permission_of(self, *, repo_id: str, username: str) -> str | None:
+        try:
+            held = self._request(
+                "GET",
+                self._repo(repo_id, f"/collaborators/{_seg(username)}/permission"),
+            )
+        except RepoNotFoundError:  # 404: no such user, or no such repository
+            return None
+        permission = held.get("permission") if isinstance(held, dict) else None
+        if permission in ("owner", "admin"):
+            return "admin"
+        if permission in ("read", "write"):
+            return str(permission)
+        if permission == "none":
+            return None
+        # Not Forgejo's answer: it does not say that there is no access.
+        raise SourceControlError(f"Forgejo gave no permission of {username}")
 
     def list_contents(
         self, *, repo_id: str, path: str = "", ref: str | None = None
@@ -1218,6 +1269,7 @@ class ForgejoAdapter(ISourceControlAdapter):
         source_branch: str,
         target_branch: str,
         reviewers: list[str] | None = None,
+        as_user: str | None = None,
     ) -> Proposal:
         payload: dict[str, Any] = {
             "title": title,
@@ -1227,7 +1279,9 @@ class ForgejoAdapter(ISourceControlAdapter):
         }
         if reviewers:
             payload["assignees"] = reviewers
-        pull = self._request("POST", self._repo(repo_id, "/pulls"), json=payload)
+        pull = self._request_as(
+            as_user, "POST", self._repo(repo_id, "/pulls"), json=payload
+        )
         return self._to_proposal(repo_id, pull)
 
     def list_proposals(self, *, repo_id: str, state: str = "open") -> list[Proposal]:
@@ -1239,6 +1293,24 @@ class ForgejoAdapter(ISourceControlAdapter):
     def get_proposal(self, *, repo_id: str, number: int) -> Proposal:
         pull = self._request("GET", self._repo(repo_id, f"/pulls/{int(number)}"))
         return self._to_proposal(repo_id, pull, self._count_approvals(repo_id, number))
+
+    def opened_by(self, *, repo_id: str, number: int, external_id: str) -> bool:
+        # By the accounts' numeric ids: a rename changes the login only, also one
+        # between these two reads.
+        ids = {self._account_id(user) for user in self._bound_users(external_id)}
+        if not ids:
+            return False
+        pull = self._request("GET", self._repo(repo_id, f"/pulls/{int(number)}"))
+        author = pull.get("user") if isinstance(pull, dict) else None
+        return self._account_id(author) in ids
+
+    @staticmethod
+    def _account_id(user: object) -> int:
+        found = user.get("id") if isinstance(user, dict) else None
+        # -1 is Forgejo's "Ghost", for an account that was deleted.
+        if type(found) is not int or found == 0:
+            raise SourceControlError("Forgejo gave no id of a user")
+        return found
 
     def update_proposal(
         self,
@@ -1616,6 +1688,7 @@ class ForgejoAdapter(ISourceControlAdapter):
         number: int,
         method: str = "merge",
         head_sha: str | None = None,
+        as_user: str | None = None,
     ) -> MergeResult:
         payload: dict[str, Any] = {"Do": method}
         if head_sha is not None:
@@ -1625,7 +1698,7 @@ class ForgejoAdapter(ISourceControlAdapter):
         path = self._repo(repo_id, f"/pulls/{int(number)}/merge")
         for wait in (*MERGE_CHECKING_WAITS, None):
             try:
-                result = self._request("POST", path, json=payload)
+                result = self._request_as(as_user, "POST", path, json=payload)
                 break
             except MergeBlockedError as exc:
                 # Only the answer of a pull request that Forgejo still checks

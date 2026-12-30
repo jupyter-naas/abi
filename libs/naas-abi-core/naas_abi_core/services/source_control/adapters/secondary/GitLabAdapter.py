@@ -91,6 +91,10 @@ _MERGE_STATUS_PENDING = {
 }
 MERGEABLE_READS = 3
 MERGEABLE_PAUSE_SECONDS = 1.0
+_NO_USERS = (
+    "The GitLab adapter has one login (the token's) and no user accounts: it cannot "
+    "act as a user"
+)
 
 # Job and pipeline states -> normalized check states.
 _CHECK_PASSING = {"success"}
@@ -833,7 +837,10 @@ class GitLabAdapter(ISourceControlAdapter):
         source_branch: str,
         target_branch: str,
         reviewers: list[str] | None = None,
+        as_user: str | None = None,
     ) -> Proposal:
+        if as_user is not None:
+            raise NotImplementedError(_NO_USERS)
         payload: dict[str, Any] = {
             "source_branch": source_branch,
             "target_branch": target_branch,
@@ -1394,7 +1401,10 @@ class GitLabAdapter(ISourceControlAdapter):
         number: int,
         method: str = "merge",
         head_sha: str | None = None,
+        as_user: str | None = None,
     ) -> MergeResult:
+        if as_user is not None:
+            raise NotImplementedError(_NO_USERS)
         if method not in ("merge", "squash", "rebase"):
             raise ValidationError(f"Unknown merge method: {method!r}")
         mr = self._request("GET", self._mr(repo_id, number), kind="proposal")

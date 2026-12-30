@@ -2311,3 +2311,168 @@ def test_set_branch_protection_that_the_forge_refuses_is_an_error() -> None:
         _adapter(session).set_branch_protection(
             repo_id="abi/web", branch="main", service_only=True
         )
+
+
+# -- acting as a user -----------------------------------------------------------
+
+
+def _open(adapter: ForgejoAdapter, **values: Any):
+    return adapter.create_proposal(
+        repo_id="alice/proj",
+        title="Add feature",
+        body="body",
+        source_branch="feature",
+        target_branch="main",
+        **values,
+    )
+
+
+def test_a_proposal_is_opened_and_merged_as_a_user_with_sudo() -> None:
+    session = FakeSession(
+        [
+            ("POST", "/pulls/7/merge", FakeResponse(200, {"sha": "abc"})),
+            ("POST", "/pulls", FakeResponse(201, _PULL)),
+        ]
+    )
+    adapter = _adapter(session)
+    assert adapter.acts_as_users is True
+    _open(adapter, as_user="alice")
+    adapter.merge(repo_id="alice/proj", number=7, head_sha="a" * 40, as_user="alice")
+    _open(adapter)
+    adapter.merge(repo_id="alice/proj", number=7)
+    assert [call["headers"].get("Sudo") for call in session.calls] == [
+        "alice",
+        "alice",
+        None,
+        None,
+    ]
+    # The administrator's token carries it: no token of the user is used.
+    assert {c["headers"]["Authorization"] for c in session.calls} == {
+        "token admin-token"
+    }
+    assert session.calls[1]["json"] == {"Do": "merge", "head_commit_id": "a" * 40}
+
+
+@pytest.mark.parametrize(
+    ("status", "text"),
+    [
+        (403, "Only administrators allowed to sudo."),
+        (404, "The target couldn't be found."),
+        (405, "User not allowed to merge PR"),
+    ],
+)
+def test_what_forgejo_refuses_to_the_user_is_access_denied(status, text) -> None:
+    adapter = _adapter(
+        FakeSession([("POST", "/pulls", FakeResponse(status, {}, text))])
+    )
+    with pytest.raises(AccessDeniedError) as refused:
+        adapter.merge(repo_id="alice/proj", number=7, as_user="alice")
+    assert refused.value.status == status
+    if status != 405:
+        with pytest.raises(AccessDeniedError):
+            _open(adapter, as_user="alice")
+
+
+@pytest.mark.parametrize(
+    ("status", "text", "error"),
+    [
+        (405, "not allowed to merge [reason: Not enough approvals]", MergeBlockedError),
+        (409, "head out of date", ProposalHeadChangedError),
+        (409, "conflict", MergeConflictError),
+        (502, "bad gateway", SourceControlError),
+    ],
+)
+def test_any_other_refused_merge_as_a_user_is_the_merge_s_own(
+    status, text, error
+) -> None:
+    adapter = _adapter(
+        FakeSession([("POST", "/pulls/7/merge", FakeResponse(status, {}, text))])
+    )
+    with pytest.raises(error) as refused:
+        adapter.merge(repo_id="alice/proj", number=7, as_user="alice")
+    assert not isinstance(refused.value, AccessDeniedError)
+
+
+def test_an_answer_that_is_no_list_does_not_say_that_there_is_no_user() -> None:
+    adapter = _adapter(FakeSession([("GET", "/admin/users", FakeResponse(200))]))
+    with pytest.raises(SourceControlError, match="list of users"):
+        adapter.find_user(external_id="p-1")
+    adapter = _adapter(FakeSession([("GET", "/admin/users", FakeResponse(200, []))]))
+    assert adapter.find_user(external_id="p-1") is None
+
+
+@pytest.mark.parametrize(
+    ("answer", "held"),
+    [("owner", "admin"), ("admin", "admin"), ("write", "write"), ("read", "read")]
+    + [("none", None)],
+)
+def test_the_permission_of_a_user(answer, held) -> None:
+    session = FakeSession(
+        [("GET", "/permission", FakeResponse(200, {"permission": answer}))]
+    )
+    found = _adapter(session).permission_of(repo_id="alice/proj", username="bob")
+    assert found == held
+    assert session.calls[0]["url"].endswith(
+        "/repos/alice/proj/collaborators/bob/permission"
+    )
+
+
+def test_only_an_answer_says_that_a_user_has_no_permission() -> None:
+    def ask(answer: FakeResponse) -> str | None:
+        adapter = _adapter(FakeSession([("GET", "/permission", answer)]))
+        return adapter.permission_of(repo_id="alice/proj", username="bob")
+
+    assert ask(FakeResponse(404, {}, "user does not exist")) is None
+    for odd in (
+        FakeResponse(502, {}, "bad gateway"),
+        FakeResponse(200, {}),
+        FakeResponse(200, []),
+        FakeResponse(200, {"permission": "?"}),
+    ):
+        with pytest.raises(SourceControlError):
+            ask(odd)
+
+
+def _opened_by(users: Any, pull: Any) -> bool:
+    session = FakeSession(
+        [
+            ("GET", "/admin/users", FakeResponse(200, users)),
+            ("GET", "/pulls/7", FakeResponse(200, pull)),
+        ]
+    )
+    return _adapter(session).opened_by(
+        repo_id="alice/proj", number=7, external_id="usr_1"
+    )
+
+
+def test_who_opened_a_proposal_is_told_by_the_account_s_id() -> None:
+    alice = {"id": 8, "login": "alice-2", "login_name": "usr_1"}
+    # Renamed since, or between the two reads: the id stays.
+    assert _opened_by([alice], {"user": {"id": 8, "login": "alice"}}) is True
+    # Another account that took the name.
+    assert _opened_by([alice], {"user": {"id": 9, "login": "alice-2"}}) is False
+    # An older account that is still bound to the principal is theirs too.
+    older = {"id": 3, "login": "old", "login_name": "usr_1"}
+    assert _opened_by([older, alice], {"user": {"id": 3, "login": "old"}}) is True
+    # An account of the list that is bound to someone else, one that is deleted.
+    other = {"id": 9, "login": "bob", "login_name": "usr_2"}
+    assert _opened_by([alice, other], {"user": {"id": 9, "login": "bob"}}) is False
+    assert _opened_by([alice], {"user": {"id": -1, "login": "Ghost"}}) is False
+    assert _opened_by([], {"user": {"id": 8, "login": "alice"}}) is False
+
+
+@pytest.mark.parametrize(
+    ("users", "pull"),
+    [
+        ({}, {"user": {"id": 8}}),
+        ([{"login": "alice", "login_name": "usr_1"}], {"user": {"id": 8}}),
+        ([{"id": 0, "login_name": "usr_1"}], {"user": {"id": 0}}),
+        ([{"id": 8, "login_name": "usr_1"}], {"user": {"login": "alice"}}),
+        ([{"id": 8, "login_name": "usr_1"}], {"user": None}),
+        ([{"id": 8, "login_name": "usr_1"}], {}),
+        ([{"id": 8, "login_name": "usr_1"}], []),
+    ],
+)
+def test_an_answer_without_an_id_does_not_say_who_opened_it(users, pull) -> None:
+    with pytest.raises(SourceControlError):
+        _opened_by(users, pull)

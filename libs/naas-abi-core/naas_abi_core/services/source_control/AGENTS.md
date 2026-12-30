@@ -10,6 +10,7 @@ Manage repositories, files, branches, proposals, reviews, and checks through int
 - `SourceControlService.py`: service orchestration, routing to forges and event publication.
 - `SourceControlFactory.py`: composition helpers.
 - `names.py`: what a repository id (with its forge), file path, ref, commit and username may be.
+- `opener.py`: the line that names the person in the text of a proposal that the bot opened (below).
 - `repo_access.py`: the one rule that gives a person's forge user access to a repository (below).
 - `adapters/primary/`: NATS RPC server.
 - `adapters/secondary/`: local/provider implementations and NATS RPC client.
@@ -86,6 +87,70 @@ can still show the old head and answer the merge with 405 ("Base branch was
 modified. Review and try the merge again." or "Pull Request is not
 mergeable"): the adapter then reads the pull request again and gives
 `ProposalHeadChangedError` once the head moved (see "GitHub adapter").
+
+### Who opens and merges a proposal
+
+`create_proposal` and `merge` act as the forge user of the **call's person**, on a
+forge where the adapter can (`acts_as_users`: Forgejo and InMemory). The proposal, its
+merge and its merge commit then show that person. Else the forge's own account (the
+bot) acts. This is for each caller, in process and over NATS.
+
+- **The person is the call's verified user** (`CallContext.user`), never a request
+  field: the service has no argument for it, and the NATS messages have none. For an
+  agent's account that acts for a person, it is that person. An account that acts for
+  no one is no person: the bot acts. Only the port has `as_user`, which the service
+  alone fills. The NATS client refuses it (`NotImplementedError`): the owning service
+  reads the person of the verified caller.
+- **The order.** IAM decides the operation (`CreateProposal`, `Merge`). Then the
+  service reads the forge user bound to the person's id (`find_user`), and asks IAM
+  if the person may write to the repository, with the person's own rights: an agent's
+  account with fewer rights does not lower the access of its person. Then it reads
+  what the forge lets that user do (`permission_of`). Below `write`, it gives write
+  access by the one rule (`grant_repository_access`, `need=WRITE`). It does not touch
+  `write` or more: an administrator of the repository stays one. Then the forge user
+  acts.
+- **The bot acts** when an answer says so: the forge has no user accounts (GitHub,
+  GitLab) or is a named forge, the person has no forge user, IAM does not let them
+  write to the repository (nothing is granted), the forge refuses that user
+  (`AccessDeniedError`), or the adapter's token may not read the forge's users (403:
+  it is not an administrator's). A refusal of the merge itself (approvals, checks, a
+  head that moved, a conflict) is raised at once, and the bot does not try again.
+- **On a branch where tasks land, the bot merges.** Its protection (`service_only`) lets
+  only the bot push and merge there, so the forge refuses the person's own merge, and the
+  bot does it: the person needs `Merge` in IAM, as for each merge. The proposal still
+  shows the person as its author, and the approvals and checks of the branch still hold.
+- **An error that is no answer never changes who acts.** When the forge or IAM does not
+  answer (no connection, a timeout, a 5xx, 429, a refused login), the call raises and
+  the bot does nothing. The caller tries again.
+- **The bot's proposals name the person.** The text ends with "Opened for <name>."
+  (`opener.py`): the display name from IAM, else the part of the email before the `@`,
+  never the email, also when the display name has one in it (`without_emails`,
+  `services/iam/person_name.py`). The name is plain text: what a forge acts on is
+  removed or broken (`@`, `#12`, `GH-12`, links, `www.` hosts, markup, new lines). The
+  name is read before the proposal opens. A caller
+  that replaces the text keeps the line: `with_opener(new, opener_of(old))`.
+- `update_proposal`, `add_comment`, `submit_review` and `delete_branch` stay the
+  bot's.
+- **A person does not approve their own proposal.** The forge refuses an approval by
+  the author, but the bot submits each review, so the forge cannot see that the
+  person is the author. `submit_review` checks it: an approval (each event that is not
+  a comment or a request for changes) is `ValidationError` (422) when a forge user
+  bound to the call's person opened the proposal, also when an agent's account acts for
+  them. The adapter answers it (`opened_by`) with the forge's id of the two accounts,
+  never with usernames: a person can rename their own forge user at any moment, also
+  between two reads. If the forge user or the proposal cannot be read, or an answer has
+  no id, the call raises and approves nothing.
+  So on Forgejo an approval needs an administrator's token. The forge itself still
+  refuses an approval of a proposal that the bot opened.
+- **Over NATS**, `create_proposal` and `submit_review` have a deadline of 30 s
+  (`AS_PERSON_TIMEOUT_SECONDS`), as they are up to five calls of the forge, and `merge`
+  one of 45 s (`MERGE_TIMEOUT_SECONDS`); or the client's own when it is longer.
+- The merge commit has the name and the email of the forge user, as Forgejo writes
+  them. A forge user that a forge administrator blocked (`prohibit_login`) still opens
+  and merges this way: take the person's rights away in IAM.
+- Tests: `tests/source_control_as_person_test.py`, `opener_test.py`,
+  `ForgejoAdapter_test.py` and, on a real Forgejo with an administrator's token,
+  `ForgejoAdapter_live_test.py`.
 
 ### Update a proposal
 
@@ -485,11 +550,23 @@ adapter test class runs (subclass `GenericSourceControlSecondaryAdapterTest`):
   GitHub runs it live in `GitHubAdapter_live_test.py` (see "GitHub adapter").
   GitLab can run it live in `GitLabAdapter_live_test.py`, but that run has not
   been done yet (see "GitLab adapter"). Forgejo runs it live in
-  `ForgejoAdapter_live_test.py` (with a branch diff, see "Forgejo diff", and
-  a merge conflict, `test_live_merge_conflict`). It
+  `ForgejoAdapter_live_test.py` (with a branch diff, see "Forgejo diff",
+  a merge conflict, `test_live_merge_conflict`, and a proposal as a user and the rules
+  of a protected branch, which need an administrator's token). It
   passes on Forgejo 9.0.3 and 11.0.16 with the token of a user who is not an
   administrator (the repository token step is skipped). See "Forgejo answers
   of the landing scenario".
+
+### Forgejo: acting as a user
+
+With `as_user`, `create_proposal` and `merge` send the administrator's token and the
+header `Sudo: <username>`. Forgejo then does the request as that user, with the user's
+rights. Checked live on 9.0.3 and 11.0.16: what it refuses to that user is
+`AccessDeniedError`, and nothing was done: 404 (a private repository they cannot reach,
+a user who is gone), 403 (a token that is not an administrator's), and 405 "User not
+allowed to merge PR" (no write access, or not in the merge whitelist of the branch).
+Another 405 is the merge's own refusal, as before. `find_user` takes only a list as an
+answer: anything else is `SourceControlError`, not "no user".
 
 ### Forgejo answers of the landing scenario
 
@@ -560,7 +637,7 @@ the port's contract (checked live on both versions):
   rebases. A conflict's merge takes about 8.3 seconds (live: 7.5 s of waits,
   then the reads).
 - **The deadline of a merge over NATS.** `SourceControlSecondaryAdapterNATSClient`
-  gives `merge` a deadline of `MERGE_TIMEOUT_SECONDS` (30 s), or the client's
+  gives `merge` a deadline of `MERGE_TIMEOUT_SECONDS` (45 s), or the client's
   own `timeout_seconds` when it is longer; the other calls keep the client's
   (10 s by default). With 10 s, a merge that goes through at its last try or a
   conflict's reads can pass the deadline while the forge merged: the caller

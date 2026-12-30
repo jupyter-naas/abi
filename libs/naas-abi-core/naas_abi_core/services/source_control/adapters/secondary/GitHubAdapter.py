@@ -94,6 +94,10 @@ COMPARE_MAX_FILES = 300
 # How often get_proposal reads again while GitHub computes ``mergeable``.
 MERGEABLE_READS = 3
 MERGEABLE_PAUSE_SECONDS = 1.0
+_NO_USERS = (
+    "The GitHub adapter has one login (the app or the token) and no user accounts: "
+    "it cannot act as a user"
+)
 # Just after a push, GitHub can answer a merge with 405 "Base branch was
 # modified. Review and try the merge again." or "Pull Request is not
 # mergeable" while it still shows the head from before the push: nothing
@@ -1292,7 +1296,10 @@ class GitHubAdapter(ISourceControlAdapter):
         source_branch: str,
         target_branch: str,
         reviewers: list[str] | None = None,
+        as_user: str | None = None,
     ) -> Proposal:
+        if as_user is not None:
+            raise NotImplementedError(_NO_USERS)
         owner, _ = self._split(repo_id)
         try:
             pull = self._on(
@@ -1621,7 +1628,10 @@ class GitHubAdapter(ISourceControlAdapter):
         number: int,
         method: str = "merge",
         head_sha: str | None = None,
+        as_user: str | None = None,
     ) -> MergeResult:
+        if as_user is not None:
+            raise NotImplementedError(_NO_USERS)
         if method not in _MERGE_METHODS:
             raise ValidationError(f"Unknown merge method: {method!r}")
         self._mergeable_on(repo_id, number, self._pull(repo_id, number), head_sha)

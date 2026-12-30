@@ -92,6 +92,27 @@ async def test_an_open_pull_request_s_title_and_body_follow_the_task(repository)
     assert len(world.proposals(repository)) == 1
 
 
+async def test_the_line_that_names_the_person_stays_when_the_text_changes():
+    """`source_control` ends the text of what the forge's own account opened with it."""
+    world = SourceControlWorld()
+    world.repository("acme/web")
+    world.push("acme/web", BRANCH)
+    forges = SourceControlForges(world.source_control)
+    forge = ForgeInfo("acme/web")
+    line = "Opened for Ada Byron."
+    first = await forges.open_or_update(
+        forge, BRANCH, "main", "Fix login", f"one\n\n{line}"
+    )
+
+    await forges.open_or_update(forge, BRANCH, "main", "Fix login", "two")
+    assert world.proposal("acme/web", first.number).body == f"two\n\n{line}"
+
+    # The same text again changes nothing.
+    double, _ = world.double("acme/web")
+    double.update_proposal = None  # type: ignore[assignment, method-assign]
+    await forges.open_or_update(forge, BRANCH, "main", "Fix login", "two")
+
+
 async def test_each_forge_keeps_its_own_pull_requests():
     world = SourceControlWorld()
     for repository in REPOSITORIES:
