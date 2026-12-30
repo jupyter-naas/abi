@@ -1001,7 +1001,7 @@ def test_runtime_rebinds_when_the_same_environment_is_adopted_twice(monkeypatch,
     assert created is not None
 
 
-@pytest.mark.parametrize("case", ["starts", "runs already", "fails", "not recorded"])
+@pytest.mark.parametrize("case", ["starts", "runs already", "fails", "not recorded", "breaks"])
 def test_the_runtime_holds_a_recorded_token_or_none(monkeypatch, tmp_path, case: str) -> None:
     """The engine revokes a token that no environment is known to use: the name is saved
     before the clone, and a token that nothing uses ends at once."""
@@ -1012,6 +1012,7 @@ def test_the_runtime_holds_a_recorded_token_or_none(monkeypatch, tmp_path, case:
     )
     from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
         ProvisionFailedError,
+        WorkspaceNameConflictError,
     )
     from sqlalchemy import select
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -1045,6 +1046,19 @@ def test_the_runtime_holds_a_recorded_token_or_none(monkeypatch, tmp_path, case:
                     raise ProvisionFailedError("no place")
 
                 monkeypatch.setattr(coding, "provision", fails)
+            if case == "breaks":  # the second read, after a name conflict
+                answers = iter([[]])
+                monkeypatch.setattr(coding, "list_environments", lambda **_kwargs: next(answers))
+
+                def conflicts(**_kwargs):
+                    raise WorkspaceNameConflictError("taken")
+
+                monkeypatch.setattr(coding, "provision", conflicts)
+                with pytest.raises((RuntimeError, StopIteration)):
+                    client.post(
+                        "/documents/projects/tokens/runtime", params={"workspace_id": "ws-test"}
+                    )
+                return {"ensured": False}
             answer = client.post(
                 "/documents/projects/tokens/runtime", params={"workspace_id": "ws-test"}
             )

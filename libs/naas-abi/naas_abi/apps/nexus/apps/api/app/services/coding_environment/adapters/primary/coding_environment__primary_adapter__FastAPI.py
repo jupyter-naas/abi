@@ -266,9 +266,12 @@ def _prepare_clone(
     display_name: str,
     source_branch: str,
     new_branch: str | None,
-) -> tuple[str, str, str | None]:
+    clones: bool,
+) -> tuple[str | None, str, str | None]:
     """Ensure the caller can push to ``repo_id`` on the right branch, and return
-    ``(authenticated_clone_url, checkout_branch, name of the git token)``.
+    ``(authenticated_clone_url, checkout_branch, name of the git token)``. Without
+    ``clones`` (a backend that takes no URL to clone) nothing would use the token:
+    none is minted, and there is no URL.
 
     Branch model: a workspace is created *on* ``source_branch`` (an existing
     branch); if ``new_branch`` is given it is created from ``source_branch``
@@ -289,6 +292,8 @@ def _prepare_clone(
     else:
         checkout = source_branch
 
+    if not clones:
+        return None, checkout, None
     repos = sc.list_repos()
     repo = next((item for item in repos if f"{item.owner}/{item.name}" == repo_id), None)
     if repo and repo.clone_url.startswith("file:"):
@@ -916,6 +921,24 @@ async def _repo_by_env(
     return dict(rows)
 
 
+def _environment_ids(service: CodingEnvironmentService, user_id: str) -> set[str]:
+    """The caller's environments before a provision, which gives back one that has the
+    name already, with its own clone."""
+    return {environment.id for environment in service.list_environments(user_id=user_id)}
+
+
+async def _record_environment(
+    db: AsyncSession, row: CodingEnvironmentModel, binding: tuple[str, str] | None
+) -> None:
+    """Add the row of an environment. One that has a row keeps it, with the address that
+    the backend gives now (``binding``). The caller commits."""
+    known = await db.get(CodingEnvironmentModel, row.id)
+    if known is None:
+        db.add(row)
+    elif binding:
+        known.sidecar_base, known.sidecar_secret = binding
+
+
 @router.post(
     "",
     dependencies=[
@@ -957,8 +980,10 @@ async def provision_environment(
                 display_name=current_user.name or "",
                 source_branch=body.source_branch,
                 new_branch=body.branch,
+                clones=service.clones_from_params(),
             )
-            params["repo_url"] = repo_url
+            if repo_url:
+                params["repo_url"] = repo_url
             params["git_author_name"] = current_user.name or ""
             params["git_author_email"] = str(current_user.email)
         except SourceControlError as exc:
@@ -1007,8 +1032,12 @@ async def provision_environment(
 
     try:
         user_id = await _orchestrator_user(service, current_user)
+        known = await run_in_threadpool(_environment_ids, service, user_id)
         async with git_tokens.reserved(db, source_control, token_name, user_id=current_user.id):
             status = await run_in_threadpool(provision)
+        if status.id in known:  # it keeps the token of its own clone
+            await git_tokens.release(db, source_control, token_name)
+            token_name = None
     except CodingEnvironmentError as exc:
         raise _http_error(exc) from exc
     except git_tokens.TokenNotRecorded as exc:
@@ -1031,7 +1060,8 @@ async def provision_environment(
     # bookkeeping failure must not fail the request. The token's name is saved
     # already: the clone keeps working (``git_tokens.RESERVED_DAYS``).
     try:
-        db.add(
+        await _record_environment(
+            db,
             CodingEnvironmentModel(
                 id=status.id,
                 workspace_id=body.workspace_id,
@@ -1039,7 +1069,8 @@ async def provision_environment(
                 repo_id=repo_id or None,
                 sidecar_base=sidecar_base,
                 sidecar_secret=sidecar_secret,
-            )
+            ),
+            binding,
         )
         await git_tokens.remember_for_environment(
             db, token_name, user_id=current_user.id, environment_id=status.id
@@ -1208,8 +1239,10 @@ async def ensure_sandbox_runtime(
                 display_name=current_user.name or "",
                 source_branch=branch,
                 new_branch=None,
+                clones=service.clones_from_params(),
             )
-            params["repo_url"] = repo_url
+            if repo_url:
+                params["repo_url"] = repo_url
             params["branch"] = checkout_branch
         except SourceControlError as exc:
             return SandboxRuntimeResponse(
@@ -1221,6 +1254,7 @@ async def ensure_sandbox_runtime(
 
     user_id = await _orchestrator_user(service, current_user)
     try:
+        known = await run_in_threadpool(_environment_ids, service, user_id)
         async with git_tokens.reserved(db, source_control, token_name, user_id=current_user.id):
             status = await run_in_threadpool(
                 service.provision,
@@ -1229,6 +1263,9 @@ async def ensure_sandbox_runtime(
                 name=name,
                 params=params,
             )
+        if status.id in known:  # it keeps the token of its own clone
+            await git_tokens.release(db, source_control, token_name)
+            token_name = None
     except (CodingEnvironmentError, git_tokens.TokenNotRecorded) as exc:
         return SandboxRuntimeResponse(
             ensured=False,
@@ -1247,7 +1284,8 @@ async def ensure_sandbox_runtime(
         sidecar_base and await run_in_threadpool(_wait_for_sidecar, sidecar_base, sidecar_secret)
     )
     try:
-        db.add(
+        await _record_environment(
+            db,
             CodingEnvironmentModel(
                 id=status.id,
                 workspace_id=workspace_id,
@@ -1256,7 +1294,8 @@ async def ensure_sandbox_runtime(
                 label=label,
                 sidecar_base=sidecar_base,
                 sidecar_secret=sidecar_secret,
-            )
+            ),
+            binding,
         )
         await git_tokens.remember_for_environment(
             db, token_name, user_id=current_user.id, environment_id=status.id
@@ -1379,28 +1418,17 @@ async def delete_environment(
     iam: IIAMService | None = Depends(get_iam),
 ) -> dict[str, str]:
     await authorize_environment(iam, environment_id, workspace_id)
-    bound = await db.get(CodingEnvironmentModel, environment_id)
-    names = await git_tokens.forget_environment(db, environment_id)
     try:
-        await _orchestrator_user(service, current_user)
-        await run_in_threadpool(service.delete, workspace_id=environment_id)
-    except WorkspaceNotFoundError as exc:
-        # The caller's own environment is gone already (its record stayed). Someone
-        # else's answers the same, and keeps its record.
-        if bound is not None and str(bound.user_id) == current_user.id:
-            await db.commit()
-            await git_tokens.revoke_now(source_control, names)
-        else:
-            await db.rollback()
-        raise _http_error(exc) from exc
+        async with git_tokens.ending(
+            db,
+            source_control,
+            environment_id,
+            gone=lambda: git_tokens.is_gone(service, environment_id),
+        ):
+            await _orchestrator_user(service, current_user)
+            await run_in_threadpool(service.delete, workspace_id=environment_id)
     except CodingEnvironmentError as exc:
-        await db.rollback()
         raise _http_error(exc) from exc
-    await db.commit()
-    await git_tokens.revoke_now(source_control, names)
-    if bound is not None:
-        # The agent's key goes with its environment.
-        await agent_credentials.arevoke_agent_keys(str(bound.user_id), bound.sidecar_base)
     return {"status": "deleted"}
 
 

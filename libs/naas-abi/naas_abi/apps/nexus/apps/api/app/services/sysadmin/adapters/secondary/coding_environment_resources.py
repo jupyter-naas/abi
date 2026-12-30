@@ -6,8 +6,9 @@ status as JSON (owner, template, phase, created), delete deletes it.
 ``CodingEnvironmentService`` (sync, so calls run in a worker thread). A backend
 that cannot list every user's workspaces still opens one by its id.
 
-A deletion also drops what Nexus recorded about the environment (``forgetting``): else
-the git token of its clone would count as in use for ever.
+A deletion also drops what Nexus recorded about the environment (``ending``): else the git
+token of its clone would count as in use for ever. So does the deletion of one that is gone
+already, which answers "not found".
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import asyncio
 import json
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager, nullcontext
+from functools import partial
 from typing import Any, TypeVar
 
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.port import SourceUnavailable
@@ -49,6 +51,10 @@ ENVIRONMENT_ACTIONS: tuple[Action, ...] = ("read", "delete")
 TEMPLATE_ACTIONS: tuple[Action, ...] = ("read",)
 
 T = TypeVar("T")
+
+
+def _raise(exc: Exception) -> None:
+    raise exc
 
 
 def _matches(name: str, query: str | None) -> bool:
@@ -99,10 +105,10 @@ class CodingEnvironmentResources:
     def __init__(
         self,
         coding_environment: Any,
-        forgetting: Callable[[str], AbstractAsyncContextManager[Any]] | None = None,
+        ending: Callable[[str], AbstractAsyncContextManager[Any]] | None = None,
     ) -> None:
         self._ce = coding_environment
-        self._forgetting = forgetting or (lambda _environment_id: nullcontext())
+        self._ending = ending or (lambda _environment_id: nullcontext())
 
     def _guard(self, resource_id: str, call: Callable[[], T]) -> T:
         try:
@@ -270,9 +276,11 @@ class CodingEnvironmentResources:
     async def delete(self, resource_id: str) -> None:
         key = self._deletable(resource_id)
         try:
-            async with self._forgetting(key):
-                await self._run(resource_id, lambda: self._delete(key))
+            async with self._ending(key):
+                await asyncio.to_thread(self._delete, key)
         except SQLAlchemyError as exc:
             raise SourceUnavailable(
                 SERVICE, f"Nexus's record of the environment: {type(exc).__name__}"
             ) from exc
+        except Exception as exc:  # noqa: BLE001 - as the service's other errors
+            self._guard(resource_id, partial(_raise, exc))

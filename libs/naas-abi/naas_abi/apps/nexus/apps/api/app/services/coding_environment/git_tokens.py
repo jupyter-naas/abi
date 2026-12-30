@@ -27,14 +27,22 @@ from naas_abi.apps.nexus.apps.api.app.models import (
     CodingEnvironmentModel,
     CodingGitTokenModel,
 )
+from naas_abi.apps.nexus.apps.api.app.services.coding_environment import agent_credentials
 from naas_abi_core import logger
+from naas_abi_core.engine.call_context import as_service_account
+from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+    WorkspaceNotFoundError,
+)
+from naas_abi_core.services.coding_environment.CodingEnvironmentService import (
+    CodingEnvironmentService,
+)
 from naas_abi_core.services.source_control.SourceControlPorts import (
     GIT_TOKEN_PREFIX,
     GitToken,
     SourceControlError,
 )
 from naas_abi_core.services.source_control.SourceControlService import SourceControlService
-from sqlalchemy import delete, or_, select, text
+from sqlalchemy import and_, delete, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
@@ -149,36 +157,100 @@ async def remember_for_person(
     return ends
 
 
-async def forget_environment(db: AsyncSession, environment_id: str) -> list[str]:
-    """Drop the row of an environment and the names of its tokens, which are returned.
-    Not committed: the caller deletes the environment, then commits. So a database that
-    does not answer stops the deletion, and a deletion that fails forgets nothing."""
-    names = (
-        await db.scalars(
-            select(CodingGitTokenModel.name).where(
-                CodingGitTokenModel.environment_id == environment_id
-            )
+@asynccontextmanager
+async def ending(
+    db: AsyncSession,
+    sc: SourceControlService | None,
+    environment_id: str,
+    *,
+    gone: Callable[[], bool],
+) -> AsyncIterator[None]:
+    """Around the deletion of an environment: its row, its agent's key and its git tokens
+    end with it. The tokens are revoked as the caller; without ``sc``, or when the caller
+    is not their owner, the engine's sweep does it, as nothing uses them now.
+
+    No transaction is open while the backend works. So the tokens first get an end date
+    (``RESERVED_DAYS``), which a deletion that fails takes back: whatever stops in the
+    middle, no token stays in use for ever. A database that does not answer stops the
+    deletion before it starts.
+
+    ``WorkspaceNotFoundError`` is also the answer for an environment that the caller may
+    not see. ``gone`` tells (as Nexus itself, in a worker thread): only one that is
+    really gone is forgotten. The error goes on to the caller in both cases."""
+    row = await db.get(CodingEnvironmentModel, environment_id)
+    agent = (str(row.user_id), row.sidecar_base) if row is not None else None
+    of_it = CodingGitTokenModel.environment_id == environment_id
+    names = list((await db.scalars(select(CodingGitTokenModel.name).where(of_it))).all())
+
+    async def until(end: datetime | None) -> None:
+        await db.execute(update(CodingGitTokenModel).where(of_it).values(expires_at=end))
+        await db.commit()
+
+    async def forget() -> None:
+        await db.execute(delete(CodingGitTokenModel).where(of_it))
+        await db.execute(
+            delete(CodingEnvironmentModel).where(CodingEnvironmentModel.id == environment_id)
         )
-    ).all()
-    await db.execute(
-        delete(CodingGitTokenModel).where(CodingGitTokenModel.environment_id == environment_id)
-    )
-    await db.execute(
-        delete(CodingEnvironmentModel).where(CodingEnvironmentModel.id == environment_id)
-    )
-    return list(names)
+        await db.commit()
+        await revoke_now(sc, names)
+        if agent is not None:
+            await agent_credentials.arevoke_agent_keys(*agent)
+
+    async def keep() -> None:
+        try:
+            await until(None)
+        except Exception as exc:  # noqa: BLE001 - the deletion's own error is told
+            await db.rollback()
+            logger.error(
+                f"The git tokens of environment {environment_id} end in {RESERVED_DAYS} "
+                f"days, and it was not deleted: {type(exc).__name__}"
+            )
+
+    await until(_now() + timedelta(days=RESERVED_DAYS))
+    try:
+        yield
+    except WorkspaceNotFoundError:
+        if await run_in_threadpool(_really, gone):
+            await forget()
+        else:
+            await keep()
+        raise
+    except Exception:
+        await keep()
+        raise
+    await forget()
+
+
+def _really(gone: Callable[[], bool]) -> bool:
+    try:
+        return gone()
+    except Exception as exc:  # noqa: BLE001 - not known: the environment may be there
+        logger.warning(f"An environment was not looked for: {type(exc).__name__}")
+        return False
+
+
+def is_gone(service: CodingEnvironmentService, environment_id: str) -> bool:
+    """Whether the backend has no such environment, asked as Nexus itself: what a caller
+    may not see answers them as if it was not there."""
+    try:
+        with as_service_account("api"):
+            service.get_status(workspace_id=environment_id)
+    except WorkspaceNotFoundError:
+        return True
+    return False
 
 
 @asynccontextmanager
-async def forgetting(environment_id: str) -> AsyncIterator[None]:
-    """Around the deletion of anyone's environment by an administrator, who cannot revoke
-    the owner's tokens: nothing uses them now, so the engine's sweep does."""
+async def ending_for_anyone(
+    environment_id: str, service: CodingEnvironmentService
+) -> AsyncIterator[None]:
+    """``ending`` for an administrator, who cannot revoke the owner's git tokens:
+    nothing uses them now, so the engine's sweep does."""
     from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
 
     async with AsyncSessionLocal() as db:
-        await forget_environment(db, environment_id)
-        yield
-        await db.commit()
+        async with ending(db, None, environment_id, gone=lambda: is_gone(service, environment_id)):
+            yield
 
 
 async def revoke_now(sc: SourceControlService | None, names: Iterable[str]) -> None:
@@ -197,7 +269,10 @@ async def names_in_use(db: AsyncSession) -> set[str]:
     found = await db.scalars(
         select(CodingGitTokenModel.name).where(
             or_(
-                CodingGitTokenModel.environment_id.in_(environments),
+                and_(
+                    CodingGitTokenModel.environment_id.in_(environments),
+                    CodingGitTokenModel.expires_at.is_(None),
+                ),
                 CodingGitTokenModel.expires_at > _now(),
             )
         )

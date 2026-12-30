@@ -265,7 +265,10 @@ def build_resource_admin(engine: Any, audit_engine: Callable[[], Any]) -> Resour
         "cache": lambda: _adapter("cache_resources", "CacheResources")(services.cache),
         "coding_environment": lambda: _adapter(
             "coding_environment_resources", "CodingEnvironmentResources"
-        )(services.coding_environment, _forgetting_environment),
+        )(
+            services.coding_environment,
+            lambda environment_id: _ending_environment(environment_id, services),
+        ),
         "dataset": lambda: _adapter("dataset_resources", "DatasetResources")(services.dataset),
         "email": lambda: _email_resources(services.email),
         "event": lambda: _adapter("event_resources", "EventResources")(services.events),
@@ -296,11 +299,11 @@ def build_resource_admin(engine: Any, audit_engine: Callable[[], Any]) -> Resour
     return ResourceAdminService(sources, audit)
 
 
-def _forgetting_environment(environment_id: str) -> Any:
+def _ending_environment(environment_id: str, services: Any) -> Any:
     """Nexus's own record of a coding environment, dropped with it."""
     from naas_abi.apps.nexus.apps.api.app.services.coding_environment import git_tokens
 
-    return git_tokens.forgetting(environment_id)
+    return git_tokens.ending_for_anyone(environment_id, services.coding_environment)
 
 
 def _email_resources(email: Any) -> Any:

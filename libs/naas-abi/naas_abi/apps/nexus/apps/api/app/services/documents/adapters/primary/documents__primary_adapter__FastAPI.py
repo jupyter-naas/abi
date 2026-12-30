@@ -2671,6 +2671,10 @@ async def _ensure_runtime_impl(
                 ws_base, ws_secret = bound
         except CodingEnvironmentError as adopt_exc:
             return await not_ensured(_friendly_coding_detail(adopt_exc))
+        except Exception:
+            if db is not None:
+                await git_tokens.release(db, sc, token_name)
+            raise
     except CodingEnvironmentError as exc:
         return await not_ensured(_friendly_coding_detail(exc))
     except git_tokens.TokenNotRecorded as exc:
