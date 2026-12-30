@@ -30,6 +30,12 @@ from naas_abi_core.engine.call_context import as_service_account, call_subject
 from naas_abi_core.services.iam.tests.authorization_contract import nats_server
 from naas_abi_core.services.source_control.SourceControlService import repo_key
 from naas_abi_core.services.work.coordinators.domain.models import project_key
+from naas_abi_core.services.work.master.domain.models import (
+    ApiAction,
+    MasterKey,
+    MasterKind,
+    MasterRequest,
+)
 from naas_abi_core.services.work.runs.adapters.secondary.document_landing_repository import (
     DocumentLandingRepository,
 )
@@ -261,6 +267,8 @@ class Asked:
     task: int
     proposal: int
     request: int
+    project: int
+    service: WorkService
 
 
 ASKS = pytest.mark.parametrize(
@@ -280,8 +288,8 @@ def _member_asks_to_land(
     """Mia (a member) has her coordinator ask her to land her task, in
     QA with its pull request open: a move into Done with landing on, or a ``land`` step on
     the task in Done (Ada approves the steps before it). The request needs the right to
-    merge: with it (``merges``) Mia approves it herself, without it Ada does. Both are users of the old Nexus login: their calls name them by their Nexus
-    id."""
+    merge: with it (``merges``) Mia approves it herself, without it Ada does. Both are users of
+    the old Nexus login: their calls name them by their Nexus id."""
     forge = SourceControlWorld()
     with (
         grouped_iam() as grouped,
@@ -349,7 +357,7 @@ def _member_asks_to_land(
                 assert refused.status_code == 403, refused.text
                 listed = ada.get("/coordinators/requests", params=PARAMS).json()["items"]
                 assert any(r["id"] == asked and r["may_approve"] for r in listed)
-            yield Asked(nexus, forge, ada, mia, task, proposal.number, asked)
+            yield Asked(nexus, forge, ada, mia, task, proposal.number, asked, project, service)
         finally:
             as_.close()
 
@@ -420,6 +428,49 @@ def test_an_approver_who_may_not_merge_runs_no_step_that_lands(tmp_path, asks):
         assert mia.get(f"/tasks/{asked.task}").json()["task"]["stage"] == stage
         assert mia.get(f"/tasks/{asked.task}/landing").json()["landing"] == landing
         assert asked.forge.proposal(REPOSITORY, asked.proposal).state == "open"
+
+
+def _master_asks(asked: Asked, action: str, body: dict[str, Any]) -> int:
+    """The Master of Mia's coordinator of the project asks to write on her task."""
+
+    async def ask() -> int:
+        organisation = await asked.service.host.organisation("org-1")
+        added = await organisation.master._requests.add(
+            MasterRequest(
+                0,
+                ApiAction("POST", f"/api/work/tasks/{asked.task}/{action}", body),
+                "It passed QA.",
+                datetime.now(UTC),
+                master=MasterKey(MasterKind.PROJECT, asked.project, "mia"),
+                master_label="web's coordinator's Master",
+            )
+        )
+        return added.id
+
+    with as_service_account("engine"):
+        return asked.service.host.run(ask)
+
+
+@pytest.mark.parametrize("merges", [True, False], ids=["may merge", "may not merge"])
+@pytest.mark.parametrize(
+    ("action", "body"),
+    [("move", {"stage": "done"}), ("approve", {}), ("land", {})],
+    ids=["move", "approve", "land"],
+)
+def test_a_master_s_request_that_lands_is_for_who_may_merge(tmp_path, merges, action, body):
+    """Mia approves what her Master asks, when she may merge. When she may not, she is refused, and the task
+    stays in QA."""
+    with _member_asks_to_land(tmp_path, [["move:done"]], merges=merges) as asked:
+        mia = asked.mia
+        request = _master_asks(asked, action, body)
+        answer = mia.post(f"/masters/requests/{request}/approve", params=PARAMS, json={})
+        if not merges:
+            assert answer.status_code == 403, answer.text
+            assert mia.get(f"/tasks/{asked.task}").json()["task"]["stage"] == "qa"
+            assert asked.forge.proposal(REPOSITORY, asked.proposal).state == "open"
+            return
+        assert answer.status_code == 200, answer.text
+        assert answer.json()["state"] == "approved", answer.text
 
 
 def test_a_repository_the_caller_does_not_read_is_refused_with_the_reason(world):
