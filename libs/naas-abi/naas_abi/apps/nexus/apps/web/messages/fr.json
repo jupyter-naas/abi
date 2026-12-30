@@ -6553,7 +6553,8 @@
         "agentNote": "Son agent {agent} l’accompagne, utilisé dès que Agents est au moins en Lecture.",
         "names": {
           "agents": "Agents",
-          "skills": "Compétences"
+          "skills": "Compétences",
+          "agent_session_logins": "Connexions personnelles"
         },
         "columns": {
           "feature": "Fonctionnalité",

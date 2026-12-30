@@ -6553,7 +6553,8 @@
         "agentNote": "Its {agent} agent comes with it, used once Agents is at least Read.",
         "names": {
           "agents": "Agents",
-          "skills": "Skills"
+          "skills": "Skills",
+          "agent_session_logins": "Own logins"
         },
         "columns": {
           "feature": "Feature",

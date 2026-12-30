@@ -20,6 +20,7 @@ import { columnOf } from '@/lib/work/board-model';
 import { onlyCopyLines, readOnlyCopies, warns, type OnlyCopies } from '@/lib/work/only-copy';
 import { approvableEdges, columnLabel, runsSummary } from '@/lib/work/task-panel';
 import { may, type Project } from '@/lib/work/types';
+import { moveChoices } from '@/components/work/board/move-dialog';
 import { useOnlyCopies } from '@/components/work/use-only-copies';
 import { workTaskBackPath, workTaskPath } from '@/app/workspace/[workspaceId]/work/lib/work-route';
 import { StaleEditNotice } from './stale-edit-notice';
@@ -80,12 +81,14 @@ export function TaskHeader({
     }
   };
 
-  const moveItems: MenuEntry[] = (definition?.columns ?? []).map((target) => ({
-    id: target.id,
-    label: target.label,
-    checked: target.id === task.stage,
-    disabled: target.id === task.stage || busy,
-    onSelect: () => void act(() => api.moveTask(task.id, target.id), t('notMoved')),
+  // As the move dialog (`m`): a column that the caller may not reach says why, and moves nothing.
+  const moveItems: MenuEntry[] = moveChoices(task, definition, allowed).map((choice) => ({
+    id: choice.id,
+    label: choice.label,
+    title: choice.refused ?? undefined,
+    checked: choice.here,
+    disabled: choice.here || Boolean(choice.refused) || busy,
+    onSelect: () => void act(() => api.moveTask(task.id, choice.id), t('notMoved')),
   }));
 
   const approveItems: MenuEntry[] = gates.map((edge) => ({

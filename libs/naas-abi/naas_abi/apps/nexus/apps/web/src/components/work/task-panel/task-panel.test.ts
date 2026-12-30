@@ -652,6 +652,20 @@ describe('TaskPanel: keys', () => {
     expect($('work-move-dropdown')).not.toBeNull();
   });
 
+  it('Move to… does not offer a column that the caller may not approve, and says why', async () => {
+    const { api } = fakeApi(fakeDetail(task({ stage: 'qa' })));
+    await render(api);
+    const quiet = (event: Event) => event.stopImmediatePropagation();
+    window.addEventListener('blur', quiet, { capture: true });
+    await press('m');
+    window.removeEventListener('blur', quiet, { capture: true });
+    const items = [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')];
+    const item = (label: string) => items.find((i) => i.textContent?.includes(label));
+    expect(item('Done')?.hasAttribute('data-disabled')).toBe(true);
+    expect(item('Done')?.title).toBe('This move approves a stage: you may not approve it.');
+    expect(item('Review')?.hasAttribute('data-disabled')).toBe(false);
+  });
+
   it('registers no e and no m for a Viewer', async () => {
     const { api } = fakeApi(fakeDetail(task({ allowed: VIEWER })));
     await render(api);

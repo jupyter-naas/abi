@@ -183,6 +183,14 @@ describe('FeatureAccess', () => {
     expect(saveButton(m).disabled).toBe(true);
   });
 
+  it('names a feature that is no page of the dock in the page’s language, not by its key', async () => {
+    const api = fakeApi();
+    api.read.mockResolvedValue(state([row({ key: 'agent_session_logins', label: 'Agent_session_logins' })]));
+    const m = await render(api);
+    expect(m.host.textContent).toContain('Own logins');
+    expect(m.host.textContent).not.toContain('Agent_session_logins');
+  });
+
   it('names the levels that get each feature, as the access picked says', async () => {
     const m = await render(fakeApi());
     const who = () => at(m, 'chat', '[data-field="who"]')?.textContent;

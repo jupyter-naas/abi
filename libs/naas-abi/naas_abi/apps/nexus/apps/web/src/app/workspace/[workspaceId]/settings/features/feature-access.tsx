@@ -75,7 +75,7 @@ const NAV_FEATURES: readonly string[] = [
 ] satisfies NavLabelId[];
 const isNavFeature = (key: string): key is NavLabelId => NAV_FEATURES.includes(key);
 
-/** A feature's name in the page's language: the dock's, ours for Agents and Skills, else the API's label. */
+/** A feature's name in the page's language: the dock's, ours for Agents, Skills and own logins, else the API's label. */
 export function useFeatureName(): (row: Pick<FeatureRow, 'key' | 'label'>) => string {
   const nav = useNavText();
   const t = useTranslations('settings.workspace.features.names');
@@ -83,7 +83,7 @@ export function useFeatureName(): (row: Pick<FeatureRow, 'key' | 'label'>) => st
     (row: Pick<FeatureRow, 'key' | 'label'>) => {
       if (isNavFeature(row.key)) return nav.label(row.key);
       if (row.key === 'agent_session') return nav.label('agent-sessions');
-      if (row.key === 'agents' || row.key === 'skills') return t(row.key);
+      if (row.key === 'agents' || row.key === 'skills' || row.key === 'agent_session_logins') return t(row.key);
       return row.label;
     },
     [nav, t]
