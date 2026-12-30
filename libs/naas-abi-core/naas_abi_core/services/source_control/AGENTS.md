@@ -120,9 +120,12 @@ bot) acts. This is for each caller, in process and over NATS.
 - **A person does not approve their own proposal.** The forge refuses an approval by
   the author, but the bot submits each review, so the forge cannot see that the
   person is the author. `submit_review` checks it: an approval (each event that is not
-  a comment or a request for changes) is `ValidationError` (422) when the author is
-  the forge user of the call's person, also when an agent's account acts for them. If
-  the forge user or the proposal cannot be read, the call raises and approves nothing.
+  a comment or a request for changes) is `ValidationError` (422) when a forge user
+  bound to the call's person opened the proposal, also when an agent's account acts for
+  them. The adapter answers it (`opened_by`) with the forge's id of the two accounts,
+  never with usernames: a person can rename their own forge user at any moment, also
+  between two reads. If the forge user or the proposal cannot be read, or an answer has
+  no id, the call raises and approves nothing.
   So on Forgejo an approval needs an administrator's token. The forge itself still
   refuses an approval of a proposal that the bot opened.
 - **Over NATS**, `create_proposal` and `submit_review` have a deadline of 30 s

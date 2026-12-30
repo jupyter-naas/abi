@@ -2103,3 +2103,48 @@ def test_only_an_answer_says_that_a_user_has_no_permission() -> None:
     ):
         with pytest.raises(SourceControlError):
             ask(odd)
+
+
+def _opened_by(users: Any, pull: Any) -> bool:
+    session = FakeSession(
+        [
+            ("GET", "/admin/users", FakeResponse(200, users)),
+            ("GET", "/pulls/7", FakeResponse(200, pull)),
+        ]
+    )
+    return _adapter(session).opened_by(
+        repo_id="alice/proj", number=7, external_id="usr_1"
+    )
+
+
+def test_who_opened_a_proposal_is_told_by_the_account_s_id() -> None:
+    alice = {"id": 8, "login": "alice-2", "login_name": "usr_1"}
+    # Renamed since, or between the two reads: the id stays.
+    assert _opened_by([alice], {"user": {"id": 8, "login": "alice"}}) is True
+    # Another account that took the name.
+    assert _opened_by([alice], {"user": {"id": 9, "login": "alice-2"}}) is False
+    # An older account that is still bound to the principal is theirs too.
+    older = {"id": 3, "login": "old", "login_name": "usr_1"}
+    assert _opened_by([older, alice], {"user": {"id": 3, "login": "old"}}) is True
+    # An account of the list that is bound to someone else, one that is deleted.
+    other = {"id": 9, "login": "bob", "login_name": "usr_2"}
+    assert _opened_by([alice, other], {"user": {"id": 9, "login": "bob"}}) is False
+    assert _opened_by([alice], {"user": {"id": -1, "login": "Ghost"}}) is False
+    assert _opened_by([], {"user": {"id": 8, "login": "alice"}}) is False
+
+
+@pytest.mark.parametrize(
+    ("users", "pull"),
+    [
+        ({}, {"user": {"id": 8}}),
+        ([{"login": "alice", "login_name": "usr_1"}], {"user": {"id": 8}}),
+        ([{"id": 0, "login_name": "usr_1"}], {"user": {"id": 0}}),
+        ([{"id": 8, "login_name": "usr_1"}], {"user": {"login": "alice"}}),
+        ([{"id": 8, "login_name": "usr_1"}], {"user": None}),
+        ([{"id": 8, "login_name": "usr_1"}], {}),
+        ([{"id": 8, "login_name": "usr_1"}], []),
+    ],
+)
+def test_an_answer_without_an_id_does_not_say_who_opened_it(users, pull) -> None:
+    with pytest.raises(SourceControlError):
+        _opened_by(users, pull)

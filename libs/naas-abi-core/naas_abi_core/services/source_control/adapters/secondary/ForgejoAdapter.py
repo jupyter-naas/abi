@@ -424,7 +424,8 @@ class ForgejoAdapter(ISourceControlAdapter):
             json={"login_name": external_id, "source_id": 0, **fields},
         )
 
-    def find_user(self, *, external_id: str) -> str | None:
+    def _bound_users(self, external_id: str) -> list[dict]:
+        """The accounts bound to a principal (``login_name``)."""
         found = self._request(
             "GET",
             f"/admin/users?source_id=0&login_name={quote(external_id, safe='')}",
@@ -432,7 +433,10 @@ class ForgejoAdapter(ISourceControlAdapter):
         if not isinstance(found, list):
             # Not Forgejo's answer: it does not say that there is no user.
             raise SourceControlError("Forgejo did not answer with a list of users")
-        users = [u for u in found if str(u.get("login_name") or "") == external_id]
+        return [u for u in found if str(u.get("login_name") or "") == external_id]
+
+    def find_user(self, *, external_id: str) -> str | None:
+        users = self._bound_users(external_id)
         if not users:
             return None
         # Newest binding wins, should an older account still carry it.
@@ -1230,6 +1234,24 @@ class ForgejoAdapter(ISourceControlAdapter):
     def get_proposal(self, *, repo_id: str, number: int) -> Proposal:
         pull = self._request("GET", self._repo(repo_id, f"/pulls/{int(number)}"))
         return self._to_proposal(repo_id, pull, self._count_approvals(repo_id, number))
+
+    def opened_by(self, *, repo_id: str, number: int, external_id: str) -> bool:
+        # By the accounts' numeric ids: a rename changes the login only, also one
+        # between these two reads.
+        ids = {self._account_id(user) for user in self._bound_users(external_id)}
+        if not ids:
+            return False
+        pull = self._request("GET", self._repo(repo_id, f"/pulls/{int(number)}"))
+        author = pull.get("user") if isinstance(pull, dict) else None
+        return self._account_id(author) in ids
+
+    @staticmethod
+    def _account_id(user: object) -> int:
+        found = user.get("id") if isinstance(user, dict) else None
+        # -1 is Forgejo's "Ghost", for an account that was deleted.
+        if type(found) is not int or found == 0:
+            raise SourceControlError("Forgejo gave no id of a user")
+        return found
 
     def update_proposal(
         self,

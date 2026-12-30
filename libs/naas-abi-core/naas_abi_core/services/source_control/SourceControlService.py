@@ -648,7 +648,8 @@ class SourceControlService(ServiceBase):
         """Refuse to approve a proposal that the call's person opened. The forge's own
         account submits each review, so the forge cannot see that it is their own. A
         read that fails is raised: nothing is approved. A proposal that the forge's
-        account opened needs no check: the forge refuses its approval itself."""
+        account opened needs no check: the forge refuses its approval itself. The
+        adapter compares accounts, not usernames: a person can rename their own."""
         person = self._person()
         if (
             person is None
@@ -656,12 +657,7 @@ class SourceControlService(ServiceBase):
             or not _acts_as_users(adapter)
         ):
             return
-        username = adapter.find_user(external_id=person)
-        if username is None:
-            return
-        author = adapter.get_proposal(repo_id=repo_id, number=number).author
-        # A forge ignores the letter case of a username.
-        if author.lower() == username.lower():
+        if adapter.opened_by(repo_id=repo_id, number=number, external_id=person):
             raise ValidationError(
                 "You opened this proposal: another person must approve it", status=422
             )

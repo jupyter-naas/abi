@@ -556,6 +556,11 @@ class InMemoryAdapter(ISourceControlAdapter):
     def get_proposal(self, *, repo_id: str, number: int) -> Proposal:
         return self._to_proposal(repo_id, self._proposal(repo_id, number))
 
+    def opened_by(self, *, repo_id: str, number: int, external_id: str) -> bool:
+        # A name keeps its principal here, also after a new one was bound.
+        author = self.get_proposal(repo_id=repo_id, number=number).author
+        return self._owners.get(author) == external_id
+
     def update_proposal(
         self,
         *,

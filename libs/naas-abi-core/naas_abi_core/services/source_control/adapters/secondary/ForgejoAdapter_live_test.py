@@ -29,7 +29,8 @@ who merged it, and its merge commit as author and committer. One with no access,
 one who may only read, are refused with ``AccessDeniedError``.
 
 The rules of a protected branch go through the service, with an IAM in memory, and also
-need an administrator's token: one user opens a proposal and cannot approve it, another
+need an administrator's token: one user opens a proposal and cannot approve it, also
+when they change their username meanwhile. Another
 one approves it. It deletes its users, branches and branch protection at the end.
 
 On Forgejo 9.0.3 and 11.0.16, with a token of a user who is not an
@@ -42,7 +43,9 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import uuid
+from collections.abc import Callable
 from urllib.parse import quote
 
 import pytest
@@ -353,12 +356,23 @@ def test_live_a_proposal_is_opened_and_merged_as_a_user() -> None:
                 adapter._request("DELETE", f"/admin/users/{name}?purge=true")
 
 
+class _RenamedBetweenReads(ForgejoAdapter):
+    """Runs ``rename`` just before each read of a pull request, once it is set."""
+
+    rename: Callable[[], object] | None = None
+
+    def _request(self, method: str, path: str, **sent):
+        if self.rename and method == "GET" and re.search(r"/pulls/\d+\Z", path):
+            self.rename()
+        return super()._request(method, path, **sent)
+
+
 def test_live_the_service_keeps_the_rules_of_a_protected_branch() -> None:
     """Through the service, on a branch that needs one approval: the person who opened
-    a proposal cannot approve it, another one can, and the first one then merges it. A
-    person who is an administrator of the repository stays one."""
-    adapter = _adapter()
-    repo = _live()[2]
+    a proposal cannot approve it, also when their forge user is renamed between the
+    reads of the check. Another one can, and the first one then merges it. A person who is an administrator of the repository stays one."""
+    url, token, repo = _live()
+    adapter = _RenamedBetweenReads(base_url=url, admin_token=token)
     run = uuid.uuid4().hex[:8]
     try:
         adapter.find_user(external_id=run)
@@ -406,6 +420,22 @@ def test_live_the_service_keeps_the_rules_of_a_protected_branch() -> None:
                 service.submit_review(
                     repo_id=repo, number=opened.number, event="approve"
                 )
+            before = names["alice"]
+
+            def rename() -> None:
+                names["alice"] = f"live-{uuid.uuid4().hex[:10]}"
+                service.ensure_user(
+                    email=people["alice"].email, username=names["alice"]
+                )
+
+            adapter.rename = rename
+            for _ in range(3):
+                with pytest.raises(ValidationError, match="another person"):
+                    service.submit_review(
+                        repo_id=repo, number=opened.number, event="approve"
+                    )
+            adapter.rename = None
+            assert adapter.find_user(external_id=people["alice"].id) != before
             with pytest.raises(MergeBlockedError, match="approvals"):
                 service.merge(repo_id=repo, number=opened.number)
         with h.as_(actor="api", on_behalf_of=people["bob"]):

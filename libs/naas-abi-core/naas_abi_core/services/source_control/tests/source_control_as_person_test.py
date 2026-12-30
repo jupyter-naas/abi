@@ -7,6 +7,7 @@ answer (the forge or IAM fails) never changes who acts."""
 from __future__ import annotations
 
 import inspect
+from collections.abc import Callable
 
 import pytest
 from naas_abi_core.engine.call_context import (
@@ -66,6 +67,7 @@ class Forge(InMemoryAdapter):
         self.fails: dict[str, Exception] = {}
         self.as_person_only: dict[str, Exception] = {}
         self.seen: list[tuple[str, str | None]] = []
+        self.before_get_proposal: Callable[[], object] | None = None
 
     def _step(self, name: str, as_user: str | None = None) -> None:
         if name in self.fails:
@@ -87,7 +89,13 @@ class Forge(InMemoryAdapter):
 
     def get_proposal(self, **values):
         self._step("get_proposal")
+        if self.before_get_proposal is not None:
+            self.before_get_proposal()
         return super().get_proposal(**values)
+
+    def opened_by(self, **values):
+        self._step("find_user")  # it reads both, as a real forge's adapter
+        return super().opened_by(**values)
 
     def create_proposal(self, **values):
         self.seen.append(("create", values.get("as_user")))
@@ -614,6 +622,24 @@ def test_a_person_still_comments_on_what_they_opened(world: World, event: str) -
     number = protected(world)
     with world.h.as_(actor="api", on_behalf_of=world.alice):
         assert world.approve(number, event=event).state != "approved"
+
+
+def test_a_rename_does_not_let_a_person_approve_what_they_opened(
+    world: World,
+) -> None:
+    number = protected(world)
+    world.on_the_forge(world.alice, "alice-2")
+    names = iter(range(3, 9))
+    # Also one that comes between the reads of the check.
+    world.forge.before_get_proposal = lambda: world.on_the_forge(
+        world.alice, f"alice-{next(names)}"
+    )
+    with world.h.as_(actor="api", on_behalf_of=world.alice):
+        for _ in range(3):
+            with pytest.raises(ValidationError, match="another person"):
+                world.approve(number)
+    assert world.approvals(number) == 0
+    assert world.forge.find_user(external_id=world.alice.id) == "alice-5"
 
 
 def test_a_username_in_another_letter_case_is_the_same_user(

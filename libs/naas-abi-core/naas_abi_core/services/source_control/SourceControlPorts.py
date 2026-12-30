@@ -553,6 +553,14 @@ class ISourceControlAdapter(ABC):
         """
         raise NotImplementedError()
 
+    def opened_by(self, *, repo_id: str, number: int, external_id: str) -> bool:
+        """Whether a forge user bound to ``external_id`` (``ensure_user``) opened the
+        proposal. By what a rename does not change (the forge's id of the account),
+        never by a username: a person can rename their own at any moment. An answer
+        without that id is ``SourceControlError``, not "no". Only an adapter with
+        ``acts_as_users`` has it."""
+        raise NotImplementedError()
+
     @abstractmethod
     def update_proposal(
         self,
