@@ -80,6 +80,7 @@
     --color-destructive-bg-subtle: #EF44440D;
     --foreground-hex: #18181B;
     --muted-foreground-hex: #71717A;
+    --muted-on-tint: #5C5C64;
     --card-hex: #FFFFFF;
     --input-bg-hex: #FCFCFC;
     --muted-bg-hex: #EBEBEE;
@@ -96,6 +97,14 @@
     --glass-border: #00000014;
     --glass-shadow: 0 8px 32px #00000014;
     --border-hex: #E3E3E7;
+
+    /* The state of a piece of work: amber only for "needs you", red only for "failed" */
+    --state-need: #A34A06;
+    --state-need-surface: #FFF5E5;
+    --state-run: #1D5FD1;
+    --state-fail: #C22424;
+    --state-fail-surface: #FDEEEE;
+    --state-done: #15803D;
 
     /* Gradients */
     --gradient-primary: linear-gradient(135deg, #34D399 0%, #1FA574 100%);
@@ -137,6 +146,7 @@
     --color-destructive-bg-subtle: #CC33330D;
     --foreground-hex: #FAFAFA;
     --muted-foreground-hex: #95959D;
+    --muted-on-tint: #A8A8B0;
     --card-hex: #1E1E22;
     --input-bg-hex: #18181B;
     --muted-bg-hex: #2B2B30;
@@ -152,6 +162,14 @@
     --glass-border: #FFFFFF14;
     --glass-shadow: 0 8px 32px #00000066;
     --border-hex: #2B2B30;
+
+    /* The state of a piece of work */
+    --state-need: #FBBF4A;
+    --state-need-surface: #2B2418;
+    --state-run: #6FA8FF;
+    --state-fail: #F98080;
+    --state-fail-surface: #2E1D1F;
+    --state-done: #4ADE80;
   }
 }
 
@@ -406,6 +424,19 @@ textarea:focus,
       height: max(100%, 40px);
       transform: translate(-50%, -50%);
     }
+  }
+}
+
+/* Muted text on a tinted surface (a request, a line of a diff, a selected row) needs more contrast
+   than on the page: inside `on-tint`, both muted colours are `--muted-on-tint`. */
+@layer components {
+  .on-tint {
+    --muted-foreground-hex: var(--muted-on-tint);
+    --muted-foreground: 240 4% 38%;
+  }
+
+  .dark .on-tint {
+    --muted-foreground: 240 5% 67%;
   }
 }
 

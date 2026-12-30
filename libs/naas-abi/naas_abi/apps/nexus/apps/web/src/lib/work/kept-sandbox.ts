@@ -15,11 +15,7 @@ const WHY: Record<string, Message> = {
   not_landed: msg('work.kept.not_landed'),
   in_work: msg('work.kept.in_work'),
 };
-/** What a landing that is on its way, or not made yet, holds: nothing is wrong. */
-const CALM: ReadonlySet<string> = new Set(['landing', 'not_landed', 'in_work']);
-
 export interface KeptWords {
-  tone: 'info' | 'warning';
   /** One sentence for each reason, whatever the number of sandboxes. */
   lines: string[];
   /** The person of one of them left the workspace: an administrator can take the work over. */
@@ -40,7 +36,6 @@ export function keptWords(kept: readonly KeptSandbox[], nothing: boolean): KeptW
   }
   if (personLeft) lines.push(translate(msg('work.kept.left')));
   return {
-    tone: nothing || personLeft || whys.some((why) => why === null || !CALM.has(why)) ? 'warning' : 'info',
     lines,
     personLeft,
     taking: kept.some((k) => k.taking),

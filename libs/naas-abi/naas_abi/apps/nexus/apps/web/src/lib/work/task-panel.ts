@@ -8,6 +8,7 @@ import type {
   Note,
   Run,
   Task,
+  TaskDetail,
   TaskEvent,
   TaskLink,
   WorkflowAgent,
@@ -15,7 +16,7 @@ import type {
   WorkflowEdge,
   WorkAction,
 } from './types';
-import { columnOf } from './board-model';
+import { columnOf, crossesGate } from './board-model';
 import { may } from './types';
 
 // -- limits (the work service's own, checked again here before a write) ----------------
@@ -82,21 +83,17 @@ export function panelActions(
 }
 
 /**
- * The approving edges out of `stage`: the ones that wait for a person (`by: you`, a gate), as
- * the approve route reads them (QA → Done on Standard). An agents' edge marked `approves`
- * records the agent's approval: it is not a person's to take.
+ * The approvals that the caller may give from `stage` (`ApproveStage`): the edges that wait for a person
+ * (`by: you`) and approve what was built (`crossesGate`), as QA → Done on Standard. A person's edge
+ * before the build starts the work and approves nothing; an agents' edge marked `approves` is theirs.
  */
-export function approvingEdges(definition: WorkflowDefinition | null | undefined, stage: string): WorkflowEdge[] {
-  return definition?.edges.filter((edge) => edge.from === stage && edge.by === 'you') ?? [];
-}
-
-/** Approve shows when the task's column has an approving edge and the caller holds `ApproveStage`. */
-export function canApprove(
+export function approvingEdges(
   allowed: readonly string[] | null | undefined,
   definition: WorkflowDefinition | null | undefined,
   stage: string,
-): boolean {
-  return may(allowed, 'ApproveStage') && approvingEdges(definition, stage).length > 0;
+): WorkflowEdge[] {
+  if (!may(allowed, 'ApproveStage')) return [];
+  return definition?.edges.filter((edge) => edge.from === stage && edge.by === 'you' && crossesGate(definition, stage, edge.to)) ?? [];
 }
 
 /** The agents of `stage` that start by hand (Start). */
@@ -189,9 +186,28 @@ export function historyInOrder(events: readonly TaskEvent[]): TaskEvent[] {
     .map(({ event }) => event);
 }
 
-// -- runs ------------------------------------------------------------------------------------
+/** One line of the task's history: an event of the work service, the start or the end of an agent, or the task's own start. */
+export type TimelineLine =
+  | { kind: 'event'; id: string; at: string; event: TaskEvent }
+  | { kind: 'started'; id: string; at: string; agent: string }
+  | { kind: 'ended'; id: string; at: string; agent: string; status: string }
+  | { kind: 'made'; id: string; at: string };
 
-export type RunTone = 'neutral' | 'info' | 'success' | 'warning' | 'destructive';
+/** The history with the starts and the ends of the task's agents, newest first; the task's own start is last. */
+export function timeline(detail: Pick<TaskDetail, 'history' | 'runs' | 'task'>, definition: WorkflowDefinition | null | undefined): TimelineLine[] {
+  const lines: TimelineLine[] = historyInOrder(detail.history).map((event) => ({ kind: 'event', id: `event-${event.id}`, at: event.at, event }));
+  for (const run of detail.runs) {
+    // One that waits for a free place did not start yet.
+    if (run.status === 'waiting') continue;
+    const agent = agentLabel(definition, run.agent);
+    if (run.ended_at && !isLiveRun(run)) lines.push({ kind: 'ended', id: `ended-${run.id}`, at: run.ended_at, agent, status: run.status });
+    lines.push({ kind: 'started', id: `started-${run.id}`, at: run.started_at, agent });
+  }
+  const sorted = lines.sort((a, b) => at(b.at) - at(a.at));
+  return [...sorted, { kind: 'made', id: 'made', at: detail.task.created_at }];
+}
+
+// -- runs ------------------------------------------------------------------------------------
 
 const LIVE = new Set(['waiting', 'starting', 'running', 'needs_you']);
 
@@ -210,57 +226,13 @@ const RUN_LABELS: Record<string, Message> = {
   exited: msg('work.runs.status.exited'),
 };
 
-const RUN_TONES: Record<string, RunTone> = {
-  waiting: 'neutral',
-  starting: 'info',
-  running: 'info',
-  needs_you: 'warning',
-  failed: 'destructive',
-  stopped: 'neutral',
-  exited: 'neutral',
-};
-
 export function runStateLabel(status: string): string {
   return translate(RUN_LABELS[status] ?? status);
 }
 
-export function runStateTone(status: string): RunTone {
-  return RUN_TONES[status] ?? 'neutral';
-}
-
-export interface RunGroup {
-  /** The column's id. */
-  column: string;
-  label: string;
-  /** Newest first. */
-  runs: Run[];
-}
-
-/** The runs of a task by column, newest first; the column of the newest run first. */
-export function groupRuns(runs: readonly Run[], definition: WorkflowDefinition | null | undefined): RunGroup[] {
-  const sorted = [...runs].sort((a, b) => at(b.started_at) - at(a.started_at) || b.id.localeCompare(a.id));
-  const groups = new Map<string, RunGroup>();
-  for (const run of sorted) {
-    let group = groups.get(run.column);
-    if (!group) {
-      group = { column: run.column, label: columnLabel(definition, run.column), runs: [] };
-      groups.set(run.column, group);
-    }
-    group.runs.push(run);
-  }
-  return [...groups.values()];
-}
-
-/** One word of the runs' state for the header: the live ones, else the last one's. */
-export function runsSummary(runs: readonly Run[]): { label: string; tone: RunTone } | null {
-  if (runs.length === 0) return null;
-  const live = runs.filter(isLiveRun);
-  if (live.some((run) => run.status === 'needs_you')) return { label: translate(msg('work.runs.status.needs_you')), tone: 'warning' };
-  const working = live.filter((run) => run.status !== 'waiting');
-  if (live.length > 0 && working.length === 0) return { label: runStateLabel('waiting'), tone: runStateTone('waiting') };
-  if (working.length > 0) return { label: translate(msg('work.runs.live', { count: working.length })), tone: 'info' };
-  const [last] = [...runs].sort((a, b) => at(b.started_at) - at(a.started_at));
-  return { label: translate(msg('work.runs.last', { status: runStateLabel(last.status).toLocaleLowerCase() })), tone: runStateTone(last.status) };
+/** The runs of a task, newest first. */
+export function runsInOrder(runs: readonly Run[]): Run[] {
+  return [...runs].sort((a, b) => at(b.started_at) - at(a.started_at) || b.id.localeCompare(a.id));
 }
 
 // -- the workspace's tasks -----------------------------------------------------------------

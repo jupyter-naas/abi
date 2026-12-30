@@ -3,6 +3,7 @@ import type {
   KeptSandbox,
   Landing,
   Note,
+  Project,
   Run,
   Schedule,
   Task,
@@ -38,6 +39,25 @@ export function fakeTask(id: number, extra: Partial<Task> = {}): Task {
     version: 1,
     edits: {},
     allowed: null,
+    ...extra,
+  };
+}
+
+export function fakeProject(id: number, extra: Partial<Project> = {}): Project {
+  return {
+    id,
+    workspace_id: 'ws',
+    name: `Project ${id}`,
+    instructions: '',
+    setup: '',
+    use_workspace: false,
+    use_organisation: false,
+    workflow_id: null,
+    pull_requests: false,
+    issues: false,
+    default_branch: null,
+    version: 1,
+    allowed: [],
     ...extra,
   };
 }

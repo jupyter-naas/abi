@@ -6,30 +6,34 @@
  * repository) says that its work is only there. When the person of the sandbox left the workspace, an
  * administrator takes the work over from here.
  *
- * The landing (`useLanding`) and the task's own read keep it up to date. A landing that is not read
- * says nothing here: the Changes tab says it.
+ * A take-over waits for a person, so it is a request card. The other reasons are calm: a landing that
+ * failed has its own alert (`LandingAlert`), and amber means "needs you".
+ *
+ * The panel's read of the landing and the task's own read keep it up to date. A landing that is not
+ * read says nothing here: the Changes tab says it.
  */
 import { useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/dialogs';
 import { Notice } from '@/components/ui/notice';
+import { RequestCard } from '@/components/ui/request-card';
+import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
 import { errorMessage } from '@/lib/work/api';
 import { keptWords } from '@/lib/work/kept-sandbox';
 import { nothingToLand } from '@/lib/work/landing';
-import { may, type TakeOver } from '@/lib/work/types';
+import { may, type TakeOver, type TaskLandingState } from '@/lib/work/types';
 import type { PanelState } from './panel-state';
-import { useLanding } from './use-changes';
 
-export function KeptSandboxNotice({ panel }: { panel: PanelState }) {
+export function KeptSandboxNotice({ panel, landing }: { panel: PanelState; landing: TaskLandingState | null }) {
   const t = useTranslations('work.kept');
   const { api, task, detail, allowed } = panel;
-  const landing = useLanding(api, task.id, task.project_id);
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
-  const words = keptWords(detail.kept ?? [], nothingToLand(landing.value?.landing));
+  const nothing = nothingToLand(landing?.landing);
+  const words = keptWords(detail.kept ?? [], nothing);
   if (words === null) return null;
   const canTakeOver = may(allowed, 'TakeOverWork');
 
@@ -59,27 +63,43 @@ export function KeptSandboxNotice({ panel }: { panel: PanelState }) {
     }
   };
 
+  const lines = words.lines.map((line) => <p key={line}>{line}</p>);
+  if (!words.personLeft) {
+    return (
+      <div data-testid="work-kept-sandbox">
+        <Notice tone={nothing ? 'warning' : 'info'}>{lines}</Notice>
+      </div>
+    );
+  }
   const reason = refused ?? words.refused;
+  const mine = canTakeOver && !words.taking;
   return (
-    <div data-testid="work-kept-sandbox">
-      <Notice
-        tone={words.tone}
-        className="work-panel-notice"
-        action={
-          words.personLeft && canTakeOver && !words.taking ? (
-            <Button size="sm" variant="secondary" disabled={busy} onClick={() => setAsking(true)} data-testid="work-take-over">
+    <>
+      <RequestCard
+        tone={mine ? 'need' : 'wait'}
+        data-testid="work-kept-sandbox"
+        title={words.taking ? t('taking') : t('leftTitle')}
+        reason={
+          <>
+            {lines}
+            {!canTakeOver && !words.taking && <p>{t('adminCan')}</p>}
+          </>
+        }
+        actions={
+          mine ? (
+            <Button size="sm" disabled={busy} onClick={() => setAsking(true)} data-testid="work-take-over">
+              {busy && <Spinner size={12} />}
               {t('takeOver')}
             </Button>
           ) : undefined
         }
       >
-        {words.lines.map((line) => (
-          <p key={line}>{line}</p>
-        ))}
-        {words.personLeft && !canTakeOver && <p>{t('adminCan')}</p>}
-        {words.taking && <p>{t('taking')}</p>}
-        {reason && !words.taking && <p data-testid="work-take-over-refused">{t('refused', { reason })}</p>}
-      </Notice>
+        {reason && !words.taking && (
+          <div data-testid="work-take-over-refused">
+            <Notice tone="error">{t('refused', { reason })}</Notice>
+          </div>
+        )}
+      </RequestCard>
       <ConfirmDialog
         open={asking}
         title={t('confirm.title', { id: task.id })}
@@ -90,6 +110,6 @@ export function KeptSandboxNotice({ panel }: { panel: PanelState }) {
         onConfirm={() => void takeOver()}
         onCancel={() => setAsking(false)}
       />
-    </div>
+    </>
   );
 }
