@@ -625,7 +625,8 @@ def _no_answer(world: World, monkeypatch) -> None:
     def rpc(method: str, *_args: Any, **_kwargs: Any) -> Any:
         raise OpenShellError(f"{method}: {world.value}", code="UNAVAILABLE")
 
-    monkeypatch.setattr(world.ce._adapter._client, "rpc", rpc)
+    adapter = cast(Any, world.ce._adapter)
+    monkeypatch.setattr(adapter._client, "rpc", rpc)
 
 
 REVOKE_FAILED = "credential revocation failed"
@@ -713,7 +714,8 @@ def test_after_a_failed_revoke_the_close_takes_the_sandbox_and_its_grants(
 def _one_stays(world: World, monkeypatch) -> list[str]:
     """The revoke of the model key's grant fails; the providers tried."""
     tried: list[str] = []
-    revoke = world.ce._adapter.revoke_credential
+    adapter = cast(Any, world.ce._adapter)
+    revoke = adapter.revoke_credential
 
     def revoke_credential(*, workspace_id: str, provider: str) -> bool:
         tried.append(provider)
@@ -722,7 +724,7 @@ def _one_stays(world: World, monkeypatch) -> list[str]:
             raise RuntimeError("no answer")
         return revoke(workspace_id=workspace_id, provider=provider)
 
-    monkeypatch.setattr(world.ce._adapter, "revoke_credential", revoke_credential)
+    monkeypatch.setattr(adapter, "revoke_credential", revoke_credential)
     return tried
 
 
