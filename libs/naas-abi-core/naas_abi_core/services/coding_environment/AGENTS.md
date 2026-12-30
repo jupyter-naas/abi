@@ -318,12 +318,16 @@ coding_environment_adapter:
   without one, and changes nothing). A profile that changes meanwhile
   (`ABORTED`) is read and written again, five times. A refusal is logged with
   the workspace, the profile and the reason, the other profiles are written,
-  and the caller gets `PROFILE_REFUSED`: a new sandbox or a grant fails, a
-  start goes on with a warning. `ensure_profiles` does it once for each
-  workspace, set of profiles and process, at a new sandbox, a start, a grant
-  of one of ABI's profiles, and at the policy reconcile run (`refresh_backend`,
-  for each of ABI's workspaces, so a sandbox that runs gets the new host with
-  no step by hand; the gateway gives it to the sandbox in about 10 seconds).
+  and the caller gets `PROFILE_REFUSED`. It runs at a new sandbox (a refusal
+  fails it), at a start (which goes on with a warning), and at the policy
+  reconcile run (`refresh_backend`, for each of ABI's workspaces), so a sandbox
+  that runs gets the new host with no step by hand; the gateway gives it to the
+  sandbox in about 10 seconds. A grant puts right only the profile that it asks
+  for: a refusal of another one does not stop it. **Nothing is remembered as
+  done**: each of these reads the gateway, since another process with an old
+  configuration, or a gateway restored from a backup, can bring back an old
+  profile. While two processes with different hosts run on one gateway, each
+  reconcile run writes its own; the one that stays corrects the last write.
 - **Grants (`grant_secret`).** The service checks `GrantSecret` on the
   environment and `secret:Use` on the key, reads the value
   (`Secret.use`, never `Get`) and hands it to the adapter, which sends it only

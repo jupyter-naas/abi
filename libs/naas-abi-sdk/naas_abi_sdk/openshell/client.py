@@ -13,7 +13,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import ipaddress
-import json
 import logging
 import re
 import secrets
@@ -449,11 +448,6 @@ def _profile_refused(profile_id: str, diagnostics: Sequence[Any]) -> OpenShellEr
     )
 
 
-def _profiles_digest(profiles: Sequence[Mapping[str, Any]]) -> str:
-    text = json.dumps(list(profiles), sort_keys=True, default=str)
-    return hashlib.sha256(text.encode()).hexdigest()
-
-
 # -- the client ---------------------------------------------------------------------
 
 #: How many times a profile is read and written again when it changes meanwhile.
@@ -462,12 +456,12 @@ PROFILE_TRIES = 5
 
 @dataclass
 class _Workspaces:
-    """The OpenShell workspaces this client made ready (created, joined), and
-    the digest of the profiles it put in each. A cache only: each step is safe
-    to repeat."""
+    """The OpenShell workspaces this client made ready (created, joined). A
+    cache only: each step is safe to repeat. The provider profiles are not in
+    it: another writer, or a gateway restored from a backup, can bring back an
+    old one, so each use reads them."""
 
     ready: set[str] = field(default_factory=set)
-    profiles: dict[str, str] = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 
@@ -593,12 +587,12 @@ class OpenShellClient:
         profiles: Sequence[Mapping[str, Any]] = (),
     ) -> str:
         """The OpenShell workspace ``name``: made, with this client as its admin
-        (unless it is an operator), and ``profiles`` in it (see
-        ``ensure_profiles``)."""
+        (unless it is an operator), and ``profiles`` in it, read at each call
+        (see ``import_profiles``)."""
         with self._workspaces.lock:
             ready = name in self._workspaces.ready
         if ready:
-            self.ensure_profiles(name, profiles)
+            self.import_profiles(name, profiles)
             return name
         pb = stubs()[1]
         try:
@@ -625,38 +619,23 @@ class OpenShellClient:
             except OpenShellError as exc:
                 if exc.code != "ALREADY_EXISTS":
                     raise  # else a member already
-        self.ensure_profiles(name, profiles)
+        self.import_profiles(name, profiles)
         with self._workspaces.lock:
             self._workspaces.ready.add(name)
         return name
-
-    def ensure_profiles(
-        self, workspace: str, profiles: Sequence[Mapping[str, Any]]
-    ) -> None:
-        """``profiles`` in a workspace that exists, once for each client and
-        set of profiles: a gateway that holds old ones (another process, an
-        earlier version or configuration) gets these. A failure is raised and
-        not remembered: the next use tries again."""
-        digest = _profiles_digest(profiles)
-        with self._workspaces.lock:
-            if self._workspaces.profiles.get(workspace) == digest:
-                return
-        self.import_profiles(workspace, profiles)
-        with self._workspaces.lock:
-            self._workspaces.profiles[workspace] = digest
 
     def forget_workspaces(self) -> None:
         """Make each workspace ready again at its next use."""
         with self._workspaces.lock:
             self._workspaces.ready.clear()
-            self._workspaces.profiles.clear()
 
     def import_profiles(
         self, workspace: str, profiles: Sequence[Mapping[str, Any]]
     ) -> list[str]:
-        """Each profile, imported, or updated when the gateway holds another
-        one under its id; the ids written. A profile that the gateway refuses
-        is logged with the reason, the others go on, and the refusals are
+        """Each profile, read, then imported when the gateway has none, or
+        updated when it holds another one under its id; the ids written. One
+        that is there already is not written. A profile that the gateway
+        refuses is logged with the reason, the others go on, and the refusals are
         raised at the end (``PROFILE_REFUSED``): the caller never goes on with
         an old profile unknowingly."""
         pb, spb = stubs()[1], stubs()[4]
@@ -690,23 +669,23 @@ class OpenShellClient:
         for attempt in range(PROFILE_TRIES):
             if attempt:
                 self._sleep(0.1 * attempt)
-            imported = self.rpc(
-                "ImportProviderProfiles",
-                pb.ImportProviderProfilesRequest(
-                    workspace_scope=self.selector(workspace), profiles=[item]
-                ),
-            )
-            errors = [d for d in imported.diagnostics if d.severity == "error"]
-            if imported.imported and not errors:
-                return True
-            if not errors or not all("already exists" in d.message for d in errors):
-                raise _profile_refused(profile.id, imported.diagnostics)
             try:
                 held = self.provider_profile(workspace, profile.id)
             except OpenShellError as exc:
                 if exc.code != "NOT_FOUND":
                     raise
-                continue  # gone meanwhile: import it
+                imported = self.rpc(
+                    "ImportProviderProfiles",
+                    pb.ImportProviderProfilesRequest(
+                        workspace_scope=self.selector(workspace), profiles=[item]
+                    ),
+                )
+                errors = [d for d in imported.diagnostics if d.severity == "error"]
+                if imported.imported and not errors:
+                    return True
+                if errors and all("already exists" in d.message for d in errors):
+                    continue  # another writer imported it meanwhile: read it
+                raise _profile_refused(profile.id, imported.diagnostics) from None
             if same_profile(held, profile):
                 return False
             try:

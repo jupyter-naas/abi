@@ -139,18 +139,74 @@ def test_a_profile_removed_meanwhile_is_imported(old):
     assert (workspace, seen[0]) in state.profiles
 
 
-def test_a_grant_in_a_sandbox_made_before_gets_the_new_host(old):
-    address, state, workspace, environment = old
-    adapter = _abi(address)
-    adapter.grant_credential(
+def _grant_mcp(adapter: OpenShellAdapter, environment: str) -> Any:
+    return adapter.grant_credential(
         workspace_id=environment,
         profile=MCP_PROFILE,
         env_var=MCP_KEY_ENV,
         value="a-value-of-this-test",
         label="test",
     )
+
+
+def test_a_grant_in_a_sandbox_made_before_gets_the_new_host(old):
+    address, state, workspace, environment = old
+    _grant_mcp(_abi(address), environment)
     assert _host(state, workspace, MCP_PROFILE) == "new-api.test"
-    assert _host(state, workspace, GIT) == "new-forge.test"
+
+
+@pytest.mark.parametrize("use", ["grant", "start", "sandbox", "reconcile"])
+def test_a_profile_gone_from_the_gateway_comes_back(gateway, use):
+    """The gateway loses a profile that this process wrote (a restore from an
+    older backup): the next use writes it again, with no restart of ABI."""
+    address, state = gateway
+    adapter = _abi(address)
+    environment = adapter.provision_sandbox(_request()).id
+    workspace, _ = environment.split(".")
+    del state.profiles[(workspace, MCP_PROFILE)]
+    if use == "grant":
+        assert _grant_mcp(adapter, environment).env_vars == (MCP_KEY_ENV,)
+    elif use == "start":
+        adapter.stop(workspace_id=environment)
+        adapter.start(workspace_id=environment)
+    elif use == "sandbox":
+        adapter.provision_sandbox(_request("second"))
+    else:
+        assert adapter.sandbox_policy_writer().refresh_backend() == 0
+    assert _host(state, workspace, MCP_PROFILE) == "new-api.test"
+
+
+@pytest.mark.parametrize("use", ["grant", "reconcile"])
+def test_an_old_profile_that_comes_back_is_put_right(gateway, use):
+    """A process that still runs with the old hosts writes them after this one
+    wrote the new ones: the next use of this one corrects them."""
+    address, state = gateway
+    adapter = _abi(address)
+    environment = adapter.provision_sandbox(_request()).id
+    workspace, _ = environment.split(".")
+    earlier = _abi(address, OLD, OLD_API).sandbox_policy_writer()
+    assert earlier.refresh_backend() == 0
+    assert _host(state, workspace, GIT) == "old-forge.test"
+    assert _host(state, workspace, MCP_PROFILE) == "old-api.test"
+    if use == "grant":
+        _grant_mcp(adapter, environment)
+    else:
+        assert adapter.sandbox_policy_writer().refresh_backend() == 0
+        assert _host(state, workspace, GIT) == "new-forge.test"
+    assert _host(state, workspace, MCP_PROFILE) == "new-api.test"
+
+
+def test_a_refused_profile_stops_only_its_own_grant(old):
+    """The forge's profile is refused: a key for ABI's API is still granted."""
+    address, state, workspace, environment = old
+    state.refused_profiles[GIT] = "the host is not allowed here"
+    adapter = _abi(address)
+    assert _grant_mcp(adapter, environment).env_vars == (MCP_KEY_ENV,)
+    assert _host(state, workspace, MCP_PROFILE) == "new-api.test"
+    state.refused_profiles[MCP_PROFILE] = "not this one"
+    adapter.use_mcp_endpoint("https://third-api.test/mcp")
+    with pytest.raises(CodingEnvironmentError, match="not this one"):
+        _grant_mcp(adapter, environment)
 
 
 def test_a_start_puts_the_profiles_right(old):
@@ -181,11 +237,20 @@ def test_a_reconcile_run_puts_each_workspace_right_with_no_use(old):
     for name in (workspace, other.id.split(".")[0]):
         assert _host(state, name, GIT) == "new-forge.test"
         assert _host(state, name, MCP_PROFILE) == "new-api.test"
-    # Once for each start of ABI.
+    # A run that finds no difference writes nothing.
     done = list(state.profile_updates)
-    state.profiles[(workspace, GIT)].endpoints[0].host = "changed-later.test"
+    versions = {k: p.resource_version for k, p in state.profiles.items()}
+    state.calls.clear()
     assert writer.refresh_backend() == 0
     assert state.profile_updates == done
+    assert {k: p.resource_version for k, p in state.profiles.items()} == versions
+    assert "GetProviderProfile" in state.calls
+    assert not {"ImportProviderProfiles", "UpdateProviderProfiles"} & set(state.calls)
+    # One that something else changed is written again, alone.
+    state.profiles[(workspace, GIT)].endpoints[0].host = "changed-later.test"
+    assert writer.refresh_backend() == 0
+    assert _host(state, workspace, GIT) == "new-forge.test"
+    assert state.profile_updates == [*done, GIT]
 
 
 def test_a_reconcile_run_tries_a_refused_workspace_again(old):

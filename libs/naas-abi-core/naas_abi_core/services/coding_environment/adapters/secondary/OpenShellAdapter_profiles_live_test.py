@@ -4,7 +4,8 @@ gateway: the gateway takes the new host, and a sandbox that runs uses it.
 Skipped unless ``SANDBOX_POLICY_LIVE_TEST=1``. It uses the short-lived gateway
 of ``agent_session_sandbox_policy_live_test`` (Docker, the network to
 ``example.com`` and ``example.org``, and ``OPENSHELL_LIVE_IMAGE``), which
-removes all that the test makes.
+removes all that the test makes. Run one live test at a time: two gateways
+that start in the same second use one container name, and one of them stops.
 
 1. ABI with a forge at ``example.com`` makes a sandbox with a git credential.
    ``git`` in it reaches ``example.com`` and is denied ``example.org``.
@@ -12,6 +13,10 @@ removes all that the test makes.
    writes the profile, while another writer changes the same profile between
    ABI's read and its update: the gateway answers ``ABORTED``, ABI reads again.
 3. The same sandbox, with no restart, reaches ``example.org``.
+4. The process with the old forge writes its profile again: the next reconcile
+   run of the same ABI process puts the new one back. A run with no difference
+   writes nothing.
+5. A profile that is gone from the gateway is there again at its next grant.
 """
 
 from __future__ import annotations
@@ -36,6 +41,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 OLD, NEW = "example.com", "example.org"
+GONE = "abi-claude-code"  # a profile that no provider of the sandbox uses
 
 
 def _abi(running: Gateway, host: str) -> Any:
@@ -66,7 +72,7 @@ def test_live_a_running_sandbox_uses_the_new_host_of_a_profile(
     from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
         SandboxRequest,
     )
-    from naas_abi_sdk.openshell.client import OpenShellError
+    from naas_abi_sdk.openshell.client import OpenShellError, stubs
 
     found, _token = gateway
     before = _abi(found, OLD)
@@ -74,7 +80,8 @@ def test_live_a_running_sandbox_uses_the_new_host_of_a_profile(
     def up() -> bool:
         try:
             before.client.workspaces("")
-        except OpenShellError:  # the gateway starts
+        except OpenShellError as exc:  # the gateway starts
+            print(f"not yet: {exc.code}")
             return False
         return True
 
@@ -138,6 +145,38 @@ def test_live_a_running_sandbox_uses_the_new_host_of_a_profile(
         started = time.monotonic()
         _wait(lambda: reached(NEW), f"{NEW} reached")
         print(f"{NEW} reached after {time.monotonic() - started:.0f} s, no restart")
+
+        def host_and_version() -> tuple[str, int]:
+            held = read(workspace, GIT_PROFILE)
+            (endpoint,) = held.endpoints
+            return endpoint.host, held.resource_version
+
+        _host, version = host_and_version()
+        assert before.sandbox_policy_writer().refresh_backend() == 0
+        assert host_and_version() == (OLD, version + 1)
+        assert after.sandbox_policy_writer().refresh_backend() == 0
+        assert host_and_version() == (NEW, version + 2)
+        assert after.sandbox_policy_writer().refresh_backend() == 0
+        assert host_and_version() == (NEW, version + 2)
+        print(f"{OLD} written by the old process, {NEW} put back by the next run")
+
+        client.rpc(
+            "DeleteProviderProfile",
+            stubs()[1].DeleteProviderProfileRequest(
+                workspace_scope=client.selector(workspace), id=GONE
+            ),
+        )
+        with pytest.raises(OpenShellError) as gone:
+            read(workspace, GONE)
+        assert gone.value.code == "NOT_FOUND"
+        grant = after.grant_credential(
+            workspace_id=sandbox.id,
+            profile=GONE,
+            value="a-key-of-this-test",
+            label="key",
+        )
+        assert grant.profile == GONE and read(workspace, GONE).id == GONE
+        print(f"{GONE} deleted on the gateway, granted again")
     finally:
         before.delete(workspace_id=sandbox.id)
 

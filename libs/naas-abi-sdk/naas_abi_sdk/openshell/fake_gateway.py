@@ -243,6 +243,7 @@ class FakeOpenShell(pb_grpc.OpenShellServicer):
     # -- profiles and providers ------------------------------------------------------
 
     async def ImportProviderProfiles(self, request, context):
+        self.s.calls.append("ImportProviderProfiles")
         ws = _ws(request.workspace_scope)
         diagnostics, imported = [], []
         for item in request.profiles:
@@ -278,6 +279,7 @@ class FakeOpenShell(pb_grpc.OpenShellServicer):
     async def UpdateProviderProfiles(self, request, context):
         """As OpenShell 0.1.10: no version is ``updated: false``, an old one
         ``ABORTED``."""
+        self.s.calls.append("UpdateProviderProfiles")
         ws = _ws(request.workspace_scope)
         held = self.s.profiles.get((ws, request.id))
         if held is None:
@@ -317,6 +319,7 @@ class FakeOpenShell(pb_grpc.OpenShellServicer):
         return pb.UpdateProviderProfilesResponse(profile=held, updated=True)
 
     async def GetProviderProfile(self, request, context):
+        self.s.calls.append("GetProviderProfile")
         found = self.s.profiles.get((_ws(request.workspace_scope), request.id))
         if found is None:
             await context.abort(grpc.StatusCode.NOT_FOUND, "provider profile not found")

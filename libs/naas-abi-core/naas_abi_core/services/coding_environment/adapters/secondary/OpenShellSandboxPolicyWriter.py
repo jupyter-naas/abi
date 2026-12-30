@@ -105,6 +105,37 @@ _ENDPOINT_FIELDS = frozenset(
         "advisor_proposed",
     }
 )
+#: The fields of a chunk that this version of ABI knows. An approval approves
+#: the chunk, so one that a later gateway adds is refused. The known ones give
+#: no more than the rule: the gateway's own notes, times, counts and state.
+_CHUNK_FIELDS = frozenset(
+    {
+        "id",
+        "status",
+        "rule_name",
+        "proposed_rule",
+        "rationale",
+        "security_notes",
+        "confidence",
+        "denial_summary_ids",
+        "created_time",
+        "decided_time",
+        "stage",
+        "supersedes_chunk_id",
+        "hit_count",
+        "first_seen_time",
+        "last_seen_time",
+        "binary",
+        "validation_result",
+        "rejection_reason",
+        "application_error",
+        "review_token",
+        "current_effective_policy_hash",
+        "candidate_effective_policy_hash",
+        "current_effective_policy",
+        "candidate_effective_policy",
+    }
+)
 #: The protocols that a request shows; "" is a plain TCP connection.
 _PROTOCOLS = {"": "tcp", "tcp": "tcp", "rest": "rest"}
 
@@ -179,6 +210,7 @@ def too_wide(chunk: Any) -> str:
     - addresses (``allowed_ips``) other than the public ones alone
       (``PUBLIC_ADDRESSES``, as ``approve_draft`` limits a rule);
     - port 0 (no port), or one over 65535;
+    - a field of the chunk itself that ABI does not know (``_CHUNK_FIELDS``);
     - any other field that is set, on the rule, its binary or its endpoint
       (``_not_shown``): the credentials, TLS, the allow and deny rules, the
       path, MCP, and a field that a later gateway adds.
@@ -187,6 +219,9 @@ def too_wide(chunk: Any) -> str:
     rule that the agent in the sandbox proposes (the gateway's policy
     advisor), or one that the gateway copies from a rule for the same host,
     can."""
+    other = _other_field(chunk, _CHUNK_FIELDS)
+    if other:
+        return f"The request sets a field that is not shown ({other})"
     rule = chunk.proposed_rule
     if len(rule.endpoints) > 1:
         return "The rule names more than one endpoint"

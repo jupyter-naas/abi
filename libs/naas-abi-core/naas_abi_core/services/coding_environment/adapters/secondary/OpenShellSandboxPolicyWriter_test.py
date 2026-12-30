@@ -202,11 +202,21 @@ def test_the_reconcile_repairs_an_old_hash(setup):
     env = setup.provision("a")
     sandbox = setup.sandbox(env)
     sandbox.metadata.annotations[ANNOTATION_POLICY_HASH] = "old"
-    assert setup.policies.reconcile() == {"checked": 1, "repaired": 1, "failed": 0}
+    assert setup.policies.reconcile() == {
+        "checked": 1,
+        "repaired": 1,
+        "failed": 0,
+        "backend_failed": 0,
+    }
     assert sandbox.metadata.annotations[ANNOTATION_POLICY_HASH] == (
         setup.policies.effective(WS_1).policy.hash
     )
-    assert setup.policies.reconcile() == {"checked": 1, "repaired": 0, "failed": 0}
+    assert setup.policies.reconcile() == {
+        "checked": 1,
+        "repaired": 0,
+        "failed": 0,
+        "backend_failed": 0,
+    }
 
 
 def test_a_gateway_that_fails_is_counted_and_recorded_once(setup):
@@ -640,6 +650,8 @@ def test_each_field_of_an_endpoint_is_shown_or_refused():
     assert rule == writer._RULE_FIELDS
     binary = {f.name for f in spb.NetworkBinary.DESCRIPTOR.fields}
     assert binary == writer._BINARY_FIELDS
+    chunk = {f.name for f in stubs()[1].PolicyChunk.DESCRIPTOR.fields}
+    assert chunk == writer._CHUNK_FIELDS
 
 
 @pytest.mark.parametrize("shape", [API, TCP], ids=["rest", "tcp"])
@@ -693,7 +705,7 @@ def test_a_rule_with_a_port_that_is_none_is_refused(ports):
     assert "port" in _draft(_chunk({**API, "port": 0, "ports": ports})).too_wide
 
 
-@pytest.mark.parametrize("where", ["rule", "binary", "endpoint"])
+@pytest.mark.parametrize("where", ["chunk", "rule", "binary", "endpoint"])
 def test_a_field_of_a_later_gateway_is_refused(where):
     """The gateway sends a field that this version of its messages does not
     have: it stays in the message as an unknown field."""
@@ -703,6 +715,7 @@ def test_a_field_of_a_later_gateway_is_refused(where):
     chunk = _chunk(API)
     rule = chunk.proposed_rule
     part = {
+        "chunk": chunk,
         "rule": rule,
         "binary": rule.binaries[0],
         "endpoint": rule.endpoints[0],
