@@ -35,6 +35,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import logging
+import shlex
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 
@@ -97,7 +98,12 @@ SAVED_ONLY = "Its work is saved, but the task could not be given to you: try aga
 TAKEN_NOTE = "{name} took over the work of a person who left the workspace: {where}."
 ON_BRANCH = "it is on `{branch}` at {commit}. The next run of a build starts from there"
 IN_FILE = "its work folder is in the files of the task, as `{file}`"
-NOT_PUSHED = " Its sandbox was made before ABI could push from it safely, so nothing is on `{branch}`."
+IN_BUNDLE = (
+    "it is in the files of the task, as `{file}`. Its sandbox was made before ABI could push from it safely, so it is "
+    "not on `{branch}`. Get it in a clone of the repository with `git fetch {path} {branch}:{branch}`, and push it "
+    "before the next run of a build"
+)
+ALL_THERE = "the forge has all of its last commit already, so there was nothing to save"
 STAYS = " The old sandbox stays, as this could not be saved: {left}."
 
 
@@ -700,6 +706,7 @@ class Closing:
             if not await self._end_for(run):
                 raise TakeOverRefused(NOT_NOW)
             taken: Taken | None = None
+            bundled = False
             if run.branch is not None and cloned(run):
                 # The save lends the sandbox a credential of the taker: should this process end meanwhile, the next
                 # check of the people takes it away.
@@ -712,17 +719,30 @@ class Closing:
                         f"Save the work of task {task_id}",
                     )
                 except PushUnsafe:
-                    taken = None  # its files need no credential
+                    # A file needs no credential.
+                    bundled = True
                 finally:
                     await self._strip(run)
-            if taken is None:
+                if taken is None:
+                    taken = await sandboxes.save_as_bundle(
+                        run.session_id,
+                        run.branch,
+                        [run.base] if run.base else [],
+                        taker,
+                        f"Save the work of task {task_id}",
+                        run.left_at or self._clock(),
+                        self._archive_limit,
+                    )
+            else:
                 taken = await sandboxes.save_as_archive(
                     run.session_id, self._archive_limit
                 )
             file = None
             if taken.archive is not None:
                 file = await self._add_file(
-                    task_id, f"task-{task_id}-work.tar.gz", taken.archive
+                    task_id,
+                    f"task-{task_id}-work.{'bundle' if bundled else 'tar.gz'}",
+                    taken.archive,
                 )
         except TakeOverRefused:
             raise
@@ -747,14 +767,17 @@ class Closing:
                         await self._engine.work_saved(other.id, NOTHING)
                     except Exception:
                         log.exception("%s was not recorded as empty", other.id)
-        where = (
-            IN_FILE.format(file=file)
-            if file is not None
-            else ON_BRANCH.format(branch=run.branch, commit=(taken.commit or "")[:12])
-        )
+        if taken.commit is not None:
+            where = ON_BRANCH.format(branch=run.branch, commit=taken.commit[:12])
+        elif file is None:
+            where = ALL_THERE
+        elif bundled:
+            where = IN_BUNDLE.format(
+                file=file, path=shlex.quote(file), branch=run.branch
+            )
+        else:
+            where = IN_FILE.format(file=file)
         note = TAKEN_NOTE.format(name=taker.name, where=where)
-        if file is not None and run.branch is not None and cloned(run):
-            note += NOT_PUSHED.format(branch=run.branch)
         if taken.left:
             note += STAYS.format(left=", ".join(taken.left))
         self._taking.pop(task_id, None)  # the page that hears of the note reads the end

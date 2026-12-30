@@ -906,12 +906,19 @@ class WorkService(CoordinatorOperations, ServiceBase):
             with as_service_account("engine"):
                 return await heads.head(repository, branch)
 
+        async def holds(repository: str, branch: str, commit: str) -> bool:
+            if heads is None:
+                raise WorkUnavailable("This engine has no source control.")
+            with as_service_account("engine"):
+                return await heads.holds(repository, branch, commit)
+
         return ClosingBinding(
             sandboxes=EngineRunSandboxes(
                 services.agent_session,
                 self._coding_environment,
                 head,
                 self._ensure_forge_user,
+                holds,
             ),
             member=member if known else None,
         )

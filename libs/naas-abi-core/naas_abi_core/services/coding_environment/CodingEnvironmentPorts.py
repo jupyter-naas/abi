@@ -428,7 +428,8 @@ class GitCredential:
     token: str = field(repr=False)
     kind: str = GIT_USER_TOKEN
     expires_at: str | None = None
-    # The principal whose forge user a ``user`` token is of: who can revoke it.
+    # Whom it was made for; of a ``user`` token, whose forge user it is of:
+    # who can revoke it.
     principal: str = ""
 
 
@@ -626,6 +627,11 @@ class ISandboxAdapter(ICodingEnvironmentAdapter, ISandboxProcessAdapter):
         """Whose each token of ``git_token_names`` is, by its name, where the
         backend recorded it: else it is the sandbox's owner's."""
         return {}
+
+    def git_credential_holders(self, *, workspace_id: str) -> set[str]:
+        """Whom each git credential of the sandbox was made for, of any kind,
+        where the backend recorded it: its owner, or who lent it."""
+        return set()
 
     def forget_git_credential(self, *, workspace_id: str) -> None:
         """Delete each git credential of the sandbox, once its tokens are

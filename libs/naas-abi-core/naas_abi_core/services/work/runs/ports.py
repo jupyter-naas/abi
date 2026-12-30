@@ -180,8 +180,24 @@ class RunSandboxes(Protocol):
         put the taker's credential beside programs of the sandbox's person: nothing was done then."""
         ...
 
+    async def save_as_bundle(
+        self,
+        session_id: str,
+        branch: str,
+        bases: Sequence[str],
+        taker: Taker,
+        message: str,
+        when: datetime,
+        limit: int,
+    ) -> Taken:
+        """The same work of the clone, for one whose work can't be pushed safely: a git bundle of `limit` bytes at
+        most, with `branch` at the commit that `save_on_branch` would push, dated `when`. It leaves out the commits
+        that the forge has, on `branch` or on one of `bases` (branches of the forge). `archive` is None when the forge
+        has all of it. Nothing of it is on the forge after. Raises TakeOverRefused."""
+        ...
+
     async def save_as_archive(self, session_id: str, limit: int) -> Taken:
-        """The work folder of a sandbox, for one with no clone or whose work can't be pushed safely, as a `tar.gz` of `limit` bytes at most: without the agent's own
+        """The work folder of a sandbox, for one with no clone, as a `tar.gz` of `limit` bytes at most: without the agent's own
         folders (its settings, its chat, its logins). Raises TakeOverRefused."""
         ...
 

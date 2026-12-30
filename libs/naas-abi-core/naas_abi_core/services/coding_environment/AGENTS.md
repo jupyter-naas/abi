@@ -395,7 +395,8 @@ coding_environment_adapter:
   `release(workspace_id)` only the engine takes the sandbox, starts it, or
   starts a process in it. A credential that could not be revoked keeps the
   hold. An engine that stopped meanwhile does not know the hold: the owner is
-  refused as long as the sandbox has the git token of another person.
+  refused as long as the sandbox has a git credential of another person, on
+  each forge: the credential's provider says whom it was made for.
 - **The main process is ABI's own.** The gateway starts a login shell when a
   sandbox names no command, and that shell runs `~/.profile` at each start.
   `MAIN_COMMAND` of the adapter reads no file of the owner. `starts_alone`

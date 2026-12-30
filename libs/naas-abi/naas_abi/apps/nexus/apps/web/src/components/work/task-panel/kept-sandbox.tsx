@@ -38,6 +38,7 @@ export function KeptSandboxNotice({ panel }: { panel: PanelState }) {
       taken.running && t('takingLong'),
       taken.branch !== null && t('onBranch', { branch: taken.branch }),
       taken.file !== null && t('inFile', { file: taken.file }),
+      !taken.running && taken.branch === null && taken.file === null && t('allThere'),
       taken.left.length > 0 && t('stays', { rest: taken.left.join(', ') }),
     ]
       .filter(Boolean)

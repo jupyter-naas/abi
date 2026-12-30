@@ -13938,12 +13938,13 @@
       "refused": "The work was not taken over: {reason}",
       "confirm": {
         "title": "Take over the work of #{id}?",
-        "detail": "The work in the sandbox is saved in your name: on the branch of the task, or in the files of the task when there is no repository. The task becomes yours. The old sandbox goes when all of its work is saved.\nYou do not get the chat or the logins of the person who left."
+        "detail": "The work in the sandbox is saved in your name: on the branch of the task, or in the files of the task when it cannot go on the branch. The task becomes yours. The old sandbox goes when all of its work is saved.\nYou do not get the chat or the logins of the person who left."
       },
       "took": "You took over the work",
       "takingLong": "The work is still being taken over. This page shows when it ends.",
       "onBranch": "It is on the branch {branch}. The next run starts from there.",
       "inFile": "It is in the files of the task: {file}.",
+      "allThere": "The forge has all of its last commit already, so there was nothing to save.",
       "stays": "Only the old sandbox still has: {rest}. That sandbox is kept."
     },
     "onlyCopy": {

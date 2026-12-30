@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from datetime import datetime
+
 from naas_abi_core.services.work.runs.domain.models import (
     Look,
     PushUnsafe,
@@ -17,6 +20,8 @@ class InMemoryRunSandboxes:
         self.work: dict[str, tuple[str, ...]] = {}  # what is only in the sandbox
         self.without_clone: set[str] = set()
         self.unsafe: set[str] = set()  # no push may go from these
+        self.on_forge: set[str] = set()  # the forge has all of the clone of these
+        self.bundled: list[tuple[str, str, tuple[str, ...], datetime]] = []
         self.gone: set[str] = set()  # the sessions with no sandbox
         self.keys: dict[str, set[str]] = {}  # the credentials each one holds
         self.owners: dict[str, str] = {}
@@ -60,6 +65,21 @@ class InMemoryRunSandboxes:
         self.saved.append((session_id, branch, taker))
         self.work[session_id] = self.unsaved
         return Taken(commit="c0ffee" * 6 + "c0ff", left=self.unsaved)
+
+    async def save_as_bundle(
+        self,
+        session_id: str,
+        branch: str,
+        bases: Sequence[str],
+        taker: Taker,
+        message: str,
+        when: datetime,
+        limit: int,
+    ) -> Taken:
+        self._raise("save")
+        self.bundled.append((session_id, branch, tuple(bases), when))
+        on_forge = session_id in self.on_forge
+        return Taken(archive=None if on_forge else b"a bundle", left=self.unsaved)
 
     async def save_as_archive(self, session_id: str, limit: int) -> Taken:
         self._raise("save")

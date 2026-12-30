@@ -886,7 +886,7 @@ def test_an_agent_that_resumes_during_a_look_keeps_its_sandbox(world, running):
     wait_state(running.service, session.id, "stopped")
     environment = running.service.store.get_session(session.id).environment_id
     sessions = SimpleNamespace(get=running.service.store.get_session)
-    boxes = EngineRunSandboxes(sessions, lambda: world.ce, None, None)
+    boxes = EngineRunSandboxes(sessions, lambda: world.ce, None, None, None)
 
     def phase() -> str:
         with world.h.as_(actor="engine"):

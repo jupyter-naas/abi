@@ -647,6 +647,15 @@ describe('TaskPanel: a sandbox that stays', () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
+  it('says that the forge has all of the work, when a take-over had nothing to save', async () => {
+    const { api } = await open([fakeKept({ left: true })], ADMIN);
+    api.takeOver.mockResolvedValue({ task_id: 7, running: false, branch: null, commit: null, file: null, left: [] });
+    await mounted!.click($('work-take-over'));
+    await mounted!.click(inDialog('Take over the work'));
+    await mounted!.flush();
+    expect(currentToasts().at(-1)?.detail).toBe('The forge has all of its last commit already, so there was nothing to save.');
+  });
+
   it('says why a take-over was refused, now or in the background', async () => {
     const { api } = await open([fakeKept({ left: true })], ADMIN);
     api.takeOver.mockRejectedValue(new WorkApiError('invalid', 422, 'Its work folder is over 25 MB.'));

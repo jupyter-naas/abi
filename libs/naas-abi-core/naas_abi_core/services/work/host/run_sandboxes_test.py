@@ -6,30 +6,46 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import io
+import os
 import shutil
 import subprocess
 import tarfile
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Self
 
 import pytest
 
-from naas_abi_core.engine.call_context import current_call_context
+from naas_abi_core.engine.call_context import (
+    as_service_account,
+    current_call_context,
+)
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     PHASE_RUNNING,
     PHASE_STOPPED,
     NotAloneError,
     WorkspaceNotFoundError,
 )
+from naas_abi_core.services.iam.tests.authorization_contract import contract_iam, wire
+from naas_abi_core.services.source_control.adapters.secondary.InMemoryAdapter import (
+    InMemoryAdapter,
+)
+from naas_abi_core.services.source_control.SourceControlService import (
+    SourceControlService,
+)
 from naas_abi_core.services.work.host.run_sandboxes import (
     ALONE,
     EngineRunSandboxes,
+)
+from naas_abi_core.services.work.runs.adapters.secondary.source_control_heads import (
+    SourceControlBranchHeads,
 )
 from naas_abi_core.services.work.runs.domain.models import (
     Look,
     PushUnsafe,
     SandboxUnread,
+    Taken,
     TakeOverRefused,
     Taker,
 )
@@ -235,12 +251,23 @@ def box(tmp_path: Path) -> Any:
         )
         return found or None
 
+    async def holds(repository: str, branch: str, commit: str) -> bool:
+        world.asked.append((branch, commit))
+        tip = await head(repository, branch)
+        if tip is None:
+            return False
+        there = git(forge, "rev-list", tip).split()
+        return commit in there
+
+    world.asked = []
     world.head = head
+    world.holds = holds
     world.sandboxes = EngineRunSandboxes(
         SimpleNamespace(get=get),
         lambda: environments,
         lambda repository, branch: world.head(repository, branch),
         lambda person, repository: world.forge_users.append((person, repository)),
+        lambda *asked: world.holds(*asked),
         home=str(home),
     )
     return world
@@ -322,7 +349,7 @@ def nested(clone: Path) -> str:
 def another_tree(clone: Path) -> str:
     git(clone, "worktree", "add", "-q", "--detach", str(clone.parent / "other"))
     (clone.parent / "other" / "x.txt").write_text("x")
-    return f"1 file not committed in `{str(clone.parent / 'other').lstrip('/')}`"
+    return f"1 file not committed in `{clone.parent / 'other'!s}`"
 
 
 def loose_in_another_tree(clone: Path) -> str:
@@ -818,6 +845,146 @@ async def test_the_admin_s_credential_goes_when_the_push_fails(box):
     assert box.environments.did[-1] == "release"
 
 
+# The work of a clone in a file, when nothing can be pushed from its sandbox
+
+
+LEFT_AT = datetime(2026, 12, 30, 19, tzinfo=UTC)
+
+
+async def bundled(box, limit: int = 10_000_000, bases: tuple[str, ...] = ("main",)):
+    return await box.sandboxes.save_as_bundle(
+        "s1", BRANCH, bases, ADMIN, "Save the work", LEFT_AT, limit
+    )
+
+
+def opened(box, taken, name: str = "admin") -> Path:
+    """What the admin does with the file, in a clone of their own."""
+    mine, file = box.home.parent / name, box.home.parent / f"{name}.bundle"
+    git(box.home.parent, "clone", "-q", str(box.forge), str(mine))
+    file.write_bytes(taken.archive)
+    git(mine, "fetch", "-q", str(file), f"{BRANCH}:{BRANCH}")
+    git(mine, "checkout", "-q", BRANCH)
+    return mine
+
+
+async def test_a_bundle_has_the_work_that_a_push_would_have(box):
+    (box.clone / "a.txt").write_text("a")
+    git(box.clone, "add", "-A")
+    git(box.clone, "commit", "-qm", "not pushed")
+    changed(box.clone)
+    forced(box.clone)
+    (box.clone / "debug.log").write_text("a secret of the person")
+    taken = await bundled(box)
+    assert taken.commit is None and taken.left == ()
+
+    mine = opened(box, taken)
+    log = git(mine, "log", "--format=%an|%ae|%s", "origin/main..").splitlines()
+    assert log == [
+        "Root Admin|root@example.com|Save the work",
+        "Ada|ada@example.com|not pushed",
+    ]
+    assert (mine / "README.md").read_text() == "changed\n"
+    names = git(mine, "ls-tree", "-rz", "--name-only", "HEAD").split("\0")
+    assert "build/a b\nré.txt" in names
+    assert not {"debug.log", "build/out"} & set(names)
+
+    # The same work gives the same file, so a second try adds no second one.
+    assert (await bundled(box)).archive == taken.archive
+    # And the very tree of a push. No credential came in, and nothing went to the forge.
+    assert not {"hold", "lend"} & set(box.environments.did)
+    assert await box.head(REPOSITORY, BRANCH) is None
+    pushed = await saved(box)
+    assert git(box.forge, "rev-parse", f"{pushed.commit}^{{tree}}") == git(
+        mine, "rev-parse", "HEAD^{tree}"
+    )
+
+
+async def test_what_a_bundle_does_not_have_is_said(box, tmp_path):
+    """Work that is not in the clone's own folder too: it is in no file, so the sandbox must stay."""
+    tree = tmp_path / "elsewhere"
+    git(box.clone, "worktree", "add", "-q", "--detach", str(tree))
+    (tree / "only.txt").write_text("x")
+    assert (
+        (await box.sandboxes.look("s1"))
+        .work[0]
+        .startswith(f"1 file not committed in `{str(tree)[:60]}")
+    )
+    another_branch(box.clone)
+    changed(box.clone)
+    nested(box.clone)
+    taken = await bundled(box)
+    assert taken.archive and len(taken.left) == 3
+    assert taken.left[0] == "1 commit not pushed"
+    assert taken.left[1].startswith("1 file not committed in `")
+    assert taken.left[2] == "1 commit not pushed in `build/inner`"
+    assert taken.left == (await saved(box)).left  # as after a push
+
+
+async def test_a_clone_that_the_forge_has_needs_no_file(box, tmp_path):
+    assert await bundled(box) == Taken()
+    tree = tmp_path / "elsewhere"
+    git(box.clone, "worktree", "add", "-q", "--detach", str(tree))
+    (tree / "only.txt").write_text("x")
+    taken = await bundled(box)
+    assert taken.archive is None and len(taken.left) == 1
+
+
+async def test_a_bundle_leaves_out_only_what_the_forge_confirms(box):
+    """The clone says that `main` has the commit, and the forge has another `main`: the file must have all."""
+    git(box.clone, "commit", "-q", "--allow-empty", "-m", "only here")
+    git(box.clone, "update-ref", "refs/remotes/origin/main", "HEAD")
+    changed(box.clone)
+    taken = await bundled(box)
+    assert (BRANCH, git(box.clone, "rev-parse", "HEAD")) not in box.asked
+    assert ("main", git(box.clone, "rev-parse", "HEAD")) in box.asked
+    empty = box.home.parent / "empty"
+    git(box.home.parent, "init", "-q", str(empty))
+    (empty / "work.bundle").write_bytes(taken.archive)
+    git(empty, "fetch", "-q", "work.bundle", f"{BRANCH}:{BRANCH}")
+    subjects = git(empty, "log", "--format=%s", BRANCH).splitlines()
+    assert subjects == ["Save the work", "only here", "first"]
+
+
+async def test_a_forge_that_does_not_answer_ends_a_bundle(box):
+    changed(box.clone)
+
+    async def down(*_asked):
+        raise ConnectionError("the forge is down")
+
+    box.holds = down
+    with pytest.raises(SandboxUnread):
+        await bundled(box)
+
+
+async def test_a_bundle_holds_no_history_and_has_a_limit(box):
+    (box.clone / "big").write_bytes(os.urandom(300_000))
+    git(box.clone, "add", "-A")
+    git(box.clone, "commit", "-qm", "big")
+    git(box.clone, "push", "-q", "origin", f"HEAD:{BRANCH}")
+    changed(box.clone)
+    assert len((await bundled(box)).archive) < 10_000
+    (box.clone / "also big").write_bytes(os.urandom(300_000))
+    with pytest.raises(TakeOverRefused, match="does not fit"):
+        await bundled(box, limit=100_000)
+
+
+async def test_a_bundle_runs_no_program_of_the_clone_and_leaves_no_copy(
+    box, monkeypatch
+):
+    folder = box.home.parent / "copy"
+    monkeypatch.setattr(
+        "naas_abi_core.services.work.host.run_sandboxes._new_folder",
+        lambda: str(folder),
+    )
+    ran = programs(box)
+    assert (await bundled(box)).archive
+    assert not ran.exists() and not folder.exists()
+    without_its_head(box.clone)
+    with pytest.raises(SandboxUnread):
+        await bundled(box)
+    assert not ran.exists() and not folder.exists()
+
+
 async def test_the_work_folder_is_saved_without_what_is_the_agent_s(box):
     box.session.repository = None
     for name in (".claude", ".codex", "report"):
@@ -843,3 +1010,26 @@ async def test_an_empty_work_folder_has_nothing_to_take_over(box):
     shutil.rmtree(box.clone)
     with pytest.raises(TakeOverRefused, match="nothing to take over"):
         await box.sandboxes.save_as_archive("s1", 100)
+
+
+async def test_the_engine_itself_may_ask_the_forge_for_a_commit():
+    """What `holds` does behind a bundle, with the real IAM: read as the engine, for nobody."""
+    forge = InMemoryAdapter()
+    forge.ensure_repo(owner="acme", name="web")
+    first = forge.upsert_file(
+        repo_id=REPOSITORY, path="a", content="a", message="a", branch="main"
+    ).sha
+    last = forge.upsert_file(
+        repo_id=REPOSITORY, path="b", content="b", message="b", branch="main"
+    ).sha
+    forge.create_branch(repo_id=REPOSITORY, name=BRANCH, from_ref="main")
+    here = forge.upsert_file(
+        repo_id=REPOSITORY, path="c", content="c", message="c", branch=BRANCH
+    ).sha
+    heads = SourceControlBranchHeads(wire(SourceControlService(forge), contract_iam()))
+    with as_service_account("engine"):
+        assert await heads.holds(REPOSITORY, "main", first)
+        assert await heads.holds(REPOSITORY, "main", last)
+        assert not await heads.holds(REPOSITORY, "main", here)
+        assert not await heads.holds(REPOSITORY, "gone", last)
+        assert not await heads.holds(REPOSITORY, "main", "f" * 40)

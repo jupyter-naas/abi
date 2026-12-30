@@ -635,6 +635,7 @@ class CodingEnvironmentService(ServiceBase):
             token=minted.token,
             kind=GIT_REPO_TOKEN,
             expires_at=minted.expires_at,
+            principal=self._principal(),
         )
 
     def _mint_user_token(self) -> GitCredential:
@@ -674,7 +675,11 @@ class CodingEnvironmentService(ServiceBase):
         if not isinstance(value, str) or not value:
             raise AccessDeniedError(f"Secret {key} is not available to grant")
         return GitCredential(
-            name=key, username="abi", token=value.strip(), kind=GIT_BOT_TOKEN
+            name=key,
+            username="abi",
+            token=value.strip(),
+            kind=GIT_BOT_TOKEN,
+            principal=self._principal(),
         )
 
     def _discard_git_credential(self, repository: str, git: GitCredential) -> None:
@@ -1053,8 +1058,8 @@ class CodingEnvironmentService(ServiceBase):
             use = self._uses.get(workspace_id)
         if use is not None and use.held:
             raise ProvisionFailedError(HELD)
-        lent = set(adapter.git_token_principals(workspace_id=workspace_id).values())
-        if lent - {self._owner(workspace_id)}:
+        holders = adapter.git_credential_holders(workspace_id=workspace_id)
+        if holders - {self._owner(workspace_id)}:
             raise ProvisionFailedError(HELD)
 
     def delete(self, *, workspace_id: str) -> None:

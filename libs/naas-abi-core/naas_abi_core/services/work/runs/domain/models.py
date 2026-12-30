@@ -417,7 +417,8 @@ class Taker:
 
 @dataclass(frozen=True)
 class Taken:
-    """What a take-over saved. `commit` on the task's branch, or the bytes of an `archive` of the work folder.
+    """What a take-over saved. `commit` on the task's branch, or the bytes of an `archive`: of the work folder, or of a
+    clone. Neither: the forge has all of it already.
     `left`: what of the sandbox it could not save, in a few words each: the sandbox then stays."""
 
     commit: str | None = None

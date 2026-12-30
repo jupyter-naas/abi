@@ -830,11 +830,40 @@ async def test_work_that_cannot_be_pushed_safely_goes_in_the_files_of_the_task()
     w.boxes.unsafe.add(build.session_id)
     taken = await w.closing.take_over(12, ADMIN)
     await w.closing.settled()
-    assert taken.commit is None and taken.file == "task-12-work.tar.gz"
+    assert taken.commit is None and taken.file == "task-12-work.bundle"
     assert not w.boxes.saved and w.board.owners == {12: "root"}
+    left_at = (await w.runs.get(build.id)).left_at
+    assert w.boxes.bundled == [(build.session_id, build.branch, ("main",), left_at)]
     assert w.sessions.closed == [build.session_id]
     note = (await w.tasks.notes(12))[0].body
-    assert "task-12-work.tar.gz" in note and f"nothing is on `{build.branch}`" in note
+    assert f"`git fetch task-12-work.bundle {build.branch}:{build.branch}`" in note
+    assert f"it is not on `{build.branch}`" in note
+
+
+async def test_what_a_bundle_does_not_have_keeps_the_sandbox():
+    w = await world()
+    build = await left_behind(w)
+    w.boxes.unsafe.add(build.session_id)
+    w.boxes.unsaved = ("1 file not committed in `/tmp/wt`",)
+    taken = await w.closing.take_over(12, ADMIN)
+    await w.closing.settled()
+    assert taken.file and taken.left == w.boxes.unsaved
+    assert not w.sessions.closed
+    assert (await w.runs.get(build.id)).saved is None
+    assert "/tmp/wt" in (await w.tasks.notes(12))[0].body
+
+
+async def test_a_take_over_of_work_that_the_forge_has_adds_no_file():
+    w = await world()
+    build = await left_behind(w)
+    w.boxes.unsafe.add(build.session_id)
+    w.boxes.on_forge.add(build.session_id)
+    taken = await w.closing.take_over(12, ADMIN)
+    await w.closing.settled()
+    assert (taken.commit, taken.file, taken.left) == (None, None, ())
+    assert w.board.owners == {12: "root"}
+    assert w.sessions.closed == [build.session_id]
+    assert "nothing to save" in (await w.tasks.notes(12))[0].body
 
 
 async def test_what_a_take_over_could_not_save_keeps_the_sandbox():

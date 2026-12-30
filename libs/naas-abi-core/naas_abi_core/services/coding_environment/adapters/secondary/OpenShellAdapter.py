@@ -452,13 +452,14 @@ def _forge_git_profile(name: str, forge: _Forge) -> dict[str, Any]:
 
 
 def _git_annotations(git: GitCredential) -> dict[str, str]:
-    """What a git credential's provider records of it: its kind and its name."""
+    """What a git credential's provider records of it: its kind, its name, and
+    whom it was made for."""
     annotations = {ANNOTATION_GIT_KIND: git.kind}
+    if git.principal:
+        annotations[ANNOTATION_GIT_PRINCIPAL] = git.principal
     if git.kind == GIT_USER_TOKEN:
         # Only a user token is revoked by its name.
         annotations[ANNOTATION_GIT_TOKEN] = git.name
-        if git.principal:
-            annotations[ANNOTATION_GIT_PRINCIPAL] = git.principal
     elif git.kind == GIT_BOT_TOKEN:
         annotations[ANNOTATION_SECRET] = git.name
     return annotations
@@ -1489,6 +1490,15 @@ class OpenShellAdapter(ISandboxAdapter):
             for a in (p.metadata.annotations for p in found)
             if a.get(ANNOTATION_GIT_TOKEN) and a.get(ANNOTATION_GIT_PRINCIPAL)
         }
+
+    def git_credential_holders(self, *, workspace_id: str) -> set[str]:
+        try:
+            workspace, sandbox = self._parse(workspace_id)
+            found = self._providers(workspace, sandbox, kind="git")
+        except WorkspaceNotFoundError:
+            return set()
+        holders = (p.metadata.annotations.get(ANNOTATION_GIT_PRINCIPAL) for p in found)
+        return {holder for holder in holders if holder}
 
     def forget_git_credential(self, *, workspace_id: str) -> None:
         try:

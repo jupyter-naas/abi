@@ -591,7 +591,16 @@ def compose(
             if file.sha256 == digest and file.size == len(data):
                 return file.name
         [added] = await board.add_files(
-            task_id, [FileUpload(name, "application/gzip", data)]
+            task_id,
+            [
+                FileUpload(
+                    name,
+                    "application/x-git-bundle"
+                    if name.endswith(".bundle")
+                    else "application/gzip",
+                    data,
+                )
+            ],
         )
         return added.name
 

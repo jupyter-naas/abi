@@ -13938,12 +13938,13 @@
       "refused": "Le travail n’a pas été repris : {reason}",
       "confirm": {
         "title": "Reprendre le travail de #{id} ?",
-        "detail": "Le travail du bac à sable est enregistré à votre nom : sur la branche de la tâche, ou dans les fichiers de la tâche s’il n’y a pas de dépôt. La tâche devient la vôtre. L’ancien bac à sable part quand tout son travail est enregistré.\nVous n’obtenez ni la conversation ni les connexions de la personne qui est partie."
+        "detail": "Le travail du bac à sable est enregistré à votre nom : sur la branche de la tâche, ou dans les fichiers de la tâche s’il ne peut pas aller sur la branche. La tâche devient la vôtre. L’ancien bac à sable part quand tout son travail est enregistré.\nVous n’obtenez ni la conversation ni les connexions de la personne qui est partie."
       },
       "took": "Vous avez repris le travail",
       "takingLong": "La reprise du travail est encore en cours. Cette page indique quand elle se termine.",
       "onBranch": "Il est sur la branche {branch}. La prochaine exécution part de là.",
       "inFile": "Il est dans les fichiers de la tâche : {file}.",
+      "allThere": "La forge a déjà tout son dernier commit : il n’y avait rien à enregistrer.",
       "stays": "Seul l’ancien bac à sable contient encore : {rest}. Ce bac à sable est conservé."
     },
     "onlyCopy": {

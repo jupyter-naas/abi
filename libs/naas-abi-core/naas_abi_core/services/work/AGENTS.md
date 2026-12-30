@@ -988,8 +988,12 @@ never the session, its chat or its logins:
   of the clone runs in either. The branch is never forced: when the forge has commits that the sandbox does not have, the
   take-over is refused. The head of the branch is then read at the forge before anything goes.
 - With a clone in a sandbox made before ABI chose the main process of its sandboxes: its start can run a file of the
-  person (`~/.profile`), so no token goes in it (`PushUnsafe`). The work folder goes in the task's files, as with no
-  clone, and the note says so.
+  person (`~/.profile`), so no token goes in it (`PushUnsafe`). The commit that the push would make goes in the task's
+  files as a git bundle, `task-<id>-work.bundle` (`save_as_bundle`), and the note says how to get it. It has the commits
+  before it too, but for those that the forge confirms on the task's branch, on the run's base or on the default branch
+  (`BranchHeads.holds`): the clone alone is not believed. Files that git ignores are not in it. What it does not have is
+  named and keeps the sandbox, as after a push. The same work gives the same bytes. When the forge has all of it, there
+  is no file.
 - With no clone: the work folder goes in the task's files as `task-<id>-work.tar.gz`, without the agent's own hidden
   folders. Over 25 MB it is refused, and the sandbox stays.
 - The task is then the administrator's, a note says who took it over and where it is, and the next run is a new session

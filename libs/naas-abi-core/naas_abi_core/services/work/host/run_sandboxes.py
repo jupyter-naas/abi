@@ -17,7 +17,8 @@ the person, and nobody but the engine uses the sandbox until the end. `PREPARE` 
 clone. Only then does the sandbox get a git credential of the admin (`lend_git_credential`), whose value no process
 sees, and `SAVE` pushes from a repository of its own: no git command reads the clone's settings while the credential is
 there. It is taken away before anything else of the clone is read. A sandbox whose start can run a file of its person (one
-made before ABI chose the main process) gets no credential at all (`PushUnsafe`).
+made before ABI chose the main process) gets no credential at all (`PushUnsafe`): the commit that the push would make
+goes in a file, a git bundle (`save_as_bundle`), with the commits before it but for those that the forge says it has.
 
 **What counts as work**: files of the clone that differ from its last commit or that git does not track, commits of a
 branch, of the head of each work tree or of a stash that no remote branch holds, and the same in a repository nested in
@@ -34,8 +35,16 @@ import asyncio
 import contextvars
 import logging
 import secrets
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Iterable,
+    Mapping,
+    Sequence,
+)
 from contextlib import asynccontextmanager
+from datetime import datetime
 from typing import Any
 
 from naas_abi_core.engine.call_context import (
@@ -241,6 +250,33 @@ fi
 remote push --quiet "$url" "$new:refs/heads/$branch"
 printf 'saved %s\n' "$new"
 """
+# Where the clone's last commit left the branches of the forge, as the clone has them: `<branch> <commit>` a line. The
+# forge is asked about each. $1 the clone, $2 its last commit; then the branches. The clone's default branch goes too.
+BASES = r"""set -eu
+cd "$1"; real=$2; shift 2
+safe() { git -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@"; }
+main=$(safe symbolic-ref --quiet refs/remotes/origin/HEAD || true)
+for branch in "$@" "${main#refs/remotes/origin/}"; do
+  [ -n "$branch" ] || continue
+  base=$(safe merge-base "$real" "refs/remotes/origin/$branch" 2>/dev/null) || continue
+  printf '%s %s\n' "$branch" "$base"
+done
+"""
+# A git bundle of the commit that a push would make, on its branch, on standard output; exit 4 when the forge has all of
+# it. As `SAVE`, from a repository of its own. $1 the folder of `PREPARE`, $2 the branch, $3 the message, $4 the clone's
+# last commit, $5 the tree of its files; then the commits that the forge has. The same work gives the same bytes.
+BUNDLE = r"""set -eu
+own=$1 branch=$2 message=$3 real=$4 tree=$5; shift 5
+cd "$own"
+git init --quiet --bare "$own/pack"
+printf '%s\n' "$own/work/objects" > "$own/pack/objects/info/alternates"
+export GIT_DIR="$own/pack"
+if [ "$tree" = "$(git rev-parse "$real^{tree}")" ]; then new=$real; else new=$(git commit-tree "$tree" -p "$real" -m "$message"); fi
+git update-ref "refs/heads/$branch" "$new"
+[ "$(git rev-list --count "$new" --not "$@")" != 0 ] || exit 4
+exec git -c pack.threads=1 bundle create --quiet - "refs/heads/$branch" --not "$@"
+"""
+NOTHING_NEW = 4
 CLEAR = r"""rm -rf -- "$1" """
 
 # Whether the sandbox is alone: pid 1 (its runtime), its one main process, and what started this script. Nothing of its
@@ -275,8 +311,8 @@ PACK = r"""cd "$1" && shift && exec tar --create --gzip --sort=name --file=- -- 
 
 NOT_HERE = "this engine runs no sandboxes"
 TOO_LARGE = (
-    "Its work folder is over {limit} MB, so it does not fit in the files of the task. The sandbox stays: ask for the "
-    "files you need."
+    "Its work is over {limit} MB, so it does not fit in the files of the task. The sandbox stays, and nothing is lost: "
+    "an operator of the server can copy the files you need."
 )
 NO_WORK = "Its sandbox has no work folder to save: there is nothing to take over."
 NO_SANDBOX = "Its sandbox is gone: there is nothing to take over."
@@ -302,7 +338,8 @@ WORDS = {
 class EngineRunSandboxes:
     """`sessions`: the `agent_session` service (sync). `environments()`: the `coding_environment` service, in process;
     None where this engine runs no sandboxes. `head(repository, branch)`: the branch's head at the forge, read with
-    the work service's own rights. `forge_user(person, repository)`: the person's forge user, with their access
+    the work service's own rights; `holds(repository, branch, commit)`: whether that branch has the commit there.
+    `forge_user(person, repository)`: the person's forge user, with their access
     (`WorkService._ensure_forge_user`; sync); a refusal is a ValueError that says why."""
 
     def __init__(
@@ -311,6 +348,7 @@ class EngineRunSandboxes:
         environments: Callable[[], Any | None],
         head: Callable[[str, str], Awaitable[str | None]],
         forge_user: Callable[[str, str], None],
+        holds: Callable[[str, str, str], Awaitable[bool]],
         ready_seconds: float = READY_SECONDS,
         home: str = HOME,
     ) -> None:
@@ -318,6 +356,7 @@ class EngineRunSandboxes:
         self._environments = environments
         self._head = head
         self._forge_user = forge_user
+        self._holds = holds
         self._ready = ready_seconds
         self._home = home
 
@@ -392,6 +431,90 @@ class EngineRunSandboxes:
                 raise SandboxUnread("the forge does not have the commit")
             rest = await self._look(session, real)
         return Taken(commit=pushed, left=rest.work)
+
+    async def save_as_bundle(
+        self,
+        session_id: str,
+        branch: str,
+        bases: Sequence[str],
+        taker: Taker,
+        message: str,
+        when: datetime,
+        limit: int,
+    ) -> Taken:
+        session = await self._session(session_id)
+        repository = session.repository
+        if not repository:
+            raise TakeOverRefused(NO_CLONE)
+        async with self._awake(session) as awake:
+            if not awake:
+                raise TakeOverRefused(NO_SANDBOX)
+            own = _new_folder()
+            try:
+                real, tree = await self._prepare(session, own)
+                there = await self._on_the_forge(
+                    session, repository, real, dict.fromkeys([branch, *bases])
+                )
+                date = f"@{int(when.timestamp())} +0000"
+                code, data, said, cut = await self._run(
+                    session,
+                    BUNDLE,
+                    own,
+                    branch,
+                    message,
+                    real,
+                    tree,
+                    *there,
+                    env={
+                        "GIT_AUTHOR_NAME": taker.name,
+                        "GIT_AUTHOR_EMAIL": taker.email,
+                        "GIT_AUTHOR_DATE": date,
+                        "GIT_COMMITTER_NAME": taker.name,
+                        "GIT_COMMITTER_EMAIL": taker.email,
+                        "GIT_COMMITTER_DATE": date,
+                    },
+                    timeout=SAVE_SECONDS,
+                    budget=limit,
+                )
+            finally:
+                await self._run_quietly(session, CLEAR, own)
+            if cut:
+                raise TakeOverRefused(TOO_LARGE.format(limit=limit // (1024 * 1024)))
+            if code != NOTHING_NEW and (
+                code != 0 or f" refs/heads/{branch}\n\n".encode() not in data
+            ):
+                log.warning(
+                    "work: the clone of %s was not packed (%s): %s",
+                    session.id,
+                    code,
+                    said,
+                )
+                raise SandboxUnread("its work was not packed")
+            rest = await self._look(session, real)
+        return Taken(archive=data if code == 0 else None, left=rest.work)
+
+    async def _on_the_forge(
+        self, session: Any, repository: str, real: str, branches: Iterable[str]
+    ) -> list[str]:
+        """The commits before `real` that the forge says it has. The clone only says which to ask for: one that the
+        forge does not confirm goes in the bundle."""
+        code, out, said, _ = await self._run(
+            session, BASES, self._clone(session), real, *branches
+        )
+        if code != 0:
+            log.warning("work: the bases of %s were not read: %s", session.id, said)
+            raise SandboxUnread("its work was not read")
+        there: dict[str, None] = {}
+        for line in dict.fromkeys(out.decode("utf-8", "replace").splitlines()):
+            branch, commit = line.split(" ")
+            if commit in there:
+                continue
+            try:
+                if await self._holds(repository, branch, commit):
+                    there[commit] = None
+            except Exception as error:
+                raise SandboxUnread("the forge did not answer") from error
+        return list(there)
 
     async def save_as_archive(self, session_id: str, limit: int) -> Taken:
         session = await self._session(session_id)
@@ -581,7 +704,8 @@ class EngineRunSandboxes:
                 return Look(("its work folder",), clone=False)
             one, many = WORDS[kind]
             words = (one if count == "1" else many).format(n=count)
-            inner = path.removeprefix(clone).lstrip("/")
+            # In the clone, or (a work tree) at a place of its own.
+            inner = "" if path == clone else path.removeprefix(f"{clone}/")
             work.append(f"{words} in `{_shown(inner)}`" if inner else words)
         return Look(tuple(work))
 
