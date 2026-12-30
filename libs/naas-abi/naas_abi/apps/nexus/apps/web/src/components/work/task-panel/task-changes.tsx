@@ -352,7 +352,7 @@ export function TaskChanges({
               </label>
             )}
             {canComment && files.length > 0 && (
-              <p className="work-panel-none" title={t('commentHint')}>
+              <p className="work-panel-none work-changes-hint" title={t('commentHint')}>
                 {t('commentShort')}
                 {!oldSide && ` ${t('newSideOnly')}`}
               </p>

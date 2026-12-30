@@ -5,7 +5,7 @@
  * and the way on. When git refused the work, the next step is to send it back to its builder, with the
  * reason as a note; else it is to try again.
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
@@ -15,7 +15,7 @@ import { buildColumn } from '@/lib/work/task-changes';
 import { columnLabel } from '@/lib/work/task-panel';
 import { may, type TaskLandingState } from '@/lib/work/types';
 import type { PanelState } from './panel-state';
-import type { Read } from './use-changes';
+import { newId, type Read } from './use-changes';
 import { useLandingActions } from './use-landing-actions';
 
 export function LandingAlert({ panel, landing }: { panel: PanelState; landing: Read<TaskLandingState> }) {
@@ -23,18 +23,21 @@ export function LandingAlert({ panel, landing }: { panel: PanelState; landing: R
   const { api, task, definition, allowed } = panel;
   const { buttons, busy, act, refused, dialog } = useLandingActions(panel, landing);
   const [sending, setSending] = useState(false);
+  // One key for this failure: sent again after an error, it writes one note and moves the task once.
+  const key = useRef<string | null>(null);
   const result = landing.value?.landing;
   if (result?.status !== 'failed') return null;
 
   const build = buildColumn(definition);
-  const canSendBack = build !== null && build !== task.stage && may(allowed, 'MoveTask');
+  const canSendBack = build !== null && build !== task.stage && may(allowed, 'MoveTask') && may(allowed, 'AddNote');
   const sendBack = async () => {
-    if (build === null || sending) return;
+    if (sending) return;
     setSending(true);
     try {
       // The builder reads the notes of the task: the reason goes with it.
-      if (result.error && may(allowed, 'AddNote')) await api.addNote(task.id, t('failed.note', { reason: result.error }));
-      await api.moveTask(task.id, build);
+      key.current ??= newId();
+      const body = t('failed.note', { reason: result.error ?? t('failed.noReason') });
+      await api.sendBack(task.id, { body, comments: [], idempotency_key: key.current });
       landing.reload();
       panel.done();
     } catch (error) {

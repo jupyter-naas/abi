@@ -212,8 +212,6 @@ export function timeline(detail: Pick<TaskDetail, 'history' | 'runs' | 'task'>, 
 
 // -- runs ------------------------------------------------------------------------------------
 
-export type RunTone = 'neutral' | 'info' | 'success' | 'warning' | 'destructive';
-
 const LIVE = new Set(['waiting', 'starting', 'running', 'needs_you']);
 
 /** A run whose agent session is live, or starts by itself: waiting for a free place, starting, running, or stopped at a request. */
@@ -231,22 +229,8 @@ const RUN_LABELS: Record<string, Message> = {
   exited: msg('work.runs.status.exited'),
 };
 
-const RUN_TONES: Record<string, RunTone> = {
-  waiting: 'neutral',
-  starting: 'info',
-  running: 'info',
-  needs_you: 'warning',
-  failed: 'destructive',
-  stopped: 'neutral',
-  exited: 'neutral',
-};
-
 export function runStateLabel(status: string): string {
   return translate(RUN_LABELS[status] ?? status);
-}
-
-export function runStateTone(status: string): RunTone {
-  return RUN_TONES[status] ?? 'neutral';
 }
 
 /** The runs of a task, newest first. */

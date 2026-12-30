@@ -1052,7 +1052,6 @@
         "noProject": "No project yet",
         "view": {
           "board": "Board",
-          "list": "List",
           "projects": "Projects",
           "workflows": "Workflows",
           "schedules": "Schedules",
@@ -13717,7 +13716,8 @@
       "previousKey": "Previous task ([)",
       "nextKey": "Next task (])",
       "tryAgain": "Try again",
-      "isArchived": "This task is archived."
+      "isArchived": "This task is archived.",
+      "mayNot": "{title}: you may not do this. {detail}"
     },
     "panel": {
       "kinds": {
@@ -13985,7 +13985,6 @@
         "discard": "Its work was not discarded",
         "openAgain": "The pull request did not open"
       },
-      "into": "<code>{head}</code> into <code>{base}</code>",
       "asCommit": "as <code>{commit}</code>",
       "failed": {
         "title": "The work did not land",

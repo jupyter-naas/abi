@@ -683,28 +683,19 @@ export function dropMove(task: Task, target: BoardColumn, overTask: number | nul
 
 // -- runs on a card ----------------------------------------------------------------------
 
-export type RunTone = 'info' | 'warning' | 'destructive' | 'neutral';
+const RUN_MARKS: Record<string, Message> = {
+  waiting: msg('work.runs.mark.waiting'),
+  starting: msg('work.runs.mark.starting'),
+  running: msg('work.runs.mark.running'),
+  needs_you: msg('work.runs.mark.needsYou'),
+  failed: msg('work.runs.mark.failed'),
+  stopped: msg('work.runs.mark.stopped'),
+  exited: msg('work.runs.mark.exited'),
+};
 
-/** How a card names a run's status, and its tone. */
-export function runMark(status: string): { label: string; tone: RunTone } {
-  switch (status) {
-    case 'waiting':
-      return { label: translate(msg('work.runs.mark.waiting')), tone: 'neutral' };
-    case 'starting':
-      return { label: translate(msg('work.runs.mark.starting')), tone: 'info' };
-    case 'running':
-      return { label: translate(msg('work.runs.mark.running')), tone: 'info' };
-    case 'needs_you':
-      return { label: translate(msg('work.runs.mark.needsYou')), tone: 'warning' };
-    case 'failed':
-      return { label: translate(msg('work.runs.mark.failed')), tone: 'destructive' };
-    case 'stopped':
-      return { label: translate(msg('work.runs.mark.stopped')), tone: 'neutral' };
-    case 'exited':
-      return { label: translate(msg('work.runs.mark.exited')), tone: 'neutral' };
-    default:
-      return { label: status, tone: 'neutral' };
-  }
+/** How a card names a run's status. */
+function runMark(status: string): string {
+  return translate(RUN_MARKS[status] ?? status);
 }
 
 /** What a run that waits for a free place says of its turn; null for any other run. */
@@ -783,7 +774,7 @@ export function taskLine(
       const role = ROLE_WORK[agentOf(definition, run.agent)?.role ?? ''];
       return translate(role ?? msg('work.line.works', { agent: named(run) }));
     });
-    return line('run', [...new Set(words)].join(', '), working.map((run) => `${named(run)}: ${runMark(run.status).label}`).join('\n'));
+    return line('run', [...new Set(words)].join(', '), working.map((run) => `${named(run)}: ${runMark(run.status)}`).join('\n'));
   }
   const asks = runs.find((run) => run.status === 'needs_you');
   if (asks) return line('wait', translate(msg('work.line.waitsForOwner', { agent: named(asks) })));

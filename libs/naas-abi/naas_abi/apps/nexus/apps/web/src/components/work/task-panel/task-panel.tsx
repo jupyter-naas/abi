@@ -243,14 +243,14 @@ export function TaskPanel({
   const report = useCallback(
     (err: unknown, title: string) => {
       if (isWorkError(err, 'forbidden')) {
-        setRefusal(`${title}: you may not do this. ${errorMessage(err)}`);
+        setRefusal(tr('mayNot', { title, detail: errorMessage(err) }));
         reload();
       } else {
         if (isWorkError(err, 'conflict') || isWorkError(err, 'not_found')) reload();
         toast({ tone: 'error', title, detail: errorMessage(err) });
       }
     },
-    [reload],
+    [reload, tr],
   );
   const done = useCallback(() => {
     setRefusal(null);

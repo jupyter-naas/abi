@@ -26,7 +26,6 @@ import {
   replaceTasks,
   rowOrder,
   placeWait,
-  runMark,
   runsHere,
   shownWorkflows,
   stageSteps,
@@ -593,16 +592,6 @@ describe('a merged column of two workflows', () => {
 });
 
 describe('the marks of a card', () => {
-  it('names each run state', () => {
-    expect(runMark('starting')).toEqual({ label: 'starting', tone: 'info' });
-    expect(runMark('running')).toEqual({ label: 'running', tone: 'info' });
-    expect(runMark('needs_you')).toEqual({ label: 'waits for an answer', tone: 'warning' });
-    expect(runMark('failed')).toEqual({ label: 'failed', tone: 'destructive' });
-    expect(runMark('stopped')).toEqual({ label: 'stopped', tone: 'neutral' });
-    expect(runMark('waiting')).toEqual({ label: 'waits for a place', tone: 'neutral' });
-    expect(runMark('other')).toEqual({ label: 'other', tone: 'neutral' });
-  });
-
   it('say how many starts are ahead of one that waits for a free place', () => {
     expect(placeWait({ status: 'waiting', ahead: 2 })).toBe('2 agents are ahead. It starts by itself.');
     expect(placeWait({ status: 'waiting', ahead: 1 })).toBe('1 agent is ahead. It starts by itself.');

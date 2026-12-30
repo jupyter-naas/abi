@@ -346,6 +346,16 @@
     },
     "codeEditor": {
       "loading": "Cargando el editor…"
+    },
+    "stateSign": {
+      "need": "Le espera",
+      "run": "Trabajando",
+      "fail": "Con error",
+      "done": "Terminado",
+      "wait": "En espera"
+    },
+    "stageProgress": {
+      "passed": "Superada"
     }
   },
   "shell": {
@@ -10496,6 +10506,26 @@
           "ltr": {
             "label": "De izquierda a derecha",
             "use": "Una cifra con su unidad, una proporción, un intervalo, una versión, un identificador, una ruta o una URL dentro de un texto que puede leerse de derecha a izquierda: se lee igual en todos los idiomas. ltrText para una cadena."
+          },
+          "skeleton": {
+            "label": "Esqueleto",
+            "use": "Una página o un panel que se carga, dibujado con la forma de lo que llega, para que nada salte. SkeletonGroup dice una sola vez a un lector de pantalla que se está cargando. No se mueve cuando se reduce el movimiento."
+          },
+          "state-sign": {
+            "label": "Signo de estado",
+            "use": "El estado de una tarea, un agente o una comprobación: le espera, trabajando, con error, terminado, en espera. Las únicas formas redondas de la plataforma. El ámbar es solo para lo que espera al lector."
+          },
+          "stage-progress": {
+            "label": "Avance de las etapas",
+            "use": "Hasta dónde ha llegado una tarea: StageSegments en una tarjeta, StageLine con el nombre de cada etapa en la parte superior de la tarea."
+          },
+          "request-card": {
+            "label": "Tarjeta de solicitud",
+            "use": "Lo que espera a una persona: qué se pide, por qué, el comando exacto y luego las respuestas. tone fail: un trabajo detenido, con la forma de seguir. tone wait: espera a otra persona."
+          },
+          "side-sheet": {
+            "label": "Panel lateral",
+            "use": "Un detalle junto a la página: ocupa su propio ancho y no cubre nada; en un teléfono ocupa la pantalla. No es un cuadro modal: la página se puede seguir usando."
           }
         },
         "demo": {
@@ -10542,7 +10572,11 @@
             "confirm": "confirmación",
             "tones": "tonos",
             "ltr": "aislado",
-            "ltrBare": "sin aislar"
+            "ltrBare": "sin aislar",
+            "skeleton": "esqueleto",
+            "signs": "signos",
+            "segments": "segmentos",
+            "stages": "etapas"
           },
           "primary": "Principal",
           "secondary": "Secundario",
@@ -10624,7 +10658,30 @@
           "toastArchiveReady": "El archivo comprimido reports.zip está listo (1,2 GB)",
           "toastArchiveDetail": "Disponible hasta las 14:30 (24 h).",
           "toastDownloading": "Descargando reports.zip",
-          "withAction": "Con una acción"
+          "withAction": "Con una acción",
+          "stages": {
+            "at": "Una etapa de seis",
+            "label": "Etapas",
+            "plan": "Plan",
+            "build": "Construcción",
+            "review": "Revisión",
+            "done": "Terminado"
+          },
+          "request": {
+            "title": "Construcción quiere ejecutar un comando",
+            "reason": "Enviar la corrección para que pueda empezar la revisión.",
+            "allow": "Permitir una vez",
+            "reject": "Rechazar",
+            "failTitle": "El trabajo no se integró",
+            "failReason": "Otra tarea cambió las mismas líneas.",
+            "again": "Reintentar",
+            "waitTitle": "Construcción espera a su propietario",
+            "waitReason": "Solo puede responder la persona a la que pertenece la sesión."
+          },
+          "sheet": {
+            "page": "La página se puede seguir usando.",
+            "title": "Un detalle junto a la página"
+          }
         }
       },
       "language": {
@@ -12497,6 +12554,159 @@
           "gallery": "Galería"
         }
       }
+    }
+  },
+  "work": {
+    "board": {
+      "search": "Buscar tareas",
+      "needYou": "{count, plural, one {# le espera} other {# le esperan}}",
+      "notRead": "No se pudo leer el tablero.",
+      "clearFilters": "Borrar los filtros",
+      "allTasks": "Todas las tareas",
+      "ownOrder": "Para colocar una tarea a mano, restablezca el orden de la vista",
+      "archivedOne": "#{id} archivada",
+      "fields": {
+        "stage": "Etapa",
+        "subtasks": "Subtareas",
+        "updated": "Último cambio",
+        "agent": "Agente"
+      }
+    },
+    "task": {
+      "where": "En qué punto está esta tarea",
+      "previousKey": "Tarea anterior ([)",
+      "nextKey": "Tarea siguiente (])",
+      "tryAgain": "Reintentar",
+      "isArchived": "Esta tarea está archivada.",
+      "mayNot": "{title}: no tiene permiso para hacerlo. {detail}"
+    },
+    "landing": {
+      "checks": {
+        "each": "Cada comprobación"
+      },
+      "head": "Commit",
+      "failed": {
+        "title": "El trabajo no se integró",
+        "noReason": "La forja no dio ningún motivo.",
+        "sendBack": "Devolver a {column}",
+        "tryAgain": "Reintentar",
+        "discard": "Descartar el trabajo",
+        "note": "El trabajo no se integró: {reason}",
+        "notSentBack": "La tarea no se devolvió"
+      },
+      "number": "Número",
+      "base": "Hacia",
+      "opensAt": "Se abre en {column}"
+    },
+    "needs": {
+      "answer": "Espera su respuesta",
+      "byHand": "Inicie su agente en {column}",
+      "approve": "Espera su aprobación",
+      "gate": "Espera que usted la mueva"
+    },
+    "runs": {
+      "title": "Agentes",
+      "showEvents": "Ver su sesión",
+      "backToTask": "Volver a la tarea",
+      "earlier": "{count, plural, one {Mostrar # anterior} other {Mostrar # anteriores}}"
+    },
+    "history": {
+      "made": "Se creó la tarea",
+      "madeByYou": "Usted creó la tarea",
+      "agentStarted": "{agent} empezó",
+      "agentEnded": "{agent} terminó",
+      "agentStopped": "Se detuvo {agent}",
+      "agentFailed": "{agent} falló"
+    },
+    "changes": {
+      "none": {
+        "nothing": "Todavía no hay ningún cambio.",
+        "landed": "El trabajo se integró: sus cambios están en la rama principal.",
+        "gone": "La rama de esta tarea ya no existe, así que sus cambios no se pueden mostrar.",
+        "noRepository": "El proyecto de esta tarea no indica ningún repositorio, así que no hay cambios que mostrar.",
+        "unpushed": "El agente todavía no ha enviado su trabajo. Los cambios aparecerán aquí cuando lo haga."
+      },
+      "filesChanged": "Archivos cambiados",
+      "fileCount": "{count, plural, one {# archivo cambiado} other {# archivos cambiados}}",
+      "commentShort": "Haga clic en un número de línea para comentarla.",
+      "whatMustChange": "¿Qué hay que cambiar?",
+      "notSent": "{count, plural, one {# comentario sin enviar} other {# comentarios sin enviar}}",
+      "discard": "Descartar",
+      "sendBackTo": "Devolver a {column}",
+      "roundComments": "{from}, {count, plural, one {# comentario} other {# comentarios}}",
+      "pull": "{merge, select, yes {La pull request #{number} se puede fusionar.} no {La pull request #{number} tiene conflictos.} merged {La pull request #{number} está fusionada.} closed {La pull request #{number} está cerrada.} other {La pull request #{number} está abierta.}}",
+      "pullChecks": "Comprobaciones: {checks}."
+    },
+    "card": {
+      "subtasksDone": "{done} de {count, plural, one {# subtarea terminada} other {# subtareas terminadas}}",
+      "stageOf": "Etapa {at} de {total}: {stage}",
+      "stages": "Etapas",
+      "newTask": "Nueva tarea",
+      "newTaskIn": "Nueva tarea en {column}",
+      "ownerYou": "Usted",
+      "ownerOther": "Otra persona",
+      "made": "Creada {date}"
+    },
+    "newTask": {
+      "create": "⌘/Ctrl+Intro",
+      "createTask": "Crear la tarea",
+      "stage": "Etapa",
+      "stageStart": "Donde empieza su flujo de trabajo",
+      "addFiles": "Añadir archivos",
+      "removeFile": "Quitar {name}",
+      "filesNotAdded": "{count, plural, one {# archivo no se añadió} other {# archivos no se añadieron}} a #{id}"
+    },
+    "notes": {
+      "write": "Escribir una nota"
+    },
+    "subtasks": {
+      "done": "{done} de {count} terminadas"
+    },
+    "line": {
+      "plans": "Planifica el trabajo",
+      "builds": "Construye",
+      "reviews": "Revisa",
+      "helps": "Ayuda",
+      "lands": "Integra el trabajo",
+      "works": "{agent} trabaja",
+      "failed": "{agent} falló",
+      "stopped": "Se detuvo {agent}",
+      "waitsForOwner": "{agent} espera a su propietario",
+      "waitsForPlace": "Espera un lugar libre",
+      "held": "Retenida: {reason}"
+    },
+    "request": {
+      "waitsForOwner": "{agent} espera a su propietario",
+      "waitsForOwnerDetail": "Solo puede responder la persona a la que pertenece la sesión.",
+      "waitsForYou": "{agent} espera su respuesta",
+      "openSession": "Abrir la sesión",
+      "wantsToRun": "{agent} quiere ejecutar un comando",
+      "asksPermission": "{agent} pide su permiso",
+      "asks": "{agent} tiene una pregunta",
+      "wantsAccess": "{agent} quiere acceso a la red",
+      "openLink": "Abrir el enlace",
+      "moveTo": "Mover a {column}",
+      "seeChanges": "Ver los cambios",
+      "approve": {
+        "title": "Esta tarea espera su aprobación",
+        "detail": "Mire los cambios y luego apruebe el trabajo o devuélvalo."
+      },
+      "gate": {
+        "title": "Esta tarea espera que usted la mueva",
+        "detail": "Ningún agente la saca de {column}: el siguiente paso es suyo."
+      },
+      "byHand": {
+        "title": "Esta tarea espera que usted inicie su agente",
+        "detail": "Los agentes de {column} se inician a mano."
+      },
+      "held": {
+        "title": "Esta tarea está retenida"
+      }
+    },
+    "details": {
+      "title": "Detalles",
+      "workflow": "Flujo de trabajo",
+      "subtaskOf": "Subtarea de"
     }
   }
 }

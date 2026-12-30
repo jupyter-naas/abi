@@ -1,0 +1,216 @@
+// @vitest-environment jsdom
+import { act, createElement, type ReactNode } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mount, type Mounted } from '@/lib/testing/mount';
+
+vi.mock('@/lib/config', () => ({ getApiUrl: () => 'https://api.example.test' }));
+vi.mock('next/link', () => ({
+  default: ({ children, ...props }: Record<string, unknown> & { children?: ReactNode }) => createElement('a', props, children),
+}));
+type Emit = (kind: string, data: Record<string, unknown>) => void;
+const stream = vi.hoisted(() => ({ open: vi.fn(), emit: null as null | ((kind: string, data: Record<string, unknown>) => void) }));
+vi.mock('@/lib/agent-sessions/stream', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/lib/agent-sessions/stream')>();
+  return {
+    ...real,
+    followSession: vi.fn(async (args: { onEvent: (event: unknown) => void }) => {
+      stream.open();
+      let seq = 0;
+      stream.emit = (kind, data) => args.onEvent({ session_id: 's1', seq: (seq += 1), at: '2026-12-01T10:00:00Z', kind, turn_id: null, data });
+    }),
+  };
+});
+
+import type { AgentSessionsApi } from '@/lib/agent-sessions/api';
+import type { WorkApi } from '@/lib/work/api';
+import type { NeedsYou } from '@/lib/work/board-model';
+import type { Run, TaskLandingState, WorkflowDefinition } from '@/lib/work/types';
+import { FAKE_DEFINITION, fakeAgent, fakeDetail, fakeLanding, fakeRun, fakeTask } from '@/lib/work/work.testkit';
+import { LandingAlert } from './landing-alert';
+import type { PanelState } from './panel-state';
+import { NextStep, RunRequests } from './task-requests';
+import type { Read } from './use-changes';
+
+let mounted: Mounted | null = null;
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = null;
+  stream.open.mockClear();
+  stream.emit = null;
+  document.body.innerHTML = '';
+});
+
+const $ = (testId: string) => document.querySelector(`[data-testid="${testId}"]`);
+const buttons = () => [...document.querySelectorAll('button')].map((button) => button.textContent?.trim());
+const button = (text: string) => [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === text) ?? null;
+
+/** Scoping plans, Review builds, QA waits for a person (to Done), Done lands. */
+const DEFINITION: WorkflowDefinition = {
+  ...FAKE_DEFINITION,
+  columns: FAKE_DEFINITION.columns.map((column) =>
+    column.id === 'scoping'
+      ? { ...column, agents: [{ ...fakeAgent('scoping'), role: 'plans' as const }] }
+      : column.id === 'review'
+        ? { ...column, label: 'In progress', agents: [fakeAgent('builder')] }
+        : column,
+  ),
+};
+const MEMBER = ['GetTask', 'MoveTask', 'AddNote', 'StartRun', 'ApproveStage', 'LandTask'];
+
+function panelOf(stage: string, api: Partial<WorkApi> = {}, extra: { allowed?: string[]; runs?: Run[] } = {}): PanelState {
+  const task = fakeTask(7, { stage });
+  return {
+    api: api as WorkApi,
+    workspaceId: 'ws',
+    task,
+    detail: fakeDetail(task, { runs: extra.runs ?? [] }),
+    definition: DEFINITION,
+    allowed: extra.allowed ?? MEMBER,
+    tasks: null,
+    needTasks: vi.fn(),
+    reload: vi.fn(),
+    report: vi.fn(),
+    done: vi.fn(),
+    onOpen: vi.fn(),
+  };
+}
+
+describe("an agent's request in the task", () => {
+  const run = fakeRun('r1', { agent: 'builder', column: 'review', status: 'needs_you', session_id: 's1' });
+  const sessions = () => ({ get: vi.fn(async () => ({ id: 's1' })), answer: vi.fn(async () => undefined) }) as unknown as AgentSessionsApi;
+  const emit: Emit = (kind, data) => act(() => stream.emit?.(kind, data));
+
+  it('gives its owner the command, the reason and the answers, and sends the same call as the session', async () => {
+    const api = sessions();
+    mounted = await mount(RunRequests, { panel: panelOf('review'), run, owner: true, sessionsApi: api });
+    await mounted.flush();
+    // At once, before the request is read: what it waits for, and the way to its session.
+    expect($('work-request')?.textContent).toContain('builder waits for your answer');
+    emit('tool_call', { tool_call_id: 'c1', title: 'git push', kind: 'execute', status: 'pending', input: { command: 'git push origin fix', description: 'So that the review can start.' } });
+    emit('permission', {
+      request_id: 'q1',
+      tool_call_id: 'c1',
+      title: 'git push',
+      options: [
+        { id: 'once', name: 'Allow once', kind: 'allow_once' },
+        { id: 'no', name: 'Reject', kind: 'reject_once' },
+      ],
+    });
+    await mounted.flush();
+    expect($('work-request')?.querySelector('h3')?.textContent).toBe('builder wants to run a command');
+    expect($('work-request')?.querySelector('pre')?.textContent).toBe('git push origin fix');
+    expect($('work-request')?.textContent).toContain('So that the review can start.');
+    await mounted.click(button('Allow once'));
+    await mounted.flush();
+    expect(api.answer).toHaveBeenCalledWith('s1', 'q1', expect.objectContaining({ option_id: 'once' }));
+  });
+
+  it('takes the answer to a question', async () => {
+    const api = sessions();
+    mounted = await mount(RunRequests, { panel: panelOf('review'), run, owner: true, sessionsApi: api });
+    await mounted.flush();
+    emit('question', { request_id: 'q2', message: 'Which format?', schema: null });
+    await mounted.flush();
+    expect($('work-request')?.textContent).toContain('builder has a question');
+    expect($('work-request')?.textContent).toContain('Which format?');
+    await mounted.click(button('Accept'));
+    await mounted.flush();
+    expect(api.answer).toHaveBeenCalledWith('s1', 'q2', expect.objectContaining({ action: 'accept' }));
+  });
+
+  it('tells another reader whom it waits for, with no button, and reads no session', async () => {
+    const api = sessions();
+    mounted = await mount(RunRequests, { panel: panelOf('review'), run, owner: false, sessionsApi: api });
+    await mounted.flush();
+    expect($('work-request-other')?.textContent).toContain('builder waits for its owner');
+    expect(document.querySelectorAll('button, a')).toHaveLength(0);
+    expect(api.get).not.toHaveBeenCalled();
+    expect(stream.open).not.toHaveBeenCalled();
+  });
+});
+
+describe('the next step of the task', () => {
+  const render = async (panel: PanelState, needs: NeedsYou | null, held: string | null = null) => {
+    const onStart = vi.fn();
+    mounted = await mount(NextStep, { panel, needs, held, starting: null, onStart, onChanges: vi.fn() });
+    return onStart;
+  };
+  const held: NeedsYou = { kind: 'held', text: 'Held.' };
+
+  it('starts the agent of a held task first; the way on is first once its agents did their work', async () => {
+    const onStart = await render(panelOf('review'), held, 'The limit is reached.');
+    expect($('work-next-step')?.textContent).toContain('The limit is reached.');
+    expect(buttons()[0]).toBe('Start builder');
+    await mounted!.click(button('Start builder'));
+    expect(onStart).toHaveBeenCalledWith('builder');
+    await mounted!.unmount();
+    await render(panelOf('review', {}, { runs: [fakeRun('r', { agent: 'builder', column: 'review', status: 'exited' })] }), held);
+    expect(buttons()[0]).not.toBe('Start builder');
+    expect(buttons()).toContain('Start builder');
+  });
+
+  it('says what waits to a reader who may do nothing, with no button that writes', async () => {
+    await render(panelOf('review', {}, { allowed: ['GetTask'] }), held);
+    expect($('work-next-step')).not.toBeNull();
+    expect($('work-run-start')).toBeNull();
+    expect($('work-next')).toBeNull();
+    expect($('work-approve')).toBeNull();
+  });
+
+  it('is nothing when the task waits for no one, or for an answer (its own card)', async () => {
+    await render(panelOf('review'), null);
+    expect($('work-next-step')).toBeNull();
+    await mounted!.unmount();
+    await render(panelOf('review'), { kind: 'answer', text: 'Waits for your answer' });
+    expect($('work-next-step')).toBeNull();
+  });
+});
+
+describe('a landing that failed', () => {
+  const failed = (extra: Parameters<typeof fakeLanding>[1] = {}): Read<TaskLandingState> => ({
+    value: {
+      task_id: 7,
+      landing: fakeLanding(7, { status: 'failed', error: 'Another task changed the same lines.', ...extra }),
+      pull_request: null,
+      opening: false,
+      starting: false,
+      lands: true,
+    },
+    error: null,
+    refused: false,
+    loading: false,
+    reload: vi.fn(),
+  });
+
+  it('says why, and sends the task back with the reason in one call; sent again, with the same key', async () => {
+    const sendBack = vi.fn().mockRejectedValueOnce(new Error('No answer')).mockResolvedValueOnce({});
+    const panel = panelOf('done', { sendBack });
+    const landing = failed({ git_refused: true });
+    mounted = await mount(LandingAlert, { panel, landing });
+    expect($('work-landing-error')?.textContent).toBe('Another task changed the same lines.');
+    // Git refused the work: to try again changes nothing, so its builder is first.
+    expect(buttons()[0]).toBe('Send back to In progress');
+    await mounted.click($('work-land-send-back'));
+    await mounted.flush();
+    expect(panel.report).toHaveBeenCalledTimes(1);
+    expect(panel.done).not.toHaveBeenCalled();
+    await mounted.click($('work-land-send-back'));
+    await mounted.flush();
+    const [first, second] = sendBack.mock.calls;
+    expect(second).toEqual(first);
+    expect(first[1]).toMatchObject({ body: 'The work did not land: Another task changed the same lines.', comments: [] });
+    expect(first[1].idempotency_key).toBeTruthy();
+    expect(panel.done).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the reason and no button to a reader who may not land or move', async () => {
+    mounted = await mount(LandingAlert, { panel: panelOf('done', {}, { allowed: ['GetTask'] }), landing: failed() });
+    expect($('work-landing-failed')).not.toBeNull();
+    expect(buttons()).toEqual([]);
+  });
+
+  it('is nothing for a landing that did not fail', async () => {
+    mounted = await mount(LandingAlert, { panel: panelOf('done'), landing: failed({ status: 'landed', error: null }) });
+    expect($('work-landing-failed')).toBeNull();
+  });
+});

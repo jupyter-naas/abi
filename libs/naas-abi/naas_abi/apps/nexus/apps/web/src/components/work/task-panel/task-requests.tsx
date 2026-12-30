@@ -14,12 +14,13 @@ import { PermissionChoices, QuestionForm, type SendAnswer } from '@/components/a
 import { useAgentSession } from '@/components/agent-session/use-agent-session';
 import { Button } from '@/components/ui/button';
 import { RequestCard } from '@/components/ui/request-card';
+import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from '@/components/ui/toast';
 import { AgentSessionApiError, type AgentSessionsApi } from '@/lib/agent-sessions/api';
 import type { AgentRequest, PermissionRequest, SessionView, ToolStep } from '@/lib/agent-sessions/reducer';
 import { columnOf, crossesGate, type NeedsYou } from '@/lib/work/board-model';
 import { canSendBack } from '@/lib/work/task-changes';
-import { agentLabel, columnLabel } from '@/lib/work/task-panel';
+import { agentLabel, columnLabel, runsInOrder } from '@/lib/work/task-panel';
 import { may, type Run } from '@/lib/work/types';
 import type { PanelState } from './panel-state';
 
@@ -50,7 +51,9 @@ export function RunRequests({
 }) {
   const t = useTranslations('work.request');
   const agent = agentLabel(panel.definition, run.agent);
-  if (owner === null || !run.session_id) return null;
+  if (!run.session_id) return null;
+  // Whose session it is, is being read: the place of the card, so that nothing jumps.
+  if (owner === null) return <Skeleton className="h-24 w-full" />;
   if (!owner) return <RequestCard tone="wait" title={t('waitsForOwner', { agent })} reason={t('waitsForOwnerDetail')} data-testid="work-request-other" />;
   return <OwnRequests key={run.session_id} panel={panel} sessionId={run.session_id} agent={agent} sessionsApi={sessionsApi} />;
 }
@@ -58,7 +61,7 @@ export function RunRequests({
 function OwnRequests({ panel, sessionId, agent, sessionsApi }: { panel: PanelState; sessionId: string; agent: string; sessionsApi: AgentSessionsApi }) {
   const t = useTranslations('work.request');
   const tView = useTranslations('agentSessions.view');
-  const { view, error } = useAgentSession(sessionId, sessionsApi);
+  const { view } = useAgentSession(sessionId, sessionsApi);
   const answer = useCallback<SendAnswer>(
     async (requestId, input) => {
       try {
@@ -85,7 +88,7 @@ function OwnRequests({ panel, sessionId, agent, sessionsApi }: { panel: PanelSta
   const open = openRequests(view);
   // Not read yet, or a request that only the session can answer (network access): the way to it.
   if (open.length === 0) {
-    return error || view.lastSeq > 0 ? <RequestCard title={t('waitsForYou', { agent })} actions={link} data-testid="work-request" /> : null;
+    return <RequestCard title={t('waitsForYou', { agent })} actions={link} data-testid="work-request" />;
   }
   return (
     <>
@@ -161,7 +164,7 @@ export function NextStep({
   const t = useTranslations('work.request');
   const tTask = useTranslations('work.task');
   const tRuns = useTranslations('work.runs');
-  const { api, task, definition, allowed } = panel;
+  const { api, task, detail, definition, allowed } = panel;
   const [busy, setBusy] = useState(false);
   if (!needs || needs.kind === 'answer') return null;
   const column = columnOf(definition, task.stage);
@@ -184,48 +187,40 @@ export function NextStep({
   const forward = edges.filter((edge) => place(edge.to) > place(task.stage));
   // A person's own ways out; with none (a column with no agent, a hold), the ones that go forward.
   const yours = edges.some((edge) => edge.by === 'you') ? edges.filter((edge) => edge.by === 'you') : forward;
-  const start = may(allowed, 'StartRun') ? (column?.agents ?? []).filter((agent) => needs.kind === 'held' || agent.start === 'by_hand') : [];
-  let main = true;
-  const variant = () => {
-    const mine = main ? 'primary' : 'secondary';
-    main = false;
-    return mine;
-  };
-  const buttons = [
-    ...(needs.kind === 'by_hand' || needs.kind === 'held'
-      ? start.map((agent) => (
-          <Button key={`start-${agent.id}`} size="sm" variant={variant()} disabled={busy || starting !== null} onClick={() => onStart(agent.id)} data-testid="work-run-start">
-            {tRuns('start', { agent: agent.label || agent.id })}
-          </Button>
-        ))
-      : []),
-    ...yours.flatMap((edge) => {
-      const to = columnLabel(definition, edge.to);
-      if (crossesGate(definition, task.stage, edge.to)) {
-        return may(allowed, 'ApproveStage')
-          ? [
-              <Button key={edge.to} size="sm" variant={variant()} disabled={busy} onClick={() => void go(() => api.approveStage(task.id, edge.to), tTask('notApproved'))} data-testid="work-approve">
-                {tTask('approveTo', { column: to })}
-              </Button>,
-            ]
-          : [];
-      }
-      return may(allowed, 'MoveTask')
-        ? [
-            <Button key={edge.to} size="sm" variant={variant()} disabled={busy} onClick={() => void go(() => api.moveTask(task.id, edge.to), tTask('notMoved'))} data-testid="work-next">
-              {t('moveTo', { column: to })}
-            </Button>,
-          ]
-        : [];
-    }),
-    ...(needs.kind === 'approve' || (needs.kind === 'held' && canSendBack(allowed, definition, task.stage))
-      ? [
-          <Button key="changes" size="sm" variant="ghost" onClick={onChanges} data-testid="work-see-changes">
-            {t('seeChanges')}
-          </Button>,
-        ]
-      : []),
-  ];
+  const start =
+    (needs.kind === 'by_hand' || needs.kind === 'held') && may(allowed, 'StartRun')
+      ? (column?.agents ?? []).filter((agent) => needs.kind === 'held' || agent.start === 'by_hand')
+      : [];
+  const starts = start.map((agent) => (variant: 'primary' | 'secondary') => (
+    <Button key={`start-${agent.id}`} size="sm" variant={variant} disabled={busy || starting !== null} onClick={() => onStart(agent.id)} data-testid="work-run-start">
+      {tRuns('start', { agent: agent.label || agent.id })}
+    </Button>
+  ));
+  const ways = yours.flatMap((edge) => {
+    const to = columnLabel(definition, edge.to);
+    const gate = crossesGate(definition, task.stage, edge.to);
+    const allowedTo = gate ? may(allowed, 'ApproveStage') : may(allowed, 'MoveTask');
+    if (!allowedTo) return [];
+    const take = () =>
+      gate ? go(() => api.approveStage(task.id, edge.to), tTask('notApproved')) : go(() => api.moveTask(task.id, edge.to), tTask('notMoved'));
+    return [
+      (variant: 'primary' | 'secondary') => (
+        <Button key={edge.to} size="sm" variant={variant} disabled={busy} onClick={() => void take()} data-testid={gate ? 'work-approve' : 'work-next'}>
+          {gate ? tTask('approveTo', { column: to }) : t('moveTo', { column: to })}
+        </Button>
+      ),
+    ];
+  });
+  // The main one is first: the way on when the agents of the column did their work, else to start one.
+  const last = runsInOrder(detail.runs).find((run) => run.column === task.stage);
+  const buttons = (last?.status === 'exited' ? [...ways, ...starts] : [...starts, ...ways]).map((button, index) => button(index === 0 ? 'primary' : 'secondary'));
+  if (needs.kind === 'approve' || (needs.kind === 'held' && canSendBack(allowed, definition, task.stage))) {
+    buttons.push(
+      <Button key="changes" size="sm" variant="ghost" onClick={onChanges} data-testid="work-see-changes">
+        {t('seeChanges')}
+      </Button>,
+    );
+  }
   const words = {
     approve: { title: t('approve.title'), reason: t('approve.detail') },
     gate: { title: t('gate.title'), reason: t('gate.detail', { column: label }) },

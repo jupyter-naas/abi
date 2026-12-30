@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
+import { replaceQuery } from '@/lib/router-navigation';
 import { boardQueryString, parseBoardQuery, type TaskMap } from '@/lib/work/board-model';
 import type { TaskState } from '@/lib/work/types';
 import { SideSheet } from '@/components/ui/side-sheet';
@@ -31,7 +32,7 @@ export function BoardSidePanel({
   const go = useCallback(
     (task: number | null) => {
       const text = boardQueryString({ ...parseBoardQuery(params?.toString() ?? ''), task, newTask: false });
-      router.replace(`${pathname}${text ? `?${text}` : ''}`, { scroll: false });
+      replaceQuery(router, `${pathname}${text ? `?${text}` : ''}`);
     },
     [params, pathname, router],
   );

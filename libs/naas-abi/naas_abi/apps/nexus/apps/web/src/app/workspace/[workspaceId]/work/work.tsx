@@ -31,6 +31,7 @@ import { useWorkspaceWork } from '@/components/work/workspace-work';
 import { useBoard } from '@/components/work/use-board';
 import { useSearchText } from '@/components/work/use-search-text';
 import { afterUrlChange, navigationBase, queryText, withSent, type SentQuery } from '@/lib/work/sent-queries';
+import { replaceQuery } from '@/lib/router-navigation';
 import { useShortcuts } from '@/components/work/work-shortcuts';
 import { BoardSidePanel } from '@/components/work/task-panel/board-side-panel';
 import { rememberBoardOrder } from '@/lib/work/board-order';
@@ -157,7 +158,7 @@ export default function WorkBoardRoute() {
       if (!workspaceId) return;
       const target = { ...navigationBase(sent.current, query), ...next };
       sent.current = withSent(sent.current, target, urlText);
-      router.replace(workPath(workspaceId, target), { scroll: false });
+      replaceQuery(router, workPath(workspaceId, target));
     },
     [router, workspaceId, query, urlText],
   );
@@ -173,7 +174,7 @@ export default function WorkBoardRoute() {
     const next = withRemembered(search, readStored(rememberedKey(workspaceId)));
     if (next) {
       skipStore.current = true;
-      router.replace(workPath(workspaceId, next), { scroll: false });
+      replaceQuery(router, workPath(workspaceId, next));
     }
     // Once per workspace, from the URL it opened with.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -381,6 +382,17 @@ export default function WorkBoardRoute() {
     setSelected(id);
     if (id !== null) setFocusSeq((n) => n + 1);
   }, []);
+
+  // The card of the task that opens beside the board shows: the sheet takes room, and a link may name any task.
+  const boardRead = !board.loading;
+  useEffect(() => {
+    if (query.task === null || phone || !boardRead) return;
+    setSelected(query.task);
+    const frame = requestAnimationFrame(() =>
+      document.querySelector(`[data-task-id="${query.task}"]`)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [boardRead, phone, query.task]);
 
   // The Columns view focuses the selected card after a key moved the selection.
   useEffect(() => {
