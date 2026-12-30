@@ -162,7 +162,7 @@ def _schema(
 
 TASK = _number("The task's number, as the board shows it (#44 is 44).")
 AGENT = _text(
-    "Which of the task's agents: its id or its label. Needed when more than one may be meant."
+    "Which of the task's agents: its id, its label or its session. Needed when more than one may be meant."
 )
 BEFORE = _number("The id of an entry: the page ends before it (an older page).")
 LIMIT = {

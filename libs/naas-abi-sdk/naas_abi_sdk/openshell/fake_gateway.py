@@ -22,6 +22,11 @@ refuses every other phase (``FAILED_PRECONDITION``), as the gateway does;
 ``stop_with_gateway`` puts a sandbox in ``Error``, as a gateway that stopped
 and started again shows one whose containers stopped with it.
 
+A sandbox's proxy puts a value in place of a placeholder (``resolve``). It has
+a new provider's value once the provider's status is ``READY``.
+``UpdateProvider`` answers before the proxy has the new value: with
+``late_updates``, the proxy keeps the old value until ``apply_updates``.
+
 Drafts: ``propose`` puts a pending ``PolicyChunk`` in a sandbox's draft (as a
 denied connection does) and a ``draft_policy_update`` on its event stream.
 ``GetDraftPolicy`` lists the chunks; ``ApproveDraftChunk`` takes the chunk's
@@ -89,6 +94,11 @@ class FakeState:
     calls: list[str] = field(default_factory=list)
     # The providers whose values ``UpdateProvider`` changed, in order.
     updates: list[str] = field(default_factory=list)
+    # True: the sandboxes apply the values of ``UpdateProvider`` only at
+    # ``apply_updates``, as those of a real gateway do some seconds later.
+    late_updates: bool = False
+    # (workspace, provider) -> the values that its sandbox's proxy has now.
+    applied: dict[tuple[str, str], dict[str, str]] = field(default_factory=dict)
     # The adapter's roles, as GetCurrentUser gives them: ["operator"] stands
     # for an mTLS operator on a gateway with OIDC.
     roles: list[str] = field(default_factory=list)
@@ -111,6 +121,46 @@ class FakeState:
     # The open WatchSandbox streams.
     watching: int = 0
     _cursors: Any = field(default_factory=lambda: itertools.count(1))
+
+    def apply(self, workspace: str, provider: str) -> None:
+        """The proxy of the provider's sandbox has the provider's values."""
+        key = (workspace, provider)
+        self.applied[key] = dict(self.providers[key].credentials)
+
+    def apply_updates(self) -> None:
+        """The sandboxes apply the values that ``late_updates`` held back."""
+        for workspace, provider in list(self.applied):
+            self.apply(workspace, provider)
+
+    def placeholders(self, workspace: str, provider: str) -> dict[str, str]:
+        """What the processes of a sandbox see for each variable of a provider."""
+        found = self.providers[(workspace, provider)]
+        profile = self.profiles.get((workspace, found.type))
+        stable = {
+            var
+            for c in (profile.credentials if profile is not None else ())
+            if c.stable_placeholder
+            for var in c.env_vars
+        }
+        shown = {}
+        for var in found.credentials:
+            handle = "v1"
+            if var in stable:
+                # One opaque handle for the provider's whole life.
+                name = f"{workspace}/{provider}/{var}"
+                handle = "s" + hashlib.sha256(name.encode()).hexdigest()
+            shown[var] = f"openshell:resolve:env:{handle}_{var}"
+        return shown
+
+    def resolve(self, workspace: str, sandbox: str, placeholder: str) -> str | None:
+        """The value that the sandbox's proxy puts in place of ``placeholder``
+        now, or None when no provider that it has applied gives it."""
+        for provider in self.attached.get((workspace, sandbox), []):
+            values = self.applied.get((workspace, provider), {})
+            for var, shown in self.placeholders(workspace, provider).items():
+                if shown == placeholder and var in values:
+                    return values[var]
+        return None
 
     def stop_with_gateway(self, workspace: str, sandbox: str) -> None:
         """The sandbox in ``Error``, as a gateway shows it after a restart
@@ -296,6 +346,8 @@ class FakeOpenShell(pb_grpc.OpenShellServicer):
             )
         for name, value in request.provider.credentials.items():
             found.credentials[name] = value
+        if key in self.s.applied and not self.s.late_updates:
+            self.s.apply(*key)
         self.s.updates.append(request.provider.metadata.name)
         shown = d.Provider()
         shown.CopyFrom(found)
@@ -322,6 +374,7 @@ class FakeOpenShell(pb_grpc.OpenShellServicer):
                 )
             await context.abort(grpc.StatusCode.NOT_FOUND, "provider not found")
         del self.s.providers[key]
+        self.s.applied.pop(key, None)
         for names in self.s.attached.values():
             if request.name in names:
                 names.remove(request.name)
@@ -345,14 +398,19 @@ class FakeOpenShell(pb_grpc.OpenShellServicer):
         return pb.AttachSandboxProviderResponse(attached=True)
 
     async def DetachSandboxProvider(self, request, context):
-        names = self.s.attached.get((_ws(request.workspace_scope), request.sandbox), [])
+        ws = _ws(request.workspace_scope)
+        names = self.s.attached.get((ws, request.sandbox), [])
         if request.provider in names:
             names.remove(request.provider)
+            self.s.applied.pop((ws, request.provider), None)
         return pb.DetachSandboxProviderResponse()
 
     async def GetSandboxProviderStatus(self, request, context):
-        names = self.s.attached.get((_ws(request.workspace_scope), request.sandbox), [])
+        ws = _ws(request.workspace_scope)
+        names = self.s.attached.get((ws, request.sandbox), [])
         state = "READY" if request.provider in names else "FAILED"
+        if state == "READY" and (ws, request.provider) not in self.s.applied:
+            self.s.apply(ws, request.provider)
         return pb.GetSandboxProviderStatusResponse(
             status=pb.ProviderReadinessStatus(
                 state=pb.ProviderReadinessState.Value(
@@ -397,6 +455,8 @@ class FakeOpenShell(pb_grpc.OpenShellServicer):
         sandbox.metadata.created_time.GetCurrentTime()
         self.s.sandboxes[(ws, request.name)] = sandbox
         self.s.attached[(ws, request.name)] = list(request.spec.providers)
+        for provider in request.spec.providers:
+            self.s.apply(ws, provider)
         self.s.roots[(ws, request.name)] = tempfile.mkdtemp(prefix="fake-openshell-")
         return pb.SandboxResponse(sandbox=sandbox)
 
@@ -615,21 +675,7 @@ class FakeOpenShell(pb_grpc.OpenShellServicer):
             "HOME": self.s.roots[(ws, sandbox)],
         }
         for name in self.s.attached.get((ws, sandbox), []):
-            provider = self.s.providers[(ws, name)]
-            profile = self.s.profiles.get((ws, provider.type))
-            stable = {
-                var
-                for c in (profile.credentials if profile is not None else ())
-                if c.stable_placeholder
-                for var in c.env_vars
-            }
-            for key in provider.credentials:
-                if key in stable:
-                    # One opaque handle for the provider's whole life.
-                    handle = hashlib.sha256(f"{ws}/{name}/{key}".encode()).hexdigest()
-                    env[key] = f"openshell:resolve:env:s{handle}_{key}"
-                else:
-                    env[key] = f"openshell:resolve:env:v1_{key}"
+            env.update(self.s.placeholders(ws, name))
         env.update(request.environment)
         return env
 

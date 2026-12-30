@@ -841,13 +841,18 @@ class CredentialDelivery(ABC):
     * ``launch``: the environment of the profile's secret slots, for the
       launch. A sandbox adapter gives placeholders (the sandbox resolves them
       at its egress); only the local adapter (development) gives real values.
+      What the agent's place still holds from an earlier start goes first; if
+      it cannot go, the launch fails: no agent runs with an old credential.
     * ``mcp_headers``: the headers of ABI's MCP server in ``session/new`` and
-      ``session/load``, with the session's key as the agent sees it.
-    * ``rotate``: a new MCP key for a live agent; False when the adapter
-      cannot change it under a live agent (the runner then restarts it
-      between turns).
+      ``session/load``, with the session's key as the agent sees it. The key
+      works when the call returns: the agent's first request has it.
+    * ``rotate``: a new MCP key for a live agent, which may reach it some
+      seconds later; False when the adapter cannot change it under a live
+      agent (the runner then restarts it between turns).
     * ``revoke``: the session's credentials end (idle stop, close, failure,
-      engine shutdown). It can be done again.
+      engine shutdown), also when its owner lost the right to them. It can be
+      done again. What a failed revoke leaves goes at the next launch or with
+      the sandbox at the close.
 
     No value goes to a log, an event or an error. **No secret goes to an
     enrolled machine**: ``launch``, ``mcp_headers`` and ``rotate`` refuse a
@@ -875,17 +880,18 @@ class CredentialDelivery(ABC):
 
     @abstractmethod
     def launch(self, session: Session, profile: Profile) -> dict[str, str]:
-        """The profile's secrets, on the organisation's key. A credential of
-        the profile's logins that the agent still holds goes first: an agent
-        never holds a login and the key it replaces. A secret that has no
-        value, or that the owner may not use: ``SecretNotAvailableError``."""
+        """The profile's secrets, on the organisation's key. Each credential
+        that an earlier start left goes first, also one that the profile does
+        not have any more: an agent never holds a login and the key it
+        replaces. A secret that has no value, or that the owner may not use:
+        ``SecretNotAvailableError``."""
 
     def launch_login(
         self, session: Session, profile: Profile, login: LoginLaunch
     ) -> dict[str, str]:
         """As ``launch``, on the session owner's own login: the login in
-        ``login.env``, and no secret of the slot it replaces (that one goes
-        first when the agent still holds it). Only for ``takes_logins``."""
+        ``login.env``, and no secret of the slot it replaces. Only for
+        ``takes_logins``."""
         raise NotImplementedError(
             f"{type(self).__name__} gives no agent a person's own login"
         )
