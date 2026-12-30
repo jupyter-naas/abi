@@ -1446,7 +1446,9 @@ class WorkService(CoordinatorOperations, ServiceBase):
         ):
             raise WorkNotFound(f"No project {project_id} in workspace {workspace_id}")
 
-        async def read(work: WorkspaceWork) -> list[board_models.Task]:
+        async def read(
+            work: WorkspaceWork,
+        ) -> tuple[list[board_models.Task], dict[int, project_models.Project]]:
             if named:
                 # Only these tasks (their families), never the rest of their projects: a card read again after a
                 # change. Only the tasks of this workspace's projects: `views` leaves the others out.
