@@ -457,8 +457,8 @@ export function TaskPanel({
                 </span>
               </Notice>
             )}
-            <KeptSandboxNotice key={`kept-${task.id}`} panel={panel} landing={landing.value} />
             {workflowsRead && <LandingAlert key={`landing-${task.id}`} panel={panel} landing={landing} />}
+            <KeptSandboxNotice key={`kept-${task.id}`} panel={panel} landing={landing.value} />
             {asking.map((run) => (
               <RunRequests key={run.id} panel={panel} run={run} owner={ownsRun(run, readSessions, you)} sessionsApi={sessions} />
             ))}

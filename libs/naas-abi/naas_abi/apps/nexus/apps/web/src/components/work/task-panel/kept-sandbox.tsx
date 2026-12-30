@@ -7,7 +7,7 @@
  * administrator takes the work over from here.
  *
  * A take-over waits for a person, so it is a request card. The other reasons are calm: a landing that
- * failed has its own alert (`LandingAlert`), and amber means "needs you".
+ * failed has its own alert above (`LandingAlert`), and amber means "needs you".
  *
  * The panel's read of the landing and the task's own read keep it up to date. A landing that is not
  * read says nothing here: the Changes tab says it.
