@@ -3129,7 +3129,8 @@ class AcpRunner:
         except Exception as exc:  # noqa: BLE001 - logged by type only: no value
             logger.warning(
                 f"agent_session {session.id}: credential revocation failed "
-                f"({type(exc).__name__})"
+                f"({type(exc).__name__}): its grants stay in the sandbox until "
+                "the next start or the close"
             )
 
     def _forget(self, live: _Live) -> None:
