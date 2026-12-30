@@ -12,7 +12,7 @@
  *
  * And the draft comments, kept in the browser (local storage) until they are sent.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useWorkEvents } from '@/components/work/workspace-work';
 import { errorMessage, isWorkError, type WorkApi } from '@/lib/work/api';
 import {
@@ -89,8 +89,8 @@ function useRead<T>(load: ((signal: AbortSignal) => Promise<T>) | null, onError?
   return { value, error, refused, loading, reload };
 }
 
-export function useLanding(api: WorkApi, taskId: number, projectId: number): Read<TaskLandingState> {
-  const load = useCallback((signal: AbortSignal) => api.landing(taskId, signal), [api, taskId]);
+export function useLanding(api: WorkApi | null, taskId: number, projectId: number): Read<TaskLandingState> {
+  const load = useMemo(() => api && ((signal: AbortSignal) => api.landing(taskId, signal)), [api, taskId]);
   const read = useRead(load);
   const soon = useSoon(read.reload);
   useWorkEvents((event) => {

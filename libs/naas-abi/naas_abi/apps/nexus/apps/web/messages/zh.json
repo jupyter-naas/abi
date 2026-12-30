@@ -346,6 +346,16 @@
     },
     "codeEditor": {
       "loading": "正在加载编辑器…"
+    },
+    "stateSign": {
+      "need": "等待您处理",
+      "run": "进行中",
+      "fail": "失败",
+      "done": "已完成",
+      "wait": "等待中"
+    },
+    "stageProgress": {
+      "passed": "已通过"
     }
   },
   "shell": {
@@ -10496,6 +10506,26 @@
           "ltr": {
             "label": "从左到右",
             "use": "在可能从右到左阅读的文本中，带单位的数字、比率、范围、版本、标识符、路径或 URL：在每种语言中读法都相同。字符串请用 ltrText。"
+          },
+          "skeleton": {
+            "label": "骨架屏",
+            "use": "正在加载的页面或面板，按即将出现的内容的形状绘制，避免跳动。SkeletonGroup 只向屏幕阅读器播报一次正在加载。减少动态效果时不会动。"
+          },
+          "state-sign": {
+            "label": "状态标志",
+            "use": "任务、智能体或检查的状态：等待您处理、进行中、失败、已完成、等待中。平台上唯一的圆形。琥珀色只用于等待读者处理的内容。"
+          },
+          "stage-progress": {
+            "label": "阶段进度",
+            "use": "任务进行到哪里：卡片上用 StageSegments，任务顶部用 StageLine 显示每个阶段的名称。"
+          },
+          "request-card": {
+            "label": "请求卡片",
+            "use": "等待某人处理的内容：请求什么、原因、确切的命令，然后是回答。tone fail：工作已停止，并给出后续操作。tone wait：正在等待其他人。"
+          },
+          "side-sheet": {
+            "label": "侧边面板",
+            "use": "页面旁边的详情：占用自己的宽度，不遮挡任何内容；在手机上占满屏幕。它不是对话框：页面仍可使用。"
           }
         },
         "demo": {
@@ -10542,7 +10572,11 @@
             "confirm": "确认",
             "tones": "色调",
             "ltr": "已隔离",
-            "ltrBare": "未隔离"
+            "ltrBare": "未隔离",
+            "skeleton": "骨架屏",
+            "signs": "标志",
+            "segments": "分段",
+            "stages": "阶段"
           },
           "primary": "主要",
           "secondary": "次要",
@@ -10624,7 +10658,30 @@
           "toastArchiveReady": "压缩包 reports.zip 已就绪（1.2 GB）",
           "toastArchiveDetail": "14:30 前可用（24 小时）。",
           "toastDownloading": "正在下载 reports.zip",
-          "withAction": "带操作"
+          "withAction": "带操作",
+          "stages": {
+            "at": "六个阶段中的一个",
+            "label": "阶段",
+            "plan": "规划",
+            "build": "构建",
+            "review": "审查",
+            "done": "已完成"
+          },
+          "request": {
+            "title": "构建想要运行一条命令",
+            "reason": "推送修复，以便开始审查。",
+            "allow": "允许一次",
+            "reject": "拒绝",
+            "failTitle": "工作未能合入",
+            "failReason": "另一个任务修改了相同的行。",
+            "again": "重试",
+            "waitTitle": "构建正在等待其所有者",
+            "waitReason": "只有会话的所有者可以回答。"
+          },
+          "sheet": {
+            "page": "页面仍可使用。",
+            "title": "页面旁边的详情"
+          }
         }
       },
       "language": {
@@ -12497,6 +12554,160 @@
           "gallery": "画廊"
         }
       }
+    }
+  },
+  "work": {
+    "board": {
+      "search": "搜索任务",
+      "needYou": "{count, plural, other {# 个等待您处理}}",
+      "notRead": "未能读取看板。",
+      "clearFilters": "清除筛选条件",
+      "allTasks": "所有任务",
+      "ownOrder": "要手动排列任务，请重置视图的排序",
+      "archivedOne": "#{id} 已归档",
+      "fields": {
+        "stage": "阶段",
+        "subtasks": "子任务",
+        "updated": "最近更改",
+        "agent": "智能体"
+      },
+      "name": "看板"
+    },
+    "task": {
+      "where": "此任务所处的位置",
+      "previousKey": "上一个任务 ([)",
+      "nextKey": "下一个任务 (])",
+      "tryAgain": "重试",
+      "isArchived": "此任务已归档。",
+      "mayNot": "{title}：您无权执行此操作。{detail}"
+    },
+    "landing": {
+      "checks": {
+        "each": "每项检查"
+      },
+      "head": "提交",
+      "failed": {
+        "title": "工作未能合入",
+        "noReason": "代码托管平台没有给出原因。",
+        "sendBack": "退回到{column}",
+        "tryAgain": "重试",
+        "discard": "放弃工作",
+        "note": "工作未能合入：{reason}",
+        "notSentBack": "任务未能退回"
+      },
+      "number": "编号",
+      "base": "目标分支",
+      "opensAt": "在{column}时打开"
+    },
+    "needs": {
+      "answer": "等待您的回答",
+      "byHand": "在{column}中启动其智能体",
+      "approve": "等待您的批准",
+      "gate": "等待您移动"
+    },
+    "runs": {
+      "title": "智能体",
+      "showEvents": "查看其会话",
+      "backToTask": "返回任务",
+      "earlier": "{count, plural, other {显示更早的 # 个}}"
+    },
+    "history": {
+      "made": "任务已创建",
+      "madeByYou": "您创建了任务",
+      "agentStarted": "{agent}已开始",
+      "agentEnded": "{agent}已结束",
+      "agentStopped": "{agent}已被停止",
+      "agentFailed": "{agent}失败"
+    },
+    "changes": {
+      "none": {
+        "nothing": "还没有更改。",
+        "landed": "工作已合入：更改已在主分支上。",
+        "gone": "此任务的分支已不存在，因此无法显示其更改。",
+        "noRepository": "此任务的项目没有指定代码仓库，因此没有可显示的更改。",
+        "unpushed": "智能体尚未推送其工作。推送后，更改会显示在这里。"
+      },
+      "filesChanged": "已更改的文件",
+      "fileCount": "{count, plural, other {# 个文件已更改}}",
+      "commentShort": "点击行号即可评论。",
+      "whatMustChange": "需要修改什么？",
+      "notSent": "{count, plural, other {# 条评论未发送}}",
+      "discard": "放弃",
+      "sendBackTo": "退回到{column}",
+      "roundComments": "{from}，{count, plural, other {# 条评论}}",
+      "pull": "{merge, select, yes {拉取请求 #{number} 可以合并。} no {拉取请求 #{number} 有冲突。} merged {拉取请求 #{number} 已合并。} closed {拉取请求 #{number} 已关闭。} other {拉取请求 #{number} 处于打开状态。}}",
+      "pullChecks": "检查：{checks}。"
+    },
+    "card": {
+      "subtasksDone": "{count, plural, other {# 个子任务}}中已完成 {done} 个",
+      "stageOf": "第 {at} 个阶段，共 {total} 个：{stage}",
+      "stages": "阶段",
+      "newTask": "新建任务",
+      "newTaskIn": "在{column}中新建任务",
+      "ownerYou": "您",
+      "ownerOther": "其他人",
+      "made": "创建于 {date}"
+    },
+    "newTask": {
+      "create": "⌘/Ctrl+Enter",
+      "createTask": "创建任务",
+      "stage": "阶段",
+      "stageStart": "其工作流开始的位置",
+      "addFiles": "添加文件",
+      "removeFile": "移除 {name}",
+      "filesNotAdded": "{count, plural, other {# 个文件}}未能添加到 #{id}"
+    },
+    "notes": {
+      "write": "写备注"
+    },
+    "subtasks": {
+      "done": "已完成 {done} / {count}"
+    },
+    "line": {
+      "plans": "规划工作",
+      "builds": "构建",
+      "reviews": "审查",
+      "helps": "协助",
+      "lands": "合入工作",
+      "works": "{agent}正在工作",
+      "failed": "{agent}失败",
+      "stopped": "{agent}已被停止",
+      "waitsForOwner": "{agent}正在等待其所有者",
+      "waitsForPlace": "等待空闲名额",
+      "held": "已搁置：{reason}"
+    },
+    "request": {
+      "waitsForOwner": "{agent}正在等待其所有者",
+      "waitsForOwnerDetail": "只有会话的所有者可以回答。",
+      "waitsForYou": "{agent}正在等待您的回答",
+      "openSession": "打开会话",
+      "wantsToRun": "{agent}想要运行一条命令",
+      "asksPermission": "{agent}请求您的许可",
+      "asks": "{agent}有一个问题",
+      "wantsAccess": "{agent}请求访问网络",
+      "openLink": "打开链接",
+      "moveTo": "移动到{column}",
+      "seeChanges": "查看更改",
+      "approve": {
+        "title": "此任务等待您的批准",
+        "detail": "查看更改，然后批准工作或将其退回。"
+      },
+      "gate": {
+        "title": "此任务等待您移动",
+        "detail": "没有智能体会将其移出{column}：下一步由您决定。"
+      },
+      "byHand": {
+        "title": "此任务等待您启动其智能体",
+        "detail": "{column}的智能体需要手动启动。"
+      },
+      "held": {
+        "title": "此任务已搁置"
+      }
+    },
+    "details": {
+      "title": "详情",
+      "workflow": "工作流",
+      "subtaskOf": "所属任务"
     }
   }
 }
