@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import { WorkApiError, type WorkApi } from '@/lib/work/api';
-import { FAKE_DEFINITION, fakeDetail, fakeLanding, fakeTask } from '@/lib/work/work.testkit';
+import { FAKE_DEFINITION, fakeDetail, fakeEvent, fakeLanding, fakeTask } from '@/lib/work/work.testkit';
 import type { TaskLandingState, WorkflowDefinition } from '@/lib/work/types';
 import type { PanelState } from './panel-state';
 import type { Read } from './use-changes';
@@ -98,6 +98,17 @@ describe('PullRequestCard: a landing that failed', () => {
     await mounted.click(mounted.host.querySelector('[data-testid="work-pr-retry"]'));
     await mounted.flush();
     expect(openPullRequest).toHaveBeenCalledWith(7);
+  });
+});
+
+describe('PullRequestCard: a landing that failed before the task came back', () => {
+  it('has Land, as there is no alert to try again from', async () => {
+    const { panel, landing } = setUp(vi.fn());
+    const history = [fakeEvent('m', { source: 'qa', target: 'done', at: '2026-12-02T10:00:00Z' })];
+    const value = { ...landing.value!, lands: true, landing: fakeLanding(7, { status: 'failed', error: 'The checks failed.', ended_at: '2026-12-01T10:05:00Z' }) };
+    mounted = await mount(PullRequestCard, { panel: { ...panel, detail: { ...panel.detail, history } }, landing: { ...landing, value } });
+    expect([...mounted.host.querySelectorAll('button')].map((button) => button.dataset.testid)).toEqual(['work-land']);
+    expect(mounted.host.textContent).toContain('The checks failed.');
   });
 });
 

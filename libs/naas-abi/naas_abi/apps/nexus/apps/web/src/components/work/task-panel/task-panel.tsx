@@ -153,15 +153,18 @@ export function TaskPanel({
   const [wanted, setWanted] = useState(false);
   const [lookupReads, setLookupReads] = useState(0);
   const needTasks = useCallback(() => setWanted(true), []);
+  const archived = detail?.task.id === taskId && detail.task.archived_at !== null;
   useEffect(() => {
     if (boardTasks || !wanted || !api || !workspaceId) return;
     const controller = new AbortController();
-    api.board(workspaceId, {}, controller.signal).then(
-      (board) => {
+    // An archived task has its subtasks in the archive with it.
+    const reads = archived ? [{}, { archived: true }] : [{}];
+    Promise.all(reads.map((read) => api.board(workspaceId, read, controller.signal))).then(
+      (boards) => {
         if (controller.signal.aborted) return;
         setLookup({
-          tasks: new Map(board.tasks.map((t) => [t.id, t])),
-          states: new Map((board.states ?? []).map((state) => [state.task_id, state])),
+          tasks: new Map(boards.flatMap((board) => board.tasks).map((t) => [t.id, t])),
+          states: new Map(boards.flatMap((board) => board.states ?? []).map((state) => [state.task_id, state])),
         });
       },
       () => {
@@ -169,7 +172,7 @@ export function TaskPanel({
       },
     );
     return () => controller.abort();
-  }, [api, boardTasks, lookupReads, wanted, workspaceId]);
+  }, [api, archived, boardTasks, lookupReads, wanted, workspaceId]);
   // Read it again on a sync, and soon after a change of a task (a subtask or a linked task moved).
   const lookupTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
@@ -234,7 +237,10 @@ export function TaskPanel({
   const needs =
     task && definition ? needsYou(task, definition, { state, allowed, waiting: new Set(sessionsOf(mineAsk)) }) : null;
   const line = task ? taskLine(task, definition, state, needs) : null;
-  const sign = task && failedLanding(landing.value?.landing, definition, task.stage) ? 'fail' : (line?.sign ?? 'wait');
+  // Which column lands is known once the workflows are read, or can't be.
+  const workflowsRead = workflows != null || shared?.workflowsError != null;
+  const failed = workflowsRead && task && detail ? failedLanding(landing.value, definition, task.stage, detail.history) : null;
+  const sign = failed ? 'fail' : (line?.sign ?? 'wait');
   // A task with no agent at work may be held: only the board's read says so.
   const idle = task !== null && !runsHere(task, state).some(isLiveRun);
   useEffect(() => {
@@ -452,7 +458,7 @@ export function TaskPanel({
               </Notice>
             )}
             <NothingToLand state={landing.value} />
-            <LandingAlert key={`landing-${task.id}`} panel={panel} landing={landing} />
+            {workflowsRead && <LandingAlert key={`landing-${task.id}`} panel={panel} landing={landing} />}
             {asking.map((run) => (
               <RunRequests key={run.id} panel={panel} run={run} owner={ownsRun(run, readSessions, you)} sessionsApi={sessions} />
             ))}

@@ -121,6 +121,9 @@ describe('the groups of the board', () => {
     await open();
     expect(cards()).toEqual([1]);
     expect(document.querySelector('[data-column]')).not.toBeNull();
+    await mounted!.click(named('Group'));
+    const marked = [...document.querySelectorAll('button.bg-muted')].map((button) => button.textContent?.trim());
+    expect(marked).toEqual(['Stage']);
   });
 });
 
@@ -171,6 +174,23 @@ describe('a link to a task of the List', () => {
   });
 });
 
+describe('a task open in a group that is folded', () => {
+  it('does not take the list with it when the person opens the group', async () => {
+    show(Array.from({ length: 300 }, (_, index) => fakeTask(index + 1, { stage: 'incoming', project_id: 2 })));
+    await open('view=list');
+    const group = () => document.querySelector('.work-list-group-name');
+    await mounted!.click(group());
+    act(() => {
+      page.search = 'view=list&task=250';
+      for (const listener of page.listeners) listener();
+    });
+    await mounted!.click(group());
+    await mounted!.flush();
+    expect(document.querySelector('[data-testid="work-list"]')!.scrollTop).toBe(0);
+    expect(cards()).toContain(1);
+  });
+});
+
 describe('"New task" of a column', () => {
   it('starts in that column, in a project that has it', async () => {
     show([fakeTask(1, { stage: 'qa', project_id: 2 })]);
@@ -179,6 +199,16 @@ describe('"New task" of a column', () => {
     const [project, stage] = [...document.querySelectorAll<HTMLSelectElement>('[data-testid="work-new-task-dialog"] select')];
     expect(project.selectedOptions[0].textContent).toBe('Shop');
     expect(stage.value).toBe('qa');
+  });
+
+  it('is not offered on the board of a project that the person may not add to, though another has the stage', async () => {
+    const shared = page.shared as { projects: { id: number; allowed: string[] }[] };
+    // Both projects have the same workflow.
+    shared.projects = shared.projects.map((project) => ({ ...project, workflow_id: 1, allowed: project.id === 2 ? [] : ['CreateTask'] }));
+    show([fakeTask(1, { stage: 'review', project_id: 2 })]);
+    await open('project=2');
+    expect(cards()).toEqual([1]);
+    expect(named('New task in Review')).toBeNull();
   });
 
   it('is not offered when no project of the person has the stage', async () => {

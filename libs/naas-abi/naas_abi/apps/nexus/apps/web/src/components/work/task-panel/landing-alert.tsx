@@ -24,9 +24,9 @@ export function LandingAlert({ panel, landing }: { panel: PanelState; landing: R
   const { api, task, detail, definition, allowed } = panel;
   const { buttons, busy, act, refused, dialog } = useLandingActions(panel, landing);
   const [sending, setSending] = useState(false);
-  // The failure whose note is written: tried again after an error, the move alone is left.
-  const noted = useRef<string | null>(null);
-  const result = failedLanding(landing.value?.landing, definition, task.stage);
+  // The failure that was sent back before, and whether its note is written: tried again, only the rest is left.
+  const tried = useRef<{ failure: string; noted: boolean } | null>(null);
+  const result = failedLanding(landing.value, definition, task.stage, detail.history);
   if (!result) return null;
 
   const build = buildColumn(definition);
@@ -37,9 +37,15 @@ export function LandingAlert({ panel, landing }: { panel: PanelState; landing: R
     try {
       // The builder reads the notes of the task when it starts: the reason is there before the move.
       const body = t('failed.note', { reason: result.error ?? t('failed.noReason') });
-      const written = detail.notes.some((note) => note.by_you && note.body.trim() === body.trim() && Date.parse(note.created_at) >= Date.parse(result.started_at));
-      if (noted.current !== result.started_at && !written) await api.addNote(task.id, body);
-      noted.current = result.started_at;
+      const before = tried.current?.failure === result.started_at ? tried.current : null;
+      tried.current = { failure: result.started_at, noted: before?.noted ?? false };
+      if (!tried.current.noted) {
+        // The answer of the first try may be lost with its note written: the task says it.
+        const { notes } = before ? await api.task(task.id) : detail;
+        const written = notes.some((note) => note.by_you && note.body.trim() === body.trim() && Date.parse(note.created_at) >= Date.parse(result.started_at));
+        if (!written) await api.addNote(task.id, body);
+        tried.current.noted = true;
+      }
       // A review's send back is refused in the column that lands: there, a person moves the task.
       await api.moveTask(task.id, build);
       landing.reload();

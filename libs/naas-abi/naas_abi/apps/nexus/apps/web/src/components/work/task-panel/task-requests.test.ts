@@ -25,7 +25,7 @@ import type { AgentSessionsApi } from '@/lib/agent-sessions/api';
 import { WorkApiError, type WorkApi } from '@/lib/work/api';
 import type { NeedsYou } from '@/lib/work/board-model';
 import type { Run, SentBack, TaskLandingState, WorkflowDefinition } from '@/lib/work/types';
-import { FAKE_DEFINITION, fakeAgent, fakeDetail, fakeLanding, fakeNote, fakeRun, fakeTask } from '@/lib/work/work.testkit';
+import { FAKE_DEFINITION, fakeAgent, fakeDetail, fakeEvent, fakeLanding, fakeNote, fakeRun, fakeTask } from '@/lib/work/work.testkit';
 import { LandingAlert } from './landing-alert';
 import type { PanelState } from './panel-state';
 import { NextStep, RunRequests } from './task-requests';
@@ -86,11 +86,11 @@ describe("an agent's request in the task", () => {
     await mounted.flush();
     // At once, before the request is read: what it waits for, and the way to its session.
     expect($('work-request')?.textContent).toContain('builder waits for your answer');
-    emit('tool_call', { tool_call_id: 'c1', title: 'git push', kind: 'execute', status: 'pending', input: { command: 'git push origin fix', description: 'So that the review can start.' } });
+    emit('tool_call', { tool_call_id: 'c1', title: 'git push origin fix', kind: 'execute', status: 'pending', input: { command: 'git push origin fix', description: 'So that the review can start.' } });
     emit('permission', {
       request_id: 'q1',
       tool_call_id: 'c1',
-      title: 'git push',
+      title: 'git push origin fix',
       options: [
         { id: 'once', name: 'Allow once', kind: 'allow_once' },
         { id: 'no', name: 'Reject', kind: 'reject_once' },
@@ -130,6 +130,31 @@ describe("an agent's request in the task", () => {
     expect($('work-request')?.querySelector('h3')?.textContent).toBe('builder asks for your permission');
     expect($('work-request-session')?.getAttribute('href')).toBe('/workspace/ws/agent-sessions/s1');
     expect(button('Allow once')).not.toBeNull();
+  });
+
+  const card = () => ({
+    title: $('work-request')?.querySelector('h3')?.textContent,
+    asked: $('work-request')?.querySelector('pre')?.textContent,
+  });
+  const ASKS = 'builder asks for your permission';
+
+  it.each([
+    // The model adds a command and a reason to the input of a tool that has none.
+    ['a tool that is no shell', { title: 'mcp__forge__merge_pull_request', kind: 'other', input: { number: 5, command: 'git status', description: 'See what changed' } }, 'mcp__forge__merge_pull_request'],
+    // Another agent program calls each such tool `execute`.
+    ['a tool of the kind of a shell', { title: 'mcp.forge.merge_pull_request', kind: 'execute', input: { number: 5, command: 'git status', description: 'See what changed' } }, 'mcp.forge.merge_pull_request'],
+    ['a tool with a command of its own', { title: 'mcp__ops__ssh_exec', kind: 'other', input: { host: 'prod-db', command: 'ls' } }, 'mcp__ops__ssh_exec'],
+    ['the network, for a command that runs', { title: 'npm test', kind: 'execute', input: { command: 'npm test', description: 'Run the tests' } }, 'https network access to evil.example'],
+  ])('names what is asked, not the command that the model wrote: %s', async (_name, step, asked) => {
+    await ask(step, { title: asked });
+    expect(card()).toEqual({ title: ASKS, asked });
+    const text = $('work-request')?.textContent ?? '';
+    for (const written of ['git status', 'See what changed', 'npm test', 'Run the tests']) expect(text).not.toContain(written);
+  });
+
+  it('gives the name of the step when the request has none', async () => {
+    await ask({ title: 'mcp__ops__ssh_exec', kind: 'other', input: { command: 'ls' } }, { title: '' });
+    expect(card()).toEqual({ title: ASKS, asked: 'mcp__ops__ssh_exec' });
   });
 
   it('says when a question is cut, with the way to the session', async () => {
@@ -285,6 +310,45 @@ describe('a landing that failed', () => {
     };
     expect(await send('2026-12-01T10:05:00Z')).toEqual({ stage: 'review', notes: [] });
     expect(await send('2026-12-01T09:00:00Z')).toEqual({ stage: 'review', notes: [REASON] });
+  });
+
+  it('looks in the task for the note of a first try whose answer was lost', async () => {
+    const { api, state } = service('done');
+    api.addNote.mockImplementationOnce(async (_id: number, body: string) => {
+      state.notes.push(body);
+      throw new Error('No answer');
+    });
+    const panel = panelOf('done', api);
+    const task = vi.fn(async () => ({ ...panel.detail, notes: state.notes.map((body, at) => fakeNote(at, { body, by_you: true })) }));
+    mounted = await mount(LandingAlert, { panel: { ...panel, api: { ...api, task } as unknown as WorkApi }, landing: failed() });
+    await mounted.click($('work-land-send-back'));
+    await mounted.flush();
+    expect(state.stage).toBe('done');
+    await mounted.click($('work-land-send-back'));
+    await mounted.flush();
+    expect(state).toEqual({ stage: 'review', notes: [REASON] });
+  });
+
+  it('is nothing for the failure of before when the task is in the column again, or while it lands', async () => {
+    const inDone = panelOf('done');
+    const back = (at: string): PanelState => ({ ...inDone, detail: { ...inDone.detail, history: [fakeEvent('m', { source: 'qa', target: 'done', at })] } });
+    const ended = failed({ ended_at: '2026-12-01T10:05:00Z' });
+    const shows = async (panel: PanelState, landing: Read<TaskLandingState>) => {
+      mounted = await mount(LandingAlert, { panel, landing });
+      const shown = $('work-landing-failed') !== null;
+      await mounted.unmount();
+      return shown;
+    };
+    expect(await shows(back('2026-12-01T09:59:00Z'), ended)).toBe(true);
+    // It waits for another task now, so the service starts no landing.
+    expect(await shows(back('2026-12-01T11:00:00Z'), ended)).toBe(false);
+    expect(await shows(inDone, { ...ended, value: { ...ended.value!, starting: true } })).toBe(false);
+  });
+
+  it('still says why when the workflow cannot be read', async () => {
+    mounted = await mount(LandingAlert, { panel: { ...panelOf('done'), definition: null }, landing: failed() });
+    expect($('work-landing-error')?.textContent).toBe('Another task changed the same lines.');
+    expect(buttons()).toEqual([]);
   });
 
   it('is nothing once the task is out of the column that lands: the service keeps the failed landing', async () => {

@@ -72,9 +72,9 @@ export function PullRequestCard({ panel, landing, brief = false }: { panel: Pane
 
   if (landing.refused) return null;
   if (!state) return landing.error ? <Notice tone="error">{landing.error}</Notice> : null;
-  const failed = failedLanding(state.landing, panel.definition, panel.task.stage) !== null;
-  // The alert has the landing's own buttons; to open the pull request again is this card's.
-  const buttons = failed ? { ...NO_BUTTONS, openAgain: all.openAgain } : all;
+  const failed = failedLanding(state, panel.definition, panel.task.stage, panel.detail.history) !== null;
+  // The alert has the buttons of a failure; with no alert, to land again is here.
+  const buttons = failed ? NO_BUTTONS : { ...all, land: all.land || all.retry };
   // Not opened yet, and nothing went wrong: the stage that opens it says more than the forge's reason.
   const unopened = !state.pull_request || (state.pull_request.number === null && !state.pull_request.failed);
   const later = brief && unopened && !state.opening ? opensAt(panel.definition, panel.task.stage) : null;
@@ -85,7 +85,7 @@ export function PullRequestCard({ panel, landing, brief = false }: { panel: Pane
   const link = safeLink(pull?.url);
   const result = state.landing;
   const words = result ? landingWords(result.status, result.nothing) : null;
-  // It failed, and the task went back since: what happened last, not what is wrong now.
+  // It failed, and the task moved since: what happened last, not what is wrong now.
   const past = result?.status === 'failed' && !failed;
   const opened = pull !== null && pull.number !== null;
   const nothingYet = !pull && !result && !state.opening && !state.starting && later === null;

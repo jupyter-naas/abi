@@ -331,6 +331,20 @@ describe('TaskPanel: a landing that failed', () => {
   });
 });
 
+describe('TaskPanel: the subtasks of an archived task', () => {
+  it('are read from the archive, and counted', async () => {
+    const at = '2026-12-02T00:00:00Z';
+    const { api } = fakeApi(fakeDetail(task({ stage: 'done', subtask_ids: [8], archived_at: at })));
+    api.board.mockImplementation((async (_ws: string, read: { archived?: boolean }) => ({
+      tasks: read.archived ? [fakeTask(8, { title: 'A part', stage: 'done', parent_id: 7, archived_at: at })] : [],
+      allowed: {},
+    })) as never);
+    await render(api);
+    expect($('work-subtasks')?.textContent).toContain('1 of 1');
+    expect($('work-subtask')?.textContent).toContain('A part');
+  });
+});
+
 describe('TaskPanel: the Changes tab', () => {
   const changes = async (stage: string, allowed: string[]) => {
     const { api } = fakeApi(fakeDetail(task({ stage, allowed })));

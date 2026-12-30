@@ -22,6 +22,9 @@ import {
 export const BOARD_PROPERTIES = ['title', 'project', 'stage', 'state', 'subtasks', 'updated', 'created', 'owner', 'agent'] as const;
 export type BoardProperty = (typeof BOARD_PROPERTIES)[number];
 
+/** The property that groups nothing: a task with two agents would be in two groups. A view kept with it shows the stages. */
+export const NO_GROUP: BoardProperty = 'agent';
+
 /** Filters a view keeps that are a switch of the bar or a tab, not a row of the Filter menu. */
 const SWITCHES = ['mine', 'needs', 'hide_done', 'archived'] as const;
 type Switch = (typeof SWITCHES)[number];

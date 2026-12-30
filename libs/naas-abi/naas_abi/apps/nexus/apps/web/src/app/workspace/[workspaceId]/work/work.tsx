@@ -49,7 +49,7 @@ import type { CardInfo, CardLook } from '@/components/work/board/task-card';
 import { isMobileViewport, useIsMobile } from '@/hooks/use-is-mobile';
 import { shortDate } from '@/i18n/format';
 import { errorMessage } from '@/lib/work/api';
-import { BOARD_PROPERTIES, type BoardProperty, type BoardViewKey } from '@/lib/work/board-views';
+import { BOARD_PROPERTIES, NO_GROUP, type BoardProperty, type BoardViewKey } from '@/lib/work/board-views';
 import {
   BOARD_VIEWS,
   agentLabel,
@@ -295,10 +295,9 @@ export default function WorkBoardRoute() {
         { key: 'created', label: tCommon('created'), type: 'date', values: (task) => [shortDate(format, task.created_at)], sortValue: (task) => task.created_at },
         { key: 'owner', label: tCommon('owner'), type: 'select', values: (task) => [tCard(me !== null && task.owner_id === me ? 'ownerYou' : 'ownerOther')] },
         {
-          key: 'agent',
+          key: NO_GROUP,
           label: t('fields.agent'),
           type: 'multi',
-          // A task with two agents would be in two groups.
           groupable: false,
           values: (task) => {
             const definition = workflowOf(task)?.definition;
@@ -322,7 +321,7 @@ export default function WorkBoardRoute() {
 
   // By stage, the board's own columns: a card moves between them. By something else, or in another
   // order, the board only shows: a move changes a stage, and a place is in the board's own order.
-  const groupBy = view.groupBy === null ? null : (schema.groupableProperties.find((property) => property.key === view.groupBy)?.key ?? 'stage');
+  const groupBy = schema.groupableProperties.find((property) => property.key === view.groupBy)?.key ?? null;
   const sort = view.sort && (BOARD_PROPERTIES as readonly string[]).includes(view.sort.property) ? (view.sort as { property: BoardProperty; direction: 'asc' | 'desc' }) : null;
   const byStage = groupBy === 'stage';
   const columns = useMemo<BoardColumn[]>(() => {
@@ -469,8 +468,11 @@ export default function WorkBoardRoute() {
   const [newTask, setNewTask] = useState<{ column: BoardColumn | null } | null>(null);
   const newTaskIn = useCallback((column: BoardColumn) => setNewTask({ column }), []);
   const newTaskWorkflow = useCallback((p: Project) => workflowOfTask({ workflow_id: null, project_id: p.id }, index, projectById), [index, projectById]);
-  // A column offers "New task" when a project the person may add to has that stage.
-  const takesNewTask = useCallback((column: BoardColumn) => creatable.some((p) => startStage(p, column, newTaskWorkflow) !== null), [creatable, newTaskWorkflow]);
+  // A column offers "New task" when a project the person may add to has that stage: the board's own, when it shows one.
+  const takesNewTask = useCallback(
+    (column: BoardColumn) => creatable.some((p) => (query.project === null || p.id === query.project) && startStage(p, column, newTaskWorkflow) !== null),
+    [creatable, newTaskWorkflow, query.project],
+  );
   const [moveFor, setMoveFor] = useState<number | null>(null);
   const [archiveFor, setArchiveFor] = useState<number | null>(null);
   const [archiving, setArchiving] = useState(false);

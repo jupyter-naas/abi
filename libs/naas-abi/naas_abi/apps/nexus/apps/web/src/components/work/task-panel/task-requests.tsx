@@ -30,12 +30,17 @@ export function agentSessionPath(workspaceId: string, sessionId: string): string
   return `/workspace/${workspaceId}/agent-sessions/${encodeURIComponent(sessionId)}`;
 }
 
-/** What a permission is about: a command with the agent's own reason for it, or the step's title. */
-export function permissionText(request: PermissionRequest, step: ToolStep | null): { command: string | null; reason: string | null; runs: boolean } {
+/**
+ * What a permission is about: always the request's own title, which the agent's program writes. The
+ * input of a step is what the model wrote, and any tool may have a `command` and a `description` there:
+ * they count only for a shell, when the title is that same command. All else is no command that runs.
+ */
+export function permissionText(request: PermissionRequest, step: ToolStep | null): { asked: string | null; reason: string | null; runs: boolean } {
   const input = step && typeof step.input === 'object' && step.input !== null ? (step.input as Record<string, unknown>) : {};
   const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : null);
-  const command = Array.isArray(input.command) ? input.command.join(' ') : text(input.command);
-  return { command: command ?? text(request.title), reason: text(input.description), runs: command !== null || step?.kind === 'execute' };
+  const asked = text(request.title);
+  const runs = asked !== null && step?.kind === 'execute' && text(input.command) === asked;
+  return { asked: asked ?? text(step?.title), reason: runs ? text(input.description) : null, runs };
 }
 
 /** The requests of one agent that waits: the owner of its session answers here. */
@@ -112,13 +117,13 @@ function OneRequest({ request, view, agent, onAnswer, link }: { request: AgentRe
   const t = useTranslations('work.request');
   if (request.kind === 'permission') {
     const step = request.toolCallId ? (view.tools[request.toolCallId] ?? null) : null;
-    const { command, reason, runs } = permissionText(request, step);
+    const { asked, reason, runs } = permissionText(request, step);
     return (
       <RequestCard
         data-testid="work-request"
         title={runs ? t('wantsToRun', { agent }) : t('asksPermission', { agent })}
         reason={reason}
-        command={command ?? undefined}
+        command={asked ?? undefined}
         actions={
           <>
             <PermissionChoices request={request} onAnswer={onAnswer} />

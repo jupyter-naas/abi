@@ -13,6 +13,7 @@ import { useDatabaseViews, type DatabaseViewsApi } from '@/components/database-v
 import type { BoardQuery, BoardView } from '@/lib/work/board-model';
 import {
   boardViewOptions,
+  NO_GROUP,
   menuFilterKey,
   menuFilters,
   queryOfMenu,
@@ -99,7 +100,7 @@ export function useBoardViews(
   );
 
   const kept = views.find((view) => view.id === activeId) ?? views[0];
-  const view = useMemo<SavedBoardView>(() => ({ ...kept, type: query.view, filters }), [kept, query.view, filters]);
+  const view = useMemo<SavedBoardView>(() => ({ ...kept, type: query.view, filters, groupBy: kept.groupBy === NO_GROUP ? 'stage' : kept.groupBy }), [kept, query.view, filters]);
 
   const api = useMemo<BoardViewsApi>(
     () => ({
