@@ -7,10 +7,11 @@
  * and says why. In its own column, a card takes the place it is dropped at (not in a final
  * column, which lists the newest arrival first).
  *
- * A column shows its first cards, and more on request: a board of 1,000 tasks stays quick. An empty
+ * A column shows its first cards, and more as a person comes near their end: a board of 1,000 tasks
+ * stays quick. An empty
  * column keeps its name and its place to drop, and gives its room to the others.
  */
-import { memo, useCallback, useMemo, useState, type CSSProperties } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { DndContext, DragOverlay, useDroppable, type DragEndEvent, type DragStartEvent } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
@@ -31,8 +32,10 @@ import {
 } from './drag';
 import { TaskCardBody, useCardName, type CardInfo, type CardLook } from './task-card';
 
-/** The cards a column shows before "Show more". */
-export const CARDS_PER_COLUMN = 100;
+/** The cards a column shows at first, and adds each time its end comes near (or by "Show more"). */
+export const CARDS_PER_COLUMN = 30;
+/** How far from the end more cards come. */
+const NEAR_END_PX = 900;
 
 export interface BoardViewProps {
   infoOf: (task: Task) => CardInfo;
@@ -139,6 +142,20 @@ const ColumnView = memo(function ColumnView({
 
   const empty = column.tasks.length === 0;
   const { onNewTask } = props;
+  const end = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const button = end.current;
+    if (!button || typeof IntersectionObserver === 'undefined') return;
+    const seen = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) setLimit(shown.length + CARDS_PER_COLUMN);
+      },
+      { root: button.closest('.work-column-body'), rootMargin: `${NEAR_END_PX}px 0px` },
+    );
+    seen.observe(button);
+    return () => seen.disconnect();
+    // Again after each addition: the end may still be near.
+  }, [shown.length, more]);
 
   return (
     <section
@@ -171,7 +188,7 @@ const ColumnView = memo(function ColumnView({
           </ul>
         )}
         {more > 0 && (
-          <Button variant="ghost" size="sm" className="work-column-add" onClick={() => setLimit((n) => n + CARDS_PER_COLUMN)}>
+          <Button ref={end} variant="ghost" size="sm" className="work-column-add" onClick={() => setLimit((n) => n + CARDS_PER_COLUMN)}>
             {tr('showMore', { count: Math.min(more, CARDS_PER_COLUMN), more })}
           </Button>
         )}

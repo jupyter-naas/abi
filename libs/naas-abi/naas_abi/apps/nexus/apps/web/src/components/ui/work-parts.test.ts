@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import { RequestCard } from './request-card';
 import { SkeletonGroup } from './skeleton';
-import { StageLine, StageSegments } from './stage-progress';
+import { StageLine, StageSegments, segmentsBackground } from './stage-progress';
 import { SIGN_STATES, StateSign } from './state-sign';
 
 let mounted: Mounted | null = null;
@@ -32,6 +32,9 @@ describe('the progress of a task', () => {
   it('has one name for a screen reader on a card, and marks the current stage in the line', async () => {
     mounted = await mount(StageSegments, { total: 4, at: 1, state: 'run', label: 'Stage 2 of 4: Build' });
     expect(mounted.host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Stage 2 of 4: Build');
+    const background = segmentsBackground(4, 1, 'run');
+    expect(background.match(/transparent/g)).toHaveLength(4);
+    expect(background.match(/--state-run/g)).toHaveLength(1);
     await mounted.unmount();
     mounted = await mount(StageLine, {
       label: 'Stages',

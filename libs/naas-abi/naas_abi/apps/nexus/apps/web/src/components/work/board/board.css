@@ -201,6 +201,9 @@
   touch-action: manipulation;
   user-select: none;
   transition: border-color 120ms ease;
+  /* A card out of view is not drawn. */
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 124px;
 }
 
 .work-card:hover {

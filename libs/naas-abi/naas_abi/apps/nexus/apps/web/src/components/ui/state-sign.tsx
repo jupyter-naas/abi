@@ -29,7 +29,7 @@ function Shape({ state }: { state: SignState }) {
       return (
         <>
           <circle {...ring} opacity={0.28} />
-          <path d="M12 3a9 9 0 0 1 9 9" className="origin-center animate-[spin_1.6s_linear_infinite] motion-reduce:animate-none" />
+          <path d="M12 3a9 9 0 0 1 9 9" />
         </>
       );
     case 'fail':
@@ -82,7 +82,8 @@ export function StateSign({
       strokeLinejoin="round"
       data-state-sign={state}
       {...(hidden ? { 'aria-hidden': true } : { role: 'img', 'aria-label': label ?? t(state) })}
-      className={cn('shrink-0', STATE_TEXT[state], className)}
+      // The whole sign turns, not the path in it: the browser then draws it once.
+      className={cn('shrink-0', state === 'run' && 'animate-[spin_1.6s_linear_infinite] motion-reduce:animate-none', STATE_TEXT[state], className)}
     >
       <Shape state={state} />
     </svg>

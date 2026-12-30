@@ -5,12 +5,24 @@ import { cn } from '@/lib/utils';
 import { StateSign, type SignState } from './state-sign';
 
 const SEGMENT: Record<SignState, string> = {
-  need: 'bg-state-need',
-  run: 'bg-state-run',
-  fail: 'bg-state-fail',
-  done: 'bg-state-done',
-  wait: 'bg-muted-foreground',
+  need: 'var(--state-need)',
+  run: 'var(--state-run)',
+  fail: 'var(--state-fail)',
+  done: 'var(--state-done)',
+  wait: 'hsl(var(--muted-foreground))',
 };
+
+const GAP_PX = 3;
+
+/** The segments as one background: a board draws hundreds of them, so they are no elements. */
+export function segmentsBackground(total: number, at: number, state: SignState): string {
+  const edge = (index: number, less = 0) => `calc((100% + ${GAP_PX}px) * ${index} / ${total} - ${less}px)`;
+  const stops = Array.from({ length: total }, (_, index) => {
+    const color = index < at ? SEGMENT.wait : index === at ? SEGMENT[state] : 'hsl(var(--border))';
+    return `${color} ${edge(index)} ${edge(index + 1, GAP_PX)}, transparent ${edge(index + 1, GAP_PX)} ${edge(index + 1)}`;
+  });
+  return `linear-gradient(to right, ${stops.join(', ')})`;
+}
 
 /**
  * How far a task is, as thin segments: one per stage, the ones before `at` filled, the one at `at`
@@ -31,14 +43,12 @@ export function StageSegments({
   className?: string;
 }) {
   return (
-    <span role="img" aria-label={label} className={cn('flex gap-[3px]', className)}>
-      {Array.from({ length: total }, (_, index) => (
-        <span
-          key={index}
-          className={cn('h-1 min-w-0 flex-1', index < at ? 'bg-muted-foreground' : index === at ? SEGMENT[state] : 'bg-border')}
-        />
-      ))}
-    </span>
+    <span
+      role="img"
+      aria-label={label}
+      className={cn('block h-1 rtl:-scale-x-100', className)}
+      style={{ backgroundImage: segmentsBackground(total, at, state) }}
+    />
   );
 }
 
