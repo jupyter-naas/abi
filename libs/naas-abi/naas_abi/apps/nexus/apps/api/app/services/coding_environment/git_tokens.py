@@ -330,7 +330,9 @@ class NexusGitTokens:
 
         async def ask() -> _T:
             engine = create_async_engine(
-                self._database_url or settings.database_url, poolclass=NullPool
+                self._database_url or settings.database_url,
+                poolclass=NullPool,
+                hide_parameters=True,
             )
             try:
                 async with AsyncSession(engine) as db:

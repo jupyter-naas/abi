@@ -2709,9 +2709,12 @@ async def _ensure_runtime_impl(
                 db, token_name, user_id=current_user.id, environment_id=status.id
             )
             await db.commit()
-        except Exception:
+        except Exception as exc:
             await db.rollback()
-            logger.exception("Failed to persist sheets runtime binding for %s", slug)
+            # The type only: the text of the error can have the sidecar's secret.
+            logger.error(
+                "Failed to persist sheets runtime binding for %s: %s", slug, type(exc).__name__
+            )
 
     detail: str | None
     if not has_creds:

@@ -1080,9 +1080,10 @@ async def provision_environment(
             db, token_name, user_id=current_user.id, environment_id=status.id
         )
         await db.commit()
-    except Exception:
+    except Exception as exc:
         await db.rollback()
-        logger.exception(f"Environment {status.id} was made, but not recorded")
+        # The type only: the text of the error can have the sidecar's secret.
+        logger.error(f"Environment {status.id} was made, but not recorded: {type(exc).__name__}")
     return _to_env(status, repo_id or None)
 
 
@@ -1310,9 +1311,10 @@ async def ensure_sandbox_runtime(
             db, token_name, user_id=current_user.id, environment_id=status.id
         )
         await db.commit()
-    except Exception:
+    except Exception as exc:
         await db.rollback()
-        logger.exception(f"Environment {status.id} was made, but not recorded")
+        # The type only: the text of the error can have the sidecar's secret.
+        logger.error(f"Environment {status.id} was made, but not recorded: {type(exc).__name__}")
 
     return SandboxRuntimeResponse(
         ensured=True,

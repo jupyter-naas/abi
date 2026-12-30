@@ -849,8 +849,12 @@ def test_runtime_rebinds_when_the_same_environment_is_adopted_twice(monkeypatch,
     assert created is not None
 
 
-@pytest.mark.parametrize("case", ["starts", "runs already", "fails", "not recorded", "breaks"])
-def test_the_runtime_holds_a_recorded_token_or_none(monkeypatch, tmp_path, case: str) -> None:
+@pytest.mark.parametrize(
+    "case", ["starts", "runs already", "fails", "not recorded", "breaks", "not saved"]
+)
+def test_the_runtime_holds_a_recorded_token_or_none(
+    monkeypatch, tmp_path, caplog, case: str
+) -> None:
     """The engine revokes a token that no environment is known to use: the name is saved
     before the clone, and a token that nothing uses ends at once."""
     import anyio
@@ -871,6 +875,11 @@ def test_the_runtime_holds_a_recorded_token_or_none(monkeypatch, tmp_path, case:
             await conn.run_sync(CodingEnvironmentModel.__table__.create)
             if case != "not recorded":
                 await conn.run_sync(CodingGitTokenModel.__table__.create)
+            if case == "not saved":
+                await conn.exec_driver_sql(
+                    "CREATE TRIGGER refuse BEFORE INSERT ON coding_environments "
+                    "BEGIN SELECT RAISE(ABORT, 'disk full'); END"
+                )
         session = async_sessionmaker(engine, expire_on_commit=False)()
         forge, revoked = InMemoryAdapter(), set()
         monkeypatch.setattr(forge, "revoke_git_token", lambda *, name, **_kwargs: revoked.add(name))
@@ -928,6 +937,10 @@ def test_the_runtime_holds_a_recorded_token_or_none(monkeypatch, tmp_path, case:
     if case == "starts":
         assert answer["ensured"] and len(held) == 1
         assert rows[0].environment_id == answer["environment_id"]
+    elif case == "not saved":  # the clone has the token, and the log no secret
+        assert answer["ensured"] and len(held) == 1
+        assert "runtime binding for tokens: IntegrityError" in caplog.text
+        assert _LOCAL_SIDECAR_SECRET not in caplog.text
     else:
         assert held == set()
         assert answer["ensured"] == (case == "runs already")

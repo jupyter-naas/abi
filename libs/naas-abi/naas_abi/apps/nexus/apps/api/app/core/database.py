@@ -301,7 +301,9 @@ def nexus_pool_share(config: Any, *, workers: int) -> PoolShare | None:
 def engine_options(config: Any, *, sqlite: bool, workers: int | None = None) -> dict:
     """The async engine's keyword arguments, from the pool settings (``config``),
     sized for one of ``workers`` API processes (default: this API's count)."""
-    options: dict = {"echo": False, "pool_pre_ping": True}
+    # The text of a database error has the values of its statement, and some are secrets
+    # (the bearer of a sidecar, a password hash): an error that is logged shows none.
+    options: dict = {"echo": False, "pool_pre_ping": True, "hide_parameters": True}
     if sqlite:
         # SQLite/aiosqlite uses SingletonThreadPool/NullPool and rejects these kwargs.
         return options

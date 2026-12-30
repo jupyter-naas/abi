@@ -4,6 +4,7 @@ router on a real database with the real migration."""
 from __future__ import annotations
 
 import asyncio
+import secrets
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -26,6 +27,7 @@ from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.prima
 )
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.testing import code_iam
 from naas_abi.apps.nexus.apps.api.app.services.iam import container_names, policy_tree
+from naas_abi_core import logger
 from sqlalchemy import select, text, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
@@ -195,6 +197,40 @@ def test_a_clone_keeps_its_token_when_its_environment_is_not_recorded(w: World, 
     (row,) = w.rows()
     assert row.environment_id is None
     assert w.uses.held_git_tokens() == {row.name} == w.forge_tokens()
+
+
+@pytest.mark.parametrize("start", [_provision, _sandbox])
+def test_the_log_has_no_secret_when_an_environment_is_not_recorded(
+    w: World, start, monkeypatch
+) -> None:
+    made: list[str] = []
+    token_hex = secrets.token_hex
+
+    def noted(size: int | None = None) -> str:
+        made.append(token_hex(size))
+        return made[-1]
+
+    monkeypatch.setattr(secrets, "token_hex", noted)
+
+    async def refuse(db) -> None:
+        await db.execute(
+            text(
+                "CREATE TRIGGER refuse BEFORE INSERT ON coding_environments "
+                "BEGIN SELECT RAISE(ABORT, 'disk full'); END"
+            )
+        )
+
+    w.run(refuse)
+    lines: list[str] = []
+    sink = logger.add(lambda line: lines.append(str(line)), level="DEBUG", diagnose=False)
+    try:
+        assert start(w).status_code == 200
+    finally:
+        logger.remove(sink)
+
+    log = "\n".join(lines)
+    assert "was made, but not recorded: IntegrityError" in log
+    assert made and not any(secret in log for secret in made)
 
 
 @pytest.mark.parametrize("start", [_provision, _sandbox])
