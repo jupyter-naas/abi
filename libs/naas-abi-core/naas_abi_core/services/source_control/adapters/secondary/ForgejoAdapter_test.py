@@ -2047,6 +2047,69 @@ def test_set_branch_protection_changes_the_rule_that_exists_and_only_what_it_nam
     assert session.find("POST", _RULES) is None
 
 
+def test_set_branch_protection_keeps_what_the_pattern_rule_of_the_branch_asks() -> None:
+    """The rule named as the branch wins over `release/*`: it starts as that rule."""
+    held = {
+        "branch_name": "",
+        "rule_name": "release/*",
+        "enable_push": False,
+        "push_whitelist_teams": ["web"],
+        "required_approvals": 2,
+        "enable_status_check": True,
+        "status_check_contexts": ["ci"],
+        "block_on_rejected_reviews": True,
+        "created_at": "2026-12-01T09:00:00Z",
+        "updated_at": "2026-12-01T09:00:00Z",
+    }
+    branch = {"name": "release/1", "effective_branch_protection_name": "release/*"}
+    session = FakeSession(
+        [
+            _ME,
+            ("GET", "/branches/release%2F1", FakeResponse(200, branch)),
+            ("GET", f"{_RULES}/release%2F%2A", FakeResponse(200, held)),
+            ("POST", _RULES, FakeResponse(201, {})),
+        ]
+    )
+    adapter = _adapter(session)
+    adapter.set_branch_protection(
+        repo_id="abi/web", branch="release/1", service_only=True
+    )
+    adapter.set_branch_protection(
+        repo_id="abi/web", branch="release/1", required_checks=[]
+    )
+    first, second = (c["json"] for c in session.calls if c["method"] == "POST")
+    asks = {
+        "required_approvals": 2,
+        "enable_status_check": True,
+        "status_check_contexts": ["ci"],
+        "block_on_rejected_reviews": True,
+    }
+    named = {"branch_name": "release/1", "rule_name": "release/1"}
+    assert first == {**asks, **named, **_SERVICE_ONLY}
+    assert second["required_approvals"] == 2  # what the call names wins
+    assert (second["enable_status_check"], second["status_check_contexts"]) == (
+        False,
+        [],
+    )
+
+
+def test_set_branch_protection_makes_no_rule_when_the_pattern_s_can_t_be_read() -> None:
+    branch = {"name": "release/1", "effective_branch_protection_name": "release/*"}
+    session = FakeSession(
+        [
+            _ME,
+            ("GET", "/branches/release%2F1", FakeResponse(200, branch)),
+            ("GET", f"{_RULES}/release%2F%2A", FakeResponse(500, {"message": "x"})),
+            ("POST", _RULES, FakeResponse(201, {})),
+        ]
+    )
+    with pytest.raises(SourceControlError):
+        _adapter(session).set_branch_protection(
+            repo_id="abi/web", branch="release/1", service_only=True
+        )
+    assert session.find("POST", _RULES) is None
+
+
 def test_set_branch_protection_that_another_writer_just_made_is_changed() -> None:
     session = SequencingSession(
         [
@@ -2066,7 +2129,12 @@ def test_set_branch_protection_that_another_writer_just_made_is_changed() -> Non
     _adapter(session).set_branch_protection(
         repo_id="abi/web", branch="main", required_approvals=1
     )
-    assert [c["method"] for c in session.calls] == ["GET", "POST", "GET", "PATCH"]
+    assert [c["method"] for c in session.calls if "branch_protections" in c["url"]] == [
+        "GET",
+        "POST",
+        "GET",
+        "PATCH",
+    ]
 
 
 def test_set_branch_protection_that_the_forge_refuses_is_an_error() -> None:

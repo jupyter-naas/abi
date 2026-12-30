@@ -528,6 +528,17 @@ def test_a_write_on_a_branch_where_tasks_land_needs_the_right_to_merge():
             step()
 
 
+def test_a_write_names_its_branch_in_one_way():
+    """A forge may read `refs/heads/main` as `main`, where tasks land."""
+    sc, h = _landing_on("main")
+    writer = h.user("writer")
+    h.grant(writer.id, statement("Allow", ["source_control:*"], ["*"]))
+    with h.as_(actor="api", on_behalf_of=writer):
+        for step in _writes(sc, "refs/heads/main").values():
+            with pytest.raises(ValidationError, match="without refs/"):
+                step()
+
+
 def test_the_platforms_own_publishing_writes_where_tasks_land():
     sc, _ = _landing_on("main")
     with as_service_account("api"):

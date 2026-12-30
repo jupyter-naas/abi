@@ -266,6 +266,45 @@ def test_live_merge_conflict() -> None:
                 adapter.delete_branch(repo_id=repo, name=name)
 
 
+def test_live_branch_protection_keeps_what_a_pattern_rule_asks() -> None:
+    adapter = _adapter()
+    repo = _live()[2]
+    run = uuid.uuid4().hex[:12]
+    branch, pattern = f"pattern-{run}/1", f"pattern-{run}/*"
+    default = next(
+        b.name
+        for b in adapter.list_branches(repo_id=repo)
+        if b.name in ("main", "master")
+    )
+    rules = adapter._repo(repo, "/branch_protections")
+    asks = {
+        "required_approvals": 2,
+        "enable_status_check": True,
+        "status_check_contexts": ["ci"],
+        "block_on_rejected_reviews": True,
+    }
+    try:
+        adapter.create_branch(repo_id=repo, name=branch, from_ref=default)
+        adapter._request("POST", rules, json={"rule_name": pattern, **asks})
+        for _ in range(2):
+            adapter.set_branch_protection(
+                repo_id=repo, branch=branch, service_only=True
+            )
+        path = f"/branches/{branch.replace('/', '%2F')}"
+        read = adapter._request("GET", adapter._repo(repo, path))
+        assert read["effective_branch_protection_name"] == branch
+        held = adapter._request("GET", f"{rules}/{branch.replace('/', '%2F')}")
+        assert {key: held[key] for key in asks} == asks
+        assert held["merge_whitelist_usernames"] == [adapter._own_login()]
+    finally:
+        for name in (branch, pattern):
+            named = name.replace("/", "%2F").replace("*", "%2A")
+            with contextlib.suppress(Exception):
+                adapter._request("DELETE", f"{rules}/{named}")
+        with contextlib.suppress(Exception):
+            adapter.delete_branch(repo_id=repo, name=branch)
+
+
 def test_live_branch_protection_for_the_service_only() -> None:
     """Made, then changed (a second call finds the rule), and the adapter's own
     account still writes on the branch and merges into it."""

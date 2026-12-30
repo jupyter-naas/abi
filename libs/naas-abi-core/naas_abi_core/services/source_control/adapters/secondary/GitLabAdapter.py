@@ -1195,7 +1195,9 @@ class GitLabAdapter(ISourceControlAdapter):
         repository tokens Developer at most, so only its own account and the
         project's Maintainers pass (GitLab names one account only on Premium).
         A protection that is already so, or merge 40, stays as it is; another
-        one is replaced, and put back when GitLab refuses the new one."""
+        one is replaced, and put back when GitLab refuses the new one. The one
+        that replaces it keeps the approval of the code owners and the approval
+        rules that name the branch."""
         protected = self._project(repo_id, "/protected_branches")
         one = f"{protected}/{_seg(branch)}"
         try:
@@ -1207,25 +1209,72 @@ class GitLabAdapter(ISourceControlAdapter):
                 return old
             if not service_only and _is_wanted_protection(old, _MERGE_LEVEL):
                 return old
+        payload: dict[str, Any] = {
+            "name": branch,
+            "push_access_level": _PUSH_LEVEL,
+            "merge_access_level": _PUSH_LEVEL if service_only else _MERGE_LEVEL,
+        }
+        linked: list[dict] = []
+        if isinstance(old, dict):
+            if old.get("code_owner_approval_required"):
+                payload["code_owner_approval_required"] = True
+            # Read first: the DELETE unlinks them from the branch.
+            linked = self._rules_naming(repo_id, old.get("id"))
         if old is not None:
             self._request("DELETE", one, kind="branch")
         try:
-            return self._request(
-                "POST",
-                protected,
-                json={
-                    "name": branch,
-                    "push_access_level": _PUSH_LEVEL,
-                    "merge_access_level": _PUSH_LEVEL if service_only else _MERGE_LEVEL,
-                },
-            )
+            made = self._request("POST", protected, json=payload)
         except (SourceControlError, OSError):
             if isinstance(old, dict):
-                self._restore_protection(protected, branch, old)
+                self._restore_protection(repo_id, branch, old, linked)
             raise
+        self._link_rules(repo_id, linked, (old or {}).get("id"), made.get("id"))
+        return made
 
-    def _restore_protection(self, protected: str, branch: str, old: dict) -> None:
-        """One try to put back the protection that was there."""
+    def _rules_naming(self, repo_id: str, protected_id: Any) -> list[dict]:
+        """The approval rules that name this protection of a branch; none on a
+        GitLab without approval rules."""
+        try:
+            rules = list(self._pages(self._project(repo_id, "/approval_rules")))
+        except (AccessDeniedError, RepoNotFoundError) as exc:
+            if not _license_refusal(exc):
+                raise
+            return []
+        return [
+            r
+            for r in rules
+            if isinstance(r, dict) and protected_id in _ids(r.get("protected_branches"))
+        ]
+
+    def _link_rules(self, repo_id: str, rules: list[dict], old: Any, new: Any) -> None:
+        """The approval rules name the branch's new protection in place of the
+        old one. Each is tried; the first refusal is raised."""
+        failed: SourceControlError | OSError | None = None
+        for rule in rules:
+            named = [i for i in _ids(rule.get("protected_branches")) if i != old]
+            path = f"/approval_rules/{int(rule['id'])}"
+            try:
+                self._request(
+                    "PUT",
+                    self._project(repo_id, path),
+                    json={
+                        "name": rule.get("name"),
+                        "approvals_required": rule.get("approvals_required") or 0,
+                        # GitLab takes away who the PUT does not name.
+                        "user_ids": _ids(rule.get("users")),
+                        "group_ids": _ids(rule.get("groups")),
+                        "protected_branch_ids": [*named, new],
+                    },
+                )
+            except (SourceControlError, OSError) as exc:
+                failed = failed or exc
+        if failed is not None:
+            raise failed
+
+    def _restore_protection(
+        self, repo_id: str, branch: str, old: dict, linked: list[dict]
+    ) -> None:
+        """One try to put back the protection that was there, and its rules."""
         payload: dict[str, Any] = {"name": branch}
         for field, levels in (
             ("push_access_level", old.get("push_access_levels")),
@@ -1240,8 +1289,13 @@ class GitLabAdapter(ISourceControlAdapter):
                 payload[field] = max(found)  # the strictest role it had
         if "allow_force_push" in old:
             payload["allow_force_push"] = bool(old.get("allow_force_push"))
+        if old.get("code_owner_approval_required"):
+            payload["code_owner_approval_required"] = True
         try:
-            self._request("POST", protected, json=payload)
+            back = self._request(
+                "POST", self._project(repo_id, "/protected_branches"), json=payload
+            )
+            self._link_rules(repo_id, linked, old.get("id"), back.get("id"))
         except (SourceControlError, OSError):
             pass  # the first error is the one the caller gets
 
@@ -1603,6 +1657,10 @@ def _is_wanted_protection(protection: dict, merge: int) -> bool:
         and levels("merge_access_levels") == {merge}
         and not protection.get("allow_force_push")
     )
+
+
+def _ids(items: Any) -> list[int]:
+    return [int(i["id"]) for i in items or [] if isinstance(i, dict) and i.get("id")]
 
 
 def _license_refusal(exc: SourceControlError) -> bool:

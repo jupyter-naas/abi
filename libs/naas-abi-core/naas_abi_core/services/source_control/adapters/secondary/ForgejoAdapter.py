@@ -187,6 +187,10 @@ def _is_upsert_race(exc: BaseException) -> bool:
     )
 
 
+# What a protection rule says of itself, not of the branches it holds.
+_RULE_OWN = frozenset({"branch_name", "rule_name", "created_at", "updated_at"})
+
+
 class ForgejoAdapter(ISourceControlAdapter):
     """Secondary adapter for Forgejo/Gitea over its REST API (v1).
 
@@ -1417,9 +1421,14 @@ class ForgejoAdapter(ISourceControlAdapter):
         if self._protected(repo_id, branch):
             self._request("PATCH", f"{rules}/{_seg(branch)}", json=rule)
             return
+        # A rule of the branch's own name replaces the pattern rule that held it
+        # (`release/*`): it starts with all that rule asks for.
+        held = self._pattern_rule(repo_id, branch)
         try:
             self._request(
-                "POST", rules, json={"branch_name": branch, "rule_name": branch, **rule}
+                "POST",
+                rules,
+                json={**held, "branch_name": branch, "rule_name": branch, **rule},
             )
         except AccessDeniedError:
             # "Branch protection already exist": another writer made it.
@@ -1436,6 +1445,24 @@ class ForgejoAdapter(ISourceControlAdapter):
         except (RepoNotFoundError, BranchNotFoundError):
             return False
         return True
+
+    def _pattern_rule(self, repo_id: str, branch: str) -> dict[str, Any]:
+        """The settings of the rule in force on a branch with no rule of its own
+        name; empty when no rule holds it, or when the branch is not there."""
+        try:
+            found = self._request(
+                "GET", self._repo(repo_id, f"/branches/{_seg(branch)}")
+            )
+        except (RepoNotFoundError, BranchNotFoundError):
+            return {}
+        name = (found or {}).get("effective_branch_protection_name")
+        if not name:
+            return {}
+        # An error here is raised: the branch would lose what the rule asks for.
+        rule = self._request(
+            "GET", self._repo(repo_id, f"/branch_protections/{_seg(name)}")
+        )
+        return {k: v for k, v in (rule or {}).items() if k not in _RULE_OWN}
 
     def _own_login(self) -> str:
         """The name of the account whose token this adapter holds."""

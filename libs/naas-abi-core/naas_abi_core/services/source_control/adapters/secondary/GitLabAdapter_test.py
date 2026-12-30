@@ -1765,8 +1765,66 @@ def test_set_branch_protection_for_the_service_only_lets_maintainers_merge() -> 
         "merge_access_level": 40,
     }
     # The approvals and the pipeline stay as they are.
-    assert session.find("GET", "/approval_rules") is None
     assert session.find("PUT", PROJECT) is None
+
+
+_RULE = {
+    "id": 9,
+    "name": "security",
+    "approvals_required": 2,
+    "users": [{"id": 5}],
+    "groups": [{"id": 6}],
+    "protected_branches": [{"id": 31, "name": "main"}, {"id": 40, "name": "v2"}],
+}
+
+
+def _with_rules(*made: FakeResponse) -> FakeSession:
+    held = {**_WANTED_PROTECTION, "code_owner_approval_required": True}
+    other = {"id": 10, "name": "other", "protected_branches": [{"id": 40}]}
+    return FakeSession(
+        [
+            ("GET", "/protected_branches/main", FakeResponse(200, held)),
+            ("GET", "/approval_rules", FakeResponse(200, [_RULE, other])),
+            ("DELETE", "/protected_branches/main", FakeResponse(204)),
+            ("POST", f"{PROJECT}/protected_branches", list(made)),
+            ("PUT", "/approval_rules/9", FakeResponse(200, {"id": 9})),
+        ]
+    )
+
+
+def test_a_protection_made_again_keeps_its_approval_rules_and_code_owners() -> None:
+    session = _with_rules(FakeResponse(201, {"id": 32, "name": "main"}))
+    _adapter(session).set_branch_protection(
+        repo_id="grp/proj", branch="main", service_only=True
+    )
+    made = session.one("POST", "/protected_branches")["json"]
+    assert made["code_owner_approval_required"] is True
+    [linked] = session.all("PUT")  # not the rule of another branch
+    assert linked["json"] == {
+        "name": "security",
+        "approvals_required": 2,
+        "user_ids": [5],
+        "group_ids": [6],
+        "protected_branch_ids": [40, 32],
+    }
+
+
+def test_a_protection_put_back_gets_its_approval_rules_again() -> None:
+    session = _with_rules(
+        FakeResponse(503, {"message": "Service Unavailable"}),
+        FakeResponse(201, {"id": 33}),
+    )
+    with pytest.raises(SourceControlError):
+        _adapter(session).set_branch_protection(
+            repo_id="grp/proj", branch="main", service_only=True
+        )
+    back = session.all("POST", "/protected_branches")[1]["json"]
+    assert (back["merge_access_level"], back["code_owner_approval_required"]) == (
+        30,
+        True,
+    )
+    [linked] = session.all("PUT")
+    assert linked["json"]["protected_branch_ids"] == [40, 33]
 
 
 @pytest.mark.parametrize("service_only", [True, False])

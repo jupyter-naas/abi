@@ -471,6 +471,50 @@ def test_the_branches_where_tasks_land_are_protected(world, repository):
     assert protections(world, repository)["v2"]
 
 
+def test_the_branches_chosen_follow_the_project_to_another_repository(world):
+    """The project leaves `acme/web` for `acme/api`: what its open tasks chose is protected there, and what an archived
+    one chose is once it is back on the board."""
+    project = project_on(world, "acme/web")
+    world.forge.repository("acme/api", ["stable", "v2"])
+    world.place("acme/api")
+
+    def make(target: str, stage: str) -> int:
+        world.forge.push("acme/web", target)
+        made = world.work._in(
+            WS,
+            lambda work: work.board.create(project, "Fix", stage=stage, target=target),
+        )
+        return made.id
+
+    make("stable", "ready")
+    old = make("v2", "done")
+    world.work._in(WS, lambda work: work.board.archive(old))
+    with world.h.as_(world.people["admin"]):
+        world.work.update_project(project, ProjectChanges(repository="acme/api"))
+    world.settled()
+    assert protections(world, "acme/api") == {"main": True, "stable": True}
+
+    world.work._in(WS, lambda work: work.board.unarchive(old))
+    world.settled()
+    assert protections(world, "acme/api")["v2"]
+
+
+def test_a_task_says_that_it_lands_only_where_there_is_a_repository(world):
+    """A page asks for the right to merge for a move that lands: with no repository the move lands nothing."""
+    with world.h.as_(world.people["admin"]):
+        bare = world.work.create_project(WS, NewProject("notes"))
+        made = world.work.create_task(bare.id, NewTask("Write"))
+        assert made.lands is False
+        assert world.work.get_task(made.id).task.lands is False
+        [shown] = world.work.board(WS).tasks
+        assert shown.lands is False
+    project = project_on(world, "acme/web")
+    with world.h.as_(world.people["admin"]):
+        made = world.work.create_task(project, NewTask("Fix login"))
+        assert made.lands is True
+        assert {t.id: t.lands for t in world.work.board(WS).tasks}[made.id] is True
+
+
 def test_a_project_from_before_gets_its_protection_at_the_next_start(world):
     """A project stored by an engine that protected nothing: the first start of this one protects its branch."""
     repository = "acme/web"

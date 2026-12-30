@@ -349,6 +349,9 @@ class SourceControlService(ServiceBase):
         ``Merge`` on the repository. When nobody can say whether tasks land
         there, the write is refused for now (503). A facade does not check:
         the service it calls does."""
+        if name.startswith("refs/"):
+            # A forge may read `refs/heads/main` as `main`: one name for a branch.
+            raise ValidationError(f"Name the branch without refs/: {name}")
         routed = self._on_branch(action, repo_id, name)
         if self._forwarding:
             return routed

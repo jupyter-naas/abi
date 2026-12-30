@@ -185,8 +185,8 @@ class Task:
     version: int = 0
     # How many times each text field was edited: the version an edit of it starts from (`TaskChanges.versions`).
     edits: dict[str, int] = field(default_factory=dict)
-    # Its landing is on and it has not landed: with a repository, a move into the column that lands lands it. None: an
-    # older engine, which does not say.
+    # A move into the column that lands lands it: its landing is on, it has not landed, and its project names a
+    # repository. None: an older engine, or one that could not read its project, does not say.
     lands: bool | None = None
 
 

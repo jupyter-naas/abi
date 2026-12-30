@@ -473,6 +473,23 @@ def test_a_master_s_request_that_lands_is_for_who_may_merge(tmp_path, merges, ac
         assert answer.json()["state"] == "approved", answer.text
 
 
+@pytest.mark.parametrize("merges", [True, False], ids=["may merge", "may not merge"])
+@pytest.mark.parametrize("action", ["landing/discard", "pull-request"])
+def test_a_master_s_request_on_a_landing_is_for_who_may_merge(tmp_path, merges, action):
+    """To discard a landing, or to open its pull request again, needs what a landing needs."""
+    with _member_asks_to_land(tmp_path, [["move:done"]], merges=merges) as asked:
+        mia = asked.mia
+        request = _master_asks(asked, action, {})
+        listed = mia.get("/masters/requests", params=PARAMS).json()["items"]
+        [item] = [r for r in listed if r["id"] == request]
+        assert item["may_approve"] is merges
+        assert bool(item["needs"]) is not merges
+        if not merges:
+            answer = mia.post(f"/masters/requests/{request}/approve", params=PARAMS, json={})
+            assert answer.status_code == 403, answer.text
+            assert asked.forge.proposal(REPOSITORY, asked.proposal).state == "open"
+
+
 def test_a_repository_the_caller_does_not_read_is_refused_with_the_reason(world):
     landed, as_ = world
     ada = as_("ada")

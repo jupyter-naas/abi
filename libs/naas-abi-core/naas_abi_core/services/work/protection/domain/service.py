@@ -4,11 +4,15 @@ A task lands by a merge, made by the platform's own forge account for a person w
 such a branch or merges into it on the forge. `LandingBranches` keeps the branches where a workspace's tasks land, and
 gives each one that protection:
 
-- when a project gets a repository or another default branch (`projects_changed`), and when a task chooses another branch
-  that exists (`lands_on`);
+- when a project gets a repository or another default branch (`projects_changed`), with the branches its open tasks chose;
+  and when a task chooses another branch that exists, or comes back from the archive (`lands_on`);
 - when the workspace is adopted, for each project, so also for those from before the protection (`start`);
 - again at a sweep (`retry`), when the forge refused it or did not answer, or when it was last given `CHECK_EVERY` ago: a
   protection somebody changed on the forge comes back.
+
+A step that fails before its records are stored leaves nothing to try again. So it is kept (`_missed`), each project it is
+about says so (`problems`), and the next sweep reads the projects and their tasks again. A sweep does that each
+`CHECK_EVERY` too, whatever was missed.
 
 The record is written before the forge is asked: `source_control` reads it to refuse a write on such a branch
 (`DocumentLandingBranches.lands_on`), whatever the forge says. A record stays while its project names the repository. The
@@ -41,6 +45,10 @@ log = logging.getLogger(__name__)
 
 CHECK_EVERY = timedelta(hours=1)
 UNKNOWN = "The forge gave no answer that can be read."
+MISSED = (
+    "The branches of {repository} where the project's tasks land could not be checked, so one of them may not be protected "
+    "on the forge."
+)
 
 
 class LandingBranches:
@@ -59,20 +67,23 @@ class LandingBranches:
         self._check_every = check_every
         self._lock = asyncio.Lock()
         self._pending: set[asyncio.Task[None]] = set()
+        # The projects a step failed for since the last one that read them all; None: every one.
+        self._missed: set[int | None] = set()
+        self._followed_at: datetime | None = None
 
     # What it hears
 
     def start(self) -> None:
-        """Each project of the workspace, with the branches its open tasks chose, in the background."""
-        self._spawn(self._follow(tasks_too=True, again=True))
+        """Each project of the workspace, in the background: the forge is asked for each branch again."""
+        self._spawn(self._follow_now(again=True))
 
     def projects_changed(self) -> None:
         """A project was made, changed or deleted."""
-        self._spawn(self._follow())
+        self._spawn(self._follow_now())
 
     def lands_on(self, project_id: int, branch: str) -> None:
         """A task of the project chose to land on `branch`, which exists."""
-        self._spawn(self._chosen(project_id, branch))
+        self._spawn(self._chosen(project_id, branch), project_id)
 
     def sweep(self) -> None:
         """`retry` in the background, unless the forge still works on an earlier one."""
@@ -82,19 +93,31 @@ class LandingBranches:
     # Reads
 
     async def problems(self) -> dict[int, str]:
-        """By project, why a branch its tasks land on is not protected; a project not named has each one protected, or
-        waits for its first try."""
+        """By project, why a branch its tasks land on is not protected, or may not be; a project not named has each one
+        protected, or waits for its first try."""
         found: dict[int, list[str]] = {}
         for record in sorted(await self._records.all(), key=lambda r: r.chosen or ""):
             if record.error:
                 found.setdefault(record.project_id, []).append(record.error)
+        if self._missed:
+            for project_id, (repository, _) in (await self._places.projects()).items():
+                if repository and self._missed & {project_id, None}:
+                    said = MISSED.format(repository=repository)
+                    found.setdefault(project_id, []).append(said)
         return {project: " ".join(errors) for project, errors in found.items()}
 
     # Work
 
     async def retry(self) -> int:
-        """Protects again each branch that has no protection, or whose last check is old. How many it asked for."""
+        """Protects again each branch that has no protection, or whose last check is old. How many it asked for. When a
+        step failed, or the last full read is old, it reads the projects and their tasks again first."""
         async with self._lock:
+            if (
+                self._missed
+                or self._followed_at is None
+                or self._clock() - self._followed_at >= self._check_every
+            ):
+                return await self._follow()
             return await self._protect_all(await self._records.all())
 
     async def settled(self) -> None:
@@ -102,29 +125,32 @@ class LandingBranches:
         while pending := [task for task in self._pending if not task.done()]:
             await asyncio.gather(*pending, return_exceptions=True)
 
-    async def _follow(self, tasks_too: bool = False, again: bool = False) -> None:
-        """The records follow the projects: those of a repository a project no longer names go, each project's default
-        branch gets one, and with `tasks_too` each branch its open tasks chose. Then the forge protects what it does
-        not protect yet (`again`: each one)."""
+    async def _follow_now(self, again: bool = False) -> None:
         async with self._lock:
-            places = await self._places.projects()
-            chosen = await self._places.chosen_branches() if tasks_too else {}
-            kept: list[LandingBranch] = []
-            for record in await self._records.all():
-                repository, _ = places.get(record.project_id, (None, None))
-                if (
-                    repository is None
-                    or repository.lower() != record.repository.lower()
-                ):
-                    await self._records.delete(record)
-                else:
-                    kept.append(record)
-            for project_id, (repository, default) in sorted(places.items()):
-                if repository is None:
-                    continue
-                branches = [default, *chosen.get(project_id, ())]
-                kept = await self._with(kept, project_id, repository, branches)
-            await self._protect_all(kept, again)
+            await self._follow(again)
+
+    async def _follow(self, again: bool = False) -> int:
+        """The records follow the projects: those of a repository a project no longer names go, and each project's
+        default branch gets one, and each branch its open tasks chose. Then the forge protects what it does not protect
+        yet (`again`: each one). How many it asked for."""
+        places = await self._places.projects()
+        chosen = await self._places.chosen_branches()
+        kept: list[LandingBranch] = []
+        for record in await self._records.all():
+            repository, _ = places.get(record.project_id, (None, None))
+            if repository is None or repository.lower() != record.repository.lower():
+                await self._records.delete(record)
+            else:
+                kept.append(record)
+        for project_id, (repository, default) in sorted(places.items()):
+            if repository is None:
+                continue
+            branches = [default, *chosen.get(project_id, ())]
+            kept = await self._with(kept, project_id, repository, branches)
+        # Each one has its record now: a retry finds it, whatever the forge says.
+        self._missed.clear()
+        self._followed_at = self._clock()
+        return await self._protect_all(kept, again)
 
     async def _chosen(self, project_id: int, branch: str) -> None:
         async with self._lock:
@@ -165,6 +191,14 @@ class LandingBranches:
                 except LandingBranchChanged:
                     log.info(
                         "the landing branch %s of project %s changed: the next sweep reads it again",
+                        record.chosen,
+                        record.project_id,
+                    )
+                except Exception:
+                    # Its answer is not stored: the record says nothing of it.
+                    self._missed.add(record.project_id)
+                    log.exception(
+                        "the protection of %s of project %s was not recorded: the next sweep tries again",
                         record.chosen,
                         record.project_id,
                     )
@@ -218,15 +252,21 @@ class LandingBranches:
 
     # Background
 
-    def _spawn(self, work: Coroutine[Any, Any, object]) -> None:
-        task = asyncio.create_task(self._quietly(work))
+    def _spawn(
+        self, work: Coroutine[Any, Any, object], project_id: int | None = None
+    ) -> None:
+        """`work` in the background; `project_id`: the project it is about, None for all."""
+        task = asyncio.create_task(self._quietly(work, project_id))
         self._pending.add(task)
         task.add_done_callback(self._pending.discard)
 
-    async def _quietly(self, work: Coroutine[Any, Any, object]) -> None:
+    async def _quietly(
+        self, work: Coroutine[Any, Any, object], project_id: int | None
+    ) -> None:
         try:
             await work
         except Exception:
+            self._missed.add(project_id)
             log.exception(
                 "the landing branches were not followed: the next sweep tries again"
             )

@@ -24,6 +24,8 @@ APPROVE = "approve"  # `approve:<column>`: a move over a gate approves a stage (
 LAND = "land"  # a step, or a move, that lands the task
 # The steps that need the right to land, which is the right to merge into the task's repository.
 _LANDS = (LAND, "landing", "git")
+# The calls of the work API that land a task, discard its landing, or open its pull request again: each one a POST.
+LANDING_ROUTES = ("/land", "/landing/discard", "/pull-request")
 NOT_YOURS = "Request {id} is {person}'s to settle: only they settle it."
 LACKS = "{who} doesn't hold the right it needs ({right})"
 NEEDS = "Request {id} needs a right {person} doesn't hold ({steps}): one of the project's request approvers settles it."
@@ -130,11 +132,16 @@ async def lacking(
 
 
 def right_named(step: str) -> str:
-    """The right `step` needs, in the words of a refusal: a step that lands needs the right to merge."""
+    """The right `step` needs, in the words of a refusal: a step that lands needs the right to merge, or an
+    administrator's approval when there is no repository to merge into."""
+    route = step.partition("?")[0].rstrip("/")
     if step.split(":", 1)[0] in _LANDS or (
-        step.startswith("api:") and step.endswith("/land")
+        route.startswith("api:POST ") and route.endswith(LANDING_ROUTES)
     ):
-        return f"{step}: the right to merge into the task's repository, source_control:Merge"
+        return (
+            f"{step}: the right to merge into the task's repository, source_control:Merge, or work:ApproveStage "
+            "when its project names no repository"
+        )
     return step
 
 

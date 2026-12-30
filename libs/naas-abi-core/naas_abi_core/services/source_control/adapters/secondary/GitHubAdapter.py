@@ -237,18 +237,43 @@ class _Response:
         self.headers = headers
 
 
+# The other settings of a protection that its PUT takes, each on or off.
+_FLAGS = (
+    "required_linear_history",
+    "required_conversation_resolution",
+    "lock_branch",
+    "block_creations",
+    "allow_fork_syncing",
+)
+# Those that open the branch to who may write in the repository: never kept for
+# the service only.
+_OPENINGS = ("allow_force_pushes", "allow_deletions")
+
+
 def _enabled(setting: Any) -> bool:
     return isinstance(setting, dict) and bool(setting.get("enabled"))
 
 
 def _status_checks(checks: Any) -> dict | None:
     """The checks of a protection as its PUT takes them; None: none required."""
-    if not isinstance(checks, dict) or not checks.get("contexts"):
+    if not isinstance(checks, dict):
         return None
-    return {
-        "strict": bool(checks.get("strict")),
-        "contexts": [str(c) for c in checks["contexts"]],
-    }
+    strict = bool(checks.get("strict"))
+    if pinned := [c for c in checks.get("checks") or [] if isinstance(c, dict)]:
+        # Each with the App that must give it (-1: any App may).
+        return {
+            "strict": strict,
+            "checks": [
+                {
+                    "context": str(c.get("context")),
+                    "app_id": -1 if c.get("app_id") is None else c["app_id"],
+                }
+                for c in pinned
+            ],
+        }
+    names = [str(c) for c in checks.get("contexts") or []]
+    # Strict with no check still asks for a branch that is up to date.
+    return {"strict": strict, "contexts": names} if names or strict else None
 
 
 def _names(found: Any, key: str) -> list[str]:
@@ -268,23 +293,25 @@ def _restrictions(found: Any) -> dict[str, list[str]] | None:
 
 def _reviews(reviews: Any) -> dict | None:
     """The reviews of a protection as its PUT takes them; None: none required.
-    What a GET gives beside them (URLs) is no field of the PUT."""
+    What a GET gives beside them (URLs) is no field of the PUT. No approval
+    required is still a pull request required."""
     if not isinstance(reviews, dict):
         return None
-    kept = {
+    count = int(reviews.get("required_approving_review_count") or 0)
+    kept: dict[str, Any] = {"required_approving_review_count": count}
+    kept |= {
         key: reviews[key]
         for key in (
             "dismiss_stale_reviews",
             "require_code_owner_reviews",
             "require_last_push_approval",
-            "required_approving_review_count",
         )
         if reviews.get(key)
     }
     for key in ("dismissal_restrictions", "bypass_pull_request_allowances"):
         if (names := _restrictions(reviews.get(key))) is not None:
             kept[key] = names
-    return kept or None
+    return kept
 
 
 class GitHubAdapter(ISourceControlAdapter):
@@ -1531,7 +1558,11 @@ class GitHubAdapter(ISourceControlAdapter):
             checks = {"strict": False, "contexts": list(required_checks)}
         reviews = old.get("required_pull_request_reviews")
         if required_approvals is not None:
-            reviews = {"required_approving_review_count": int(required_approvals)}
+            reviews = (
+                {"required_approving_review_count": int(required_approvals)}
+                if required_approvals
+                else None
+            )
         restrictions = _restrictions(old.get("restrictions"))
         if service_only:
             restrictions = {"users": [], "teams": [], "apps": []}
@@ -1540,6 +1571,7 @@ class GitHubAdapter(ISourceControlAdapter):
             else:
                 restrictions["users"] = [self._own_login()]
         enforced = service_only or _enabled(old.get("enforce_admins"))
+        kept = _FLAGS if service_only else (*_FLAGS, *_OPENINGS)
         self._on(
             "PUT",
             repo_id,
@@ -1549,14 +1581,7 @@ class GitHubAdapter(ISourceControlAdapter):
                 "enforce_admins": enforced or None,
                 "required_pull_request_reviews": _reviews(reviews),
                 "restrictions": restrictions,
-                **{
-                    rule: True
-                    for rule in (
-                        "required_linear_history",
-                        "required_conversation_resolution",
-                    )
-                    if _enabled(old.get(rule))
-                },
+                **{rule: True for rule in kept if _enabled(old.get(rule))},
             },
             not_found=BranchNotFoundError,
         )

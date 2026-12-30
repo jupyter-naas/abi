@@ -44,6 +44,9 @@ pytestmark = pytest.mark.anyio
         ("api:POST /api/work/tasks/4/runs/r1/stop", "work:StopRun"),
         ("api:PATCH /api/work/tasks/4", "work:UpdateTask"),
         ("git:push", "work:LandTask"),
+        ("api:POST /api/work/tasks/4/land", "work:LandTask"),
+        ("api:POST /api/work/tasks/4/landing/discard", "work:LandTask"),
+        ("api:POST /api/work/tasks/4/pull-request", "work:LandTask"),
     ],
 )
 def test_each_step_needs_its_right(step, action):

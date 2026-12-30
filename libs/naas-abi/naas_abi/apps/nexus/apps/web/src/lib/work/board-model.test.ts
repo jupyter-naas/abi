@@ -304,6 +304,17 @@ describe('needsYou', () => {
     expect(lacks(['LandTask'], 'qa', false)).toBe('ApproveStage');
   });
 
+  it('asks for no right to merge where the task lands nothing, over an edge of agents into Done', () => {
+    const agents: WorkflowDefinition = {
+      ...STANDARD,
+      columns: STANDARD.columns.map((c) => (c.id === 'done' ? { ...c, lands: true } : c)),
+      edges: STANDARD.edges.map((e) => (e.to === 'done' ? { ...e, by: 'agents' as const } : e)),
+    };
+    // `lands` is false in a project that names no repository.
+    expect(moveLacks(['MoveTask'], agents, { stage: 'qa', lands: false }, 'done')).toBeNull();
+    expect(moveLacks(['MoveTask'], agents, { stage: 'qa', lands: true }, 'done')).toBe('LandTask');
+  });
+
   it('waits for you in a column with no agent, or at an edge of you before the build', () => {
     expect(needsYou(task(1, { stage: 'ready' }), STANDARD)).toEqual({ kind: 'gate', text: 'Waiting for you in Ready.' });
     expect(needsYou(task(1, { stage: 'ready' }), STANDARD, { allowed: ['MoveTask'] })?.kind).toBe('gate');

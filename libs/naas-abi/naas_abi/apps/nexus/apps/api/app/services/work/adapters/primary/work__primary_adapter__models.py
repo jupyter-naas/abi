@@ -234,8 +234,8 @@ class TaskResponse(_Response):
     edits: dict[str, int]
     lands: bool | None = Field(
         default=None,
-        description="Its landing is on and it has not landed: in a project with a repository, "
-        "a move into the column that lands lands it, which needs `LandTask` in `allowed`. "
+        description="A move into the column that lands lands it, which needs `LandTask` in "
+        "`allowed`: its landing is on, it has not landed, and its project names a repository. "
         "null: the engine does not say.",
     )
     allowed: list[str] | None = Field(

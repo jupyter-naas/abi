@@ -883,14 +883,14 @@ its reason in Nexus), never after, and the refusal names the right to merge and 
 | The task | What the move into the column that lands needs |
 |---|---|
 | It lands in a repository | `MoveTask`, `LandTask`, `source_control:Merge` |
-| Its project names no repository, its landing is off, or it is made in the column | `ApproveStage` (admin), as any gate |
-| It landed already | `MoveTask` |
+| Its project names no repository, its landing is off, it landed already, or it is made in the column | `MoveTask`, and `ApproveStage` (admin) when the move goes over a gate of a person, as any gate |
 
 No other way goes around it: see "Protection of the landing branches".  Each landing records whom it acts for (`TaskLanding.acting_for`,
 from `runs.Acting`, bound by `CallActing` to the call's user). After a restart, a landing that waited for the checks of
 its pull request goes on as the engine acting for that person (`on_behalf_of`): their rights decide, and a person who
 is no longer active is refused. One with no person fails, for a Retry. A move into Done of a task that landed already
-lands nothing, and needs no `LandTask`.
+lands nothing, and needs no `LandTask`. `Task.lands` says whether the move would land the task, so a page asks for the
+same right as the service.
 
 **Protection of the landing branches** (`protection/`). A landing is a merge that ABI's own forge account makes for a
 person who may merge. So nobody else pushes to a branch where tasks land, or merges into it on the forge, an
@@ -906,15 +906,20 @@ administrator of the repository neither: people merge in the Code app or in Work
   Code app, NATS, the SDK, an API key, an agent. The platform's own publishing (Slides, Documents, Apps) runs as `api`
   or `engine`, which hold that right. While the forge has not named a repository's default branch, each branch may be
   the one; when the records can't be read, the write is refused for now (503).
-- *When*: a project gets its repository or another branch, a task chooses a branch, and each adoption of the
-  workspace, so a project from before gets its protection at the first start. The record is stored before the forge is
-  asked, in the background: no move waits for it.
-- *When it fails*, the project says it (`Project.unprotected`, the Projects page), and each sweep tries again. A branch
-  that has its protection is checked again each hour (`CHECK_EVERY`), so what somebody took off comes back.
+- *When*: a project gets its repository or another branch (with the branches its open tasks chose), a task chooses a
+  branch or comes back from the archive, and each adoption of the workspace, so a project from before gets its
+  protection at the first start. The record is stored before the forge is asked, in the background: no move waits for it.
+- *When it fails*, the project says it (`Project.unprotected`, the Projects page), and each sweep tries again. A failure
+  before the record is stored (the document service is away) is one too: the project says that its branches could not be
+  checked, and the next sweep reads the projects and their tasks again. Until then `source_control` doesn't know a new
+  branch. A branch that has its protection is checked again each hour (`CHECK_EVERY`), with a full read of the projects
+  and the tasks, so what somebody took off comes back.
 - A project that leaves its repository, or is deleted, gives up its records. The protection on the forge stays: a
   forge administrator removes it there.
 
 Limits:
+- The approvals and the checks that a protection asks for hold for ABI's own merge too: a landing waits for them on the
+  forge, and fails without them. `service_only` never lets ABI's account go around them.
 - GitHub with `auth: app`: an agent's token is a token of the App, which is the account the protection lets through.
   So there GitHub does not stop a push of an agent to a landing branch. Use a forge where people and agents have their
   own accounts (Forgejo, GitLab) when that matters.

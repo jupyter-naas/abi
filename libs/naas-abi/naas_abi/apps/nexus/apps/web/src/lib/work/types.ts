@@ -108,8 +108,8 @@ export interface Task {
   /** How many times each text field was edited: what an edit of it starts from. */
   edits: Record<string, number>;
   /**
-   * Its landing is on and it has not landed: a move into the column that lands lands it. null, or
-   * left out: the engine does not say.
+   * A move into the column that lands lands it: its landing is on, it has not landed, and its
+   * project names a repository. null, or left out: the engine does not say.
    */
   lands?: boolean | null;
   /**

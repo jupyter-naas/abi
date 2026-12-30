@@ -646,6 +646,7 @@ def _follow_branches(
     board.on_create(chosen)
     board.on_target(chosen)
     board.on_landing_choice(chosen)
+    board.on_unarchive(chosen)
 
 
 def _follow_landing(

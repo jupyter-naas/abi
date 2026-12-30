@@ -31,7 +31,7 @@ removes a repository irreversibly (RepoNotFoundError when missing; Forgejo
 `set_branch_protection(repo_id=..., branch=..., required_approvals=None,
 required_checks=None, service_only=False)` makes the protection of a branch, or
 changes the one it has: safe to repeat. None keeps the approvals or the checks
-that the protection has. `service_only`: only the forge account of the adapter
+that the protection has, and each other thing that it asks for. `service_only`: only the forge account of the adapter
 pushes to the branch and merges into it, administrators of the repository too;
 a call without it never takes it off. Over NATS, `keep_approvals` and
 `keep_checks` say None, so a request of an older client keeps its meaning.
@@ -281,7 +281,9 @@ Actions by resource (the NATS subject is the operation under
   write there is a landing with no pull request. A caller who may merge is not
   asked about (one more check, no read). When the work service can't say it, the write is
   refused for now (503), never let through. Nexus's own publishing calls as
-  `api`, which may merge. A NATS facade does not check: the owner does.
+  `api`, which may merge. A NATS facade does not check: the owner does. A write
+  names its branch without `refs/`: a forge may read `refs/heads/main` as
+  `main`.
 - **The principal is the call's**, never a request field: the call's user, or the
   actor when the call is on behalf of no one. `ensure_user` binds the forge user to
   it (`ISourceControlAdapter.find_user`, persisted by Forgejo in the user's local
@@ -418,11 +420,15 @@ in its message.
   (see "GitLab adapter").
 - Forgejo: `set_branch_protection` changes the rule named as the branch
   (`PATCH /branch_protections/{name}`) when there is one, else makes it (a
-  second `POST` is a 403 "Branch protection already exist"). `service_only`
+  second `POST` is a 403 "Branch protection already exist"). A branch that a
+  pattern rule holds (`release/*`) gets its own rule, which wins over the
+  pattern: it starts with all that the pattern asks for (approvals, checks,
+  files). A later change of the pattern does not reach it. `service_only`
   puts the token's account (`GET /user`) alone on the push and merge
   whitelists, with `apply_to_admins`. Verified on Forgejo 9.0.3 and 11.0.16: a
   write collaborator's commit, push and merge are then refused, the account's
-  own pass, and the other branches stay open.
+  own pass, and the other branches stay open. The approvals that the rule asks
+  for hold for the account's own merge too.
 - LocalGit: no proposals, no checks, no workflow runs and no repository tokens.
   A write checks its branch out and puts HEAD back on the branch it was on (the
   default branch), so a read with no ref reads the default branch. A write
@@ -698,7 +704,7 @@ source_control:
 | `submit_review` | `POST /pulls/{n}/reviews` with `APPROVE`, `REQUEST_CHANGES` or `COMMENT`. 422 "Can not approve your own pull request": `AccessDeniedError` with that reason |
 | `list_checks` | On the head commit: `GET /commits/{sha}/check-runs` (not completed: pending; success, neutral, skipped: success, `conclusion` the forge's word; else failure) and `GET /commits/{sha}/status` (success; pending; failure or error: failure) |
 | `list_workflow_runs` | `GET /actions/runs?per_page=<limit>` (`status`: the conclusion once completed; `workflow_id`: the workflow file) |
-| `set_branch_protection` | `GET`, then `PUT /branches/{b}/protection` (required approving reviews, required status check contexts; `service_only`: `restrictions` to the token's user or the App, and `enforce_admins`). The `PUT` replaces the whole protection, so what the call does not name is sent as it was read. Only a repository of an organization takes `restrictions`: else GitHub's refusal is the error. 403 on a plan without protection: `AccessDeniedError` with GitHub's reason |
+| `set_branch_protection` | `GET`, then `PUT /branches/{b}/protection` (required approving reviews, required status check contexts; `service_only`: `restrictions` to the token's user or the App, and `enforce_admins`). The `PUT` replaces the whole protection, so what the call does not name is sent as it was read: a pull request required with 0 approvals, the App of each check, `lock_branch`, `block_creations`. `service_only` does not keep `allow_force_pushes` and `allow_deletions`: they are for each writer. With `enforce_admins`, the approvals and the checks required, and a lock, stop ABI's own merge until they are met or taken off: ABI gets no bypass. Only a repository of an organization takes `restrictions`: else GitHub's refusal is the error. 403 on a plan without protection: `AccessDeniedError` with GitHub's reason |
 | `merge` | `GET /pulls/{n}` (not open: `MergeBlockedError`; another head: `ProposalHeadChangedError`), then `PUT /pulls/{n}/merge` with `merge_method` (`merge`, `squash`, `rebase`) and `sha` = `head_sha`. 409: `ProposalHeadChangedError`. 405: nothing merged; `GET /pulls/{n}` again: another head is `ProposalHeadChangedError`, `mergeable` false is `MergeConflictError`. Else, for the 405s that GitHub gives while it still works on a push ("Base branch was modified. Review and try the merge again.", "Pull Request is not mergeable"; `_MERGE_RETRY_REASONS`), the same merge (still pinned to `head_sha`) after 0.5, 1, 2 and 4 seconds (`MERGE_RETRY_WAITS`). After the last wait, or for any other 405 (a branch rule): `MergeBlockedError` with GitHub's reason. Live, the merge pinned to the head read before a push got 405 "Pull Request is not mergeable", and the read after it showed the new head |
 | `mint_repo_token` | `auth: app`: `POST /app/installations/{id}/access_tokens` with `repositories: [<name>]` and `permissions: {contents: <read or write>, metadata: read}`; username `x-access-token`; `expires_at` is GitHub's (1 hour at most, whatever `ttl_seconds`). `auth: token`: `NotImplementedError` (the sandbox gets the one token through the secret grant) |
 | `revoke_repo_token` | `auth: app`: `GET /installation/repositories` with that token (401, or another repository: nothing to revoke), then `DELETE /installation/token` with it (401: revoked already). `auth: token`: `NotImplementedError` |
@@ -817,7 +823,10 @@ GitLab limits:
   Maintainers pass (GitLab names one account only on Premium). Another one is deleted and
   made again; when GitLab refuses the new one (429, 5xx, a network error),
   the adapter tries once to put the old one back, then raises the first
-  error. GitLab cannot require named checks: with `required_checks` the
+  error. The one made keeps the approval of the code owners, and each approval
+  rule that names the branch is linked to it again (the `DELETE` unlinks them):
+  a rule that GitLab refuses to link is the error, and a maintainer links it by
+  hand. GitLab cannot require named checks: with `required_checks` the
   adapter turns on the project setting `only_allow_merge_if_pipeline_succeeds`
   (project-wide; an empty list leaves it as it is). `required_approvals` above
   0 is an approval rule (`abi <branch>`, `/projects/{id}/approval_rules`),

@@ -10,6 +10,7 @@ from naas_abi_core.services.work.protection.adapters.secondary.in_memory_landing
 from naas_abi_core.services.work.protection.domain.models import ProtectionFailed
 from naas_abi_core.services.work.protection.domain.service import (
     CHECK_EVERY,
+    MISSED,
     UNKNOWN,
     LandingBranches,
 )
@@ -232,3 +233,122 @@ async def test_the_caller_does_not_wait_for_the_forge(world):
     answered.set()
     await world.branches.settled()
     assert world.forge.asked == [("acme/web", "main")]
+
+
+async def one_sweep(world) -> None:
+    world.now += timedelta(seconds=1)  # long before a check is due again
+    world.branches.sweep()
+    await world.branches.settled()
+
+
+@pytest.mark.parametrize("broken", ["records.save", "records.all", "places.projects"])
+@pytest.mark.parametrize("step", ["start", "projects_changed", "lands_on"])
+async def test_a_step_the_store_failed_is_said_and_done_at_the_next_sweep(
+    world, monkeypatch, broken, step
+):
+    world.places.named = {1: ("acme/web", "main"), 2: (None, None), 3: ("acme/a", "x")}
+    world.places.chosen = {1: ["release"]}
+    place, name = broken.split(".")
+    if (broken, step) == ("records.all", "lands_on"):
+        name = "of_project"  # what this step reads
+
+    async def away(*_):
+        raise OSError("the document service is away")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(getattr(world, place), name, away)
+        if step == "lands_on":
+            world.branches.lands_on(1, "release")
+        else:
+            getattr(world.branches, step)()
+        await world.branches.settled()
+    assert world.forge.asked == []
+
+    said = await world.branches.problems()
+    assert said[1] == MISSED.format(repository="acme/web")
+    # A step of one project says nothing of the others; one with no repository lands nowhere.
+    assert set(said) == ({1} if step == "lands_on" else {1, 3})
+
+    await one_sweep(world)
+    asked = [("acme/a", "x"), ("acme/web", "main"), ("acme/web", "release")]
+    assert sorted(world.forge.asked) == asked
+    assert await world.branches.problems() == {}
+    await one_sweep(world)
+    assert len(world.forge.asked) == 3  # nothing left to do
+
+
+async def test_a_sweep_that_fails_too_is_tried_again(world, monkeypatch):
+    world.places.named = {1: ("acme/web", "main")}
+
+    async def away(*_):
+        raise OSError("the document service is away")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(world.records, "save", away)
+        world.branches.projects_changed()
+        await world.branches.settled()
+        await one_sweep(world)
+    assert 1 in await world.branches.problems()
+    await one_sweep(world)
+    assert world.forge.asked == [("acme/web", "main")]
+    assert await world.branches.problems() == {}
+
+
+async def test_an_answer_of_the_forge_that_is_not_stored_is_asked_again(
+    world, monkeypatch
+):
+    world.places.named = {1: ("acme/web", "main"), 2: ("acme/api", "main")}
+    save = world.records.save
+
+    async def lost(record):
+        if record.project_id == 1 and record.checked_at is not None:
+            raise OSError("the document service is away")
+        return await save(record)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(world.records, "save", lost)
+        world.branches.projects_changed()
+        await world.branches.settled()
+    assert len(world.forge.asked) == 2  # the other project has its protection
+    assert set(await world.branches.problems()) == {1}
+    await one_sweep(world)
+    assert world.forge.asked[2:] == [("acme/web", "main")]
+    assert await world.branches.problems() == {}
+
+
+async def test_a_project_that_gets_its_repository_after_a_task_chose_a_branch(world):
+    world.places.named = {1: (None, None)}
+    world.places.chosen = {1: ["release"]}
+    world.branches.lands_on(1, "release")
+    await world.branches.settled()
+    assert world.forge.asked == []
+
+    world.places.named = {1: ("acme/web", "main")}
+    world.branches.projects_changed()
+    await world.branches.settled()
+    assert world.forge.asked == [("acme/web", "main"), ("acme/web", "release")]
+
+
+async def test_a_project_that_changes_its_repository_keeps_the_branches_chosen(world):
+    world.places.named = {1: ("acme/web", "main")}
+    world.places.chosen = {1: ["release"]}
+    world.branches.projects_changed()
+    await world.branches.settled()
+
+    world.places.named = {1: ("acme/api", "main")}
+    world.branches.projects_changed()
+    await world.branches.settled()
+    assert world.forge.asked[2:] == [("acme/api", "main"), ("acme/api", "release")]
+    assert await world.names() == [(1, "acme/api", "main"), (1, "acme/api", "release")]
+
+
+async def test_a_sweep_finds_a_branch_nobody_told_of(world):
+    world.places.named = {1: ("acme/web", "main")}
+    world.branches.start()
+    await world.branches.settled()
+    world.places.chosen = {1: ["release"]}
+    await one_sweep(world)
+    assert len(world.forge.asked) == 1
+    world.now += CHECK_EVERY
+    await one_sweep(world)
+    assert ("acme/web", "release") in world.forge.asked

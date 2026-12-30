@@ -119,6 +119,9 @@ from naas_abi_core.services.work.host.landing_rules import (
 from naas_abi_core.services.work.host.landing_rules import (
     lands_on_entering as _lands_on_entering,
 )
+from naas_abi_core.services.work.host.landing_rules import (
+    says_it_lands as _says_it_lands,
+)
 from naas_abi_core.services.work.host.lease import LEASE_SECONDS
 from naas_abi_core.services.work.host.run_events import RunEventStream, replay_from
 from naas_abi_core.services.work.iam_catalog import (
@@ -1454,14 +1457,15 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 tasks = await (
                     work.board.archived() if archived else work.board.tasks()
                 )
-            return [
+            wanted = [
                 t
                 for t in tasks
                 if (project_id is None or t.project_id == project_id)
                 and (stage is None or t.stage == stage)
             ]
+            return wanted, {p.id: p for p in await work.projects.projects()}
 
-        tasks = self._in(workspace_id, read)
+        tasks, projects = self._in(workspace_id, read)
         seen = self._filter(
             "ListTasks",
             tasks,
@@ -1490,7 +1494,10 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 )
 
             states = self._in(workspace_id, read_states)
-        return Board(tuple(_task(t, workspace_id) for t in seen), states)
+        return Board(
+            tuple(_task(t, workspace_id, _says_it_lands(t, projects)) for t in seen),
+            states,
+        )
 
     def get_task(self, task_id: int) -> TaskDetail:
         card, workspace = self._task_place(task_id)
@@ -1516,7 +1523,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
 
         view, notes, files, links, places, history, sessions = self._in(workspace, read)
         return TaskDetail(
-            _task(view, workspace),
+            self._shown(view, workspace),
             tuple(_note(n) for n in notes),
             tuple(_file(f) for f in files),
             tuple(self._link(link, places) for link in links),
@@ -1577,7 +1584,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 "The idempotency key names a task of another project: use another key."
             )
         self._record("create_task", workspace, project=project_id, task=created.id)
-        return _task(created, workspace)
+        return self._shown(created, workspace)
 
     def update_task(self, task_id: int, changes: TaskChanges) -> Task:
         card, workspace = self._task_place(task_id)
@@ -1597,7 +1604,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
             ),
         )
         self._record("update_task", workspace, project=card.project_id, task=task_id)
-        return _task(updated, workspace)
+        return self._shown(updated, workspace)
 
     def move_task(self, task_id: int, stage: str, before: int | None = None) -> Task:
         card, workspace = self._task_place(task_id)
@@ -1636,7 +1643,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
             source=current,
             target=stage,
         )
-        return _task(moved, workspace)
+        return self._shown(moved, workspace)
 
     def approve_stage(self, task_id: int, stage: str | None = None) -> Task:
         card, workspace = self._task_place(task_id)
@@ -1693,7 +1700,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
             source=source,
             target=moved.stage,
         )
-        return _task(moved, workspace)
+        return self._shown(moved, workspace)
 
     def archive_task(self, task_id: int) -> Task:
         return self._archive(task_id, "archive_task", True)
@@ -1714,7 +1721,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
             lambda: self._task_version(task_id),
         )
         self._record(action, workspace, project=card.project_id, task=task_id)
-        return _task(done, workspace)
+        return self._shown(done, workspace)
 
     def delete_task(self, task_id: int) -> None:
         card, workspace = self._task_place(task_id)
@@ -1841,7 +1848,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 note=note.id,
                 target=moved.stage,
             )
-        return SentBack(_note(note), _task(moved, workspace), repeated)
+        return SentBack(_note(note), self._shown(moved, workspace), repeated)
 
     def add_file(self, task_id: int, name: str, content_type: str, data: bytes) -> File:
         card, workspace = self._task_place(task_id)
@@ -3179,6 +3186,17 @@ class WorkService(CoordinatorOperations, ServiceBase):
             raise WorkNotFound(f"No project {project_id}")
         return workspace
 
+    def _shown(self, task: board_models.Task, workspace: str) -> Task:
+        """The task as the service gives it. When its project can't be read, it does not say whether it lands: a write
+        that was done is never an error for that."""
+        lands: bool | None = None
+        with contextlib.suppress(Exception):
+            project = self._in(
+                workspace, lambda work: work.projects.project(task.project_id)
+            )
+            lands = _says_it_lands(task, {project.id: project})
+        return _task(task, workspace, lands)
+
     def _task_place(self, task_id: int) -> tuple[board_models.Task, str]:
         """The task's stored card and its project's workspace."""
 
@@ -3633,7 +3651,7 @@ def _pull_request(record: run_models.PullRequestRecord) -> PullRequest:
     )
 
 
-def _task(task: board_models.Task, workspace: str) -> Task:
+def _task(task: board_models.Task, workspace: str, lands: bool | None) -> Task:
     return Task(
         id=task.id,
         project_id=task.project_id,
@@ -3655,7 +3673,7 @@ def _task(task: board_models.Task, workspace: str) -> Task:
         idempotency_key=task.idempotency_key,
         version=task.version,
         edits=dict(task.edits),
-        lands=task.lands and not task.landed,
+        lands=lands,
     )
 
 

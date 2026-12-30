@@ -1633,8 +1633,11 @@ def test_set_branch_protection_for_the_service_only_keeps_reviews_and_checks() -
         "required_status_checks": {
             "url": "u",
             "strict": True,
-            "contexts": ["ci/a"],
-            "checks": [{"context": "ci/a", "app_id": 1}],
+            "contexts": ["ci/a", "ci/b"],
+            "checks": [
+                {"context": "ci/a", "app_id": 1},
+                {"context": "ci/b", "app_id": None},
+            ],
         },
         "enforce_admins": {"url": "u", "enabled": False},
         "required_pull_request_reviews": {
@@ -1646,6 +1649,11 @@ def test_set_branch_protection_for_the_service_only_keeps_reviews_and_checks() -
         },
         "restrictions": {"users": [{"login": "mia"}], "teams": [{"slug": "web"}]},
         "required_linear_history": {"enabled": True},
+        "lock_branch": {"enabled": True},
+        "block_creations": {"enabled": True},
+        "allow_fork_syncing": {"enabled": False},
+        "allow_force_pushes": {"enabled": True},
+        "allow_deletions": {"enabled": True},
     }
     session = (
         FakeSession()
@@ -1657,7 +1665,14 @@ def test_set_branch_protection_for_the_service_only_keeps_reviews_and_checks() -
         repo_id="o/r", branch="main", service_only=True
     )
     assert session.find("PUT", _PROTECTION)["json"] == {
-        "required_status_checks": {"strict": True, "contexts": ["ci/a"]},
+        # Each check keeps the App that must give it.
+        "required_status_checks": {
+            "strict": True,
+            "checks": [
+                {"context": "ci/a", "app_id": 1},
+                {"context": "ci/b", "app_id": -1},
+            ],
+        },
         "enforce_admins": True,
         "required_pull_request_reviews": {
             "dismiss_stale_reviews": True,
@@ -1666,7 +1681,39 @@ def test_set_branch_protection_for_the_service_only_keeps_reviews_and_checks() -
         },
         "restrictions": {"users": ["abi-bot"], "teams": [], "apps": []},
         "required_linear_history": True,
+        "lock_branch": True,
+        "block_creations": True,
+        # No force push and no deletion: they are for each writer.
     }
+
+
+@pytest.mark.parametrize(
+    ("asked", "kept"),
+    [
+        ({}, {"required_approving_review_count": 0}),
+        ({"required_approvals": 0}, None),
+    ],
+)
+def test_a_pull_request_with_no_approval_stays_required(asked, kept) -> None:
+    old = {
+        "required_pull_request_reviews": {
+            "url": "u",
+            "dismiss_stale_reviews": False,
+            "required_approving_review_count": 0,
+        },
+        "allow_force_pushes": {"enabled": True},
+    }
+    session = (
+        FakeSession()
+        .on("GET", _PROTECTION, FakeResponse(200, old))
+        .on("PUT", _PROTECTION, FakeResponse(200, {}))
+    )
+    _adapter(session).set_branch_protection(
+        repo_id="o/r", branch="main", required_checks=["ci/a"], **asked
+    )
+    sent = session.find("PUT", _PROTECTION)["json"]
+    assert sent["required_pull_request_reviews"] == kept
+    assert sent["allow_force_pushes"] is True  # the call does not say
 
 
 def test_set_branch_protection_keeps_who_may_push_when_it_does_not_say() -> None:

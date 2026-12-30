@@ -27,6 +27,7 @@ from naas_abi_core.engine.call_context import (
     as_service_account,
 )
 from naas_abi_core.services.iam.names import resource_name
+from naas_abi_core.services.work.approvers import LANDING_ROUTES
 from naas_abi_core.services.work.coordinators.domain.models import (
     CoordinatorKey,
     Recipe,
@@ -151,10 +152,10 @@ STEP_ACTIONS = {
 }
 API_ACTIONS = (
     # A Master's call of the work API, by its route, from the most precise.
+    *(("POST", route, LAND) for route in LANDING_ROUTES),
     ("POST", "/notes", "work:AddNote"),
     ("POST", "/move", "work:MoveTask"),
     ("POST", "/approve", "work:ApproveStage"),
-    ("POST", "/land", LAND),
     ("POST", "/archive", "work:ArchiveTask"),
     ("POST", "/unarchive", "work:ArchiveTask"),
     ("POST", "/links", "work:LinkTasks"),
