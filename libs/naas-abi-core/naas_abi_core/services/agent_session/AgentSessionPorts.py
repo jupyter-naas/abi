@@ -776,6 +776,21 @@ class OfferNotReadError(ServiceNotRunningError):
     code = "OFFER_NOT_READ"
 
 
+class NoGitIdentityError(AgentSessionError):
+    """The person has no email in IAM, or no account any more: no commit can
+    name them (``git_identity``)."""
+
+    code = "NO_GIT_IDENTITY"
+    status = 422
+
+
+class GitIdentityNotReadError(ServiceNotRunningError):
+    """IAM did not give the person's name and email, which the commits of their
+    agent carry. As ``UNAVAILABLE``, nobody said no."""
+
+    code = "GIT_IDENTITY_NOT_READ"
+
+
 class McpKeyRefusedError(AgentSessionError):
     """A session key that does not name a live session's current key: the
     session ended, the key was replaced or revoked, or it is not the caller's.
@@ -869,6 +884,8 @@ ERRORS_BY_CODE: dict[str, type[AgentSessionError]] = {
         ProfileNotFoundError,
         ServiceNotRunningError,
         OfferNotReadError,
+        NoGitIdentityError,
+        GitIdentityNotReadError,
         InvalidContentError,
         InvalidProfileError,
         ProfileExistsError,

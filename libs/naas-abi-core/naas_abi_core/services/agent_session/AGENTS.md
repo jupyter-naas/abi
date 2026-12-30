@@ -237,7 +237,8 @@ built-in profile), `PROFILE_CONFLICT` 409 (a stale `version`),
 `MODEL_NOT_OFFERED` 403 (its message names the model), `FEATURE_NOT_OFFERED`
 403,
 `UNAVAILABLE` 503 (this engine does not run the runner), `OFFER_NOT_READ` 503
-(the workspace's offer could not be read), `NO_TURN` 409 (`ask`
+(the workspace's offer could not be read), `GIT_IDENTITY_NOT_READ` 503 and
+`NO_GIT_IDENTITY` 422 (a takeover: the name for the commits), `NO_TURN` 409 (`ask`
 with no turn), `MCP_KEY_REFUSED` 401 (a session key that is not the session's
 current one), `TAKEN_OVER` 409 (a prompt, a resume or a second takeover of a
 taken-over session), `TAKEOVER_UNSUPPORTED` 409 (no TUI in the profile's
@@ -292,7 +293,7 @@ effort; the store is the truth.
 | `takeover` | `by`, `turn_cancelled` | the service |
 | `give_back` | `reason` (`button`, `tui_exit`, `no_browser`, `engine_stop`, `close`, `error`), `by`, `import` (`done`, `skipped`, `none`), `count` (the events imported) | the service |
 | `access_request` / `access_answer` | `request_id`, `host`, `port`, `binary`, `rule` (the rule the sandbox proposed: `name`, `host`, `port`, `protocol`, `access`, `binaries`), `container`, `sandbox` / `request_id`, `outcome` (`approved`, `rejected`, `closed`), `scope` (an approval's), `by` (null for `closed`), `reason` (`closed` only) | the service: a connection the sandbox denied ([Access requests](#access-requests)) |
-| `error` | `code` (`start_failed`, `resume_failed`, `conversation_lost`, `agent_exit`, `acp_error`, `internal_error`, `offer_refused`, and the credential's: `usage_limit`, `no_credential`, `login_not_usable`, `login_not_in_person`, `login_not_offered`, `login_removed`), `message`, `stderr` (a short tail); for `conversation_lost`, `sandbox` (`replaced` or `kept`, see [Sandboxes](#sandboxes)); for `offer_refused`, `reason` (`MODEL_NOT_OFFERED`, `FEATURE_NOT_OFFERED`) and the `turn_id` refused; for `usage_limit`, `resets_at` (the earliest reset, when known) and `continues_at` (the time the session continues by itself, see [The usage limit](#the-usage-limit)); for `login_removed`, `reason` (`removed`, `replaced`) | the service |
+| `error` | `code` (`start_failed`, `resume_failed`, `conversation_lost`, `agent_exit`, `acp_error`, `internal_error`, `offer_refused`, and the credential's: `usage_limit`, `no_credential`, `login_not_usable`, `login_not_in_person`, `login_not_offered`, `login_removed`; `git_identity_not_read`: a start after a usage limit that waits again), `message`, `stderr` (a short tail); for `conversation_lost`, `sandbox` (`replaced` or `kept`, see [Sandboxes](#sandboxes)); for `offer_refused`, `reason` (`MODEL_NOT_OFFERED`, `FEATURE_NOT_OFFERED`) and the `turn_id` refused; for `usage_limit`, `resets_at` (the earliest reset, when known) and `continues_at` (the time the session continues by itself, see [The usage limit](#the-usage-limit)); for `login_removed`, `reason` (`removed`, `replaced`) | the service |
 
 - `by` is the principal that answered, or `service` for what the service
   closed itself (a turn's end, a restart).
@@ -703,13 +704,22 @@ its file is a warning).
   every service that shows a name to others).
 - No name in IAM (or one git cannot use): the part of the email before the
   `@`. Line breaks, control characters, `<` and `>` are taken out.
-- No email in IAM: the start fails and says so (`NO_EMAIL`), before a
-  credential or a sandbox.
-- **A read that fails decides nothing.** It is tried again after 0.5, 1, 2, 4,
-  8 and 15 s (`RunnerSettings.git_identity_waits`). Then the start fails
-  (`start_failed`, or `resume_failed` and the session stays `stopped`), with no
-  agent and no new sandbox: an agent never runs with no name, or with another
-  person's, because of a read.
+- No email in IAM, or no such person any more: the start fails and says so
+  (`NO_GIT_IDENTITY`), before a credential or a sandbox.
+- **A read that fails decides nothing.** An agent never runs with no name, or
+  with another person's, because of a read, and an agent that runs is never
+  stopped by one:
+  - a start or a resume tries again after 0.5, 1, 2, 4, 8 and 15 s
+    (`RunnerSettings.git_identity_waits`), then fails (`start_failed`, or
+    `resume_failed` and the session stays `stopped`), with no new sandbox;
+  - a takeover reads the name before it stops anything (three more tries):
+    refused (`GIT_IDENTITY_NOT_READ` 503, `NO_GIT_IDENTITY` 422), the agent and
+    its turn go on;
+  - the start after a usage limit waits again, with the same prompt
+    (`git_identity_not_read`, "Wait" below);
+  - where the service itself stopped the agent to start it again (a move to
+    another login, a key renewal, a give-back), the new one keeps the name of the
+    old one, which is the same person's.
 - **Direct mode on an enrolled machine** keeps the person's own git settings:
   nothing is read or given. Jailed on a machine, the agent gets the
   environment (the machine's sandbox has no git configuration of theirs).
@@ -2876,6 +2886,11 @@ own prompt again):
 * It is safe to run twice: each run claims the wait with a compare-and-set
   write that clears it; the run that loses does nothing. An engine at its
   capacity puts the wait back.
+* A start whose read of the owner's git name fails puts the wait back, with the
+  same prompt, for 60 s (`MIN_WAIT_SECONDS`; a reset that is still to come stays):
+  an `error` event `git_identity_not_read` with `continues_at`, no turn, and the
+  session stays `stopped`, a first start too. A person with no email is an
+  answer: the start fails, with no wait.
 * The feature checks apply again: a workspace that no longer offers the
   model or `agent_session_logins` refuses the continuation with its `error`
   event.

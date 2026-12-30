@@ -9,7 +9,7 @@ no identity (``NoGitIdentityError``): the start fails and says why.
 **A read that fails decides nothing.** ``read_git_identity`` tries it again, and
 in the end raises ``GitIdentityNotReadError``: what needed it does not run. An
 agent (or a git command of a Master) never starts with no name because of it,
-nor with another person's.
+nor with another person's, and one that runs is never stopped by it.
 
 A launch gets them as git's own variables (``GitIdentity.environment``), which
 win over every git configuration file, so an agent that changes ``user.name``
@@ -28,22 +28,34 @@ from typing import Any
 from naas_abi_core import logger
 from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
-    AgentSessionError,
-    ServiceNotRunningError,
+    GitIdentityNotReadError,
+    NoGitIdentityError,
 )
+from naas_abi_core.services.iam.IAMPorts import IAMNotFoundError
 from naas_abi_core.services.iam.person_name import without_emails
 
 # The seconds between the tries of a read that failed.
 READ_WAITS: tuple[float, ...] = (0.5, 1.0, 2.0, 4.0, 8.0, 15.0)
+# How many of them are used where the wait holds a person, or an agent that ran a
+# moment ago: a takeover, and the restart of an agent whose name is known.
+SHORT_READ = 3
 MAX_NAME = 200
 
 NO_EMAIL = (
     "The commits of your agent carry your name and your email, and your account "
     "has no email: ask an administrator to add it"
 )
+NO_PERSON = (
+    "The commits of your agent carry your name and your email, and your account "
+    "does not exist any more"
+)
 NOT_READ = (
     "Your name and your email, which the commits of your agent carry, could not "
     "be read. Nothing was started: try again"
+)
+NOT_READ_WAITS = (
+    "Your name and your email, which the commits of your agent carry, could not "
+    "be read. Your agent starts again by itself"
 )
 
 # Line breaks and other control characters, half characters (no UTF-8), and the
@@ -53,20 +65,6 @@ _NOT_IN_IDENTITY = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff<>]+
 # What git strips from both ends of a name: one made only of these is empty for
 # git, which then refuses the commit.
 _STRIPPED_BY_GIT = " .,:;\"\\'"
-
-
-class NoGitIdentityError(AgentSessionError):
-    """The person has no email in IAM: no commit can name them."""
-
-    code = "NO_GIT_IDENTITY"
-    status = 422
-
-
-class GitIdentityNotReadError(ServiceNotRunningError):
-    """IAM did not give the person's name and email. Nobody said no: the same
-    call may work later."""
-
-    code = "GIT_IDENTITY_NOT_READ"
 
 
 @dataclass(frozen=True)
@@ -107,11 +105,15 @@ def _clean(text: str | None) -> str:
 def identity_in_iam(iam: Any, person: str) -> GitIdentity | None:
     """``person``'s identity from IAM, read as ``engine``: by their principal
     id, or, for a user of the old Nexus login, by their Nexus id. None without
-    IAM (single-user development), and for an owner that is not a user."""
+    IAM (single-user development), and for an owner that is not a user. A person
+    IAM does not have is an answer, as one with no email."""
     if iam is None:
         return None
     with as_service_account("engine"):
-        record = iam.resolve_user(person) or iam.get_principal(person)
+        try:
+            record = iam.resolve_user(person) or iam.get_principal(person)
+        except IAMNotFoundError:
+            raise NoGitIdentityError(NO_PERSON) from None
     if record.kind != "user":
         return None
     return git_identity(record.display_name, record.email)

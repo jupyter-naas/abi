@@ -34,13 +34,13 @@ from naas_abi_core.engine.call_context import (
     user,
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    GitIdentityNotReadError,
+    NoGitIdentityError,
     ServiceNotRunningError,
     SessionNotFoundError,
 )
 from naas_abi_core.services.agent_session.git_identity import (
-    GitIdentityNotReadError,
     GitIdentityReader,
-    NoGitIdentityError,
     read_git_identity,
 )
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (

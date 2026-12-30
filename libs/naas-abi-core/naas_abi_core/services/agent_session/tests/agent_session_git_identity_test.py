@@ -18,15 +18,17 @@ from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters impo
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     EventKind,
+    GitIdentityNotReadError,
+    NoGitIdentityError,
+    SessionClosedError,
     SessionState,
 )
 from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
 from naas_abi_core.services.agent_session.git_identity import (
     NO_EMAIL,
+    NO_PERSON,
     NOT_READ,
     GitIdentity,
-    GitIdentityNotReadError,
-    NoGitIdentityError,
     git_identity,
     identity_in_iam,
     read_git_identity,
@@ -41,7 +43,6 @@ from naas_abi_core.services.agent_session.tests.support import (
     wait_state,
     wait_turn_end,
 )
-from naas_abi_core.services.iam.IAMPorts import IAMNotFoundError
 from naas_abi_core.services.iam.tests.authorization_contract import contract_iam
 from naas_abi_core.services.iam.tests.iam_harness import IAMHarness
 
@@ -149,8 +150,10 @@ def test_iam_names_a_person_by_either_of_their_ids_and_no_service_account():
     )
     assert identity_in_iam(h.iam, h.service_account("robot").id) is None
     assert identity_in_iam(None, ada.id) is None
-    with pytest.raises(IAMNotFoundError):
+    # No such person is an answer, as no email is: nothing to read again.
+    with pytest.raises(NoGitIdentityError) as gone:
         identity_in_iam(h.iam, "usr_nobody")
+    assert str(gone.value) == NO_PERSON
 
 
 class Iam:
@@ -256,6 +259,101 @@ def test_a_takeover_names_the_owner_in_its_replay_and_its_terminal(make):
     _acp, replay, terminal = service.transport.opened
     assert git_part(replay.env) == git_part(terminal.env) == AS_ADA
     assert terminal.env["FAKE_TUI_FIRST_RUN"] == "done"
+
+
+@pytest.mark.parametrize(
+    "answer, refusal",
+    [
+        (ConnectionError("IAM did not answer"), GitIdentityNotReadError),
+        (NoGitIdentityError(NO_EMAIL), NoGitIdentityError),
+    ],
+    ids=["a failed read", "no email"],
+)
+@pytest.mark.parametrize("in_a_turn", [False, True], ids=["idle", "in a turn"])
+def test_a_takeover_with_no_name_leaves_the_agent_and_its_turn(
+    make, answer: Exception, refusal: type[Exception], in_a_turn: bool
+):
+    iam = Iam()
+    service = make(iam, profiles=(FAKE, FAKE_TUI))
+    session = idle(service, "fake-tui")
+    turn = service.prompt(session.id, "wait") if in_a_turn else None
+    state = "running" if in_a_turn else "idle"
+    wait_state(service, session.id, state)
+    before = [e.seq for e in service.store.read_events(session.id, limit=1000)]
+
+    iam.answer = answer
+    with pytest.raises(refusal):
+        service.take_over(session.id, cancel_turn=in_a_turn)
+
+    # The same agent, in the same state, and nothing written of the refusal.
+    after = service.get(session.id)
+    assert after.state.value == state and after.current_turn_id == turn
+    assert [e.seq for e in service.store.read_events(session.id, limit=1000)] == before
+    assert len(service.transport.opened) == 1 and service.runner.live_count() == 1
+
+    # The next one works, and is the first to cancel the turn.
+    iam.answer = ADA
+    taken = service.take_over(session.id, cancel_turn=in_a_turn)
+    assert taken.state == SessionState.TAKEN_OVER
+    if turn is not None:
+        end = wait_turn_end(service, session.id, turn)
+        assert end.data["stop_reason"] == "cancelled"
+
+
+def test_a_takeover_with_no_name_leaves_a_stopped_session_as_it_is(make):
+    iam = Iam()
+    service = make(iam, profiles=(FAKE, FAKE_TUI))
+    session = idle(service, "fake-tui")
+    service.stop(session.id)
+    seen = service.get(session.id)
+    iam.down = 99
+    with pytest.raises(GitIdentityNotReadError):
+        service.take_over(session.id)
+    assert service.get(session.id) == seen
+
+
+def test_a_session_closed_during_the_read_is_not_taken_over(make):
+    service = make(Iam(), profiles=(FAKE, FAKE_TUI))
+    session = idle(service, "fake-tui")
+
+    def closes_it(person: str) -> GitIdentity:
+        service.close(session.id)
+        return ADA
+
+    service.runner.git_identity = closes_it
+    with pytest.raises(SessionClosedError):
+        service.take_over(session.id)
+    assert len(service.transport.opened) == 1
+
+
+def test_a_give_back_whose_read_fails_starts_the_agent_with_the_name_it_had(make):
+    """The service stopped the terminal to start the agent: no failed read ends
+    the session there. A person with no email any more is an answer."""
+    iam = Iam()
+    service = make(iam, profiles=(FAKE, FAKE_TUI))
+    session = idle(service, "fake-tui")
+    service.take_over(session.id)
+    iam.down = 99
+    assert service.give_back(session.id).state == SessionState.IDLE
+    assert git_part(service.transport.opened[-1].env) == AS_ADA
+
+    iam.down = 0
+    service.take_over(session.id)
+    iam.answer = NoGitIdentityError(NO_EMAIL)
+    assert service.give_back(session.id).state == SessionState.STOPPED
+
+
+def test_a_sandbox_that_does_not_take_the_name_starts_the_agent(make):
+    """The launch names the owner already."""
+
+    class Away(NamedSandboxes):
+        def set_git_identity(self, session: Any, identity: GitIdentity) -> None:
+            raise ConnectionError("the gateway did not answer")
+
+    service = make(Iam(), sandboxes=Away())
+    idle(service)
+    [spec] = service.transport.opened
+    assert git_part(spec.env) == AS_ADA
 
 
 def test_no_environment_of_a_profile_replaces_the_owner(make):

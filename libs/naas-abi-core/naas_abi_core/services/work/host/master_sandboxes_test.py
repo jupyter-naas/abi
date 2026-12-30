@@ -16,11 +16,11 @@ from naas_abi_core.engine.call_context import (
     user,
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    NoGitIdentityError,
     SessionNotFoundError,
 )
 from naas_abi_core.services.agent_session.git_identity import (
     GitIdentity,
-    NoGitIdentityError,
 )
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.iam.roles import WORK_ACCOUNT

@@ -1834,7 +1834,8 @@ in a worker thread. It never raises: a failure is a warning with the key alone, 
 - A Master's git write commits as the sandbox's owner, the Master's person: `AgentSessionSandboxes.identity` reads their
   name and email from IAM (`agent_session/git_identity.py`) for each write and gives them in git's own variables, which
   win over the configuration of the repository and the sandbox. While they can't be read (three more tries), the write
-  doesn't run (`GitUnavailable`); a read of git needs none.
+  doesn't run (`GitUnavailable`); a read of git needs none. Every write needs it, `push` and `merge --abort` too: which
+  git commands commit isn't guessed.
 - The briefs that lead to a commit say so too (`briefs.COMMIT_AS_ME`): git's user stays as it is, no co-author line, no
   AI tool named in a commit or a pull request.
 - A Master's git read runs with `--no-ext-diff --no-textconv`, `--no-show-signature` (log, show, reflog) and
