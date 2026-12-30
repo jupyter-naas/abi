@@ -13646,10 +13646,10 @@
       "notUnarchived": "La tâche n’a pas été remise",
       "notArchived": "La tâche n’a pas été archivée",
       "archiveTitle": "Archiver #{id} ?",
+      "checkingArchive": "Vérification du bac à sable…",
       "delete": "Supprimer la tâche",
       "deleteTitle": "Supprimer #{id} ?",
-      "deleteDetail": "La tâche, ses notes, ses fichiers et son historique disparaissent définitivement. Ses sessions d’agents restent.",
-      "deleteAll": "La tâche, ses notes, ses fichiers et son historique disparaissent définitivement.",
+      "deleteDetail": "La tâche, ses notes, ses fichiers et son historique disparaissent définitivement. Ses sessions d’agents sont fermées, et leurs bacs à sable sont supprimés.",
       "taskNumber": "Tâche #{id}"
     },
     "panel": {
@@ -13920,9 +13920,36 @@
       "into": "<code>{head}</code> vers <code>{base}</code>",
       "asCommit": "sous <code>{commit}</code>"
     },
+    "kept": {
+      "only_copy": "Le bac à sable de cette tâche est conservé : il n’a pas de copie d’un dépôt, donc son travail n’est nulle part ailleurs. Il part quand la tâche est archivée ou supprimée.",
+      "nothingToLand": "Le bac à sable part quand la tâche est archivée ou supprimée.",
+      "unpushed": "Le bac à sable de cette tâche est conservé : il contient du travail qui n’est pas sur la forge. Il part quand la tâche est archivée ou supprimée.",
+      "unread": "Le bac à sable de cette tâche est conservé : impossible de vérifier s’il contient du travail qui n’est pas sur la forge. La vérification sera refaite.",
+      "landing": "Le bac à sable de cette tâche est conservé jusqu’à la fin de son intégration.",
+      "failed": "Le bac à sable de cette tâche est conservé : son intégration a échoué. Il part quand le travail est intégré ou abandonné, ou quand la tâche est archivée ou supprimée.",
+      "conflict": "Le bac à sable de cette tâche est conservé : son intégration est en conflit. Il part quand le travail est intégré ou abandonné, ou quand la tâche est archivée ou supprimée.",
+      "not_landed": "Le bac à sable de cette tâche est conservé : son travail n’est pas intégré. Il part quand le travail est intégré ou abandonné, ou quand la tâche est archivée ou supprimée.",
+      "in_work": "Le bac à sable de cette tâche est conservé : la tâche n’est pas terminée. Il part quand le travail est intégré ou abandonné, ou quand la tâche est archivée ou supprimée.",
+      "other": "Le bac à sable de cette tâche est conservé jusqu’à ce que le sort de son travail soit réglé.",
+      "left": "La personne dont l’agent y travaillait n’a plus de rôle dans cet espace de travail. L’agent est arrêté, et ses clés et ses connexions sont retirées.",
+      "adminCan": "Un administrateur de l’espace de travail peut reprendre le travail.",
+      "takeOver": "Reprendre le travail",
+      "taking": "La reprise du travail est en cours…",
+      "refused": "Le travail n’a pas été repris : {reason}",
+      "confirm": {
+        "title": "Reprendre le travail de #{id} ?",
+        "detail": "Le travail du bac à sable est enregistré à votre nom : sur la branche de la tâche, ou dans les fichiers de la tâche s’il n’y a pas de dépôt. La tâche devient la vôtre. L’ancien bac à sable part quand tout son travail est enregistré.\nVous n’obtenez ni la conversation ni les connexions de la personne qui est partie."
+      },
+      "took": "Vous avez repris le travail",
+      "takingLong": "La reprise du travail est encore en cours. Cette page indique quand elle se termine.",
+      "onBranch": "Il est sur la branche {branch}. La prochaine exécution part de là.",
+      "inFile": "Il est dans les fichiers de la tâche : {file}.",
+      "stays": "Seul l’ancien bac à sable contient encore : {rest}. Ce bac à sable est conservé."
+    },
     "onlyCopy": {
       "checking": "Vérification : la seule copie de son travail part-elle aussi…",
       "own": "Rien de cette tâche n’a été intégré, car le projet n’indiquait aucun dépôt. La seule copie de son travail, dans son bac à sable et ses fichiers, part aussi.",
+      "unpushed": "Un bac à sable de cette tâche contient du travail qui n’est pas sur la forge : des commits non poussés ou des fichiers non validés. Ce travail part aussi. Vous ne pourrez pas le récupérer.",
       "subtasks": "{count, plural, one {La seule copie du travail de # sous-tâche part aussi.} other {La seule copie du travail de # sous-tâches part aussi.}}",
       "unread": "Impossible de vérifier si la seule copie de son travail part aussi. Regardez d’abord la tâche."
     },

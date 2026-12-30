@@ -28,8 +28,8 @@ import { WorkspaceWorkProvider } from '@/components/work/workspace-work';
 import { WorkApiError, type WorkApi } from '@/lib/work/api';
 import type { AgentSessionsApi } from '@/lib/agent-sessions/api';
 import { followChanges } from '@/lib/work/changes';
-import type { Project, Task, TaskDetail, TaskLandingState } from '@/lib/work/types';
-import { fakeDetail, fakeEvent, fakeLanding, fakeRun, fakeTask, fakeWorkflow } from '@/lib/work/work.testkit';
+import type { KeptSandbox, Project, Task, TaskDetail, TaskLandingState } from '@/lib/work/types';
+import { fakeDetail, fakeEvent, fakeKept, fakeLanding, fakeRun, fakeTask, fakeWorkflow } from '@/lib/work/work.testkit';
 import { MAX_FILE_BYTES } from '@/lib/work/task-panel';
 import { CHANGES_READ_DELAY_MS } from './use-changes';
 import { TaskPanel, type TaskPanelProps } from './task-panel';
@@ -86,6 +86,8 @@ function fakeApi(start: TaskDetail) {
     approveStage: vi.fn(async () => ({ ...state.detail.task, stage: 'done', allowed: null })),
     archiveTask: vi.fn(),
     landing: vi.fn(async (id: number) => landingState(id)),
+    checkSandboxes: vi.fn(async (): Promise<{ items: KeptSandbox[] }> => ({ items: [] })),
+    takeOver: vi.fn(),
     rounds: vi.fn(async () => ({ items: [] })),
     changes: vi.fn(async () => ({ task_id: 7, files: [], nothing: 'no_repository', reason: 'Nothing to land.' })),
     unarchiveTask: vi.fn(),
@@ -488,17 +490,17 @@ describe('TaskPanel: a task with nothing to land', () => {
 
   it('says so at the top of the page, on each tab', async () => {
     await open([7]);
-    expect($('work-nothing-to-land')?.textContent).toBe(NOTICE);
+    expect($('work-kept-sandbox')?.textContent).toBe(NOTICE);
     const changes = Array.from(document.querySelectorAll('[role="tab"]')).find((tab) => tab.textContent === 'Changes');
     await mounted!.click(changes ?? null);
     await mounted!.flush();
     expect($('work-tab-task')?.hasAttribute('hidden')).toBe(true);
-    expect($('work-nothing-to-land')?.closest('[hidden]')).toBeNull();
+    expect($('work-kept-sandbox')?.closest('[hidden]')).toBeNull();
   });
 
   it('says nothing more once the task is worked on again: its landing is gone', async () => {
     const api = await open([7]);
-    expect($('work-nothing-to-land')).not.toBeNull();
+    expect($('work-kept-sandbox')).not.toBeNull();
     api.landing.mockImplementation(async (id: number) => landingState(id));
     const [{ onChange }] = vi.mocked(followChanges).mock.lastCall!;
     await act(async () => {
@@ -506,17 +508,17 @@ describe('TaskPanel: a task with nothing to land', () => {
       await new Promise((resolve) => setTimeout(resolve, CHANGES_READ_DELAY_MS + 50));
     });
     await mounted!.flush();
-    expect($('work-nothing-to-land')).toBeNull();
+    expect($('work-kept-sandbox')).toBeNull();
     await askDelete();
     expect(dialog()?.textContent).not.toContain('only copy');
   });
 
   it('says nothing for a task that landed, or whose landing was not read', async () => {
     await open([]);
-    expect($('work-nothing-to-land')).toBeNull();
+    expect($('work-kept-sandbox')).toBeNull();
     await mounted!.unmount();
     await open([], [], [7]);
-    expect($('work-nothing-to-land')).toBeNull();
+    expect($('work-kept-sandbox')).toBeNull();
   });
 
   it('asks before Archive, and archives once the person confirms', async () => {
@@ -564,15 +566,102 @@ describe('TaskPanel: a task with nothing to land', () => {
     await mounted!.click(inDialog('Cancel'));
     await askDelete();
     expect(dialog()?.textContent).toContain('It could not be checked');
-    expect(dialog()?.textContent).not.toContain('Its agent sessions stay');
+    expect(dialog()?.textContent).toContain('their sandboxes are deleted');
   });
 
-  it('says it in the dialog of Delete, in place of what stays', async () => {
+  it('says it in the dialog of Delete', async () => {
     await open([7, 8], [8]);
     await askDelete();
     expect(dialog()?.textContent).toContain('The only copy of its work, in its sandbox and files, goes too.');
     expect(dialog()?.textContent).toContain('The only copy of the work of 1 subtask goes too.');
-    expect(dialog()?.textContent).not.toContain('Its agent sessions stay');
+    expect(dialog()?.textContent).toContain('their sandboxes are deleted');
+  });
+});
+
+describe('TaskPanel: a sandbox that stays', () => {
+  const notice = () => $('work-kept-sandbox')?.textContent ?? null;
+  const ADMIN = [...MEMBER, 'TakeOverWork'];
+  const inDialog = (label: string) =>
+    Array.from(document.querySelectorAll('[role="dialog"] button')).find((b) => b.textContent === label) ?? null;
+
+  async function open(kept: KeptSandbox[], allowed: string[] = MEMBER) {
+    const fake = fakeApi(fakeDetail(task({ stage: 'done', allowed }), { kept }));
+    await render(fake.api);
+    return fake;
+  }
+
+  it('says why, and what takes it away; and nothing when no sandbox stays', async () => {
+    const { state } = await open([fakeKept({ why: 'failed' }), fakeKept({ run_id: 'r2', why: 'failed' })]);
+    expect(notice()).toBe(
+      'The sandbox of this task is kept: its landing failed. It goes when the work lands or is discarded, or when the task is archived or deleted.',
+    );
+    expect($('work-take-over')).toBeNull();
+    state.detail = { ...state.detail, kept: [] }; // landed since
+    const [{ onChange }] = vi.mocked(followChanges).mock.lastCall!;
+    await act(async () => {
+      onChange({ workspace: 'ws', project: 1, documents: [{ collection: 'runs', id: '7:r1', deleted: false }] });
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+    await mounted!.flush();
+    expect(notice()).toBeNull();
+  });
+
+  it('makes one notice of a task with no repository and its sandbox', async () => {
+    const { api } = fakeApi(fakeDetail(task({ stage: 'done' }), { kept: [fakeKept({ why: 'only_copy' })] }));
+    api.landing.mockImplementation(async (id: number) => landingState(id, 'no_repository'));
+    await render(api);
+    expect($$('work-kept-sandbox')).toHaveLength(1);
+    expect(notice()).toContain('The work is only in the task\'s sandbox and files. The sandbox goes when the task is archived or deleted.');
+    expect(notice()).not.toContain('is kept');
+  });
+
+  it('offers the take-over to an administrator only', async () => {
+    await open([fakeKept({ left: true })]);
+    expect(notice()).toContain('has no role in this workspace now');
+    expect(notice()).toContain('A workspace administrator can take the work over.');
+    expect($('work-take-over')).toBeNull();
+    await mounted!.unmount();
+    await open([fakeKept({ left: true })], ADMIN);
+    expect($('work-take-over')).not.toBeNull();
+    expect(notice()).not.toContain('A workspace administrator can');
+    await mounted!.unmount();
+    await open([fakeKept()], ADMIN); // its person is still here
+    expect($('work-take-over')).toBeNull();
+  });
+
+  it('takes the work over once the person confirms, and says where it is and what stays', async () => {
+    const { api } = await open([fakeKept({ left: true })], ADMIN);
+    api.takeOver.mockResolvedValue({ task_id: 7, running: false, branch: 'work/7', commit: 'abc', file: null, left: ['stashed changes'] });
+    await mounted!.click($('work-take-over'));
+    await mounted!.flush();
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('You do not get the chat or the logins');
+    expect(api.takeOver).not.toHaveBeenCalled();
+    const reads = api.task.mock.calls.length;
+    await mounted!.click(inDialog('Take over the work'));
+    await mounted!.flush();
+    expect(api.takeOver).toHaveBeenCalledExactlyOnceWith(7);
+    const said = currentToasts().at(-1);
+    expect(said?.title).toBe('You took over the work');
+    expect(said?.detail).toBe('It is on the branch work/7. The next run starts from there. Only the old sandbox still has: stashed changes. That sandbox is kept.');
+    expect(api.task.mock.calls.length).toBeGreaterThan(reads);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it('says why a take-over was refused, now or in the background', async () => {
+    const { api } = await open([fakeKept({ left: true })], ADMIN);
+    api.takeOver.mockRejectedValue(new WorkApiError('invalid', 422, 'Its work folder is over 25 MB.'));
+    await mounted!.click($('work-take-over'));
+    await mounted!.click(inDialog('Take over the work'));
+    await mounted!.flush();
+    expect($('work-take-over-refused')?.textContent).toBe('The work was not taken over: Its work folder is over 25 MB.');
+    await mounted!.unmount();
+    await open([fakeKept({ left: true, refused: 'The forge refused.' })], ADMIN);
+    expect($('work-take-over-refused')?.textContent).toBe('The work was not taken over: The forge refused.');
+    await mounted!.unmount();
+    await open([fakeKept({ left: true, taking: true, refused: 'The forge refused.' })], ADMIN);
+    expect(notice()).toContain('The work is being taken over…');
+    expect($('work-take-over')).toBeNull();
+    expect($('work-take-over-refused')).toBeNull();
   });
 });
 

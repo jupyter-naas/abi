@@ -49,10 +49,12 @@ export function TaskHeader({
   const tCommon = useTranslations('common');
   const { api, task, detail, definition, allowed, workspaceId } = panel;
   const [busy, setBusy] = useState(false);
+  // Archive looks into the sandboxes first, and one that is stopped must start: some seconds.
+  const [checking, setChecking] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   // The archive that waits for the person's answer, for the task it was asked for.
   const [archiving, setArchiving] = useState<{ taskId: number; copies: OnlyCopies } | null>(null);
-  const lost = useOnlyCopies(api, confirmDelete ? task : null);
+  const lost = useOnlyCopies(api, confirmDelete ? task : null, 'delete');
   const shown = useRef(task.id);
   useEffect(() => {
     shown.current = task.id;
@@ -100,7 +102,9 @@ export function TaskHeader({
   };
   const askArchive = async () => {
     setBusy(true);
-    const copies = await readOnlyCopies(api, task);
+    setChecking(true);
+    const copies = await readOnlyCopies(api, task, 'archive');
+    setChecking(false);
     setBusy(false);
     if (shown.current !== task.id) return; // another task opened meanwhile: nothing was confirmed for this one
     if (warns(copies)) setArchiving({ taskId: task.id, copies });
@@ -249,7 +253,7 @@ export function TaskHeader({
           ) : (
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => void askArchive()} data-testid="work-archive">
               <Archive size={12} aria-hidden="true" />
-              {tCommon('archive')}
+              {checking ? t('checkingArchive') : tCommon('archive')}
             </Button>
           ))}
         {canDelete && (
@@ -287,7 +291,7 @@ export function TaskHeader({
       <ConfirmDialog
         open={confirmDelete}
         title={t('deleteTitle', { id: task.id })}
-        description={[lost && !warns(lost) ? t('deleteDetail') : t('deleteAll'), ...onlyCopyLines(lost)].join('\n')}
+        description={[t('deleteDetail'), ...onlyCopyLines(lost)].join('\n')}
         confirmLabel={tCommon('delete')}
         confirmText={String(task.id)}
         busy={busy || lost === null}

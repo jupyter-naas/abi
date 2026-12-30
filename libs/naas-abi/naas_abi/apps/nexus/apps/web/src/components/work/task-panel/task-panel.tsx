@@ -37,7 +37,7 @@ import { mergeTask, workflowIndex, workflowOfTask, type TaskMap } from '@/lib/wo
 import { columnOrder, neighbours, readBoardOrder } from '@/lib/work/board-order';
 import { panelActions } from '@/lib/work/task-panel';
 import { may, type Task } from '@/lib/work/types';
-import { NothingToLand } from './nothing-to-land';
+import { KeptSandboxNotice } from './kept-sandbox';
 import { TaskChanges } from './task-changes';
 import { TaskComesAfter } from './task-comes-after';
 import { TaskDescription } from './task-description';
@@ -302,7 +302,7 @@ export function TaskPanel({
             {refusal}
           </Notice>
         )}
-        <NothingToLand key={task.id} api={shared.api} task={task} />
+        <KeptSandboxNotice key={task.id} panel={panel} />
         {(opened.has('task') || tab === 'task') && (
           <div className="work-panel-tab" role="tabpanel" aria-label={tr('task')} hidden={tab !== 'task'} data-testid="work-tab-task">
             <TaskDescription panel={panel} edit={description} />

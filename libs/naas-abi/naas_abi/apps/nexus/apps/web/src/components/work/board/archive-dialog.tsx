@@ -9,7 +9,7 @@ import { useTranslations } from 'next-intl';
 import { ConfirmDialog } from '@/components/ui/dialogs';
 import { useOnlyCopies } from '@/components/work/use-only-copies';
 import type { WorkApi } from '@/lib/work/api';
-import { onlyCopyLines } from '@/lib/work/only-copy';
+import { loses, onlyCopyLines } from '@/lib/work/only-copy';
 import type { Task } from '@/lib/work/types';
 
 export function ArchiveDialog({
@@ -28,14 +28,14 @@ export function ArchiveDialog({
 }) {
   const t = useTranslations('work.board');
   const tCommon = useTranslations('common');
-  const copies = useOnlyCopies(api, task);
+  const copies = useOnlyCopies(api, task, 'archive');
   return (
     <ConfirmDialog
       open={task !== null}
       title={task ? t('archiveTitle', { id: task.id }) : tCommon('archive')}
       description={task ? [t('archiveDetail', { title: task.title }), ...onlyCopyLines(copies)].join('\n') : undefined}
       confirmLabel={tCommon('archive')}
-      destructive={copies !== null && (copies.own || copies.subtasks > 0)}
+      destructive={copies !== null && loses(copies)}
       busy={busy || copies === null}
       onConfirm={onConfirm}
       onCancel={onCancel}
