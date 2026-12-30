@@ -3,7 +3,6 @@
  * The one place to add a view (a page under `/work`): its path, and when it is the one open.
  */
 import { msg, type Message } from '@/i18n/message';
-import { parseBoardQuery } from '@/lib/work/board-model';
 import {
   workCoordinatorsPath,
   workPath,
@@ -13,19 +12,17 @@ import {
   type WorkRoute,
 } from './work-route';
 
-export type WorkViewId = 'board' | 'list' | 'projects' | 'workflows' | 'schedules' | 'coordinators';
+export type WorkViewId = 'board' | 'projects' | 'workflows' | 'schedules' | 'coordinators';
 
 export interface WorkView {
   id: WorkViewId;
   label: Message;
   /** A lucide icon's name, for the section (`work-section.tsx` maps it). */
-  icon: 'columns' | 'list' | 'folder' | 'workflow' | 'schedule' | 'coordinators';
+  icon: 'columns' | 'folder' | 'workflow' | 'schedule' | 'coordinators';
   href: (workspaceId: string) => string;
   /** Whether the view is the page open. */
   isActive: (route: WorkRoute, search: URLSearchParams | string | null) => boolean;
 }
-
-const onBoard = (route: WorkRoute) => route.page === 'board';
 
 export const WORK_VIEWS: readonly WorkView[] = [
   {
@@ -34,14 +31,8 @@ export const WORK_VIEWS: readonly WorkView[] = [
     icon: 'columns',
     // Named in the URL (it is the default): on a phone, `/work` with no query is the section list.
     href: (ws) => `${workPath(ws)}?view=columns`,
-    isActive: (route, search) => onBoard(route) && parseBoardQuery(search).view === 'columns',
-  },
-  {
-    id: 'list',
-    label: msg('shell.sidebar.work.view.list'),
-    icon: 'list',
-    href: (ws) => workPath(ws, { view: 'list' }),
-    isActive: (route, search) => onBoard(route) && parseBoardQuery(search).view === 'list',
+    // Its own tabs (Board, List, Mine, Archived) are in the page's bar; a task is a page of the board.
+    isActive: (route) => route.page === 'board' || route.page === 'task',
   },
   {
     id: 'projects',

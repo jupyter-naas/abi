@@ -31,3 +31,16 @@ export function routerNavigationPending(
   }
   return true;
 }
+
+/**
+ * Replace the page's own URL when only its query changes: at once, with no trip to the server
+ * (Next keeps `useSearchParams` in step with `history.replaceState`). Another path, or a
+ * navigation in flight, goes through the router.
+ */
+export function replaceQuery(router: { replace: (href: string, options?: { scroll?: boolean }) => void }, href: string): void {
+  if (new URL(href, window.location.href).pathname === window.location.pathname && !routerNavigationPending()) {
+    window.history.replaceState(null, '', href);
+  } else {
+    router.replace(href, { scroll: false });
+  }
+}

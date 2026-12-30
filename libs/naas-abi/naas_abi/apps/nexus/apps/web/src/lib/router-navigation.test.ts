@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { noteRouterNavigation, routerNavigationPending } from './router-navigation';
+import { noteRouterNavigation, replaceQuery, routerNavigationPending } from './router-navigation';
 
 const HERE = 'https://nexus.test/workspace/ws-1/files?drive=all&view=all';
 const at = (href: string) => {
@@ -48,5 +48,32 @@ describe('routerNavigationPending', () => {
     noteRouterNavigation('/workspace/ws-1/home', HERE);
     expect(routerNavigationPending(at('https://nexus.test/workspace/ws-1/chat'))).toBe(true);
     expect(routerNavigationPending(at('https://nexus.test/workspace/ws-1/home'))).toBe(false);
+  });
+});
+
+describe('replaceQuery', () => {
+  const PAGE = 'https://nexus.test/workspace/ws-1/work?view=list';
+  const router = { replace: vi.fn() };
+  const replaceState = vi.fn();
+  beforeEach(() => {
+    router.replace.mockClear();
+    replaceState.mockClear();
+    vi.stubGlobal('window', { location: { ...at(PAGE), href: PAGE }, history: { replaceState } });
+    noteRouterNavigation(PAGE);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('changes the query of the page at once, with no navigation', () => {
+    replaceQuery(router, '/workspace/ws-1/work?task=7');
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/workspace/ws-1/work?task=7');
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it('goes through the router to another page, and while a navigation is in flight', () => {
+    replaceQuery(router, '/workspace/ws-1/work/tasks/7');
+    noteRouterNavigation('/workspace/ws-1/chat', PAGE);
+    replaceQuery(router, '/workspace/ws-1/work?task=7');
+    expect(router.replace.mock.calls.map(([href]) => href)).toEqual(['/workspace/ws-1/work/tasks/7', '/workspace/ws-1/work?task=7']);
+    expect(replaceState).not.toHaveBeenCalled();
   });
 });

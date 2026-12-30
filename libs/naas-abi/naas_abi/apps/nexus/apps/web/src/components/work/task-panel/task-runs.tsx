@@ -1,217 +1,250 @@
 'use client';
 
 /**
- * The runs of the task, by column, newest first: its agent, its state, when it started. A run
- * opens its agent session, read only, from the run's events route (anyone who may read the
- * task reads it). Its owner gets a link to the session's page, where they prompt and answer.
- * Stop (`StopRun`) says the true result: a stop that this server cannot do is refused, and
- * the refusal shows. A run that waits for a free place says how many starts are ahead, and Stop
- * ends its wait. Start (`StartRun`) starts an agent of the task's column that starts by hand.
+ * The agents that worked on the task, newest first: the state of each in a sign, what it works with,
+ * and how long ago it started. A click shows its session, read only, from the run's events route
+ * (anyone who may read the task reads it: `RunSession`); there, its owner has a link to the session's
+ * page, where they prompt and answer. Stop (`StopRun`) says the true result: a stop that this server cannot
+ * do is refused, and the refusal shows. A run that waits for a free place says how many starts are
+ * ahead, and Stop ends its wait. Start (`StartRun`) starts an agent of the task's column that starts
+ * by hand.
  */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ChevronDown, ChevronRight, ExternalLink, Play, Square } from 'lucide-react';
+import { ArrowLeft, ChevronRight, ExternalLink, Square } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { dateTime, formatter } from '@/i18n/format';
 import { AgentSessionView } from '@/components/agent-session/agent-session-view';
 import { AgentSettingsLine } from '@/components/agent-session/agent-settings-line';
-import { useReadSessions } from '@/components/agent-session/use-read-sessions';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/dialogs';
-import { Spinner } from '@/components/ui/spinner';
+import { StateSign, type SignState } from '@/components/ui/state-sign';
 import { toast } from '@/components/ui/toast';
-import { timeAgo } from '@/lib/notifications/inbox-model';
+import { Since } from '@/components/work/since';
 import type { AgentSessionsApi } from '@/lib/agent-sessions/api';
-import {
-  agentLabel,
-  groupRuns,
-  isLiveRun,
-  manualAgents,
-  runStateLabel,
-  runStateTone,
-} from '@/lib/work/task-panel';
+import type { AgentSession } from '@/lib/agent-sessions/types';
 import { placeWait } from '@/lib/work/board-model';
+import { agentLabel, columnLabel, isLiveRun, runsInOrder, runStateLabel } from '@/lib/work/task-panel';
 import { may, type Run } from '@/lib/work/types';
 import type { PanelState } from './panel-state';
+import { Section } from './section';
+import { agentSessionPath } from './task-requests';
 
-export function agentSessionPath(workspaceId: string, sessionId: string): string {
-  return `/workspace/${workspaceId}/agent-sessions/${encodeURIComponent(sessionId)}`;
+/** The runs shown before "Show earlier". */
+export const RUNS_SHOWN = 5;
+
+const SIGNS: Record<string, SignState> = { running: 'run', starting: 'run', failed: 'fail', exited: 'done' };
+
+/** The states that a run also says in words; its sign says the others. */
+const ENDED_BADLY = new Set(['failed', 'stopped']);
+
+/** The sign of a run; one that asks needs the reader only when they own its session. */
+export function runSign(run: Pick<Run, 'status'>, mine: boolean): SignState {
+  if (run.status === 'needs_you') return mine ? 'need' : 'wait';
+  return SIGNS[run.status] ?? 'wait';
 }
 
-export function TaskRuns({ panel, sessionsApi }: { panel: PanelState; sessionsApi: AgentSessionsApi }) {
+export type SessionsRead = ReadonlyMap<string, AgentSession | null>;
+
+/** The reader owns the run's session; null while it is not read. */
+export function ownsRun(run: Pick<Run, 'session_id'>, sessions: SessionsRead, you: string | null | undefined): boolean | null {
+  if (!run.session_id) return false;
+  const session = sessions.get(run.session_id);
+  if (session === undefined) return null;
+  return session !== null && you !== null && you !== undefined && session.owner === you;
+}
+
+export function TaskRuns({
+  panel,
+  sessions,
+  startable,
+  starting,
+  onStart,
+  onOpenRun,
+}: {
+  panel: PanelState;
+  sessions: SessionsRead;
+  /** The agents of the task's column that the reader may start here. */
+  startable: readonly { id: string; label: string }[];
+  starting: string | null;
+  onStart: (agent: string) => void;
+  onOpenRun: (runId: string) => void;
+}) {
   const t = useTranslations('work.runs');
-  const { api, task, detail, definition, allowed, workspaceId } = panel;
-  // An agent session's owner is the caller's IAM principal, not the Nexus user id.
-  const me = detail.you ?? null;
-  const groups = groupRuns(detail.runs, definition);
-  // Each run's session, read as the caller: its owner (or a platform admin) may, another person
-  // sees what its agent works with once they open the run.
-  const sessionsOf = (runs: readonly Run[]) => runs.flatMap((run) => (run.session_id ? [run.session_id] : []));
-  const sessions = useReadSessions(sessionsApi, sessionsOf(detail.runs), sessionsOf(detail.runs.filter(isLiveRun)));
-  const [open, setOpen] = useState<string | null>(null);
-  const [stopping, setStopping] = useState<Run | null>(null);
+  const { detail, definition } = panel;
+  const [all, setAll] = useState(false);
+  const runs = runsInOrder(detail.runs);
+  const shown = all ? runs : runs.slice(0, RUNS_SHOWN);
+
+  return (
+    <Section title={t('title')} testId="work-runs">
+      {runs.length === 0 ? (
+        <p className="work-panel-none">{t('none')}</p>
+      ) : (
+        <ul className="work-panel-rows" aria-label={t('title')}>
+          {shown.map((run) => {
+            const mine = ownsRun(run, sessions, detail.you) === true;
+            const session = run.session_id ? (sessions.get(run.session_id) ?? null) : null;
+            const agent = agentLabel(definition, run.agent);
+            return (
+              <li key={run.id} className="work-panel-run" data-testid="work-run" data-run-id={run.id}>
+                <div className="work-panel-run-line">
+                  <button
+                    type="button"
+                    className="work-panel-row work-panel-run-open"
+                    disabled={run.session_id === null}
+                    title={[columnLabel(definition, run.column), run.session_id === null ? t('noSession') : t('showEvents')].join(' · ')}
+                    onClick={() => onOpenRun(run.id)}
+                    data-testid="work-run-events"
+                  >
+                    <StateSign state={runSign(run, mine)} label={runStateLabel(run.status)} />
+                    <span className="work-panel-run-words">
+                      <span className="work-panel-run-agent">{agent}</span>
+                      <span className="work-panel-run-about">
+                        {session && <AgentSettingsLine settings={session.settings ?? null} />}
+                        {ENDED_BADLY.has(run.status) && <span>{runStateLabel(run.status)}</span>}
+                      </span>
+                    </span>
+                    <Since at={run.started_at} className="work-panel-row-meta" />
+                    {run.session_id !== null && <ChevronRight size={14} aria-hidden="true" className="work-panel-row-go rtl:-scale-x-100" />}
+                  </button>
+                  <StopRun panel={panel} run={run} />
+                </div>
+                {placeWait(run) && (
+                  <p className="work-panel-run-note" data-testid="work-run-wait">
+                    {placeWait(run)}
+                  </p>
+                )}
+                {run.error && <p className="work-panel-run-note work-panel-error">{run.error}</p>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {(startable.length > 0 || runs.length > shown.length) && (
+        <div className="work-panel-actions">
+          {startable.map((agent) => (
+            <Button key={agent.id} size="sm" variant="secondary" disabled={starting !== null} onClick={() => onStart(agent.id)} data-testid="work-run-start">
+              {t('start', { agent: agent.label || agent.id })}
+            </Button>
+          ))}
+          {runs.length > shown.length && (
+            <Button size="sm" variant="ghost" onClick={() => setAll(true)} data-testid="work-runs-earlier">
+              {t('earlier', { count: runs.length - shown.length })}
+            </Button>
+          )}
+        </div>
+      )}
+    </Section>
+  );
+}
+
+/** Stop, on a run that is live, for a reader who may; it asks first. */
+function StopRun({ panel, run, withText = false }: { panel: PanelState; run: Run; withText?: boolean }) {
+  const t = useTranslations('work.runs');
+  const { api, task, definition, allowed } = panel;
+  const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [starting, setStarting] = useState<string | null>(null);
-  const startable = may(allowed, 'StartRun') ? manualAgents(definition, task.stage) : [];
-  const canStop = may(allowed, 'StopRun');
+  if (!isLiveRun(run) || !may(allowed, 'StopRun')) return null;
+  const waits = run.status === 'waiting';
 
   const stop = async () => {
-    if (!stopping) return;
     setBusy(true);
     try {
-      const run = await api.stopRun(task.id, stopping.id);
-      setStopping(null);
-      if (isLiveRun(run)) {
+      const stopped = await api.stopRun(task.id, run.id);
+      if (isLiveRun(stopped)) {
         // The service kept it live: say why, never "stopped".
-        toast({ tone: 'error', title: t('notStopped'), detail: run.error ?? t('stillLive') });
+        toast({ tone: 'error', title: t('notStopped'), detail: stopped.error ?? t('stillLive') });
         panel.reload();
       } else {
-        toast({ tone: 'success', title: stopping.status === 'waiting' ? t('waitEnded') : t('stoppedNow') });
+        toast({ tone: 'success', title: waits ? t('waitEnded') : t('stoppedNow') });
         panel.done();
       }
     } catch (error) {
-      setStopping(null);
       panel.report(error, t('notStopped'));
       panel.reload();
     } finally {
+      setAsking(false);
       setBusy(false);
     }
   };
 
-  const start = async (agent: string) => {
-    setStarting(agent);
-    try {
-      const run = await api.startRun(task.id, agent);
-      if (run.session_id) setOpen(run.id);
-      panel.done();
-    } catch (error) {
-      panel.report(error, t('notStarted'));
-    } finally {
-      setStarting(null);
-    }
-  };
-
   return (
-    <section className="work-panel-section" aria-labelledby="work-panel-runs">
-      <h2 id="work-panel-runs" className="work-panel-section-title">
-        {t('title')}{' '} {detail.runs.length > 0 && <span className="work-panel-count">{detail.runs.length}</span>}
-      </h2>
-      {startable.length > 0 && (
-        <div className="work-panel-actions">
-          {startable.map((agent) => (
-            <Button
-              key={agent.id}
-              size="sm"
-              variant="secondary"
-              disabled={starting !== null}
-              onClick={() => void start(agent.id)}
-              data-testid="work-run-start"
-            >
-              {starting === agent.id ? <Spinner size={12} /> : <Play size={12} aria-hidden="true" />}
-              {t('start', { agent: agent.label || agent.id })}
-            </Button>
-          ))}
-        </div>
-      )}
-      {groups.length === 0 ? (
-        <p className="work-panel-none">{t('none')}</p>
-      ) : (
-        groups.map((group) => (
-          <div key={group.column} className="work-panel-run-group" data-testid="work-run-group">
-            <h3 className="work-panel-run-group-title">{group.label}</h3>
-            <ul className="work-panel-runs" aria-label={t('runsIn', { column: group.label })}>
-              {group.runs.map((run) => {
-                const live = isLiveRun(run);
-                const wait = placeWait(run);
-                const expanded = open === run.id && run.session_id !== null;
-                const agent = agentLabel(definition, run.agent);
-                const session = run.session_id ? (sessions.get(run.session_id) ?? null) : null;
-                return (
-                  <li key={run.id} className="work-panel-run" data-testid="work-run" data-run-id={run.id}>
-                    <div className="work-panel-run-line">
-                      <button
-                        type="button"
-                        className="work-panel-run-toggle"
-                        aria-expanded={expanded}
-                        disabled={run.session_id === null}
-                        title={run.session_id === null ? t('noSession') : expanded ? t('hideEvents') : t('showEvents')}
-                        onClick={() => setOpen(expanded ? null : run.id)}
-                      >
-                        {expanded ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
-                        <span className="work-panel-run-agent">{agent}</span>
-                      </button>
-                      <Badge variant={runStateTone(run.status)}>{runStateLabel(run.status)}</Badge>
-                      <time className="work-panel-row-meta" dateTime={run.started_at} title={dateTime(formatter(), run.started_at)}>
-                        {timeAgo(run.started_at)}
-                      </time>
-                      <span className="work-panel-run-actions">
-                        {run.session_id && me !== null && session?.owner === me && (
-                          <Link
-                            href={agentSessionPath(workspaceId, run.session_id)}
-                            className="work-panel-link-button"
-                            data-testid="work-run-open-session"
-                          >
-                            <ExternalLink size={12} aria-hidden="true" />
-                            {t('openSession')}
-                          </Link>
-                        )}
-                        {live && canStop && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => setStopping(run)}
-                            data-testid="work-run-stop"
-                          >
-                            <Square size={12} aria-hidden="true" />
-                            {t('stop')}
-                          </Button>
-                        )}
-                      </span>
-                    </div>
-                    {wait && (
-                      <p className="work-panel-run-wait" data-testid="work-run-wait">
-                        {wait}
-                      </p>
-                    )}
-                    {session && !expanded && <AgentSettingsLine className="work-panel-run-settings" settings={session.settings ?? null} />}
-                    {run.error && <p className="work-panel-run-error">{run.error}</p>}
-                    {expanded && run.session_id && (
-                      <div className="work-panel-run-session" data-testid="work-run-session">
-                        <AgentSessionView
-                          // A run that is live again opens its stream again (its last one ended).
-                          key={`${run.id}:${live ? 'live' : 'ended'}`}
-                          sessionId={run.session_id}
-                          api={sessionsApi}
-                          readOnly
-                          events={{
-                            path: api.runEventsPath(task.id, run.id),
-                            title: agent,
-                            subtitle: `${group.label} · ${runStateLabel(run.status)}`,
-                          }}
-                        />
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-        ))
-      )}
+    <>
+      <Button
+        size={withText ? 'sm' : 'icon'}
+        variant="ghost"
+        aria-label={t('stop')}
+        title={t('stop')}
+        onClick={() => setAsking(true)}
+        data-testid="work-run-stop"
+      >
+        <Square size={12} aria-hidden="true" />
+        {withText && t('stop')}
+      </Button>
       <ConfirmDialog
-        open={stopping !== null}
-        title={stopping?.status === 'waiting' ? t('endWaitTitle') : t('stopTitle')}
-        description={
-          stopping
-            ? t(stopping.status === 'waiting' ? 'endWaitDetail' : 'stopDetail', { agent: agentLabel(definition, stopping.agent) })
-            : undefined
-        }
+        open={asking}
+        title={waits ? t('endWaitTitle') : t('stopTitle')}
+        description={t(waits ? 'endWaitDetail' : 'stopDetail', { agent: agentLabel(definition, run.agent) })}
         confirmLabel={t('stop')}
         busy={busy}
         onConfirm={() => void stop()}
-        onCancel={() => setStopping(null)}
+        onCancel={() => setAsking(false)}
       />
-    </section>
+    </>
+  );
+}
+
+/** The session of one run in place of the task, with the way back. */
+export function RunSession({
+  panel,
+  run,
+  mine,
+  sessionsApi,
+  onBack,
+}: {
+  panel: PanelState;
+  run: Run;
+  mine: boolean;
+  sessionsApi: AgentSessionsApi;
+  onBack: () => void;
+}) {
+  const t = useTranslations('work.runs');
+  const { api, task, definition, workspaceId } = panel;
+  const back = useRef<HTMLButtonElement>(null);
+  useEffect(() => back.current?.focus(), []);
+  const agent = agentLabel(definition, run.agent);
+  const live = isLiveRun(run);
+  if (!run.session_id) return null;
+  return (
+    <div className="work-panel-session" data-testid="work-run-session">
+      <div className="work-panel-session-bar">
+        <Button ref={back} size="sm" variant="ghost" onClick={onBack} data-testid="work-run-back">
+          <ArrowLeft size={14} aria-hidden="true" className="rtl:-scale-x-100" />
+          {t('backToTask')}
+        </Button>
+        <span className="work-panel-spacer" />
+        {mine && (
+          <Link href={agentSessionPath(workspaceId, run.session_id)} className="work-panel-link-button" data-testid="work-run-open-session">
+            <ExternalLink size={12} aria-hidden="true" />
+            {t('openSession')}
+          </Link>
+        )}
+        <StopRun panel={panel} run={run} withText />
+      </div>
+      <div className="work-panel-session-view">
+        <AgentSessionView
+          // A run that is live again opens its stream again (its last one ended).
+          key={`${run.id}:${live ? 'live' : 'ended'}`}
+          sessionId={run.session_id}
+          api={sessionsApi}
+          readOnly
+          events={{
+            path: api.runEventsPath(task.id, run.id),
+            title: agent,
+            subtitle: `${columnLabel(definition, run.column)} · ${runStateLabel(run.status)}`,
+          }}
+        />
+      </div>
+    </div>
   );
 }

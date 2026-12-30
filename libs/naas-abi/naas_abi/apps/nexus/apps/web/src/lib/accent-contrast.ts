@@ -34,6 +34,12 @@ export function contrastOnWhite(color: string): number | null {
   return rgb ? onWhite(rgb) : null;
 }
 
+/** The text on a surface of this color, as HSL parts for `--primary-foreground`: white where it reads (4.5:1), else ink. */
+export function foregroundOn(color: string): string {
+  const ratio = contrastOnWhite(color);
+  return ratio === null || ratio >= MIN_ACCENT_CONTRAST ? '0 0% 100%' : '240 6% 10%';
+}
+
 function toHsl([r, g, b]: Rgb): [number, number, number] {
   const [rr, gg, bb] = [r / 255, g / 255, b / 255];
   const max = Math.max(rr, gg, bb);

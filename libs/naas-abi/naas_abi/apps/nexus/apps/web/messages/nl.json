@@ -346,6 +346,16 @@
     },
     "codeEditor": {
       "loading": "Editor laden…"
+    },
+    "stateSign": {
+      "need": "Wacht op u",
+      "run": "Aan het werk",
+      "fail": "Mislukt",
+      "done": "Klaar",
+      "wait": "Wacht"
+    },
+    "stageProgress": {
+      "passed": "Doorlopen"
     }
   },
   "shell": {
@@ -10496,6 +10506,26 @@
           "ltr": {
             "label": "Van links naar rechts",
             "use": "Een getal met eenheid, een verhouding, een bereik, een versie, een ID, een pad of een URL in een tekst die van rechts naar links kan lopen: in elke taal hetzelfde te lezen. ltrText voor een tekenreeks."
+          },
+          "skeleton": {
+            "label": "Skelet",
+            "use": "Een pagina of paneel dat laadt, getekend in de vorm van wat komt, zodat niets verspringt. SkeletonGroup zegt één keer tegen een schermlezer dat het laadt. Het beweegt niet als bewegingen beperkt zijn."
+          },
+          "state-sign": {
+            "label": "Statusteken",
+            "use": "De status van een taak, een agent of een controle: wacht op u, aan het werk, mislukt, klaar, wacht. De enige ronde vormen van het platform. Amber is alleen voor wat op de lezer wacht."
+          },
+          "stage-progress": {
+            "label": "Voortgang van de fasen",
+            "use": "Hoe ver een taak is: StageSegments op een kaart, StageLine met de naam van elke fase boven aan de taak."
+          },
+          "request-card": {
+            "label": "Verzoekkaart",
+            "use": "Wat op een persoon wacht: wat er wordt gevraagd, waarom, de exacte opdracht, daarna de antwoorden. tone fail: werk dat is gestopt, met de weg verder. tone wait: het wacht op iemand anders."
+          },
+          "side-sheet": {
+            "label": "Zijpaneel",
+            "use": "Een detail naast de pagina: het neemt zijn eigen breedte in en bedekt niets; op een telefoon vult het het scherm. Het is geen dialoogvenster: de pagina blijft bruikbaar."
           }
         },
         "demo": {
@@ -10542,7 +10572,11 @@
             "confirm": "bevestigen",
             "tones": "tinten",
             "ltr": "geïsoleerd",
-            "ltrBare": "niet geïsoleerd"
+            "ltrBare": "niet geïsoleerd",
+            "skeleton": "skelet",
+            "signs": "tekens",
+            "segments": "segmenten",
+            "stages": "fasen"
           },
           "primary": "Primair",
           "secondary": "Secundair",
@@ -10624,7 +10658,30 @@
           "toastArchiveReady": "Archief reports.zip is klaar (1,2 GB)",
           "toastArchiveDetail": "Beschikbaar tot 14:30 (24 u).",
           "toastDownloading": "reports.zip downloaden",
-          "withAction": "Met een actie"
+          "withAction": "Met een actie",
+          "stages": {
+            "at": "Een fase van zes",
+            "label": "Fasen",
+            "plan": "Plan",
+            "build": "Bouw",
+            "review": "Beoordeling",
+            "done": "Klaar"
+          },
+          "request": {
+            "title": "Bouw wil een opdracht uitvoeren",
+            "reason": "De correctie pushen, zodat de beoordeling kan beginnen.",
+            "allow": "Eén keer toestaan",
+            "reject": "Weigeren",
+            "failTitle": "Het werk is niet opgenomen",
+            "failReason": "Een andere taak heeft dezelfde regels gewijzigd.",
+            "again": "Opnieuw proberen",
+            "waitTitle": "Bouw wacht op de eigenaar",
+            "waitReason": "Alleen de persoon van wie de sessie is, kan antwoorden."
+          },
+          "sheet": {
+            "page": "De pagina blijft bruikbaar.",
+            "title": "Een detail naast de pagina"
+          }
         }
       },
       "language": {
@@ -12497,6 +12554,160 @@
           "gallery": "Galerij"
         }
       }
+    }
+  },
+  "work": {
+    "board": {
+      "search": "Taken zoeken",
+      "needYou": "{count, plural, one {# wacht op u} other {# wachten op u}}",
+      "notRead": "Het bord is niet gelezen.",
+      "clearFilters": "Filters wissen",
+      "allTasks": "Alle taken",
+      "ownOrder": "Zet de sortering van de weergave terug om een taak met de hand te plaatsen",
+      "archivedOne": "#{id} gearchiveerd",
+      "fields": {
+        "stage": "Fase",
+        "subtasks": "Subtaken",
+        "updated": "Laatste wijziging",
+        "agent": "Agent"
+      },
+      "name": "Bord"
+    },
+    "task": {
+      "where": "Waar deze taak is",
+      "previousKey": "Vorige taak ([)",
+      "nextKey": "Volgende taak (])",
+      "tryAgain": "Opnieuw proberen",
+      "isArchived": "Deze taak is gearchiveerd.",
+      "mayNot": "{title}: dit mag u niet doen. {detail}"
+    },
+    "landing": {
+      "checks": {
+        "each": "Elke controle"
+      },
+      "head": "Commit",
+      "failed": {
+        "title": "Het werk is niet opgenomen",
+        "noReason": "De forge gaf geen reden.",
+        "sendBack": "Terugsturen naar {column}",
+        "tryAgain": "Opnieuw proberen",
+        "discard": "Het werk weggooien",
+        "note": "Het werk is niet opgenomen: {reason}",
+        "notSentBack": "De taak is niet teruggestuurd"
+      },
+      "number": "Nummer",
+      "base": "Naar",
+      "opensAt": "Wordt geopend bij {column}"
+    },
+    "needs": {
+      "answer": "Wacht op uw antwoord",
+      "byHand": "Start de agent in {column}",
+      "approve": "Wacht op uw goedkeuring",
+      "gate": "Wacht tot u de taak verplaatst"
+    },
+    "runs": {
+      "title": "Agents",
+      "showEvents": "De sessie bekijken",
+      "backToTask": "Terug naar de taak",
+      "earlier": "{count, plural, one {# eerdere tonen} other {# eerdere tonen}}"
+    },
+    "history": {
+      "made": "De taak is gemaakt",
+      "madeByYou": "U hebt de taak gemaakt",
+      "agentStarted": "{agent} is begonnen",
+      "agentEnded": "{agent} is klaar",
+      "agentStopped": "{agent} is gestopt",
+      "agentFailed": "{agent} is mislukt"
+    },
+    "changes": {
+      "none": {
+        "nothing": "Er is nog geen wijziging.",
+        "landed": "Het werk is opgenomen: de wijzigingen staan op de hoofdbranch.",
+        "gone": "De branch van deze taak bestaat niet meer, dus de wijzigingen kunnen niet worden getoond.",
+        "noRepository": "Het project van deze taak noemt geen repository, dus er zijn geen wijzigingen om te tonen.",
+        "unpushed": "De agent heeft het werk nog niet gepusht. Daarna verschijnen de wijzigingen hier."
+      },
+      "filesChanged": "Gewijzigde bestanden",
+      "fileCount": "{count, plural, one {# bestand gewijzigd} other {# bestanden gewijzigd}}",
+      "commentShort": "Klik op een regelnummer om een opmerking te maken.",
+      "whatMustChange": "Wat moet er veranderen?",
+      "notSent": "{count, plural, one {# opmerking, niet verstuurd} other {# opmerkingen, niet verstuurd}}",
+      "discard": "Weggooien",
+      "sendBackTo": "Terugsturen naar {column}",
+      "roundComments": "{from}, {count, plural, one {# opmerking} other {# opmerkingen}}",
+      "pull": "{merge, select, yes {Pull request #{number} kan worden samengevoegd.} no {Pull request #{number} heeft conflicten.} merged {Pull request #{number} is samengevoegd.} closed {Pull request #{number} is gesloten.} other {Pull request #{number} is open.}}",
+      "pullChecks": "Controles: {checks}."
+    },
+    "card": {
+      "subtasksDone": "{done} van {count, plural, one {# subtaak} other {# subtaken}} klaar",
+      "stageOf": "Fase {at} van {total}: {stage}",
+      "stages": "Fasen",
+      "newTask": "Nieuwe taak",
+      "newTaskIn": "Nieuwe taak in {column}",
+      "ownerYou": "U",
+      "ownerOther": "Iemand anders",
+      "made": "Gemaakt {date}"
+    },
+    "newTask": {
+      "create": "⌘/Ctrl+Enter",
+      "createTask": "De taak maken",
+      "stage": "Fase",
+      "stageStart": "Waar de workflow begint",
+      "addFiles": "Bestanden toevoegen",
+      "removeFile": "{name} weglaten",
+      "filesNotAdded": "{count, plural, one {# bestand is} other {# bestanden zijn}} niet toegevoegd aan #{id}"
+    },
+    "notes": {
+      "write": "Een notitie schrijven"
+    },
+    "subtasks": {
+      "done": "{done} van {count} klaar"
+    },
+    "line": {
+      "plans": "Plant het werk",
+      "builds": "Bouwt",
+      "reviews": "Beoordeelt",
+      "helps": "Helpt",
+      "lands": "Neemt het werk op",
+      "works": "{agent} werkt",
+      "failed": "{agent} is mislukt",
+      "stopped": "{agent} is gestopt",
+      "waitsForOwner": "{agent} wacht op de eigenaar",
+      "waitsForPlace": "Wacht op een vrije plaats",
+      "held": "Aangehouden: {reason}"
+    },
+    "request": {
+      "waitsForOwner": "{agent} wacht op de eigenaar",
+      "waitsForOwnerDetail": "Alleen de persoon van wie de sessie is, kan antwoorden.",
+      "waitsForYou": "{agent} wacht op uw antwoord",
+      "openSession": "De sessie openen",
+      "wantsToRun": "{agent} wil een opdracht uitvoeren",
+      "asksPermission": "{agent} vraagt uw toestemming",
+      "asks": "{agent} heeft een vraag",
+      "wantsAccess": "{agent} wil netwerktoegang",
+      "openLink": "De link openen",
+      "moveTo": "Verplaatsen naar {column}",
+      "seeChanges": "De wijzigingen bekijken",
+      "approve": {
+        "title": "Deze taak wacht op uw goedkeuring",
+        "detail": "Bekijk de wijzigingen en keur het werk goed of stuur het terug."
+      },
+      "gate": {
+        "title": "Deze taak wacht tot u haar verplaatst",
+        "detail": "Geen agent haalt haar uit {column}: de volgende stap is aan u."
+      },
+      "byHand": {
+        "title": "Deze taak wacht tot u de agent start",
+        "detail": "De agents van {column} worden met de hand gestart."
+      },
+      "held": {
+        "title": "Deze taak is aangehouden"
+      }
+    },
+    "details": {
+      "title": "Details",
+      "workflow": "Workflow",
+      "subtaskOf": "Subtaak van"
     }
   }
 }
