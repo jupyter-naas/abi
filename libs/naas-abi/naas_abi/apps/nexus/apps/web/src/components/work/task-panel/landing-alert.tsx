@@ -38,6 +38,8 @@ export function LandingAlert({ panel, landing }: { panel: PanelState; landing: R
       key.current ??= newId();
       const body = t('failed.note', { reason: result.error ?? t('failed.noReason') });
       await api.sendBack(task.id, { body, comments: [], idempotency_key: key.current });
+      // Sent: the next failure of this task is another round.
+      key.current = null;
       landing.reload();
       panel.done();
     } catch (error) {

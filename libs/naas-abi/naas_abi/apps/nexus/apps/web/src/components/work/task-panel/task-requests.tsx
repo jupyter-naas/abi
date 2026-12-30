@@ -19,6 +19,7 @@ import { toast } from '@/components/ui/toast';
 import { AgentSessionApiError, type AgentSessionsApi } from '@/lib/agent-sessions/api';
 import type { AgentRequest, PermissionRequest, SessionView, ToolStep } from '@/lib/agent-sessions/reducer';
 import { columnOf, crossesGate, type NeedsYou } from '@/lib/work/board-model';
+import { safeLink } from '@/lib/work/landing';
 import { canSendBack } from '@/lib/work/task-changes';
 import { agentLabel, columnLabel, runsInOrder } from '@/lib/work/task-panel';
 import { may, type Run } from '@/lib/work/types';
@@ -122,10 +123,11 @@ function OneRequest({ request, view, agent, onAnswer, link }: { request: AgentRe
     );
   }
   if (request.kind === 'question') {
+    const page = safeLink(request.url);
     return (
       <RequestCard data-testid="work-request" title={t('asks', { agent })} reason={request.message || undefined}>
-        {request.url && (
-          <a className="work-panel-link-button" href={request.url} target="_blank" rel="noopener noreferrer">
+        {page && (
+          <a className="work-panel-link-button" href={page} target="_blank" rel="noopener noreferrer">
             <ExternalLink size={12} aria-hidden="true" />
             {t('openLink')}
           </a>

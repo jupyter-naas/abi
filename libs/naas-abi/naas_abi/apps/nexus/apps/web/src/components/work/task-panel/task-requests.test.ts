@@ -201,6 +201,10 @@ describe('a landing that failed', () => {
     expect(first[1]).toMatchObject({ body: 'The work did not land: Another task changed the same lines.', comments: [] });
     expect(first[1].idempotency_key).toBeTruthy();
     expect(panel.done).toHaveBeenCalledTimes(1);
+    // The task came back and its next landing failed too: another round, with a key of its own.
+    await mounted.click($('work-land-send-back'));
+    await mounted.flush();
+    expect(sendBack.mock.calls[2][1].idempotency_key).not.toBe(first[1].idempotency_key);
   });
 
   it('shows the reason and no button to a reader who may not land or move', async () => {
