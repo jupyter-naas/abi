@@ -332,6 +332,55 @@ def test_the_key_of_the_agent_ends_with_the_environment(
     assert sidecar and ended == [("member", sidecar)]
 
 
+@pytest.mark.parametrize("address", ["http://coder-member-dev:8378", None])
+@pytest.mark.parametrize(
+    ("other_of", "ends"), [("member", False), ("other", True)], ids=["same person", "another"]
+)
+def test_a_key_that_another_environment_has_too_stays(
+    w: World, monkeypatch, address: str | None, other_of: str, ends: bool
+) -> None:
+    """The environment was made again with the same name: the same address, the same key."""
+    ended: list[str | None] = []
+
+    async def revoke(_user_id: str, sidecar_base: str | None) -> int:
+        ended.append(sidecar_base)
+        return 1
+
+    monkeypatch.setattr(git_tokens.agent_credentials, "arevoke_agent_keys", revoke)
+    environment = w.client.provision(repo_id=MONOREPO)
+
+    async def made_again(db) -> None:
+        await db.execute(update(CodingEnvironmentModel).values(sidecar_base=address))
+        db.add(
+            CodingEnvironmentModel(
+                id="again", workspace_id=WS, user_id=other_of, sidecar_base=address
+            )
+        )
+
+    w.run(made_again)
+    w.client.environments.adapter.delete(workspace_id=environment["id"])
+    w.client.delete(f"/{environment['id']}", params={"workspace_id": WS})
+
+    assert w.rows() == [] and ended == ([address] if ends else [])
+
+
+@pytest.mark.parametrize("start", [_provision, _sandbox])
+def test_no_token_is_minted_when_the_environments_are_not_listed(
+    w: World, start, monkeypatch
+) -> None:
+    from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+        CodingEnvironmentError,
+    )
+
+    def fails(**_kwargs):
+        raise CodingEnvironmentError("no answer")
+
+    monkeypatch.setattr(w.client.environments.adapter, "list_environments", fails)
+    answer = start(w)
+    assert answer.status_code == 502 or not answer.json()["ensured"], answer.text
+    assert w.rows() == [] and w.forge_tokens() == set()
+
+
 def test_a_deletion_that_fails_keeps_the_token_in_use(w: World, monkeypatch) -> None:
     from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
         CodingEnvironmentError,
@@ -382,7 +431,13 @@ def test_the_deletion_by_an_administrator_ends_the_use(
         CodingEnvironmentResources,
     )
     from naas_abi.apps.nexus.apps.api.app.services.sysadmin.port import SourceUnavailable
-    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import ResourceNotFound
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import (
+        ConfirmationRequired,
+        ResourceNotFound,
+    )
+    from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources_service import (
+        ResourceAdminService,
+    )
     from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
         CodingEnvironmentError,
         WorkspaceNotFoundError,
@@ -402,8 +457,17 @@ def test_the_deletion_by_an_administrator_ends_the_use(
         service, lambda environment_id: factory._ending_environment(environment_id, services)
     )
 
-    def delete() -> None:
-        asyncio.run(resources.delete(f"environments/{environment['id']}"))
+    audited: list[tuple[str, str]] = []
+
+    class Audit:
+        async def record(self, record) -> None:
+            audited.append((record.phase, record.error))
+
+    admin = ResourceAdminService({"coding_environment": resources}, Audit())  # type: ignore[arg-type]
+    name = f"environments/{environment['id']}"
+
+    def delete(confirm: str = name) -> None:
+        asyncio.run(admin.delete("admin", "coding_environment", name, confirm=confirm))
 
     def fails(**_kwargs):
         raise CodingEnvironmentError("no answer")
@@ -434,10 +498,18 @@ def test_the_deletion_by_an_administrator_ends_the_use(
 
     if gone_before:
         adapter.delete(workspace_id=environment["id"])
+    with pytest.raises(ConfirmationRequired):
+        delete(confirm="environments/other")
+    assert w.uses.held_git_tokens() == names
+
+    audited.clear()
+    if gone_before:
         with pytest.raises(ResourceNotFound):
             delete()
+        assert audited == [("requested", ""), ("failed", "ResourceNotFound")]
     else:
         delete()
+        assert audited == [("requested", ""), ("succeeded", "")]
     assert _environments(w) == [] and w.rows() == []
     assert w.uses.held_git_tokens() == set() and w.forge_tokens() == names
 

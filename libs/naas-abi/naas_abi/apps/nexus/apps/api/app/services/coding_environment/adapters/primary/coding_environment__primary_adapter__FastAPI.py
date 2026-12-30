@@ -966,6 +966,12 @@ async def provision_environment(
         # Cloning grants the caller write on the repository: only when they may.
         await authorize_repo(iam, repo_id, body.workspace_id, write=True)
 
+    try:  # before a git token is minted: a failure here leaves none
+        user_id = await _orchestrator_user(service, current_user)
+        known = await run_in_threadpool(_environment_ids, service, user_id)
+    except CodingEnvironmentError as exc:
+        raise _http_error(exc) from exc
+
     # Auto-clone the chosen repo on the chosen branch (when a repo + git backend
     # are configured; otherwise the workspace just opens an empty folder).
     if repo_id and source_control is not None:
@@ -1031,8 +1037,6 @@ async def provision_environment(
             )
 
     try:
-        user_id = await _orchestrator_user(service, current_user)
-        known = await run_in_threadpool(_environment_ids, service, user_id)
         async with git_tokens.reserved(db, source_control, token_name, user_id=current_user.id):
             status = await run_in_threadpool(provision)
         if status.id in known:  # it keeps the token of its own clone
@@ -1224,6 +1228,13 @@ async def ensure_sandbox_runtime(
             detail="No coding environment template available",
         )
 
+    # Before a git token is minted: a failure here leaves none.
+    user_id = await _orchestrator_user(service, current_user)
+    try:
+        known = await run_in_threadpool(_environment_ids, service, user_id)
+    except CodingEnvironmentError as exc:
+        return SandboxRuntimeResponse(ensured=False, label=label, branch=branch, detail=str(exc))
+
     ws_secret = secrets.token_hex(16)
     params: dict[str, str] = {"branch": branch, "sidecar_secret": ws_secret}
     token_name: str | None = None
@@ -1252,9 +1263,7 @@ async def ensure_sandbox_runtime(
                 detail=str(exc),
             )
 
-    user_id = await _orchestrator_user(service, current_user)
     try:
-        known = await run_in_threadpool(_environment_ids, service, user_id)
         async with git_tokens.reserved(db, source_control, token_name, user_id=current_user.id):
             status = await run_in_threadpool(
                 service.provision,

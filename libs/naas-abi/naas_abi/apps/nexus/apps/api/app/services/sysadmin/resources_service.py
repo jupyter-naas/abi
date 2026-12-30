@@ -22,6 +22,7 @@ from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import (
     ConfirmationRequired,
     ExpiringResources,
     InvalidResource,
+    RemembersGone,
     ResourceDetail,
     ResourceEntry,
     ResourceNotFound,
@@ -166,9 +167,15 @@ class ResourceAdminService:
         self, actor_id: str, service: str, resource_id: str, *, confirm: str | None
     ) -> None:
         source = self._source(service)
-        entry = await source.stat(resource_id)
-        if "delete" not in entry.actions:
-            raise UnsupportedOperation(service, "delete")
+        try:
+            entry = await source.stat(resource_id)
+        except ResourceNotFound:
+            # What Nexus recorded about it can be there still: ``delete`` drops that.
+            if not (isinstance(source, RemembersGone) and source.remembers(resource_id)):
+                raise
+        else:
+            if "delete" not in entry.actions:
+                raise UnsupportedOperation(service, "delete")
         if confirm != resource_id:
             raise ConfirmationRequired(service, resource_id, "delete")
         action = AdminAction(actor_id, service, "delete", resource_id)

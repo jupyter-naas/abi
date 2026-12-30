@@ -100,6 +100,9 @@ class _FakeSession:
         # Everything else is a WorkspaceModel lookup.
         return _FakeResult(obj=self._workspace)
 
+    async def scalar(self, _query):
+        return None
+
     async def scalars(self, _query):
         return _FakeResult()
 

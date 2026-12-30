@@ -246,6 +246,11 @@ class CodingEnvironmentResources:
             raise UnsupportedOperation(SERVICE, "delete templates")
         return key
 
+    def remembers(self, resource_id: str) -> bool:
+        """Nexus records environments (``ending``), not templates."""
+        kind, _, key = resource_id.partition("/")
+        return kind == ENVIRONMENTS and bool(key) and "/" not in key
+
     def _delete(self, key: str) -> None:
         self._ce.get_status(workspace_id=key)
         self._ce.delete(workspace_id=key)

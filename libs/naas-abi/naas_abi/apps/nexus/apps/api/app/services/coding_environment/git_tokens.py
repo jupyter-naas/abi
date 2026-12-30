@@ -165,8 +165,8 @@ async def ending(
     *,
     gone: Callable[[], bool],
 ) -> AsyncIterator[None]:
-    """Around the deletion of an environment: its row, its agent's key and its git tokens
-    end with it. The tokens are revoked as the caller; without ``sc``, or when the caller
+    """Around the deletion of an environment: its row, its git tokens and its agent's key
+    (unless another environment of the person has the same one) end with it. The tokens are revoked as the caller; without ``sc``, or when the caller
     is not their owner, the engine's sweep does it, as nothing uses them now.
 
     No transaction is open while the backend works. So the tokens first get an end date
@@ -187,13 +187,25 @@ async def ending(
         await db.commit()
 
     async def forget() -> None:
+        # The key is found by the person and the sidecar's address, which another
+        # environment of theirs can have too: made again with the same name, or without
+        # an address. The key is then also that one's, and stays.
+        shared = agent is not None and await db.scalar(
+            select(CodingEnvironmentModel.id)
+            .where(
+                CodingEnvironmentModel.id != environment_id,
+                CodingEnvironmentModel.user_id == agent[0],
+                CodingEnvironmentModel.sidecar_base.is_not_distinct_from(agent[1]),
+            )
+            .limit(1)
+        )
         await db.execute(delete(CodingGitTokenModel).where(of_it))
         await db.execute(
             delete(CodingEnvironmentModel).where(CodingEnvironmentModel.id == environment_id)
         )
         await db.commit()
         await revoke_now(sc, names)
-        if agent is not None:
+        if agent is not None and not shared:
             await agent_credentials.arevoke_agent_keys(*agent)
 
     async def keep() -> None:
