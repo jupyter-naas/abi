@@ -87,6 +87,7 @@ export function TaskBar({
 }) {
   const t = useTranslations('work.task');
   const tCommon = useTranslations('common');
+  const tBoard = useTranslations('work.board');
   const { api, task, allowed, workspaceId, onOpen } = panel;
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -168,7 +169,7 @@ export function TaskBar({
       <nav className="work-panel-crumbs" aria-label={t('where')}>
         {size === 'full' && (
           <Link href={workTaskBackPath(workspaceId)} className="work-panel-back">
-            {tCommon('board')}
+            {tBoard('name')}
           </Link>
         )}
         {size === 'full' && project && (
@@ -205,7 +206,7 @@ export function TaskBar({
       )}
       {size === 'side' && (
         <>
-          <Link href={workTaskPath(workspaceId, task.id)} className="work-panel-icon-link phone:hidden" aria-label={t('openFull')} title={t('openFull')} data-testid="work-panel-full">
+          <Link href={workTaskPath(workspaceId, task.id)} className="work-panel-icon-link touch-target" aria-label={t('openFull')} title={t('openFull')} data-testid="work-panel-full">
             <Maximize2 size={14} aria-hidden="true" />
           </Link>
           <Button size="icon" variant="ghost" className="phone:hidden" aria-label={t('closeKey')} title={t('closeKey')} onClick={onClose} data-testid="work-panel-close">

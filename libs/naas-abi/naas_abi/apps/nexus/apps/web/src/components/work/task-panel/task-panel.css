@@ -1041,6 +1041,14 @@
   line-height: 1.75;
 }
 
+.work-diff-hunk,
+.work-diff-row-add,
+.work-diff-row-del,
+.work-diff-selected,
+.work-panel-avatar {
+  --muted-foreground-hex: var(--muted-on-tint);
+}
+
 .work-diff-hunk {
   padding: 2px var(--space-3);
   color: var(--muted-foreground-hex);

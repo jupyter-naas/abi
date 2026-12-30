@@ -157,6 +157,8 @@ export function ViewTabs<K extends string, T extends string>({
           <Fragment key={view.id}>
           <div className="flex items-center">
             <button
+              type="button"
+              aria-pressed={isActive}
               onClick={() => {
                 pinned.filter((tab) => tab.active).forEach((tab) => tab.onLeave());
                 api.selectView(view.id);
@@ -182,8 +184,10 @@ export function ViewTabs<K extends string, T extends string>({
                 width="w-52"
                 trigger={({ toggle }) => (
                   <button
+                    type="button"
                     onClick={toggle}
                     title={t('viewOptions')}
+                    aria-label={t('viewOptions')}
                     className="flex h-8 w-6 items-center justify-center text-muted-foreground hover:text-foreground"
                   >
                     <ChevronDown size={12} />

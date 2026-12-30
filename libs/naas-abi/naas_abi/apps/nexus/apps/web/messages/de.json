@@ -12570,7 +12570,8 @@
         "subtasks": "Teilaufgaben",
         "updated": "Letzte Änderung",
         "agent": "Agent"
-      }
+      },
+      "name": "Board"
     },
     "task": {
       "where": "Wo diese Aufgabe steht",

@@ -36,7 +36,7 @@ export function RequestCard({
       {...rest}
       aria-labelledby={id}
       data-tone={tone}
-      className={cn('flex flex-col gap-3 p-4 text-sm text-foreground', TONES[tone], className)}
+      className={cn('on-tint flex flex-col gap-3 p-4 text-sm text-foreground', TONES[tone], className)}
     >
       <div className="flex items-start gap-2">
         {tone === 'fail' ? <StateSign state="fail" className="mt-0.5" /> : null}

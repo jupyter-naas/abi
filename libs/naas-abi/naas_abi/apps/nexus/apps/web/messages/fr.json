@@ -13304,7 +13304,8 @@
         "subtasks": "Sous-tâches",
         "updated": "Dernier changement",
         "agent": "Agent"
-      }
+      },
+      "name": "Tableau"
     },
     "projects": {
       "errors": {
@@ -14172,10 +14173,10 @@
       "newSideOnly": "Depuis un tour, les commentaires vont seulement du côté nouveau.",
       "none": {
         "nothing": "Il n’y a pas encore de changement.",
-        "landed": "Le travail est intégré : ses changements sont sur la branche principale.",
-        "gone": "La branche de cette tâche n’existe plus : ses changements ne peuvent pas s’afficher.",
+        "landed": "Le travail est intégré : ses modifications sont sur la branche principale.",
+        "gone": "La branche de cette tâche n’existe plus : ses modifications ne peuvent pas s’afficher.",
         "noRepository": "Le projet de cette tâche ne nomme aucun dépôt : il n’y a pas de changement à afficher.",
-        "unpushed": "L’agent n’a pas encore poussé son travail. Les changements s’afficheront ici ensuite."
+        "unpushed": "L’agent n’a pas encore poussé son travail. Les modifications s’afficheront ici ensuite."
       },
       "filesChanged": "Fichiers modifiés",
       "fileCount": "{count, plural, one {# fichier modifié} other {# fichiers modifiés}}",
@@ -14336,10 +14337,10 @@
       "wantsAccess": "{agent} demande un accès réseau",
       "openLink": "Ouvrir le lien",
       "moveTo": "Déplacer vers {column}",
-      "seeChanges": "Voir les changements",
+      "seeChanges": "Voir les modifications",
       "approve": {
         "title": "Cette tâche attend votre approbation",
-        "detail": "Regardez les changements, puis approuvez le travail ou renvoyez-le."
+        "detail": "Regardez les modifications, puis approuvez le travail ou renvoyez-le."
       },
       "gate": {
         "title": "Cette tâche attend que vous la déplaciez",

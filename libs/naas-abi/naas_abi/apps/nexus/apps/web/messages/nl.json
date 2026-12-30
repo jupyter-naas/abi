@@ -12570,7 +12570,8 @@
         "subtasks": "Subtaken",
         "updated": "Laatste wijziging",
         "agent": "Agent"
-      }
+      },
+      "name": "Bord"
     },
     "task": {
       "where": "Waar deze taak is",

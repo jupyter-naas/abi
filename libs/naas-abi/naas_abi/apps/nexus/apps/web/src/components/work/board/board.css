@@ -392,6 +392,7 @@
 
 .work-list-row:hover,
 .work-list-selected {
+  --muted-foreground-hex: var(--muted-on-tint);
   background: color-mix(in srgb, var(--muted-bg-hex) 55%, transparent);
 }
 
@@ -665,6 +666,12 @@
   .work-board-bar {
     min-height: 52px;
     padding-inline: var(--space-4) 6px;
+  }
+
+  .work-board-bar button {
+    min-width: 40px;
+    min-height: 40px;
+    justify-content: center;
   }
 
   .work-board-notice {

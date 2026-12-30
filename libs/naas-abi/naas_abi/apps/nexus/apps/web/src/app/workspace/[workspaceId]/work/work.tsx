@@ -198,6 +198,12 @@ export default function WorkBoardRoute() {
   tasksNow.current = tasks;
 
   const projects = useMemo(() => shared?.projects ?? [], [shared?.projects]);
+  // A task's project gives its workflow, and the workflows order the columns: until both are read (or
+  // can't be), the board has no columns to show.
+  const workflowsRead =
+    shared != null &&
+    (shared.projects !== null || shared.projectsError !== null) &&
+    (shared.workflows !== null || shared.workflowsError !== null);
   const index = useMemo(() => workflowIndex(shared?.workflows ?? []), [shared?.workflows]);
   const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
   const workflowOf = useCallback((task: Task) => workflowOfTask(task, index, projectById), [index, projectById]);
@@ -225,7 +231,9 @@ export default function WorkBoardRoute() {
     }
     viewCache.current = next;
     return next;
-  }, [tasks, workflowOf, factsOf]);
+    // `t`: the lines are words, so another language makes them again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tasks, workflowOf, factsOf, t]);
   const needCount = useMemo(
     () =>
       [...tasks.values()].filter(
@@ -384,7 +392,7 @@ export default function WorkBoardRoute() {
   }, []);
 
   // The card of the task that opens beside the board shows: the sheet takes room, and a link may name any task.
-  const boardRead = !board.loading;
+  const boardRead = !board.loading && workflowsRead;
   useEffect(() => {
     if (query.task === null || phone || !boardRead) return;
     setSelected(query.task);
@@ -588,7 +596,7 @@ export default function WorkBoardRoute() {
     onNewTask: creatable.length > 0 && byStage ? newTaskIn : null,
   };
   // Nothing of the board was read yet: its shape. After an error, the last copy stays.
-  const first = board.loading && board.tasks.size === 0;
+  const first = board.tasks.size === 0 ? board.loading : !workflowsRead;
   const filtered = query.mine || query.needs || query.hideDone || query.more.length > 0 || searchText !== '';
   const clearFilters = () => {
     setSearchText('');
@@ -602,7 +610,7 @@ export default function WorkBoardRoute() {
         <div className="work-board-view">
           {!phone && (
             <header className="work-board-head">
-              <h1 dir="auto">{project?.name ?? tCommon('board')}</h1>
+              <h1 dir="auto">{project?.name ?? t('name')}</h1>
               {(needCount > 0 || query.needs) && (
                 <button
                   type="button"
@@ -623,7 +631,7 @@ export default function WorkBoardRoute() {
             // The view's switches (Mine, Needs you…) are no property: the bar never gets them.
             schema={schema as unknown as DatabaseSchema<Task, BoardViewKey>}
             viewTypes={[
-              { type: 'columns', label: tCommon('board'), icon: Columns3 },
+              { type: 'columns', label: t('name'), icon: Columns3 },
               { type: 'list', label: tCommon('list'), icon: List },
             ]}
             records={shown}

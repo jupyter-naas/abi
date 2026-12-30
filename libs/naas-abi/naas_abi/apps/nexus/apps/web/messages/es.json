@@ -12570,7 +12570,8 @@
         "subtasks": "Subtareas",
         "updated": "Último cambio",
         "agent": "Agente"
-      }
+      },
+      "name": "Tablero"
     },
     "task": {
       "where": "En qué punto está esta tarea",

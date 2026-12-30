@@ -40,7 +40,7 @@ export function useBoardViews(
   const t = useTranslations('work.board');
   const tc = useTranslations('common');
   const options = useMemo(
-    () => boardViewOptions({ board: tc('board'), list: tc('list'), mine: t('mine'), archived: t('archived') }),
+    () => boardViewOptions({ board: t('name'), list: tc('list'), mine: t('mine'), archived: t('archived') }),
     [t, tc],
   );
   const stored = useDatabaseViews(workspaceId, options);
