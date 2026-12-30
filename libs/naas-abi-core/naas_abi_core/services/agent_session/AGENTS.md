@@ -992,7 +992,9 @@ has no sandbox) and, in `coding_environment`, `OpenShellSandboxPolicyWriter`
   logged and stops no policy write). Then it checks each live sandbox
   and writes the ones whose policy hash is not the composed one (a write
   that a save missed, a sandbox that was down). Its result counts
-  `checked`, `repaired` and `failed`. Then it forgets the recorded write
+  `checked`, `repaired` and `failed`, and in `backend_failed` the parts of the
+  backend that were not put right (the workspaces that keep old profiles); the
+  job's log line has them all. Then it forgets the recorded write
   failures of the sandboxes that are gone (`forget_failures`). It runs on
   the engine that owns the service, and not with `writer: none`, nor when
   the writer found no backend at the wiring. In NATS mode the job host runs
@@ -1220,7 +1222,7 @@ or its endpoint: the credential fields (binding, rewrite in a request body or
 a websocket, signing, uninspected), TLS, the allow and deny rules, the path,
 MCP, GraphQL and JSON-RPC, a REST rule that does not enforce or has no access
 preset, a protocol other than REST or plain TCP, and a field that a later
-gateway adds (unknown to ABI's version of its messages). The list is what is
+gateway adds (unknown to ABI's version of its messages), on the chunk too. The list is what is
 shown, not what is forbidden: `test_each_field_of_an_endpoint_is_shown_or_refused`
 fails when a new version of the messages has a field that no one decided on.
 `DraftChunk.too_wide` gives the reason
@@ -1242,7 +1244,7 @@ and the request stays pending (reject it). The same when the chunk now asks
 for another host, port, process, protocol or access than the stored request
 (`AccessRequest.asks_for`). A chunk that is still pending after its approval
 (the sandbox did not take it) is approved again only when both checks hold;
-else it is rejected, and the sandbox asks again.
+else it is rejected with a text for the sandbox ("ask again").
 
 **States.** `pending` (shown, waiting), `approved`, `rejected`, `refused`
 (the floor: never shown), `closed` (the session or the sandbox ended, or the
@@ -1463,8 +1465,8 @@ engine (`process_mode: api`) has a NATS client and no receiver, and does not
 start with agent sessions and `offer_check`.
 **A 404 on the path** means that no receiver is configured there: the gateway
 then loses its records. ABI logs it: a warning when the service starts with
-sandboxes and no `ocsf_receiver`, and one, at most each hour, when a log
-export comes that no receiver takes (it names the setting, or the receiver's
+sandboxes and no `ocsf_receiver`, and one, at most each hour for each path,
+when a log export comes that no receiver takes (it names the setting, or the receiver's
 own path).
 
 - OTLP/HTTP in binary protobuf only (`application/x-protobuf`;

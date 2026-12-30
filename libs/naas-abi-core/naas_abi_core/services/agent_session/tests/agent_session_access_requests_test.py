@@ -526,10 +526,20 @@ def test_an_approval_takes_the_same_connection_read_again(world):
     [{"host": "other.example.com"}, {"too_wide": "The rule names no valid port"}],
     ids=["another host", "too wide"],
 )
-def test_a_chunk_changed_after_its_approval_is_not_approved_again(world, change):
+def test_a_chunk_changed_after_its_approval_is_not_approved_again(
+    world, change, monkeypatch
+):
     """The sandbox did not take an approval, and then changed the chunk: the
     next read rejects the chunk (the sandbox asks again), it never approves
-    the other rule."""
+    the other rule. The sandbox gets a text for it, not the approver's."""
+    reasons: list[str] = []
+    real_reject = world.writer.reject_draft
+
+    def reject(sandbox_id: str, chunk_id: str, reason: str) -> None:
+        reasons.append(reason)
+        real_reject(sandbox_id, chunk_id, reason)
+
+    monkeypatch.setattr(world.writer, "reject_draft", reject)
     session = world.session("w1.a")
     request = world.ask(session, "api.example.com")
     (chunk,) = world.writer.chunks["w1.a"]
@@ -540,6 +550,7 @@ def test_a_chunk_changed_after_its_approval_is_not_approved_again(world, change)
     world.writer.chunks["w1.a"][0] = replace(chunk, **change)
     world.drain(session)
     assert world.writer.answers == [("reject", "w1.a", request.chunk_id)]
+    assert reasons == ["The rule changed after its approval: ask again"]
     assert world.requests.get(request.id).state == APPROVED
 
 

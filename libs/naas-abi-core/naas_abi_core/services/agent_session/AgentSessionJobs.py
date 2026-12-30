@@ -34,6 +34,21 @@ AGENT_SESSION_JOBS_OWNER = "naas_abi_core.agent_session"
 RECONCILE_JOB = "sandbox_policy_reconcile"
 
 
+def reconcile_summary(counts: dict[str, int]) -> str:
+    """What a reconcile run did, for the log; "" when it changed nothing and
+    nothing failed."""
+    backend_failed = counts["backend_failed"]
+    if not (counts["repaired"] or counts["failed"] or backend_failed):
+        return ""
+    text = (
+        f"{counts['repaired']} repaired, {counts['failed']} failed, "
+        f"of {counts['checked']}"
+    )
+    if backend_failed:
+        text += f"; {backend_failed} parts of the sandbox backend not put right"
+    return text
+
+
 class AgentSessionJobs(JobsMixin):
     _sync_jobs = True
 
@@ -54,11 +69,9 @@ class AgentSessionJobs(JobsMixin):
 
     def reconcile(self, ctx: JobContext) -> dict[str, Any]:
         counts = self.service.reconcile_sandbox_policies()
-        if counts["repaired"] or counts["failed"]:
-            ctx.log(
-                f"Sandbox policies: {counts['repaired']} repaired, "
-                f"{counts['failed']} failed, of {counts['checked']}"
-            )
+        summary = reconcile_summary(counts)
+        if summary:
+            ctx.log(f"Sandbox policies: {summary}")
         return counts
 
 
@@ -99,11 +112,9 @@ class InProcessReconcile:
             try:
                 with as_service_account("engine"):
                     counts = self.service.reconcile_sandbox_policies()
-                if counts["repaired"] or counts["failed"]:
-                    logger.info(
-                        f"agent_session: sandbox policies: {counts['repaired']} "
-                        f"repaired, {counts['failed']} failed, of {counts['checked']}"
-                    )
+                summary = reconcile_summary(counts)
+                if summary:
+                    logger.info(f"agent_session: sandbox policies: {summary}")
             except Exception as exc:  # noqa: BLE001 - the next run tries again
                 logger.warning(
                     f"agent_session: the sandbox policy reconcile failed "

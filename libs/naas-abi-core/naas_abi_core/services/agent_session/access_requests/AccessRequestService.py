@@ -156,6 +156,8 @@ REJECTED_EVENT = "sandbox_access.rejected"
 ENGINE = "engine"
 # The reason a rejection gives the sandbox.
 REJECTED_REASON = "Rejected in ABI"
+#: What the sandbox gets when its rule is not the approved one any more.
+CHANGED_REASON = "The rule changed after its approval: ask again"
 
 _OWNER = {ORGANIZATION: "organization", WORKSPACE: "workspace", PROJECT: "project"}
 
@@ -357,10 +359,9 @@ class AccessRequestService:
                     held.sandbox_id, chunk.id, held.reason or REJECTED_REASON
                 )
             elif held.state == APPROVED:
-                why = self._not_as_asked(held, chunk)
-                if why:
+                if self._not_as_asked(held, chunk):
                     # Another rule than the approved one: never approved.
-                    self.writer.reject_draft(held.sandbox_id, chunk.id, why)
+                    self.writer.reject_draft(held.sandbox_id, chunk.id, CHANGED_REASON)
                 else:
                     self.writer.approve_draft(held.sandbox_id, chunk)
         except DraftNotPending:
@@ -374,7 +375,7 @@ class AccessRequestService:
     @staticmethod
     def _not_as_asked(request: AccessRequest, chunk: DraftChunk) -> str:
         """Why an approval of ``chunk`` would give something else than
-        ``request`` shows, else ""."""
+        ``request`` shows (a text for the approver), else ""."""
         if chunk.too_wide:
             return chunk.too_wide
         if not request.asks_for(chunk):
