@@ -439,3 +439,33 @@ def test_a_close_ends_the_wait_for_the_next_try(make):
     wait_for(lambda: service.runner.git_identity.asked)
     assert service.close(session.id).state == SessionState.CLOSED
     assert service.transport.opened == []
+
+
+@pytest.mark.parametrize("resumed", [False, True])
+def test_a_stop_ends_the_wait_for_the_next_try(make, resumed: bool):
+    """What a halt asks: the agent's place is free at once, and no agent comes
+    when IAM answers again."""
+    iam = Iam()
+    service = make(
+        iam,
+        settings=RunnerSettings(idle_check_seconds=0, git_identity_waits=(600,)),
+        clock=FakeClock(),
+    )
+    if resumed:
+        session = idle(service)
+        service.stop(session.id)
+        iam.asked.clear()
+        iam.down = 99
+        service.resume(session.id)
+    else:
+        iam.down = 99
+        session = service.start(workspace_id="ws-1", profile_id="fake")
+    wait_for(lambda: iam.asked)
+    opened = len(service.transport.opened)
+
+    stopped = service.stop(session.id)
+    assert stopped.state == (SessionState.STOPPED if resumed else SessionState.FAILED)
+    assert service.runner.live_count() == 0
+    iam.down = 0
+    assert service.runner.continue_waits() == []
+    assert len(service.transport.opened) == opened
