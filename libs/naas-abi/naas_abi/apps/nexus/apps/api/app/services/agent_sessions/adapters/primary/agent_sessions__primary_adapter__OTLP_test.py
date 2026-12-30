@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import secrets
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -16,6 +17,7 @@ from fastapi.testclient import TestClient
 from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.adapters.primary.agent_sessions__primary_adapter__OTLP import (
     OcsfReceiverMiddleware,
 )
+from naas_abi_core import logger
 from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyStoreInMemoryAdapter import (
     SandboxPolicyStoreInMemoryAdapter,
 )
@@ -102,6 +104,40 @@ def test_not_served_unless_configured():
     unconfigured = Setup(configured=False)
     assert unconfigured.post(batch(samples.network(SANDBOX))).status_code == 404
     assert unconfigured.log.events == []
+
+
+@pytest.fixture
+def warnings() -> Iterator[list[str]]:
+    lines: list[str] = []
+    sink = logger.add(lambda message: lines.append(str(message)), level="WARNING")
+    yield lines
+    logger.remove(sink)
+
+
+def test_an_export_with_no_receiver_is_said_once(warnings):
+    """The gateway drops the records of a 404 after its tries: the log names the
+    missing setting, and not once for each batch."""
+    unconfigured = Setup(configured=False)
+    for _ in range(3):
+        assert unconfigured.post(batch(samples.network(SANDBOX))).status_code == 404
+    (line,) = warnings
+    assert PATH in line and "services.agent_session.ocsf_receiver" in line
+    assert unconfigured.token not in line
+
+
+def test_an_export_to_another_path_names_the_receiver_s(setup, warnings):
+    sent = {"content-type": PROTOBUF, "authorization": f"Bearer {setup.token}"}
+    response = setup.client.post("/otlp/other/v1/logs", content=b"", headers=sent)
+    assert response.status_code == 404
+    (line,) = warnings
+    assert "/otlp/other/v1/logs" in line and PATH in line
+
+
+def test_other_requests_are_not_said(setup, warnings):
+    setup.client.post("/api/echo")
+    setup.client.post("/otlp/other/v1/logs", content=b"{}", headers={"content-type": "text/plain"})
+    setup.client.get("/otlp/other/v1/logs")
+    assert warnings == []
 
 
 def test_other_paths_go_on_to_nexus(setup):
