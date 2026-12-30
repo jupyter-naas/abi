@@ -666,6 +666,44 @@ def test_a_coordinator_of_a_person_removed_from_the_workspace_has_its_session_cl
     )
 
 
+def test_the_threads_of_a_person_who_left_are_recorded_as_closed(world, monkeypatch):
+    """Mia leaves: her coordinator's threads end with it, and their records say so. Those of a person who left before
+    the records said it are repaired at the next check, with no session left to close."""
+    _project, key, session = _coordinator(world)
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+    opened = [
+        _tool(
+            world,
+            "mia",
+            session,
+            "coordinator_thread_open",
+            title=title,
+            text="Look.",
+        )["thread"]["id"]
+        for title in ("One", "Two")
+    ]
+
+    async def check() -> None:
+        await org.check_rights()
+
+    async def records() -> dict[int, str]:
+        return {i: (await org.threads.get(i)).status.value for i in opened}
+
+    async def nothing(key: Any) -> int:
+        return 0
+
+    world.on_loop(check)
+    assert set(world.on_loop(records).values()) == {"open"}
+    _remove_from_workspace(world, "mia")
+    with monkeypatch.context() as before:  # as the service was
+        before.setattr(org.threads, "person_gone", nothing)
+        world.on_loop(check)
+    assert not [s for s in org.coordinators.saved() if s.key == key and s.session_id]
+    assert "closed" not in world.on_loop(records).values()
+    world.on_loop(check)
+    assert set(world.on_loop(records).values()) == {"closed"}
+
+
 def test_a_coordinator_switched_off_keeps_its_session_while_its_person_has_a_role(
     world,
 ):

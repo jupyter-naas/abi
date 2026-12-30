@@ -40,7 +40,7 @@ from typing import Any, NoReturn, Self, TypeVar
 from google.protobuf.message import DecodeError, Message
 from naas_abi_proto.transfer.v1 import transfer_pb2 as transfer_pb
 from naas_abi_proto.work.v1 import work_pb2 as pb
-from naas_abi_sdk.services.work import AGENT_OPERATION_SECONDS
+from naas_abi_sdk.services.work import AGENT_OPERATION_SECONDS, SANDBOX_SECONDS
 from naas_abi_sdk.transfer import transfer_subject
 from nats.errors import NoRespondersError
 
@@ -94,6 +94,7 @@ from naas_abi_core.services.work.WorkPorts import (
     CoordinatorThread,
     File,
     FileContent,
+    KeptSandbox,
     Landing,
     Link,
     MasterRequest,
@@ -112,6 +113,7 @@ from naas_abi_core.services.work.WorkPorts import (
     ScheduleFileContent,
     SendBack,
     SentBack,
+    TakeOver,
     Task,
     TaskChanges,
     TaskDetail,
@@ -365,8 +367,18 @@ class WorkSecondaryAdapterNATSClient(Work, WorkSchedules, WorkCoordinators):
             time.sleep(delay)
             delay = min(delay * 2, MAX_DELAY_SECONDS)
 
-    def _call(self, operation: str, request: Message, response_cls: type[R]) -> R:
-        return self._again(lambda: self._rpc.call(operation, request, response_cls))
+    def _call(
+        self,
+        operation: str,
+        request: Message,
+        response_cls: type[R],
+        timeout_seconds: float | None = None,
+    ) -> R:
+        return self._again(
+            lambda: self._rpc.call(
+                operation, request, response_cls, timeout_seconds=timeout_seconds
+            )
+        )
 
     # -- projects ------------------------------------------------------------------------
 
@@ -620,6 +632,21 @@ class WorkSecondaryAdapterNATSClient(Work, WorkSchedules, WorkCoordinators):
         request = pb.OpenPullRequestRequest(task_id=task_id)
         return from_pb(
             self._call("open_pull_request", request, pb.OpenPullRequestResponse).landing
+        )
+
+    def check_sandboxes(self, task_id: int) -> list[KeptSandbox]:
+        request = pb.CheckSandboxesRequest(task_id=task_id)
+        found = self._call(
+            "check_sandboxes", request, pb.CheckSandboxesResponse, SANDBOX_SECONDS
+        )
+        return [from_pb(kept) for kept in found.sandboxes]
+
+    def take_over_work(self, task_id: int) -> TakeOver:
+        request = pb.TakeOverWorkRequest(task_id=task_id)
+        return from_pb(
+            self._call(
+                "take_over_work", request, pb.TakeOverWorkResponse, SANDBOX_SECONDS
+            ).taken
         )
 
     def run_events(

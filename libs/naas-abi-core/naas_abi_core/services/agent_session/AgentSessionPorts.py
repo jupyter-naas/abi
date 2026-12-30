@@ -1504,8 +1504,9 @@ class SessionSandboxes(ABC):
       cancelled), the sandbox that ``ensure`` makes for it. Safe to repeat.
     * ``sweep``: delete the sandboxes that ``ensure`` made (never another
       environment) whose session ``keep`` refuses (a session that is closed,
-      failed or gone). The engine that takes the lease calls it. Returns the
-      session ids whose sandbox it deleted.
+      failed or gone). The engine that takes the lease calls it, and again
+      after a delete that failed. Returns the session ids whose sandbox it
+      deleted; raises when one that should go stays.
     * ``renew_credentials``: renew the git credentials of the sandboxes that
       end soon (a repository token of a named forge); the runner calls it at
       each of its checks. Never raises.

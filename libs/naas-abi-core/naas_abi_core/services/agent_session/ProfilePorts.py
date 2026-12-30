@@ -851,8 +851,8 @@ class CredentialDelivery(ABC):
       agent (the runner then restarts it between turns).
     * ``revoke``: the session's credentials end (idle stop, close, failure,
       engine shutdown), also when its owner lost the right to them. It can be
-      done again. What a failed revoke leaves goes at the next launch or with
-      the sandbox at the close.
+      done again. The runner does so at its checks for what a failed
+      revoke left; the next launch and the close take it too.
 
     No value goes to a log, an event or an error. **No secret goes to an
     enrolled machine**: ``launch``, ``mcp_headers`` and ``rotate`` refuse a

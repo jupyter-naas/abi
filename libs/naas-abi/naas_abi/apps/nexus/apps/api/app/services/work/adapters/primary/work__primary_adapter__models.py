@@ -389,8 +389,43 @@ class LandRequest(_Request):
     )
 
 
+class KeptSandboxResponse(_Response):
+    """The sandbox of a run that stays once its task finished, or once its person left the
+    workspace (``left``). ``why``: only_copy, unpushed, unread, landing, failed, conflict,
+    not_landed or in_work; null: not looked into yet. ``taking``: its work is being taken over
+    now; ``refused``: why the last take-over did not end. ``only_copy``: whether it holds work
+    that is nowhere else: only the look before an archive or a delete says it; null: not
+    known."""
+
+    run_id: str
+    agent: str
+    why: str | None = None
+    left: bool = False
+    taking: bool = False
+    refused: str | None = None
+    only_copy: bool | None = None
+
+
+class SandboxList(BaseModel):
+    items: list[KeptSandboxResponse]
+
+
+class TakeOverResponse(_Response):
+    """What a take-over saved: ``commit`` on ``branch``, or ``file`` in the task's files.
+    ``left``: what stays only in the old sandbox, which is then kept. ``running``: it goes on,
+    and the task's ``kept`` follows it."""
+
+    task_id: int
+    running: bool = False
+    branch: str | None = None
+    commit: str | None = None
+    file: str | None = None
+    left: list[str] = Field(default_factory=list)
+
+
 class TaskDetailResponse(_Response):
-    """The task panel: the task with its notes, files, links, history and runs. ``you``:
+    """The task panel: the task with its notes, files, links, history and runs, and the
+    sandboxes that stay (``kept``). ``you``:
     the caller's id as a task's ``owner_id`` and a run's agent session owner give it."""
 
     task: TaskResponse
@@ -399,6 +434,7 @@ class TaskDetailResponse(_Response):
     links: list[LinkResponse]
     history: list[EventResponse]
     runs: list[RunResponse]
+    kept: list[KeptSandboxResponse] = Field(default_factory=list)
     you: str | None = Field(
         default=None, description="The caller's id as a task's owner_id gives it."
     )

@@ -57,6 +57,7 @@ from naas_abi_sdk.services.models import (
     CoordinatorRequestEntry,
     CoordinatorSettings,
     CoordinatorThread,
+    KeptSandbox,
     Landing,
     LineComment,
     MasterRequestEntry,
@@ -67,6 +68,7 @@ from naas_abi_sdk.services.models import (
     ScheduleChoice,
     ScheduleFile,
     ScheduleFileContent,
+    TakeOver,
     Task,
     TaskDetail,
     TaskDiff,
@@ -85,6 +87,10 @@ SUBJECT_PREFIX = "abi.svc.work.v1"
 # write waits about 90 s for its person's answer, and the work host gives an
 # operation 120 s. The engine's own work client waits as long.
 AGENT_OPERATION_SECONDS = 125.0
+# How long a call that looks into sandboxes may take (``check_sandboxes``,
+# ``take_over_work``): the engine answers after 20 s at most, once it has read
+# IAM, the forge and its store.
+SANDBOX_SECONDS = 60.0
 ADD_FILE = "add_file"
 READ_FILE = "read_file"
 ADD_SCHEDULE_FILE = "add_schedule_file"
@@ -241,12 +247,22 @@ class WorkService:
                 await asyncio.sleep(min(delay, remaining))
                 delay = min(delay * 2, _MAX_DELAY)
 
-    async def _call(self, operation: str, values: dict[str, Any]) -> Any:
-        cls = getattr(pb, "".join(p.title() for p in operation.split("_")) + "Request")
-        request = message(cls, values)
+    async def _call(
+        self, operation: str, values: dict[str, Any], timeout: float | None = None
+    ) -> Any:
+        """``timeout``: in place of the transport's."""
+        name = "".join(p.title() for p in operation.split("_"))
+        request = message(getattr(pb, f"{name}Request"), values)
 
         async def attempt() -> Any:
             try:
+                if timeout is not None:
+                    return await self._client._transport.call(
+                        f"{SUBJECT_PREFIX}.{operation}",
+                        request,
+                        getattr(pb, f"{name}Response"),
+                        timeout=timeout,
+                    )
                 return await getattr(self._client, operation)(request)
             except NoRespondersError as exc:
                 raise _unavailable() from exc
@@ -537,6 +553,26 @@ class WorkService:
         """Open, or update, the task's pull request again."""
         response = await self._call("open_pull_request", {"task_id": task_id})
         return decode(response.landing)
+
+    # Sandboxes.
+
+    async def check_sandboxes(self, task_id: int) -> list[KeptSandbox]:
+        """Each sandbox of the task's runs, looked into now
+        (``work:ArchiveTask``): what goes when the task is archived or
+        deleted."""
+        response = await self._call(
+            "check_sandboxes", {"task_id": task_id}, timeout=SANDBOX_SECONDS
+        )
+        return [decode(kept) for kept in response.sandboxes]
+
+    async def take_over_work(self, task_id: int) -> TakeOver:
+        """Take over the work that a person who left the workspace has in a
+        sandbox (``work:TakeOverWork``): it is saved on the task's branch, or
+        in the task's files, and the task is the caller's."""
+        response = await self._call(
+            "take_over_work", {"task_id": task_id}, timeout=SANDBOX_SECONDS
+        )
+        return decode(response.taken)
 
     # Files.
 

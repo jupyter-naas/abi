@@ -39,6 +39,7 @@ LEVELS = {
     "DeleteTask": "admin",
     "ApproveStage": "admin",
     "LandTask": "admin",
+    "TakeOverWork": "admin",
     "ListWorkflows": "list",
     "GetWorkflow": "read",
     "CreateWorkflow": "admin",
@@ -59,7 +60,7 @@ LEVELS = {
 
 def test_every_action_of_the_design_at_its_level():
     assert {a.name: a.level for a in CATALOG.actions} == LEVELS
-    assert (CATALOG.service, CATALOG.version) == ("work", 5)
+    assert (CATALOG.service, CATALOG.version) == ("work", 6)
 
 
 def test_each_action_names_its_subjects_under_the_prefix():

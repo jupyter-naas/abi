@@ -2107,7 +2107,7 @@
     abi:iamAction "vector_store:UpdateVector" ;
     abi:actionLevel "write" .
 
-# work: 35 actions.
+# work: 36 actions.
 
 <http://ontology.naas.ai/abi/action/work/AddFile> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
@@ -2143,6 +2143,7 @@
     rdfs:subClassOf abi:ActionType ;
     rdfs:label "work:ArchiveTask"@en ;
     skos:definition "A run of the IAM action work:ArchiveTask, a write action on task."@en ;
+    rdfs:comment "Archive a task, or take it back; look into its sandboxes before (check_sandboxes), for work that goes with them."@en ;
     abi:iamAction "work:ArchiveTask" ;
     abi:actionLevel "write" .
 
@@ -2321,6 +2322,14 @@
     skos:definition "A run of the IAM action work:StopRun, a write action on task."@en ;
     abi:iamAction "work:StopRun" ;
     abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/work/TakeOverWork> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "work:TakeOverWork"@en ;
+    skos:definition "A run of the IAM action work:TakeOverWork, a admin action on task."@en ;
+    rdfs:comment "Take over the work of a person who left the workspace: from their sandbox to the task's branch or files. Never their session, their chat or their logins."@en ;
+    abi:iamAction "work:TakeOverWork" ;
+    abi:actionLevel "admin" .
 
 <http://ontology.naas.ai/abi/action/work/TalkToCoordinator> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -29,11 +29,15 @@ from naas_abi_core.engine.call_context import as_service_account, call_subject
 from naas_abi_core.services.iam.tests.authorization_contract import nats_server
 from naas_abi_core.services.source_control.SourceControlService import repo_key
 from naas_abi_core.services.work.coordinators.domain.models import project_key
+from naas_abi_core.services.work.host.composition import ClosingBinding
 from naas_abi_core.services.work.runs.adapters.secondary.document_landing_repository import (
     DocumentLandingRepository,
 )
 from naas_abi_core.services.work.runs.adapters.secondary.document_run_repository import (
     DocumentRunRepository,
+)
+from naas_abi_core.services.work.runs.adapters.secondary.in_memory_run_sandboxes import (
+    InMemoryRunSandboxes,
 )
 from naas_abi_core.services.work.runs.adapters.secondary.in_memory_source_control import (
     SourceControlWorld,
@@ -207,6 +211,56 @@ def test_with_no_repository_a_task_finishes_with_the_reason_that_nothing_landed(
         assert (landing["nothing"], landing["error"]) == ("no_repository", None)
         changes = vera.get(f"/tasks/{task}/changes").json()
         assert changes["nothing"] == "no_repository"
+
+
+def test_an_administrator_takes_over_the_work_of_a_person_who_left(world):
+    """The task says that a sandbox stays, and why. A member may look into it before an archive, and
+    may not take the work over."""
+    landed, as_ = world
+    ada, max_, vera = as_("ada"), as_("max"), as_("vera")
+    boxes = InMemoryRunSandboxes()
+    landed.service.host.closing = ClosingBinding(boxes, lambda _org, _ws, person: person != "gone")
+    project = ada.post("/workspaces/ws-1/projects", json={"name": "web"}).json()["id"]
+    task = ada.post(f"/projects/{project}/tasks", json={"title": "Fix", "stage": "review"}).json()[
+        "id"
+    ]
+    run = replace(_build(project, task), person="gone", cloned=True, left_at=T0, stripped=True)
+    boxes.work[f"s{task}"] = ("1 commit not pushed",)
+
+    async def built(_work: Any) -> None:
+        await DocumentRunRepository(landed.service.host._store).save(run)
+
+    landed.service._in("ws-1", built)
+    [kept] = vera.get(f"/tasks/{task}").json()["kept"]
+    assert kept == {
+        "run_id": f"b{task}",
+        "agent": "build",
+        "why": "in_work",
+        "left": True,
+        "taking": False,
+        "refused": None,
+        "only_copy": None,
+    }
+    assert vera.post(f"/tasks/{task}/sandboxes/check").status_code == 403
+    [looked] = max_.post(f"/tasks/{task}/sandboxes/check").json()["items"]
+    assert looked["only_copy"] is True
+
+    refused = max_.post(f"/tasks/{task}/take-over")
+    assert refused.status_code == 403 and boxes.saved == []
+    assert "TakeOverWork" not in max_.get(f"/tasks/{task}").json()["task"]["allowed"]
+    assert "TakeOverWork" in ada.get(f"/tasks/{task}").json()["task"]["allowed"]
+
+    boxes.unsaved = ("stashed changes",)
+    taken = ada.post(f"/tasks/{task}/take-over")
+    assert taken.status_code == 200, taken.text
+    body = taken.json()
+    assert (body["branch"], body["file"], body["running"]) == (branch(task), None, False)
+    assert body["commit"] and body["left"] == ["stashed changes"]
+    [(session, _, taker)] = boxes.saved
+    read = ada.get(f"/tasks/{task}").json()
+    assert (session, taker.person) == (f"s{task}", read["you"])
+    assert read["task"]["owner_id"] == read["you"]
+    assert len(read["kept"]) == 1  # what could not be saved is only there
 
 
 def _ask(service: WorkService, person: str, project: int, task: int, steps: list[str]) -> int:

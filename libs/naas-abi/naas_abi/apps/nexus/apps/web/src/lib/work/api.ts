@@ -18,6 +18,7 @@
 import { msg, translate, type Message } from '@/i18n/message';
 import type {
   Board,
+  KeptSandbox,
   Landing,
   NewProjectInput,
   NewScheduleInput,
@@ -40,6 +41,7 @@ import type {
   TaskDiff,
   TaskEvent,
   TaskFile,
+  TakeOver,
   TaskLandingState,
   TaskLink,
   Workflow,
@@ -320,6 +322,11 @@ export function createWorkApi(fetchFn: FetchFn) {
     discardLanding: (taskId: number) => c.post<Landing>(`${task(taskId)}/landing/discard`),
     /** Open, or update, its pull request again. */
     openPullRequest: (taskId: number) => c.post<TaskLandingState>(`${task(taskId)}/pull-request`),
+    /** Each sandbox of the task's runs, looked into now: what goes when the task is archived or deleted. One that is stopped starts for it. */
+    checkSandboxes: (taskId: number, signal?: AbortSignal) =>
+      c.post<{ items: KeptSandbox[] }>(`${task(taskId)}/sandboxes/check`, undefined, signal),
+    /** Take over the work of a person who left the workspace. */
+    takeOver: (taskId: number) => c.post<TakeOver>(`${task(taskId)}/take-over`),
     /** The path of a run's events (SSE), under the API's host. */
     runEventsPath: (taskId: number, runId: string) => `${WORK_API}${task(taskId)}/runs/${seg(runId)}/events`,
     // workflows

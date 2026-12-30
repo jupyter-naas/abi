@@ -16,6 +16,7 @@ import time
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -79,6 +80,7 @@ from naas_abi_core.services.iam.tests.authorization_contract import contract_iam
 from naas_abi_core.services.iam.tests.iam_harness import NEXUS, IAMHarness, statement
 from naas_abi_core.services.secret.Secret import Secret
 from naas_abi_core.services.secret.Secret_authorization_test import MemorySecrets
+from naas_abi_core.services.work.host.run_sandboxes import EngineRunSandboxes
 
 FAKE_AGENT = (
     "-m",
@@ -739,7 +741,10 @@ def test_after_a_failed_revoke_the_first_mcp_call_has_the_current_key(
     assert _grant_vars(world, environment) == [MCP_KEY_ENV, "ANTHROPIC_API_KEY"]
     assert before.isdisjoint(p.metadata.name for p in _grants(world, environment))
     [warning] = [line for line in caplog_lines if REVOKE_FAILED in line]
-    assert session.id in warning and "until the next start or the close" in warning
+    assert (
+        session.id in warning
+        and "until a later check, the next start or the close" in warning
+    )
     events = json.dumps([e.data for e in running.service.store.read_events(session.id)])
     for value in (world.value, *running.keys):
         assert value not in events
@@ -825,6 +830,136 @@ def test_a_secret_that_left_the_profile_is_not_in_the_sandbox_after_a_launch(
     assert "ANTHROPIC_API_KEY" in _grant_vars(world, stored.environment_id)
     running.credentials.launch(stored, replace(AGENT, secrets=left))
     assert _grant_vars(world, stored.environment_id) == [env for env, _p, _k in left]
+
+
+def _checks(running, count: int = 1) -> None:
+    runner = running.service.runner
+
+    async def check() -> None:
+        with as_service_account("engine"):
+            for _ in range(count):
+                await runner._sweep_again()
+                await runner._revoke_again()
+
+    runner._call(check())
+
+
+def test_a_delete_that_failed_is_tried_again_at_the_checks_with_no_new_lease(
+    world, running, monkeypatch
+):
+    alice = _owner(world)
+    session = _start(world, running, alice)
+    wait_state(running.service, session.id, "idle")
+    place = _split(running.service.store.get_session(session.id).environment_id)
+    delete = world.ce.delete
+    tries: list[str] = []
+
+    def down(*, workspace_id: str) -> None:
+        tries.append(workspace_id)
+        raise ConnectionError("the gateway is down")
+
+    monkeypatch.setattr(world.ce, "delete", down)
+    with world.h.as_(actor="api", on_behalf_of=alice):
+        running.service.close(session.id)
+    assert place in world.state.sandboxes
+    _checks(running)  # still down: it waits for one more check, then for two
+    assert len(tries) == 2
+    _checks(running, 2)
+    assert len(tries) == 3
+    monkeypatch.setattr(world.ce, "delete", delete)
+    _checks(running, 2)
+    assert place in world.state.sandboxes
+    _checks(running)
+    assert place not in world.state.sandboxes
+    monkeypatch.setattr(world.ce, "list_all_environments", down)
+    _checks(running, 40)  # none is left: nothing is read again
+
+
+def test_credentials_that_stayed_are_taken_away_at_the_checks(
+    world, running, monkeypatch
+):
+    alice = _owner(world)
+    session = _start(world, running, alice)
+    wait_state(running.service, session.id, "idle")
+    environment = running.service.store.get_session(session.id).environment_id
+    revoke = world.ce.revoke_credential
+
+    def down(**_kw) -> None:
+        raise ConnectionError("the gateway is down")
+
+    monkeypatch.setattr(world.ce, "revoke_credential", down)
+    running.service.runner._call(running.service.runner._stop_idle())
+    wait_state(running.service, session.id, "stopped")
+    assert _grants(world, environment) != []
+    _checks(running)
+    assert _grants(world, environment) != []
+    monkeypatch.setattr(world.ce, "revoke_credential", revoke)
+    # Its owner left meanwhile: the engine takes them away on its own.
+    world.h.grant(alice.id, statement("Deny", ["coding_environment:*"], ["*"]))
+    _checks(running)
+    assert _grants(world, environment) == []
+    assert running.service.runner._unrevoked == {}
+
+
+def test_an_agent_that_resumes_during_a_late_revoke_keeps_its_new_credentials(
+    world, running, monkeypatch
+):
+    alice = _owner(world)
+    session = _start(world, running, alice)
+    wait_state(running.service, session.id, "idle")
+    environment = running.service.store.get_session(session.id).environment_id
+    held = len(_grants(world, environment))
+    revoke, down = world.ce.revoke_credential, True
+
+    def late(**kw) -> None:
+        if down:
+            raise ConnectionError("the gateway is down")
+        with world.h.as_(actor="api", on_behalf_of=alice):
+            running.service.resume(session.id)
+        time.sleep(0.3)  # the agent that starts waits for its sandbox by now
+        monkeypatch.setattr(world.ce, "revoke_credential", revoke)
+        revoke(**kw)
+
+    monkeypatch.setattr(world.ce, "revoke_credential", late)
+    running.service.runner._call(running.service.runner._stop_idle())
+    wait_state(running.service, session.id, "stopped")
+    down = False
+    _checks(running)
+    wait_state(running.service, session.id, "idle")
+    assert len(_grants(world, environment)) == held > 0
+
+
+def test_an_agent_that_resumes_during_a_look_keeps_its_sandbox(world, running):
+    """The work service looks into the stopped sandbox (`EngineRunSandboxes`), and its person resumes the agent."""
+    alice = _owner(world)
+    session = _start(world, running, alice)
+    wait_state(running.service, session.id, "idle")
+    running.service.runner._call(running.service.runner._stop_idle())
+    wait_state(running.service, session.id, "stopped")
+    environment = running.service.store.get_session(session.id).environment_id
+    sessions = SimpleNamespace(get=running.service.store.get_session)
+    boxes = EngineRunSandboxes(sessions, lambda: world.ce, None, None, None)
+
+    def phase() -> str:
+        with world.h.as_(actor="engine"):
+            return world.ce.get_status(workspace_id=environment).phase
+
+    def resume() -> None:
+        with world.h.as_(actor="api", on_behalf_of=alice):
+            running.service.resume(session.id)
+        wait_state(running.service, session.id, "idle")
+
+    async def look(during) -> None:
+        async with boxes._awake(sessions.get(session.id)) as awake:
+            assert awake and phase() == "running"
+            await asyncio.to_thread(during)
+
+    with world.h.as_(actor="engine"):
+        world.ce.stop(workspace_id=environment)
+    asyncio.run(look(lambda: None))
+    assert phase() == "stopped"
+    asyncio.run(look(resume))
+    assert phase() == "running"
 
 
 def test_a_failed_start_deletes_its_sandbox(world, running):
@@ -1002,8 +1137,8 @@ def test_the_engine_that_takes_the_lease_revokes_the_grants_of_a_crashed_one(
     assert _grants(world, environment) == []
 
 
-def test_a_sweep_the_engine_may_not_list_deletes_nothing_and_warns(
-    world, running, caplog_lines, monkeypatch
+def test_a_sweep_the_engine_may_not_list_deletes_nothing_and_says_so(
+    world, running, monkeypatch
 ):
     alice = _owner(world)
     with world.h.as_(actor="engine", on_behalf_of=alice):
@@ -1015,10 +1150,9 @@ def test_a_sweep_the_engine_may_not_list_deletes_nothing_and_warns(
         raise PermissionDeniedError("coding_environment:ListAllEnvironments", "*")
 
     monkeypatch.setattr(world.ce, "list_all_environments", refused)
-    with world.h.as_(actor="engine"):
-        assert running.sandboxes.sweep(lambda _id: False) == []
+    with world.h.as_(actor="engine"), pytest.raises(PermissionDeniedError):
+        running.sandboxes.sweep(lambda _id: False)
     assert _split(gone) in world.state.sandboxes
-    assert any("were not listed" in line for line in caplog_lines)
 
 
 # -- start with a repository and a branch -------------------------------------------------

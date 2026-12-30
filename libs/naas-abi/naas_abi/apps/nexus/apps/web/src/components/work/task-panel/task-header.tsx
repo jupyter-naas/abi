@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/dialogs';
 import { Input } from '@/components/ui/input';
 import { Menu, type MenuEntry } from '@/components/ui/menu';
+import { Spinner } from '@/components/ui/spinner';
 import { StageLine } from '@/components/ui/stage-progress';
 import { onlyCopyLines, readOnlyCopies, warns, type OnlyCopies } from '@/lib/work/only-copy';
 import { stageSteps, type TaskSign } from '@/lib/work/board-model';
@@ -90,10 +91,12 @@ export function TaskBar({
   const tBoard = useTranslations('work.board');
   const { api, task, allowed, workspaceId, onOpen } = panel;
   const [busy, setBusy] = useState(false);
+  // Archive looks into the sandboxes first, and one that is stopped must start: some seconds.
+  const [checking, setChecking] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   // The archive that waits for the person's answer, for the task it was asked for.
   const [archiving, setArchiving] = useState<{ taskId: number; copies: OnlyCopies } | null>(null);
-  const lost = useOnlyCopies(api, confirmDelete ? task : null);
+  const lost = useOnlyCopies(api, confirmDelete ? task : null, 'delete');
   const shown = useRef(task.id);
   useEffect(() => {
     shown.current = task.id;
@@ -119,7 +122,9 @@ export function TaskBar({
   };
   const askArchive = async () => {
     setBusy(true);
-    const copies = await readOnlyCopies(api, task);
+    setChecking(true);
+    const copies = await readOnlyCopies(api, task, 'archive');
+    setChecking(false);
     setBusy(false);
     if (shown.current !== task.id) return; // another task opened meanwhile: nothing was confirmed for this one
     if (warns(copies)) setArchiving({ taskId: task.id, copies });
@@ -192,6 +197,12 @@ export function TaskBar({
         </span>
       )}
       {move}
+      {checking && (
+        <span role="status" className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground" data-testid="work-archive-checking">
+          <Spinner size={12} />
+          {t('checkingArchive')}
+        </span>
+      )}
       {items.length > 0 && (
         <Menu
           align="end"
@@ -227,7 +238,7 @@ export function TaskBar({
       <ConfirmDialog
         open={confirmDelete}
         title={t('deleteTitle', { id: task.id })}
-        description={[lost && !warns(lost) ? t('deleteDetail') : t('deleteAll'), ...onlyCopyLines(lost)].join('\n')}
+        description={[t('deleteDetail'), ...onlyCopyLines(lost)].join('\n')}
         confirmLabel={tCommon('delete')}
         confirmText={String(task.id)}
         busy={busy || lost === null}
