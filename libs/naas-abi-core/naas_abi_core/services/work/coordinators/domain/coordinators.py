@@ -42,7 +42,9 @@ up or closed stops its agent, and one whose thread isn't open any more is stoppe
 
 A coordinator whose person may no longer have it act for them is halted (`halt`). A halt for the person's right alone
 (`lifts`) ends when the right is back (`lift`): each check of the rights reads it again, and so does a wake (`rights`).
-What the halt cut starts again then: its session was kept as `owed`. A right that can't be read ends no halt."""
+What the halt cut starts again then: its session was kept as `owed` (and `cut`), saved, so a restart changes nothing. A
+wake whose start was refused as the right was lost is owed too, also before the halt. A right that can't be read ends no
+halt."""
 
 import asyncio
 import logging
@@ -72,6 +74,7 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     Kind,
     NotDelivered,
     OutOfScope,
+    PersonsRightLost,
     Place,
     Reason,
     Recipe,
@@ -189,8 +192,6 @@ class _Runtime:
     # It was told to go on with what it holds (`GO_ON`), and ended no turn since: a stop on an error now is the second
     # one, and it is not told so again.
     going_on: bool = False
-    # A halt for its person's right was lifted, and it was not started again since: what it still holds starts it too.
-    returning: bool = False
     # The session a start resumes, as it is saved once the service answers: its agent may start and list its tools
     # before that answer comes back, and it is this coordinator's from the start (`live_sessions`).
     resuming: CoordinatorSession | None = None
@@ -475,6 +476,11 @@ class Coordinators:
         main = self._runtime(ChatKey(key))
         async with main.lock:
             if self._halted.get(key) == halt:
+                # As just read again: a wake meanwhile may have said that it could not be read.
+                for chat in (ChatKey(key), *self._thread_chats(key)):
+                    if self._runtime(chat).error != why:
+                        self._runtime(chat).error = why
+                        self._changed()
                 return False
             if read is not None:
                 config = await self._store.config(key)
@@ -505,7 +511,6 @@ class Coordinators:
                 None  # the halt, or a start it refused: the next one says again
             )
             _clear_failures(runtime)
-            runtime.returning = True
             self._spawn(self._revive(chat))
         self._changed()
         return True
@@ -532,6 +537,15 @@ class Coordinators:
             if drop:
                 await self._reasons.clear(chat.coordinator, chat.thread)
             await self._stop_quietly(chat, runtime, halted=not drop)
+            if not drop and self.lifts(chat.coordinator) and runtime.failures:
+                # A wake's start failed before the halt, and its reason waits: it goes in once the right is back.
+                session = await self._sessions.get(chat.coordinator, chat.thread)
+                if (
+                    session is not None
+                    and not (session.live or session.launching or session.owed)
+                    and await self._reasons.pending(chat.coordinator, chat.thread)
+                ):
+                    await self._save(replace(session, owed=True))
         self._changed()
 
     def _thread_chats(self, key: CoordinatorKey) -> list[ChatKey]:
@@ -822,9 +836,10 @@ class Coordinators:
             if runtime.starting or (session is not None and session.launching):
                 label = session.label if session is not None else "The coordinator"
                 raise StartRefused(f"{label} is starting: stop it once it runs.")
+            # It sleeps now, until a wake, which tries at once: a start that failed is not made by itself any more.
+            _clear_failures(runtime)
             if session is not None and session.owed:
-                # It waited to start again by itself, and said so: it sleeps now, until a wake, which tries at once.
-                _clear_failures(runtime)
+                # It waited to start again by itself, and said so.
                 runtime.error = self.halted(key)  # halted: that stands, its Stop too
             try:
                 await self._stop(chat, runtime)
@@ -970,6 +985,7 @@ class Coordinators:
             if not isinstance(error, StartRefused):
                 log.exception("could not start %s", launch.label)
             gone = isinstance(error, ResumeRefused) and launch.resume is not None
+            right_lost = not gone and await self._right_lost(chat.coordinator)
             async with runtime.lock:
                 # Back to its session before this start, whose conversation the next start resumes.
                 current = await self._sessions.get(chat.coordinator, chat.thread)
@@ -990,11 +1006,13 @@ class Coordinators:
                     await self._save(before)
                 elif current is not None:
                     await self._save(replace(current, launching=False))
-                if self.lifts(chat.coordinator):
+                refused = await self._sessions.get(chat.coordinator, chat.thread)
+                if refused is not None and self.lifts(chat.coordinator):
                     # Refused as its person lost their right: it starts again with that.
-                    refused = await self._sessions.get(chat.coordinator, chat.thread)
-                    if refused is not None:
-                        await self._save(self._cut(refused))
+                    await self._save(self._cut(refused))
+                elif refused is not None and right_lost and not refused.owed:
+                    # The same, before a check halted it: what woke it goes in once the right is back.
+                    await self._save(replace(refused, owed=True))
                 runtime.starting = runtime.launching = False
                 if gone:
                     # Not refused: asleep, it starts a new conversation at once with reasons waiting, else on its
@@ -1015,7 +1033,9 @@ class Coordinators:
                     # A wake of the work service waits before it starts it again. A start that was owed (after a loss
                     # or a stop on an error) still is: the sweep asks again once that wait is over.
                     wait = self._failed_once(runtime)
-                    if kept is not None and kept.owed:
+                    if (why := self.halted(chat.coordinator)) is not None:
+                        runtime.error = why
+                    elif right_lost or (kept is not None and kept.owed):
                         runtime.error = RETRY.format(
                             why=_sentence(str(error).removeprefix(COULD_NOT_START)),
                             wait=_duration(wait),
@@ -1208,10 +1228,9 @@ class Coordinators:
                 return  # still owed: it starts again once its person's right is back
             if not self._may_start_by_itself(runtime):
                 return  # a failed start waits: a lasting refusal, LASTING_RECHECK; another failure, its wait
-            if not await self._wanted(chat) or not await self._has_reason(
-                chat, runtime
-            ):
-                await self._save(replace(session, owed=False))  # the next wake does
+            if not await self._wanted(chat) or not await self._has_reason(session):
+                # The next wake does.
+                await self._save(replace(session, owed=False, cut=False))
                 if runtime.is_stopped:
                     # It stopped on an error, its wait is over and nothing waits for it: it sleeps, as after any stop.
                     runtime.error = None
@@ -1224,16 +1243,27 @@ class Coordinators:
                 runtime.error = str(refused)
                 self._changed()
 
-    async def _has_reason(self, chat: ChatKey, runtime: _Runtime) -> bool:
-        """Under its lock: whether something waits to go in. Back from a halt (`lift`) with nothing waiting, what it
-        still holds is told to it. A count that fails raises: the next look counts again."""
-        key, thread = chat.coordinator, chat.thread
-        waits = bool(await self._reasons.pending(key, thread))
-        if not waits and runtime.returning and (items := await self._held_items(chat)):
-            await self._reasons.add(key, BACK.format(items=_counted(items)), thread)
-            waits = True
-        runtime.returning = False
-        return waits
+    async def _has_reason(self, session: CoordinatorSession) -> bool:
+        """Under its lock: whether something waits to go in. One that a halt cut, with nothing waiting, is told of what it
+        still holds. A count that fails raises: the next look counts again."""
+        key, thread = session.key, session.thread_id
+        if await self._reasons.pending(key, thread):
+            return True
+        if not session.cut or not (items := await self._held_items(session.chat)):
+            return False
+        await self._reasons.add(key, BACK.format(items=_counted(items)), thread)
+        return True
+
+    async def _right_lost(self, key: CoordinatorKey) -> bool:
+        """Whether a start that just failed may have failed for its person's right alone, which can come back. One that
+        can't be read counts: the start is only asked again later, and refused again while the right is lost."""
+        if self._rights is None:
+            return False
+        try:
+            return isinstance(await self._rights(key), PersonsRightLost)
+        except Exception:
+            log.exception("the right of %s was not read after a failed start", key)
+            return True
 
     async def _sleep_if_idle(self, chat: ChatKey) -> None:
         runtime = self._runtime(chat)
@@ -1289,7 +1319,8 @@ class Coordinators:
         if current is None or not (current.live or current.owed):
             return
         owed = halted and self.lifts(chat.coordinator)
-        await self._save(replace(current, live=False, owed=owed))
+        cut = owed and (current.live or current.cut)
+        await self._save(replace(current, live=False, owed=owed, cut=cut))
         if not current.live:
             return
         self._changed()
@@ -1395,7 +1426,7 @@ class Coordinators:
             runtime.service_stopped = False
             runtime.sent_at, runtime.brief_pending = None, False
             runtime.error = None  # why it stopped: it runs again
-            await self._save(replace(current, live=True, owed=False))
+            await self._save(replace(current, live=True, owed=False, cut=False))
             log.info("%s runs again: its session was resumed", current.label)
         self._changed()
 
@@ -1416,7 +1447,7 @@ class Coordinators:
                 owed = current.owed and self.lifts(key)
                 if not current.session_id:
                     if current.owed != owed:  # its fresh start, after a loss: no more
-                        await self._save(replace(current, owed=owed))
+                        await self._save(replace(current, owed=owed, cut=False))
                     continue
                 # Its launcher reads whose session it is (to close it as that account): closed before it is forgotten.
                 closed = (
@@ -1431,6 +1462,7 @@ class Coordinators:
                         session_id=None,
                         resume=False,
                         owed=owed,
+                        cut=owed and current.cut,
                     )
                 )
         self._changed()
@@ -1448,10 +1480,12 @@ class Coordinators:
 
     def _cut(self, session: CoordinatorSession) -> CoordinatorSession:
         """A start under way that a halt ends: owed when the halt is for its person's right alone."""
+        lifts = self.lifts(session.key)
         return replace(
             session,
             launching=False,
-            owed=session.owed or self.lifts(session.chat.coordinator),
+            owed=session.owed or lifts,
+            cut=session.cut or lifts,
         )
 
     async def _relaunch(self, chat: ChatKey) -> None:

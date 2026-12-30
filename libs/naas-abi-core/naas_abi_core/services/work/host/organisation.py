@@ -874,7 +874,10 @@ def compose_organisation(
     async def not_acting(key: CoordinatorKey) -> str | None:
         """Why the coordinator may not act for its person now, as `check_rights` halts it."""
         why = await rights(key) if rights is not None else None
-        return None if why is None else NOT_ACTING.format(why=why)
+        if why is None:
+            return None
+        said = NOT_ACTING.format(why=why)
+        return PersonsRightLost(said) if isinstance(why, PersonsRightLost) else said
 
     coordinators = Coordinators(
         settings,

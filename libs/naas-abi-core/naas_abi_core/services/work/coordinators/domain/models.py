@@ -384,6 +384,8 @@ class CoordinatorSession:
     # its wait is over. Never after a stop on purpose (its person's Stop, a switch-off, an idle stop, its end). A halt
     # for its person's right alone keeps it owed: it starts again once the right is back.
     owed: bool = False
+    # A halt for its person's right cut it, and it was not started since: back, what it still holds starts it too.
+    cut: bool = False
 
     @property
     def chat(self) -> ChatKey:

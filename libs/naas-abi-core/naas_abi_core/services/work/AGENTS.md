@@ -717,8 +717,11 @@ composed (the host tests that need none).
 - **A right back.** A coordinator stopped for its person's right alone (`PersonsRightLost`: they are suspended, have no
   role where it is, or no longer hold the right to it) works again when the right is back, with no switch
   (`Coordinators.lift`). Each check reads the right of such a coordinator again, and so does a wake, at once: it goes
-  on, or says why as it is now. Its agents that the halt cut are kept `owed` (saved, so a restart changes nothing), and
-  start again with what waited, else with what they still hold (`BACK`); with neither, it sleeps until the next wake.
+  on, or says why as it is now. Its agents that the halt cut are kept `owed` and `cut` (`CoordinatorSession`, saved, so a
+  restart changes nothing, also when the right comes back while no engine runs), and start again with what waited, else
+  with what they still hold (`BACK`); with neither, it sleeps until the next wake. A start ends the mark: a later stop
+  says nothing of the halt. What woke one asleep between the loss and the check waits too: a start that failed is `owed`
+  when the right is then read lost, or can't be read, and so is a wake whose start had failed when the halt comes.
   It resumes its conversation, or starts a new one when its sessions were closed because its person had no role left.
   Its person's own Stop stands, and a switch-off ends the halt. One halted for another reason (its account, its
   consent) stays off until its person switches it on: only that gives a consent and makes the account active.

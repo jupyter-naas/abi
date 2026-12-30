@@ -588,6 +588,40 @@ def test_a_person_who_is_back_has_their_coordinator_back_with_no_switch(
     assert config.version == version
 
 
+def test_news_that_came_before_the_check_starts_the_coordinator_when_its_person_is_back(
+    world,
+):
+    """Mia is suspended, and news wakes her coordinator before a check of the rights: its start is refused. Once her
+    suspension is taken back, the next check starts it with that news, and nothing else wakes it."""
+    with world.as_("ada"):
+        project = world.work.create_project(WS, NewProject("web"))
+    mia = world.people["mia"].id
+    key = project_key(project.id, mia)
+    _switch_on(world, key, "mia")
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+
+    def state() -> Any:
+        return world.on_loop(lambda: org.coordinators.state(key))
+
+    with as_service_account("engine"):
+        world.h.iam.suspend_principal(mia)
+    world.on_loop(lambda: org.coordinators.wake(key, "The build ended"))
+    wait_for(lambda: not state().starting, what="its start to be refused")
+    refused = state()
+    assert (refused.live, refused.queued) == (False, 1)
+    assert "suspended" in refused.error
+    world.on_loop(org.check_rights)
+    assert org.coordinators.halted(key) is not None
+
+    with as_service_account("engine"):
+        world.h.iam.resume_principal(mia)
+    world.on_loop(org.check_rights)
+
+    wait_for(lambda: state().live, what="her coordinator live")
+    # The news is kept for it: this agent waits at a request first, as after any fresh start.
+    assert state().queued == 1
+
+
 def test_a_right_that_cannot_be_read_neither_stops_a_coordinator_nor_brings_it_back(
     world, monkeypatch
 ):

@@ -43,6 +43,7 @@ def _session(stored: Stored) -> CoordinatorSession:
         thread_id=data["thread"],
         resume=data["resume"],
         owed=bool(data.get("owed")),
+        cut=bool(data.get("cut")),
     )
 
 
@@ -78,5 +79,6 @@ class DocumentCoordinatorSessions:
                 "label": session.label,
                 "resume": session.resume,
                 "owed": session.owed,
+                "cut": session.cut,
             },
         )
