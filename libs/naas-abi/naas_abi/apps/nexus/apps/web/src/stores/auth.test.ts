@@ -59,7 +59,7 @@ describe('authFetch', () => {
     vi.mocked(fetch)
       .mockResolvedValueOnce(response(401))
       .mockResolvedValueOnce(response(401)) // /session
-      .mockResolvedValue(response(200, { status: 'logged out' })); // logout
+      .mockResolvedValue(response(200)); // this host's web pass, dropped
     expect((await authFetch('/api/workspaces')).status).toBe(401);
     expect(useAuthStore.getState().isAuthenticated).toBe(false);
   });
@@ -77,7 +77,7 @@ describe('authFetch', () => {
 describe('sign-out', () => {
   it('sends the logout at once, with keepalive, so it goes even when the page leaves right after', () => {
     vi.mocked(fetch).mockResolvedValue(response(200, { status: 'logged out' }));
-    useAuthStore.getState().logout();
+    void useAuthStore.getState().logout();
     // Synchronously: no wait before the request starts.
     const [url, init] = vi.mocked(fetch).mock.calls[0];
     expect(url).toBe('https://api.example.test/api/auth/oidc/logout');
@@ -98,7 +98,7 @@ describe('sign-out', () => {
       },
     });
     vi.mocked(fetch).mockResolvedValue(response(200, { status: 'logged out' }));
-    useAuthStore.getState().logout();
+    void useAuthStore.getState().logout();
     // With a window, this host's own web pass is dropped too: find the logout among them.
     const logout = vi.mocked(fetch).mock.calls.find(([url]) => String(url).endsWith('/api/auth/oidc/logout'));
     expect(logout).toBeDefined();
@@ -106,5 +106,112 @@ describe('sign-out', () => {
     expect(init?.keepalive).toBe(true);
     expect(JSON.parse(String(init?.body))).toEqual({ push_endpoint: endpoint });
     expect((init?.headers as Record<string, string>)['Content-Type']).toBe('application/json');
+  });
+
+  // The API's part: a session that ends once, only with its own CSRF token.
+  const api = (token = 'csrf-1') => {
+    const server = { open: true, token, calls: [] as string[], fails: {} as Record<string, () => Promise<Response>> };
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const path = String(input).replace('https://api.example.test/api/auth/oidc', '');
+      server.calls.push(path);
+      if (server.fails[path]) return server.fails[path]();
+      if (path === '/session') {
+        return server.open ? response(200, { ...SESSION, csrf_token: server.token }) : response(401);
+      }
+      if (!server.open) return response(200, { status: 'logged out', end_session_url: null });
+      if (new Headers(init?.headers).get('X-CSRF-Token') !== server.token) return response(403);
+      server.open = false;
+      return response(200, { status: 'logged out', end_session_url: null });
+    });
+    return server;
+  };
+  const signedIn = () => useAuthStore.getState().isAuthenticated;
+
+  it('gets the CSRF token first when the page has none yet, so a click right after the load ends the session', async () => {
+    const server = api();
+    useAuthStore.setState({ csrfToken: null });
+    expect(await useAuthStore.getState().logout()).toBe('ended');
+    expect(server.calls).toEqual(['/session', '/logout']);
+    expect(server.open).toBe(false);
+    expect(signedIn()).toBe(false);
+  });
+
+  it('tries once more with a new token after a 403', async () => {
+    const server = api('csrf-2'); // another tab signed in again
+    expect(await useAuthStore.getState().logout()).toBe('ended');
+    expect(server.calls).toEqual(['/logout', '/session', '/logout']);
+    expect(server.open).toBe(false);
+    expect(signedIn()).toBe(false);
+  });
+
+  it('clears the page only once the API has ended the session', async () => {
+    let answer!: (r: Response) => void;
+    vi.mocked(fetch).mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    const out = useAuthStore.getState().logout();
+    expect(useAuthStore.getState().logout()).toBe(out); // a second click waits for the same one
+    await Promise.resolve();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(signedIn()).toBe(true);
+    answer(response(200, { status: 'logged out' }));
+    expect(await out).toBe('ended');
+    expect(signedIn()).toBe(false);
+  });
+
+  it.each([
+    ['refuses it twice', { '/logout': async () => response(403) }],
+    ['fails', { '/logout': async () => response(503) }],
+    ['does not answer', { '/logout': async () => { throw new TypeError('offline'); } }],
+    ['gives no token', { '/logout': async () => response(403), '/session': async () => response(503) }],
+  ])('keeps the person signed in when the API %s, and a later try works', async (_, fails) => {
+    const server = api();
+    server.fails = fails;
+    expect(await useAuthStore.getState().logout()).toBe('failed');
+    expect(signedIn()).toBe(true);
+    expect(useAuthStore.getState().user?.id).toBe('1');
+    expect(server.open).toBe(true);
+
+    server.fails = {};
+    expect(await useAuthStore.getState().logout()).toBe('ended');
+    expect(server.open).toBe(false);
+    expect(signedIn()).toBe(false);
+  });
+
+  it('is over when the answer was lost but the API no longer knows the session', async () => {
+    const server = api();
+    server.fails = { '/logout': async () => { server.open = false; throw new TypeError('connection lost'); } };
+    expect(await useAuthStore.getState().logout()).toBe('ended');
+    expect(signedIn()).toBe(false);
+  });
+
+  it('is over when the session had already ended', async () => {
+    const server = api();
+    server.open = false;
+    useAuthStore.setState({ csrfToken: null });
+    expect(await useAuthStore.getState().logout()).toBe('ended');
+    expect(signedIn()).toBe(false);
+  });
+
+  it('is not undone by a session read that began before it', async () => {
+    api();
+    const fetchNow = vi.mocked(fetch).getMockImplementation()!;
+    let late!: (r: Response) => void;
+    vi.mocked(fetch).mockImplementationOnce(() => new Promise((resolve) => { late = resolve; }));
+    const load = useAuthStore.getState().checkAuth(); // the page's load
+    vi.mocked(fetch).mockImplementation(fetchNow);
+    expect(await useAuthStore.getState().logout()).toBe('ended');
+    late(response(200, SESSION));
+    expect(await load).toBe(false);
+    expect(signedIn()).toBe(false);
+  });
+
+  it('goes on to the provider when it has a session of its own', async () => {
+    const location = { pathname: '/workspace/w', href: '' };
+    vi.stubGlobal('window', { location });
+    vi.mocked(fetch).mockResolvedValue(
+      response(200, { status: 'logged out', end_session_url: 'https://idp.example.test/end' }),
+    );
+    expect(await useAuthStore.getState().logout()).toBe('leaving');
+    expect(location.href).toBe('https://idp.example.test/end');
+    expect(signedIn()).toBe(false);
   });
 });

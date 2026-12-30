@@ -1263,6 +1263,10 @@
       "findWorkspace": "Find workspace",
       "logOut": "Log out"
     },
+    "signOut": {
+      "failed": "You are still signed in",
+      "failedDetail": "The server did not end your session. Try to log out again."
+    },
     "activityPane": {
       "close": "Close activity",
       "scope": "Activity scope",

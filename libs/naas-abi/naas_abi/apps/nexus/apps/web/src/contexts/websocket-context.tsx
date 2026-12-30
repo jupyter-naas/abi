@@ -12,6 +12,7 @@
 
 import { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { io, Socket } from 'socket.io-client';
+import { signOut } from '@/lib/sign-out';
 import { selectSession, useAuthStore } from '@/stores/auth';
 import { getApiUrl, getWebsocketPath } from '@/lib/config';
 
@@ -93,10 +94,9 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
       if (isAuthError) {
         socketInstance.io.opts.reconnection = false;
         socketInstance.disconnect();
-        useAuthStore.getState().logout();
-        if (typeof window !== 'undefined') {
-          window.location.href = '/auth/login';
-        }
+        void signOut(() => {
+          if (typeof window !== 'undefined') window.location.href = '/auth/login';
+        }, { asked: false });
         return;
       }
       console.error('WebSocket connection error:', error);

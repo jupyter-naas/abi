@@ -59,7 +59,10 @@ export interface AuthState {
   error: string | null;
 
   // Actions
-  logout: () => void;
+  /** The person's sign-out: the API ends the session, then the page forgets it (`SignOut`). */
+  logout: () => Promise<SignOut>;
+  /** The page forgets a session the API no longer knows; nothing is asked of the API. */
+  forgetSession: () => void;
   setUser: (user: User | null) => void;
   clearError: () => void;
   checkAuth: () => Promise<boolean>;
@@ -69,6 +72,13 @@ export interface AuthState {
   signInWithProvider: (options: { provider?: string; email?: string; next?: string }) => void;
   adoptCookieSession: () => Promise<boolean>;
 }
+
+/**
+ * How a sign-out ended: `ended`, the session is over and the page has forgotten it; `leaving`, the
+ * same, and the browser goes on to the identity provider to end its own session; `failed`, the API
+ * did not end the session: the person is still signed in, and nothing was cleared.
+ */
+export type SignOut = 'ended' | 'leaving' | 'failed';
 
 const CSRF_HEADER = 'X-CSRF-Token';
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -100,6 +110,78 @@ async function releasePushAtSignOut(): Promise<void> {
   }
 }
 
+/** How long a sign-out waits for each answer of the API. */
+const SIGN_OUT_TIMEOUT_MS = 10_000;
+/** The sign-out under way: a second click waits for the same one. */
+let signingOut: Promise<SignOut> | null = null;
+/** Counts the sessions this page forgot: a session read begun before one never brings it back. */
+let forgotten = 0;
+
+/** What the API says of the cookie's session now: gone, its CSRF token, or neither (no answer, a failure). */
+async function readSessionToken(): Promise<{ gone: boolean; token: string | null }> {
+  try {
+    const response = await boundedFetch(
+      `${getApiUrl()}/api/auth/oidc/session`,
+      { credentials: 'include', cache: 'no-store' },
+      SIGN_OUT_TIMEOUT_MS,
+    );
+    if (response.status === 401) return { gone: true, token: null };
+    const token = response.ok ? (await response.json()).csrf_token : null;
+    return { gone: false, token: typeof token === 'string' && token ? token : null };
+  } catch {
+    return { gone: false, token: null };
+  }
+}
+
+/**
+ * Ends the session at the API: its provider's own sign-out address (null: none) once it is over,
+ * undefined when it is not. The API refuses a request without this session's CSRF token (403), and
+ * the page may not have it yet (just loaded), or have an old one (another tab signed in): it is
+ * read first when missing, and once more after a 403.
+ */
+async function endSession(csrfToken: string | null): Promise<string | null | undefined> {
+  let token = csrfToken;
+  if (!token) {
+    const session = await readSessionToken();
+    if (session.gone) return null;
+    if (!session.token) return undefined;
+    token = session.token;
+  }
+  // It names this browser's push endpoint, so the server forgets that device of the person
+  // signing out in the same request.
+  const pushEndpoint = mayHavePush() ? rememberedPushEndpoint() : null;
+  const post = (csrf: string) =>
+    boundedFetch(
+      `${getApiUrl()}/api/auth/oidc/logout`,
+      {
+        method: 'POST',
+        credentials: 'include',
+        // The request goes on when the page unloads.
+        keepalive: true,
+        headers: {
+          [CSRF_HEADER]: csrf,
+          ...(pushEndpoint ? { 'Content-Type': 'application/json' } : {}),
+        },
+        ...(pushEndpoint ? { body: JSON.stringify({ push_endpoint: pushEndpoint }) } : {}),
+      },
+      SIGN_OUT_TIMEOUT_MS,
+    ).catch(() => null);
+
+  let response = await post(token);
+  if (response?.status === 403) {
+    const session = await readSessionToken();
+    if (session.gone) return null;
+    if (!session.token) return undefined;
+    response = await post(session.token);
+  }
+  if (response?.ok) {
+    const data = await response.json().catch(() => null);
+    return typeof data?.end_session_url === 'string' && data.end_session_url ? data.end_session_url : null;
+  }
+  // No answer, or a failure: the session may be over all the same. Only the API knows.
+  return (await readSessionToken()).gone ? null : undefined;
+}
+
 export const useAuthStore = create<AuthState>()(
   persist(
     (set, get) => ({
@@ -113,8 +195,26 @@ export const useAuthStore = create<AuthState>()(
       isLoading: false,
       error: null,
 
-      // Logout - clears auth state and ALL persisted store data
       logout: () => {
+        signingOut ??= (async (): Promise<SignOut> => {
+          const endSessionUrl = await endSession(get().csrfToken);
+          if (endSessionUrl === undefined) return 'failed';
+          // Then the browser drops its push subscription; the sign-out never waits for it.
+          if (mayHavePush()) void releasePushAtSignOut();
+          get().forgetSession();
+          if (!endSessionUrl || typeof window === 'undefined') return 'ended';
+          // The provider ends its own session too.
+          window.location.href = endSessionUrl;
+          return 'leaving';
+        })().finally(() => {
+          signingOut = null;
+        });
+        return signingOut;
+      },
+
+      // Clears the auth state and ALL persisted store data
+      forgetSession: () => {
+        forgotten += 1;
         usePermissionCache.getState().invalidate();
         clearAuthFlagCookie();
         // This host's own routes stop answering for the browser at once.
@@ -123,33 +223,6 @@ export const useAuthStore = create<AuthState>()(
         clearViewFlag();
         forgetSettingsPaths();
         forgetFeaturePaths();
-        const { csrfToken } = get();
-        // The API ends the session at once, here, before anything else can wait: a
-        // caller may leave the page right after this call. `keepalive` lets the request
-        // go on when the page unloads. It names this browser's push endpoint, so the
-        // server forgets that device of the person signing out in the same request.
-        const pushEndpoint = mayHavePush() ? rememberedPushEndpoint() : null;
-        const headers: Record<string, string> = csrfToken ? { [CSRF_HEADER]: csrfToken } : {};
-        if (pushEndpoint) headers['Content-Type'] = 'application/json';
-        const loggedOut = fetch(`${getApiUrl()}/api/auth/oidc/logout`, {
-          method: 'POST',
-          credentials: 'include',
-          keepalive: true,
-          headers,
-          ...(pushEndpoint ? { body: JSON.stringify({ push_endpoint: pushEndpoint }) } : {}),
-        });
-        // Then the browser drops its subscription; the sign-out never waits for it.
-        if (mayHavePush()) void releasePushAtSignOut();
-        // The provider may end its own session too.
-        void loggedOut
-          .then((r) => (r.ok ? r.json() : null))
-          .then((data) => {
-            if (data?.end_session_url && typeof window !== 'undefined') {
-              window.location.href = data.end_session_url;
-            }
-          })
-          .catch(() => undefined);
-
         set({
           user: null,
           view: null,
@@ -220,11 +293,14 @@ export const useAuthStore = create<AuthState>()(
 
       adoptCookieSession: async (): Promise<boolean> => {
         const apiBase = getApiUrl();
+        const before = forgotten;
         try {
           const response = await fetch(`${apiBase}/api/auth/oidc/session`, {
             credentials: 'include',
             cache: 'no-store',
           });
+          // Signed out while this was read: the answer is of the session that ended.
+          if (forgotten !== before) return false;
           if (response.status === 401) {
             clearViewFlag();
             // No session: this host's own routes stop answering for the browser too.
@@ -237,6 +313,7 @@ export const useAuthStore = create<AuthState>()(
           }
           if (!response.ok) return false;
           const data = await response.json();
+          if (forgotten !== before) return false;
           const user = data.user ?? {};
           const normalizeAvatar = (a?: string) => (a && a.startsWith('/') ? `${apiBase}${a}` : a);
           const signedIn = { ...user, avatar: normalizeAvatar(user.avatar) } as User;
@@ -257,6 +334,7 @@ export const useAuthStore = create<AuthState>()(
             return true;
           }
           const shown = view ? await personOf(apiBase, view, normalizeAvatar) : signedIn;
+          if (forgotten !== before) return false;
           set({
             user: shown,
             view,
@@ -594,7 +672,7 @@ async function sessionFetch(
   // The session could not be re-read (the API is failing, or offline): it may
   // still be good, so keep it. Only an API that no longer knows it ends it.
   if (useAuthStore.getState().isAuthenticated) return response;
-  useAuthStore.getState().logout();
+  useAuthStore.getState().forgetSession();
   if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/auth/')) {
     window.location.href = '/auth/login';
   }

@@ -130,13 +130,15 @@ describe('the server’s refusals', () => {
 });
 
 describe('signing out in a view', () => {
-  it('clears the browser’s own stores, not the memory the view runs on, and drops the view', () => {
+  it('clears the browser’s own stores, not the memory the view runs on, and drops the view', async () => {
     const real = { removeItem: vi.fn() };
     (window as unknown as { __nexusRealLocalStorage: unknown }).__nexusRealLocalStorage = real;
     setViewFlag({ workspaceId: 'ws-alpha', returnTo: null }, VIEW.ends_at);
-    useAuthStore.setState({ view: VIEW, viewer: { ...VIEWER, createdAt: new Date() }, isAuthenticated: true });
+    useAuthStore.setState({
+      view: VIEW, viewer: { ...VIEWER, createdAt: new Date() }, isAuthenticated: true, csrfToken: 'csrf-1',
+    });
     vi.mocked(fetch).mockResolvedValue(json(200, {}));
-    useAuthStore.getState().logout();
+    await useAuthStore.getState().logout();
     delete (window as unknown as { __nexusRealLocalStorage?: unknown }).__nexusRealLocalStorage;
     expect(real.removeItem).toHaveBeenCalledWith('nexus-workspace-storage');
     expect(real.removeItem).toHaveBeenCalledWith('nexus-agents');

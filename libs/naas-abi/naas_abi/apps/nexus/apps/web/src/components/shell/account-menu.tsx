@@ -9,6 +9,7 @@ import { useTranslations } from 'next-intl';
 import { isRtlElement } from '@/i18n/bidi';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth';
+import { signOut } from '@/lib/sign-out';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { useSettingsHref, useWarmAvatarSettingsLinks } from '@/hooks/use-avatar-settings-links';
 import { isBuiltInRole, useRoleLabel, type BuiltInRole } from '@/components/access/roles/role-change';
@@ -89,7 +90,6 @@ export function AccountMenu({
   const menuRef = useRef<HTMLDivElement>(null);
 
   const user = useAuthStore((s) => s.user);
-  const logout = useAuthStore((s) => s.logout);
   const workspaces = useWorkspaceStore((s) => s.workspaces);
   const currentWorkspaceId = useWorkspaceStore((s) => s.currentWorkspaceId);
   const settingsHref = useSettingsHref();
@@ -245,8 +245,7 @@ export function AccountMenu({
             className="flex w-full items-center gap-2 px-3 py-2 text-start text-sm hover:bg-destructive/10 hover:text-destructive"
             onClick={() => {
               setOpen(false);
-              logout();
-              router.push('/auth/login');
+              void signOut(() => router.push('/auth/login'));
             }}
           >
             <LogOut size={14} className="shrink-0" />

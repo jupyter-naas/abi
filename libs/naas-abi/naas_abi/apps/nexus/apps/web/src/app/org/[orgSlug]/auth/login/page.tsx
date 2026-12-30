@@ -8,6 +8,7 @@ import { Loader2, AlertCircle } from 'lucide-react';
 import { msg, useText, type Message } from '@/i18n/message';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth';
+import { signOut } from '@/lib/sign-out';
 import { getApiUrl } from '@/lib/config';
 import { useOrganizationStore, OrganizationBranding } from '@/stores/organization';
 
@@ -29,7 +30,7 @@ export default function OrgLoginPage() {
   const params = useParams();
   const orgSlug = params.orgSlug as string;
 
-  const { routeLogin, signInWithProvider, isLoading, error, clearError, isAuthenticated, logout, user } =
+  const { routeLogin, signInWithProvider, isLoading, error, clearError, isAuthenticated, user } =
     useAuthStore();
   const { fetchBranding, brandingLoading, brandingError } = useOrganizationStore();
   const t = useTranslations('auth.login');
@@ -81,8 +82,8 @@ export default function OrgLoginPage() {
         
         if (!response.ok) {
           // If the session is invalid, logout and let them login fresh
-          logout();
           setShouldCheckAuth(false);
+          void signOut(() => undefined, { asked: false });
           return;
         }
 
@@ -106,7 +107,7 @@ export default function OrgLoginPage() {
     };
 
     verifyOrgAccess();
-  }, [mounted, isAuthenticated, shouldCheckAuth, router, orgSlug, logout]);
+  }, [mounted, isAuthenticated, shouldCheckAuth, router, orgSlug]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -223,11 +224,12 @@ export default function OrgLoginPage() {
             {to('noAccess', { organization: branding?.name || orgSlug })}
           </p>
           <button
-            onClick={() => {
-              logout();
-              setWrongOrgWarning(false);
-              setShouldCheckAuth(true);
-            }}
+            onClick={() =>
+              void signOut(() => {
+                setWrongOrgWarning(false);
+                setShouldCheckAuth(true);
+              })
+            }
             className="mt-2 self-start rounded-md bg-orange-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-orange-600 transition-colors"
           >
             {to('logOutAndRetry')}

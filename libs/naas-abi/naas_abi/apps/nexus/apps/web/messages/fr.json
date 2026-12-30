@@ -1263,6 +1263,10 @@
       "findWorkspace": "Trouver un espace de travail",
       "logOut": "Se déconnecter"
     },
+    "signOut": {
+      "failed": "Vous êtes toujours connecté",
+      "failedDetail": "Le serveur n’a pas mis fin à votre session. Essayez à nouveau de vous déconnecter."
+    },
     "activityPane": {
       "close": "Fermer l’activité",
       "scope": "Portée de l’activité",
