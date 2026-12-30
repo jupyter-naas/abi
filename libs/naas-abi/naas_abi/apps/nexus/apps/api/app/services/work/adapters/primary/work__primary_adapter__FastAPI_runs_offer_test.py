@@ -27,6 +27,7 @@ from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.offer_check import
 )
 from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.testing import Served, build_service
 from naas_abi.apps.nexus.apps.api.app.services.iam import access_levels, authz
+from naas_abi.apps.nexus.apps.api.app.services.iam.level_upgrade import upgrade_levels
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import workspace_container
 from naas_abi.apps.nexus.apps.api.app.services.iam.workspace_offer import Offer, with_offer
 from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__primary_adapter__FastAPI_runs_test import (  # noqa: E501
@@ -191,3 +192,50 @@ def test_a_workspace_that_does_not_offer_the_model_refuses_a_run_s_session(world
     assert run["status"] == "failed" and run["session_id"] is None, run
     assert "model" in (run["error"] or "").lower(), run
     assert world.agent.store.list_sessions().items == []
+
+
+def _limited_to_read(document: Any) -> dict[str, Any]:
+    """The limit ``read`` on the agent sessions, as Access › Services saves it."""
+    return access_levels.with_levels(document, "cap", {f"service:{FEATURE}": "read"})
+
+
+def _limited_before(document: Any) -> dict[str, Any]:
+    """The same limit as it was saved before: it named the workspace's own sessions alone."""
+    limited = _limited_to_read(document)
+    for statement in limited["statements"]:
+        statement["resources"] = [r for r in statement["resources"] if "work:project" not in r]
+    return limited
+
+
+@pytest.mark.parametrize("stored_before", [False, True])
+def test_a_read_limit_on_agent_sessions_refuses_a_run_s_start_and_allows_its_reads(
+    world, stored_before
+):
+    """``service:agent_session`` at read in "<W> access" (Access › Services): the start of a run
+    is a 403, for the workspace's admin too, a move starts no session, a session of a run that
+    already is can be read, and not prompted."""
+    first = _started_by_max(world, "Fix the login")
+    session_id = first["session_id"]
+    assert session_id, first
+    if stored_before:
+        world.change_access(_limited_before)
+        with as_service_account("api"):
+            assert upgrade_levels(world.grouped.nexus.iam) == 1
+    else:
+        world.change_access(_limited_to_read)
+
+    task_id = world.task("Fix the logout")
+    for person in ("max", "ada"):
+        started = world.client(person).post(
+            f"{PREFIX}/tasks/{task_id}/runs", json={"agent": "build"}
+        )
+        assert started.status_code == 403, (person, started.text)
+    _, moved = _moved_by_max(world, "Fix the signup")
+    assert moved["status"] == "failed" and moved["session_id"] is None, moved
+    assert [s.id for s in world.agent.store.list_sessions().items] == [session_id]
+
+    max_ = world.client("max")
+    assert max_.get(f"/api/agent-sessions/{session_id}").status_code == 200
+    prompted = max_.post(f"/api/agent-sessions/{session_id}/prompt", json={"content": "Go on"})
+    assert prompted.status_code == 403, prompted.text
+    assert max_.get(f"{PREFIX}/tasks/{task_id}/runs").status_code == 200
