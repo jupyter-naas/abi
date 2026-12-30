@@ -1,8 +1,9 @@
 """The git name and email of a session's owner: the author and the committer of
 the commits that their agent makes.
 
-IAM's record of the person gives them, read at each start of the agent. With no
-name, the part of the email before the "@" is the name. With no email there is
+IAM's record of the person gives them, read at each start of the agent. An email in
+the display name is taken out (``iam.person_name``). With no name left, the part of
+the email before the "@" is the name. With no email there is
 no identity (``NoGitIdentityError``): the start fails and says why.
 
 **A read that fails decides nothing.** ``read_git_identity`` tries it again, and
@@ -30,6 +31,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     AgentSessionError,
     ServiceNotRunningError,
 )
+from naas_abi_core.services.iam.person_name import without_emails
 
 # The seconds between the tries of a read that failed.
 READ_WAITS: tuple[float, ...] = (0.5, 1.0, 2.0, 4.0, 8.0, 15.0)
@@ -94,7 +96,7 @@ def git_identity(display_name: str | None, email: str | None) -> GitIdentity:
     local = address.split("@", 1)[0]
     if not local.strip(_STRIPPED_BY_GIT):
         raise NoGitIdentityError(NO_EMAIL)
-    name = _clean(display_name)[:MAX_NAME].strip()
+    name = _clean(without_emails(display_name))[:MAX_NAME].strip()
     return GitIdentity(name if name.strip(_STRIPPED_BY_GIT) else local, address)
 
 

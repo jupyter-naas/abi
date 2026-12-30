@@ -71,7 +71,10 @@ def git_part(env: dict[str, str]) -> dict[str, str]:
         ("   ", "ada@example.com", "ada"),
         ("...", "ada@example.com", "ada"),  # git refuses a name of these only
         ("Ada\nInjected: line", "ada@example.com", "Ada Injected: line"),
-        ("Ada <root@example.com>", "ada@example.com", "Ada root@example.com"),
+        ("Ada Lovelace (ada@example.com)", "ada@example.com", "Ada Lovelace"),
+        ("Ada <root@example.com>", "ada@example.com", "Ada"),
+        ("root@example.com", "ada@example.com", "ada"),
+        ("Ada <of> London", "ada@example.com", "Ada of London"),
         ("Ada\ud800", "ada@example.com", "Ada"),
     ],
 )

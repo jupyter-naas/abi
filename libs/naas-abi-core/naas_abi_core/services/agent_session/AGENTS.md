@@ -698,6 +698,9 @@ its file is a warning).
 
 - **The person's email is public to whoever reads the commits**: on a public
   repository, to everyone. It is the email of their account.
+- An email in the display name is not part of the name: `Alice
+  (alice@example.com)` is `Alice` (`iam/person_name.py`, the one version for
+  every service that shows a name to others).
 - No name in IAM (or one git cannot use): the part of the email before the
   `@`. Line breaks, control characters, `<` and `>` are taken out.
 - No email in IAM: the start fails and says so (`NO_EMAIL`), before a
