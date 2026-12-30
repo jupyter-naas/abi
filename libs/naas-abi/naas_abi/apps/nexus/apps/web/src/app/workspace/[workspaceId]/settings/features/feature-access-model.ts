@@ -31,10 +31,15 @@ export type PolicyRef = { id: string; name: string; owner_scope: string };
 /** Another policy naming the feature here: it grants or denies it beside the choice. */
 export type OtherPolicy = PolicyRef & { effect: 'Allow' | 'Deny'; attached: boolean };
 
+/** The levels of a workspace, the highest first, as the API names them. */
+export type FeatureLevel = 'admin' | 'member' | 'viewer' | 'external_viewer';
+
 export type FeatureRow = {
   key: string;
   label: string;
   choice: FeatureChoice;
+  /** The levels that have the feature where it is offered. Absent from an older server. */
+  levels?: FeatureLevel[];
   /** Always empty now (Only… is gone); kept as the API answers it. */
   principals: PrincipalRef[];
   /** The feature's policy, once a save made it. */
@@ -111,6 +116,20 @@ export function choicesOf(
  *  nobody uses it; otherwise its level (null while the levels are not read). */
 export function shownLevel(choice: FeatureChoice, level: AccessLevel | null): AccessLevel | null {
   return choice === 'nobody' ? 'none' : level;
+}
+
+const WHO: Record<FeatureLevel, Message> = {
+  admin: msg('settings.workspace.features.who.admin'),
+  member: msg('settings.workspace.features.who.member'),
+  viewer: msg('settings.workspace.features.who.viewer'),
+  external_viewer: msg('settings.workspace.features.who.external_viewer'),
+};
+
+/** Who gets a feature, by name: the levels that have it, or nobody for one taken out (its access
+ *  None). Empty when an older server does not say. */
+export function whoGets(row: Pick<FeatureRow, 'choice' | 'levels'>, level: AccessLevel | null): Message[] {
+  if (shownLevel(row.choice, level) === 'none') return [msg('settings.workspace.features.choices.offer.nobody.label')];
+  return (row.levels ?? []).flatMap((name) => WHO[name] ?? []);
 }
 
 /** The levels a row may be set to: every one it has while it may be offered (`choicesOf`), only
@@ -223,11 +242,14 @@ export function featurePage(workspaceId: string, key: string): string | null {
 }
 
 /** The columns of the features table: each sorts and filters, as Settings › Users. */
-export type FeatureColumnId = 'feature' | 'description' | 'access';
-export function featureColumns(text: ShowText): SettingsColumn<FeatureColumnId>[] {
+export type FeatureColumnId = 'feature' | 'description' | 'who' | 'access';
+/** `offer`: the workspace's offer, which reaches each level that has the feature. Another policy
+ *  gives it to whoever holds that policy: no level to name. */
+export function featureColumns(text: ShowText, offer = true): SettingsColumn<FeatureColumnId>[] {
   return [
     { id: 'feature', label: text(msg('settings.workspace.features.columns.feature')) },
     { id: 'description', label: text(msg('common.description')) },
+    ...(offer ? [{ id: 'who' as const, label: text(msg('settings.workspace.features.columns.who')) }] : []),
     // How far people go with it (`access-levels`): the page fills its values.
     { id: 'access', label: text(msg('settings.workspace.features.columns.access')) },
   ];
@@ -248,6 +270,7 @@ export function featureCellValues(
 ): string[] {
   if (column === 'feature') return [row.label];
   if (column === 'description') return [describe(row.key, text)];
+  if (column === 'who') return whoGets(row, level).map(text);
   const shown = shownLevel(row.choice, level);
   return shown ? [text(LEVEL_LABELS[shown])] : [];
 }
@@ -264,18 +287,19 @@ export function featureSearchTexts(row: FeatureRow, text: ShowText): string[] {
   ];
 }
 
-export function featureExportHeaders(text: ShowText): string[] {
+export function featureExportHeaders(text: ShowText, offer = true): string[] {
   return [
     msg('settings.workspace.features.columns.feature'),
     msg('settings.workspace.features.columns.key'),
     msg('common.description'),
     msg('settings.workspace.features.columns.access'),
     msg('settings.workspace.features.columns.offeredHere'),
+    ...(offer ? [msg('settings.workspace.features.columns.who')] : []),
   ].map(text);
 }
 
 /** A row of the CSV / Excel export, as the table shows it saved (`level`: its stored level). */
-export function featureExportRow(row: FeatureRow, level: AccessLevel | null, text: ShowText): string[] {
+export function featureExportRow(row: FeatureRow, level: AccessLevel | null, text: ShowText, offer = true): string[] {
   const shown = shownLevel(row.choice, level);
   return [
     row.label,
@@ -283,5 +307,6 @@ export function featureExportRow(row: FeatureRow, level: AccessLevel | null, tex
     describe(row.key, text),
     shown ? text(LEVEL_LABELS[shown]) : '',
     text(msg(row.offered ? 'common.yes' : 'common.no')),
+    ...(offer ? [whoGets(row, level).map(text).join(', ')] : []),
   ];
 }

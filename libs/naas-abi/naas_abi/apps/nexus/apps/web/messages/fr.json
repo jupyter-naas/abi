@@ -6558,8 +6558,15 @@
         "columns": {
           "feature": "Fonctionnalité",
           "access": "Accès",
+          "who": "Qui y a accès",
           "key": "Clé",
           "offeredHere": "Proposée ici"
+        },
+        "who": {
+          "admin": "Administrateurs de l’espace de travail",
+          "member": "Membres",
+          "viewer": "Lecteurs",
+          "external_viewer": "Lecteurs externes"
         },
         "search": {
           "notOffered": "non proposée",
@@ -6568,8 +6575,8 @@
         "choices": {
           "offer": {
             "everyone": {
-              "label": "Tout le monde",
-              "hint": "Proposée par l’espace de travail : tout le monde y a accès, nouveaux venus compris."
+              "label": "Proposée",
+              "hint": "Proposée par l’espace de travail : à chaque personne dont le niveau la comprend, nouveaux venus compris."
             },
             "nobody": {
               "label": "Personne",
@@ -11273,7 +11280,7 @@
       "offerItem": "Offrir {label}",
       "aria": "Offre de l’espace de travail",
       "title": "Ce qu’offre cet espace de travail",
-      "intro": "Toute personne de {who} accède à ce qui est activé ici ; son niveau (Lecteur, Membre, Administrateur de l’espace de travail) décide de ce qu’elle peut en faire. C’est aussi le plafond de l’espace de travail : rien de ce qui est donné ici ne va au-delà. Un module ajouté à la plateforme n’est offert nulle part tant qu’il n’est pas activé ici.",
+      "intro": "Ce qui est activé ici est proposé dans {who}. Le niveau de chaque personne (Lecteur, Membre, Administrateur de l’espace de travail) décide des fonctionnalités qu’elle obtient et de ce qu’elle peut faire du reste. C’est aussi le plafond de l’espace de travail : rien de ce qui est donné ici ne va au-delà. Un module ajouté à la plateforme n’est offert nulle part tant qu’il n’est pas activé ici.",
       "readOnly": "Lecture seule : IAM ne vous permet pas de modifier {name}.",
       "noPolicy": "Cet espace de travail n’a pas encore de permission d’accès.",
       "features": {
@@ -11973,7 +11980,7 @@
         "title": "Détenue par",
         "description": "Qui la détient, à chaque niveau que vous pouvez lister.",
         "region": "Qui la détient",
-        "bound": "Tous les membres de {name} ont accès à ce qui est proposé ici : c’est l’offre de l’espace de travail, modifiée dans ses paramètres (Fonctionnalités, Fichiers, Agents, Applications, Workflows, Modèles, Recherche, Graphes, Cartes, Ontologies). Lecture seule.",
+        "bound": "Voici ce que propose {name}. Le niveau de chaque personne décide des fonctionnalités qu’elle obtient. L’offre se modifie dans les paramètres de l’espace de travail (Fonctionnalités, Fichiers, Agents, Applications, Workflows, Modèles, Recherche, Graphes, Cartes, Ontologies). Lecture seule.",
         "none": "Attachée nulle part que vous puissiez lister.",
         "columns": {
           "scopeHint": "Où elle s’applique"
@@ -13192,6 +13199,7 @@
       "mayNotMove": "Vous ne pouvez pas déplacer #{id}",
       "notMoved": "#{id} n’a pas été déplacée",
       "approvesStage": "Un déplacement vers {label} approuve une étape : vous ne pouvez pas l’approuver.",
+      "landsTask": "Un déplacement vers {label} intègre la tâche : vous n’avez pas le droit de fusionner dans son dépôt. Un administrateur peut vous le donner.",
       "notTaken": "Cette colonne ne l’accepte pas",
       "notArchived": "#{id} n’a pas été archivée",
       "notFinal": "#{id} n’est pas dans une colonne finale",
@@ -13265,7 +13273,8 @@
       "made": "Projet créé",
       "renamed": "Projet renommé",
       "renameTitle": "Renommer le projet",
-      "make": "Créer le projet"
+      "make": "Créer le projet",
+      "unprotectedRetry": "La plateforme réessaie toutes les quelques minutes."
     },
     "workflows": {
       "next": "Workflow suivant",
@@ -14125,6 +14134,7 @@
     "move": {
       "mayNot": "Vous ne pouvez pas déplacer cette tâche.",
       "approves": "Ce déplacement approuve une étape : vous ne pouvez pas l’approuver.",
+      "lands": "Ce déplacement intègre la tâche : vous n’avez pas le droit de fusionner dans son dépôt. Un administrateur peut vous le donner.",
       "title": "Déplacer #{id} vers…",
       "here": "Ici"
     },

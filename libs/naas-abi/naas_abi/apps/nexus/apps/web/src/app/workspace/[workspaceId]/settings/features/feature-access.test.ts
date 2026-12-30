@@ -43,7 +43,7 @@ function state(features: FeatureRow[], errors?: Record<string, string>): Feature
 }
 
 const BEFORE = state([
-  row({ key: 'chat', label: 'Chat', choice: 'everyone', also: [CHAT_FILES] }),
+  row({ key: 'chat', label: 'Chat', choice: 'everyone', levels: ['admin', 'member'], also: [CHAT_FILES] }),
   row({ key: 'files', label: 'Files', also: [CHAT_FILES] }),
   row({ key: 'maps', label: 'Maps', also: [CHAT_FILES] }),
   row({ key: 'marketplace', label: 'Marketplace', also: [MARKETPLACE] }),
@@ -155,6 +155,7 @@ describe('FeatureAccess', () => {
       '',
       'Feature',
       'Description',
+      'Who gets it',
       'Access',
       '',
     ]);
@@ -180,6 +181,14 @@ describe('FeatureAccess', () => {
     // Features are the workspace's offer: the description links to "<W> access".
     expect(m.host.querySelector('a[href*="pol_access"]')?.textContent).toBe('Alpha access');
     expect(saveButton(m).disabled).toBe(true);
+  });
+
+  it('names the levels that get each feature, as the access picked says', async () => {
+    const m = await render(fakeApi());
+    const who = () => at(m, 'chat', '[data-field="who"]')?.textContent;
+    expect(who()).toBe('Workspace adminsMembers');
+    await m.click(level(m, 'chat', 'none')!);
+    expect(who()).toBe('Nobody');
   });
 
   it('makes a hand-edited row read-only with a link, and a feature still allowed but no longer offered above None-only', async () => {
