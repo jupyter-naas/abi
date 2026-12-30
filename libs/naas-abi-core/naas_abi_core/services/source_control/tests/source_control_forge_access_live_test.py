@@ -390,6 +390,35 @@ def test_a_reader_cannot_push_through_a_team(live: Live, gives: dict) -> None:
     assert not access.sweep().changes
 
 
+def test_an_account_named_as_its_principal_ends_with_its_person(live: Live) -> None:
+    """A module can make a person's account with a colleague's email, then rename it to
+    the person's id: the forge then does not tell that it is bound."""
+    access = live.by_request()
+    email = f"carol-{live.run}@example.com"
+    carol = live.h.user(f"carol-{live.run}", email=email)
+    names = [f"{PLATFORM}source_control:repo/{encode_segment(live.app)}"]
+    live.h.grant(carol.id, statement("Allow", WRITES, names))
+    alice = Person(live, "alice")
+    alice.may(WRITES, live.app)
+    with alice.on_nats():
+        live.remote.ensure_user(email=email, username=alice.username)
+    alice.username = alice.record.id
+    try:
+        alice.starts(live.app)
+        account = live.api("GET", f"/users/{alice.username}").json()
+        assert (account["login_name"], account["email"]) == (alice.username, email)
+        folder = alice.checkout(live.app)
+        assert alice.pushes(folder) and not access.sweep().changes
+
+        live.h.admin("suspend_principal", alice.record.id)
+        changes = access.sweep().changes
+
+        assert {c.reason for c in changes} == {"suspended"} and len(changes) == 2
+        assert not alice.pushes(folder) and not alice.clones(live.app)
+    finally:
+        live.api("DELETE", f"/admin/users/{alice.username}?purge=true")
+
+
 def test_a_right_on_the_last_repository_keeps_the_token(live: Live) -> None:
     """More repositories than one page: with ``MAX_RESPONSE_ITEMS=2`` on the server this
     is a page that is shorter than the one that was asked for. ``.profile`` is a name

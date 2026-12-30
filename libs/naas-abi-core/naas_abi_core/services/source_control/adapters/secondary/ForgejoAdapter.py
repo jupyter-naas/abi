@@ -611,7 +611,8 @@ class ForgejoAdapter(ISourceControlAdapter):
 
     def list_forge_users(self) -> list[ForgeUser]:
         # ``ensure_user`` writes the principal in ``login_name`` (local source
-        # 0). Before that binding, a mint wrote the account's own name there.
+        # 0). Before that binding, a mint wrote the account's own name there: such an
+        # account looks like one whose name is its principal's id.
         # Forgejo leaves it empty for an account that someone made on the forge.
         users = []
         for user in self._all("/admin/users"):

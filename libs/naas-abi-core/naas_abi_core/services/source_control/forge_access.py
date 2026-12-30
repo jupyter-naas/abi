@@ -12,7 +12,8 @@ clone. This module takes back what IAM no longer lets them have:
 
 Whom it concerns: the forge users that are ABI's (``list_forge_users``). An account that
 someone made on the forge, an administrator, and a token without the prefix are never
-touched. An account that predates the binding to a principal is the person's whose email
+touched. An account that has no binding to a principal is the principal's whose id is its
+name; else it predates the binding, and is the person's whose email
 in IAM is the account's; with no such person, nobody has a right through it.
 
 IAM is asked for the person, never for a service account. Everything here only takes
@@ -294,19 +295,22 @@ class ForgeAccess:
         return _Rights(user, name, "", access, more)
 
     def _records(self, user: ForgeUser) -> list[Any]:
-        """The principals whose forge user it is: the one it is bound to, or for an
-        account without a binding each user of IAM with its email."""
-        if user.external_id:
-            for kind in ("user", "service_account"):
-                record = self._iam.resolve_principal(
-                    Principal(
-                        id=user.external_id,
-                        kind=kind,  # type: ignore[arg-type]
-                        name=user.external_id if kind == "service_account" else None,
-                    )
+        """The principals whose forge user it is: the one it is bound to. For an account
+        without a binding the one with its name as id (a bound account with that name
+        looks the same on the forge), and only then each user of IAM with its email: the
+        email can be what a module said."""
+        bound = user.external_id or user.username
+        for kind in ("user", "service_account"):
+            record = self._iam.resolve_principal(
+                Principal(
+                    id=bound,
+                    kind=kind,  # type: ignore[arg-type]
+                    name=bound if kind == "service_account" else None,
                 )
-                if record is not None:
-                    return [record]
+            )
+            if record is not None:
+                return [record]
+        if user.external_id:
             return []
         email = user.email.strip().lower()
         if not email:

@@ -569,6 +569,31 @@ def test_an_account_without_a_binding_is_the_person_with_its_email(w: World) -> 
     assert kinds(w.access.check()) == [(REMOVE, "alice", NO_RIGHT)]
 
 
+@pytest.mark.parametrize("nexus", [False, True])
+def test_an_account_named_as_its_principal_is_not_found_by_its_email(
+    w: World, nexus: bool
+) -> None:
+    """The forge does not tell a binding to ``usr_1`` from the name ``usr_1``. The email
+    is a colleague's, who has the right."""
+    carol = w.h.user("carol", email="carol@example.com")
+    w.may(carol, WRITES, APP)
+    alice = w.h.nexus_user("user-alice") if nexus else w.h.user("alice")
+    w.may(alice, WRITES, APP)
+    name = w.iam.user_name(alice)
+    w.forge.unbound = {name: "carol@example.com"}
+    w.gives(name, "write", APP)
+    w.uses.names = {w.token(name)}
+    assert not w.access.sweep().changes
+
+    w.h.admin("suspend_principal", alice.id)
+
+    assert kinds(w.access.check()) == [
+        (REMOVE, name, SUSPENDED),
+        (REVOKE, name, SUSPENDED),
+    ]
+    assert w.forge.access(APP, name) is None and w.tokens(name) == []
+
+
 def test_a_right_that_a_provider_group_may_give_is_kept(w: World) -> None:
     w.person("alice")
     sales = w.h.group("sales")

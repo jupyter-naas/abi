@@ -382,8 +382,9 @@ It never gives anything: a clone does (`grant_repository_access`). It never touc
 forge user that ABI did not make, their tokens, an administrator of the forge, or a
 token with another name. On Forgejo, ABI's users are the local accounts with a
 `login_name` (only `ensure_user` and a mint write it). An account whose `login_name` is
-its own name predates the binding: it belongs to the IAM user with its email, and
-with no such user nobody has a right through it.
+its own name belongs to the principal with that id. When IAM has none, the account
+predates the binding: it belongs to the IAM user with its email, and with no such user
+nobody has a right through it. The email never decides first: a module can have said it.
 
 **One forge belongs to one ABI.** The IAM of a second installation does not know the
 people of the first one, and would end their access. A copy of an installation (a

@@ -246,8 +246,9 @@ class ForgeUser:
     """A forge user that ABI made (``ensure_user``) or minted tokens for."""
 
     username: str
-    # The principal it is bound to. Empty for an account that predates the
-    # binding: only its email tells whose it is.
+    # The principal it is bound to. Empty when the forge does not tell: the account
+    # predates the binding (only its email says whose it is), or its own name is the
+    # principal's id.
     external_id: str = ""
     email: str = ""
 
