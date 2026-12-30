@@ -472,7 +472,9 @@ def _stopped_direct_session(rig: Rig) -> Any:
     assert session.direct is True
     wait_state(rig.service, session.id, "idle")
     # As the person on their machine: their own git settings name them.
-    assert not [name for name in rig.node.opens[-1].env if name.startswith("GIT_")]
+    assert rig.node is not None
+    opened = rig.node.opens[-1]
+    assert not [name for name in opened.env if name.startswith("GIT_")]
     rig.lose_node()
     wait_state(rig.service, session.id, "stopped", timeout=30)
     return session
