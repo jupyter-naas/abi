@@ -82,7 +82,7 @@ def _flow(task: TaskBrief, stay: Stay) -> str:
         text += (
             " Its workflow is fixed once the build starts: until then, `task.workflow` lists the saved workflows "
             "and says whether this one can still change, and `task.workflow <name>` puts the task on another. When this "
-            "one waits for my approval between the build and the landing, only I put the task on one that doesn't."
+            "one waits for my approval between the build and the landing, it can't go on one that doesn't."
         )
     return f"\n\n{text}"
 

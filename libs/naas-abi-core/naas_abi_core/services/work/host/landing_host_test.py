@@ -442,7 +442,7 @@ def test_an_agent_lands_nothing_by_a_workflow_it_chose(world, monkeypatch):
         with world.h.as_(member):
             return world.work.agent_task(session, container, op, args)
 
-    with pytest.raises(WorkInvalid, match="only a person puts"):
+    with pytest.raises(WorkInvalid, match="only a person chooses it"):
         agent("s1", "scoping", "scoping", "workflow", {"name": "Standard subtasks"})
     with world.h.as_(member):
         assert world.work.get_task(task.id).task.stage == "scoping"

@@ -891,7 +891,7 @@ after the build (`workflow.agents_land_alone`: Standard subtasks, whose tasks la
 may not put its task on one when its present workflow waits for a person (`workflow.agent_may_choose`, `InvalidTask`):
 else it lands on the project's branch with the right to merge of its person, who approved nothing. A present workflow
 that lands nothing counts as one that waits, so two changes don't go around it. `task_workflow` says which ones the
-agent may choose (`choosable`). A person puts a task on any of them, and its agents then land it.
+agent may choose (`choosable`). A person chooses any of them for a task they make, and its agents then land it.
 
 No other way goes around it: see "Protection of the landing branches".  Each landing records whom it acts for (`TaskLanding.acting_for`,
 from `runs.Acting`, bound by `CallActing` to the call's user). After a restart, a landing that waited for the checks of

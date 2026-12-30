@@ -653,7 +653,7 @@ class TaskBoard:
         """The agent puts its own task on another workflow, as you do, during the stay it was linked for: Scoping
         picks it while scoping. The agent's session goes on when the column it works in has its agent in the new
         workflow too. Never one that takes your approval away: where agents land a task alone, when its own workflow
-        waits for you between the build and the landing. Only you choose that."""
+        waits for you between the build and the landing. Only you choose that, for a task you make."""
         async with self._lock:
             task = await self.task_of_agent(agent)
             if task.archived:
@@ -689,7 +689,7 @@ class TaskBoard:
         if not by_hand and not agent_may_choose(old, new):
             raise InvalidTask(
                 f"On {new.name}, agents land a task with no approval of a person after the build, and {old.name} waits "
-                f"for one: only a person puts #{task.id} on it. Ask for it in a note."
+                "for one: only a person chooses it, for a task they make."
             )
         keeps = new.column(task.stage) is not None
         stage = task.stage if keeps else new.first

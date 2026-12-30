@@ -300,7 +300,7 @@ class AgentTaskOps:
                     "splits": by_id.get(workflow.subtasks or -1) is not None
                     and any(c.split for c in workflow.columns),
                     "current": workflow.id == current.id,
-                    # False: agents land its tasks alone, so only a person puts this one on it.
+                    # False: agents land its tasks alone, so only a person chooses it, for a task they make.
                     "choosable": agent_may_choose(current, workflow),
                 }
                 for workflow in workflows

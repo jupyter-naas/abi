@@ -2046,12 +2046,12 @@ async def test_the_workflow_op_puts_the_task_on_the_workflow_named_ignoring_case
 async def test_an_agent_picks_no_workflow_that_takes_a_person_s_approval_away(choosing):
     board, ops, task = choosing
 
-    with pytest.raises(InvalidTask, match="only a person puts #1 on it"):
+    with pytest.raises(InvalidTask, match="only a person chooses it"):
         await ops.handle("box:w6:p1", "workflow", {"name": "Standard subtasks"})
     assert (await board.task(task.id)).workflow_id == 1
     # Not in two steps either: Notes lands nothing, so it waits for no one.
     await ops.handle("box:w6:p1", "workflow", {"name": "Docs"})
-    with pytest.raises(InvalidTask, match="only a person puts #1 on it"):
+    with pytest.raises(InvalidTask, match="only a person chooses it"):
         await ops.handle("box:w6:p1", "workflow", {"name": "Standard subtasks"})
 
     # You put it there: its agent goes on, and may put it on any other.
