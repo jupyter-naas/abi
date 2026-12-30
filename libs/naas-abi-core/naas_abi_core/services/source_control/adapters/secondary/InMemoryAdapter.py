@@ -769,6 +769,10 @@ class InMemoryAdapter(ISourceControlAdapter):
             )
         protection = repo["protection"].get(record["target_branch"])
         if protection is not None:
+            if protection["service_only"] and as_user is not None:
+                # As Forgejo: only the adapter's own account merges there, also for
+                # an administrator of the repository.
+                raise AccessDeniedError("User not allowed to merge PR", status=405)
             required = protection["required_approvals"]
             approvals = sum(
                 1 for r in record["reviews"] if r["state"] == REVIEW_APPROVED

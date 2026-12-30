@@ -9,6 +9,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     PROPOSAL_MERGED,
     PROPOSAL_OPEN,
     REVIEW_APPROVED,
+    AccessDeniedError,
     BranchNameConflictError,
     FileWrite,
     MergeBlockedError,
@@ -455,3 +456,22 @@ def test_set_branch_protection_again_keeps_what_it_does_not_name() -> None:
     assert rule() == kept
     adapter.set_branch_protection(repo_id=repo_id, branch="main", required_approvals=0)
     assert rule() == {**kept, "required_approvals": 0}
+
+
+def test_only_the_own_account_merges_into_a_branch_of_the_service_only() -> None:
+    adapter = InMemoryAdapter()
+    repo_id = _repo(adapter)
+    owner = repo_id.split("/")[0]
+    adapter.create_branch(repo_id=repo_id, name="work", from_ref="main")
+    opened = adapter.create_proposal(
+        repo_id=repo_id,
+        title="Work",
+        body="",
+        source_branch="work",
+        target_branch="main",
+        as_user=owner,
+    )
+    adapter.set_branch_protection(repo_id=repo_id, branch="main", service_only=True)
+    with pytest.raises(AccessDeniedError):
+        adapter.merge(repo_id=repo_id, number=opened.number, as_user=owner)
+    assert adapter.merge(repo_id=repo_id, number=opened.number).merged

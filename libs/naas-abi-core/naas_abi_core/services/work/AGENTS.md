@@ -1531,11 +1531,13 @@ source_control_branch_lister.py`, `runs/adapters/secondary/secret_service_scan.p
 calls the sync service in a worker thread (`asyncio.to_thread` copies the context). The domain holds no context. No
 token passes: `source_control` holds each forge's login, and IAM decides each step (the person who moves a task to
 Done needs `source_control:Merge` on the repository). On the default forge, when it has user accounts (Forgejo),
-`source_control` opens and merges each pull request of a landing as the forge user of that same person: the one who
-moved the task or asked for the landing (`TaskLanding.acting_for`), also when an agent's account acts for them. So the
-person who opened it at QA and the one who merged it at Done can be two people. Else the forge's own account does it,
-and `source_control` ends the pull request's text with "Opened for <name>." (`source_control/AGENTS.md`, "Who opens
-and merges a proposal"). `SourceControlForges.open_or_update` keeps that line when the task's title or text changes. A
+`source_control` opens each pull request of a landing as the forge user of the person who moved the task, also when an
+agent's account acts for them. Else the forge's own account opens it, and `source_control` ends the pull request's text
+with "Opened for <name>." (`source_control/AGENTS.md`, "Who opens and merges a proposal"). **The forge's own account
+merges it**: the branches where tasks land are protected, and only that account merges there. It merges for the person
+who moved the task to Done or asked for the landing (`TaskLanding.acting_for`), who needs the right to merge; the
+task's history names them, and the forge names its own account. Where the protection is not in place yet, or could not
+be made, the merge is the person's on the forge. `SourceControlForges.open_or_update` keeps that line when the task's title or text changes. A
 forge or an IAM that does not answer never changes who opens or merges: the step fails, for a Retry. A close, a reopen,
 a comment and a change of the base stay the forge account's. The scan is the one exception: it is the work service's own check,
 so each call of `Secret.scan` runs as the work service's account (`work`, which holds `secret:Scan` and no `Get` or

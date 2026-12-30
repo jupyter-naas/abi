@@ -48,7 +48,7 @@ from naas_abi_core.services.work.tests.landing_world import (
     landing_world,
     lands_after_a_review_round,
     lands_once_the_qa_helper_stopped,
-    the_forge_shows_who_landed_it,
+    the_forge_shows_who_opened_and_who_merged_it,
     with_no_repository_tasks_finish_with_nothing_to_land,
 )
 
@@ -78,10 +78,10 @@ def test_a_task_lands_through_its_pull_request_after_a_review_round(
 
 
 @pytest.mark.parametrize("forge_user", [True, False], ids=["a user", "no user"])
-def test_the_forge_shows_the_person_who_landed_a_task(
+def test_the_forge_shows_who_opened_and_who_merged_a_task(
     world: World, repository: str, forge_user: bool
 ):
-    the_forge_shows_who_landed_it(world, repository, forge_user)
+    the_forge_shows_who_opened_and_who_merged_it(world, repository, forge_user)
 
 
 def test_a_qa_helper_still_working_at_done_stops_and_the_task_lands(

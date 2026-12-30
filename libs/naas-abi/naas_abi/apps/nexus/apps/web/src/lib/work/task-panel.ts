@@ -16,7 +16,7 @@ import type {
   WorkflowEdge,
   WorkAction,
 } from './types';
-import { columnOf, crossesGate, landsOnMove, moveLacks } from './board-model';
+import { columnOf, crossesGate, mayTake } from './board-model';
 import { may } from './types';
 
 // -- limits (the work service's own, checked again here before a write) ----------------
@@ -80,21 +80,6 @@ export function panelActions(
   if (!allowed) return null;
   if (task.archived_at === null) return allowed;
   return allowed.filter((action) => !REFUSED_WHEN_ARCHIVED.has(action));
-}
-
-/**
- * Whether the caller may take the task to `target`, as the work service decides: a way that lands it needs
- * `MoveTask` and `LandTask` (the right to merge into its repository), any other approval `ApproveStage`,
- * and a way that approves nothing `MoveTask`.
- */
-export function mayTake(
-  allowed: readonly string[] | null | undefined,
-  definition: WorkflowDefinition | null | undefined,
-  task: Pick<Task, 'stage'> & Partial<Pick<Task, 'lands'>>,
-  target: string,
-): boolean {
-  if (moveLacks(allowed, definition, task, target) !== null) return false;
-  return may(allowed, 'MoveTask') || (crossesGate(definition, task.stage, target) && !landsOnMove(definition, task, target));
 }
 
 /**

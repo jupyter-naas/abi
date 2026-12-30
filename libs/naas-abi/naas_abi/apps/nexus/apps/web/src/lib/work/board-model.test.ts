@@ -299,6 +299,7 @@ describe('needsYou', () => {
       needsYou({ ...task(1, { stage: 'qa' }), lands }, landing, { allowed })?.kind ?? null;
     expect(kind(['MoveTask', 'LandTask'], true)).toBe('approve');
     expect(kind(['MoveTask', 'ApproveStage'], true)).toBeNull();
+    expect(kind(['LandTask'], true)).toBeNull(); // no button either: the way there is a move
     expect(kind(['MoveTask', 'ApproveStage'], false)).toBe('approve');
     expect(kind(['MoveTask', 'LandTask'], false)).toBeNull();
 

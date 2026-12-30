@@ -318,6 +318,21 @@ export function moveLacks(
   return moveNeeds(definition, task, target).find((action) => !allowed?.includes(action)) ?? null;
 }
 
+/**
+ * Whether the caller may take the task to `target`, as the work service decides: a way that lands it needs
+ * `MoveTask` and `LandTask` (the right to merge into its repository), any other approval `ApproveStage`,
+ * and a way that approves nothing `MoveTask`.
+ */
+export function mayTake(
+  allowed: readonly string[] | null | undefined,
+  definition: WorkflowDefinition | null | undefined,
+  task: Pick<Task, 'stage'> & Partial<Pick<Task, 'lands'>>,
+  target: string,
+): boolean {
+  if (moveLacks(allowed, definition, task, target) !== null) return false;
+  return Boolean(allowed?.includes('MoveTask')) || (crossesGate(definition, task.stage, target) && !landsOnMove(definition, task, target));
+}
+
 // -- "Needs you" -----------------------------------------------------------------------
 
 export type NeedsYouKind = 'answer' | 'held' | 'by_hand' | 'approve' | 'gate';
@@ -407,7 +422,7 @@ export function needsYou(
   }
   if (column.incoming) return null;
   const gates = definition.edges.filter((edge) => edge.from === column.id && edge.by === 'you');
-  const mayApprove = (target: string) => moveNeeds(definition, task, target).every((action) => mayDo(allowed, action));
+  const mayApprove = (target: string) => allowed === undefined || mayTake(allowed, definition, task, target);
   if (gates.some((edge) => crossesGate(definition, column.id, edge.to) && mayApprove(edge.to))) {
     return { kind: 'approve', text: translate(msg('work.needs.approve', { column: column.label })) };
   }

@@ -162,6 +162,9 @@ class Forge(Protocol):
         """Each account that a merged pull request shows as the one who merged it, its merge commit's author and
         committer too."""
 
+    def own_account(self, repository: str) -> str:
+        """The account of the adapter on the repository's forge."""
+
     def clean(self, repository: str, branch: str) -> None:
         """No open pull request from `branch`, and no `branch` (what an earlier run left)."""
 
@@ -188,6 +191,9 @@ class InMemoryForge:
         double, repo = self.world.double(repository)
         merged = double._proposal(repo, number)["merge_sha"]
         return {double._repo(repo)["graph"][merged]["commit"].author}
+
+    def own_account(self, repository: str) -> str:
+        return "in-memory"
 
     def clean(self, repository: str, branch: str) -> None:
         return None
@@ -235,6 +241,11 @@ class LiveForge:
         )["commit"]
         names = (commit["author"]["name"], commit["committer"]["name"])
         return {pull["merged_by"]["login"], *names}
+
+    def own_account(self, repository: str) -> str:
+        adapter, _ = self._on(repository)
+        assert isinstance(adapter, ForgejoAdapter), "only read on Forgejo"
+        return adapter._own_login()
 
     def clean(self, repository: str, branch: str) -> None:
         adapter, repo = self._on(repository)
@@ -990,12 +1001,13 @@ def lands_after_a_review_round(world: World, repository: str) -> None:
         world.forge.clean(repository, branch)
 
 
-def the_forge_shows_who_landed_it(
+def the_forge_shows_who_opened_and_who_merged_it(
     world: World, repository: str, forge_user: bool
 ) -> None:
-    """The pull request opened at QA, its merge and its merge commit are ada's on the forge, when it has user accounts
-    and she has one (`forge_user`). Else the forge's own account opens and merges it, and the text names her, also once
-    the text followed a change of the task."""
+    """The pull request opened at QA is ada's on the forge, when it has user accounts and she has one (`forge_user`).
+    Else the forge's own account opens it, and the text names her, also once the text followed a change of the task.
+    The forge's own account merges it for her in each case: the project's branch is protected, so that nobody else
+    merges there. The task's history names her."""
     username = f"ada-{uuid.uuid4().hex[:10]}"
     if forge_user:
         with world.h.as_(actor="api", on_behalf_of=world.people["ada"]):
@@ -1030,8 +1042,13 @@ def the_forge_shows_who_landed_it(
         world.move(task_id, "done")
         assert ended(world, task_id, "landed").pull_number == number
         assert world.forge.proposal(repository, number).state == "merged"
-        if hers:
-            assert world.forge.mergers(repository, number) == {username}
+        if ":" not in repository:
+            own = world.forge.own_account(repository)
+            assert world.forge.mergers(repository, number) == {own}
+        with world.as_ada():
+            history = world.work.get_task(task_id).history
+        [to_done] = [event for event in history if event.target == "done"]
+        assert to_done.by_id == world.people["ada"].id
     finally:
         world.forge.clean(repository, branch)
 

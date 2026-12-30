@@ -19,10 +19,10 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from '@/components/ui/toast';
 import { AgentSessionApiError, type AgentSessionsApi } from '@/lib/agent-sessions/api';
 import type { AgentRequest, PermissionRequest, SessionView, ToolStep } from '@/lib/agent-sessions/reducer';
-import { columnOf, crossesGate, type NeedsYou } from '@/lib/work/board-model';
+import { columnOf, crossesGate, mayTake, type NeedsYou } from '@/lib/work/board-model';
 import { safeLink } from '@/lib/work/landing';
 import { canSendBack } from '@/lib/work/task-changes';
-import { agentLabel, columnLabel, mayTake, runsInOrder } from '@/lib/work/task-panel';
+import { agentLabel, columnLabel, runsInOrder } from '@/lib/work/task-panel';
 import { may, type Run } from '@/lib/work/types';
 import type { PanelState } from './panel-state';
 
