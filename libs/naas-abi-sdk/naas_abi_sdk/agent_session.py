@@ -28,6 +28,11 @@ class AgentSessionClient:
             "abi.svc.agent_session.v1.cancel", request, pb.CancelResponse
         )
 
+    async def stop(self, request: pb.StopRequest) -> pb.StopResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.stop", request, pb.StopResponse
+        )
+
     async def resume(self, request: pb.ResumeRequest) -> pb.ResumeResponse:
         return await self._transport.call(
             "abi.svc.agent_session.v1.resume", request, pb.ResumeResponse

@@ -97,8 +97,19 @@ ENGINE_RESTART = "engine restart"
 ENGINE_SHUTDOWN = "engine shutdown"
 TAKEN_OVER_STOP = "taken over"
 MACHINE_LOST = "machine offline"
+ASKED_STOP = "stopped"  # ``AgentSessions.stop``
+# The detail of the ``status`` event of an agent that did not come up, after its
+# ``error`` event (not a clean stop).
+START_FAILED = "start failed"
 CLEAN_STOPS = frozenset(
-    {IDLE_STOP, ENGINE_RESTART, ENGINE_SHUTDOWN, TAKEN_OVER_STOP, MACHINE_LOST}
+    {
+        IDLE_STOP,
+        ENGINE_RESTART,
+        ENGINE_SHUTDOWN,
+        TAKEN_OVER_STOP,
+        MACHINE_LOST,
+        ASKED_STOP,
+    }
 )
 
 
@@ -748,10 +759,20 @@ class FeatureNotOfferedError(AgentSessionError):
 
 
 class ServiceNotRunningError(AgentSessionError):
-    """The runner is not started on this engine (it does not serve)."""
+    """This engine does not serve sessions now: its runner is not started, or no
+    offer check is registered (yet). Nothing was done, and nobody said no: the
+    same call may work later."""
 
     code = "UNAVAILABLE"
     status = 503
+
+
+class OfferNotReadError(ServiceNotRunningError):
+    """The offer of this one workspace, or whether the caller may use the feature
+    there, could not be read. As ``UNAVAILABLE``, nobody said no; a call in
+    another workspace may work now."""
+
+    code = "OFFER_NOT_READ"
 
 
 class McpKeyRefusedError(AgentSessionError):
@@ -846,6 +867,7 @@ ERRORS_BY_CODE: dict[str, type[AgentSessionError]] = {
         CapacityError,
         ProfileNotFoundError,
         ServiceNotRunningError,
+        OfferNotReadError,
         InvalidContentError,
         InvalidProfileError,
         ProfileExistsError,
@@ -941,6 +963,7 @@ TERMINAL_MESSAGE_BYTES = 1024 * 1024
 # ``TERMINAL_TIMEOUT`` (the work goes on), and how long a client waits for
 # one: more, so that the engine's answer comes first. Both stop an agent and
 # start a process in its sandbox (the history's replay, the TUI, the agent).
+# A client waits as long for a ``stop``, which gives the turn its time to end.
 TERMINAL_ENGINE_SECONDS = 90.0
 TERMINAL_CALL_SECONDS = 120.0
 
@@ -1071,6 +1094,14 @@ class AgentSessions(ABC):
 
     @abstractmethod
     def cancel(self, session_id: str) -> bool: ...
+
+    @abstractmethod
+    def stop(self, session_id: str) -> Session:
+        """Stop the session's agent and free its place among the live agents
+        before it returns: the turn is cancelled, the open requests close, the
+        session is ``stopped`` with its sandbox and its files, and a prompt or
+        a resume loads it again. An agent that the owner holds in a terminal
+        goes on; an ended session does not change."""
 
     @abstractmethod
     def resume(

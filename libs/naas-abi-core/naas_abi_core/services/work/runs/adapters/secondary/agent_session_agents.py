@@ -25,7 +25,6 @@ from typing import Any
 
 from naas_abi_core.engine.call_context import as_service_account, inside
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
-    CLEAN_STOPS,
     FINAL_STATES,
     Answer,
     EventKind,
@@ -40,10 +39,12 @@ from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs impo
     _as_account,
     _as_caller,
     _failing,
+    _last_failure,
     _not_found,
     run_state,
 )
 from naas_abi_core.services.work.runs.domain.models import (
+    Asker,
     Phase,
     SessionFailed,
     SessionFailure,
@@ -71,19 +72,6 @@ UNCLEAR = "The answer names none of the request's options: {options}."
 REQUESTS = (EventKind.PERMISSION, EventKind.QUESTION)
 # The events of a run session that `session` reads at most, newest last.
 MAX_EVENTS = 200
-# The last events of a session that ended, where the error it ended on is: an error that ends an agent is followed only
-# by the end of its turn, its closed requests and its last status.
-FAILURE_EVENTS = 50
-# The states of a `status` event that say the agent is up: an error before it is over.
-UP_STATES = frozenset(
-    state.value
-    for state in (
-        AgentState.IDLE,
-        AgentState.RUNNING,
-        AgentState.WAITING,
-        AgentState.TAKEN_OVER,
-    )
-)
 # How long a session that was just resumed may still show as stopped, with nothing new written: the service answers a
 # resume before it writes that the agent starts.
 RESUME_GRACE = 60.0
@@ -175,6 +163,8 @@ class AgentSessionAgents(AgentSessionRuns):
         prompt: str,
         task_id: int | None = None,
         effort: str | None = None,
+        asker: Asker | None = None,
+        ask_right: bool = False,
     ) -> SessionStarted:
         try:
             before = await self._session(session_id)
@@ -183,7 +173,9 @@ class AgentSessionAgents(AgentSessionRuns):
         if before is not None and before.state == AgentState.STOPPED:
             self._resumed[session_id] = (before.last_seq, time.monotonic())
         try:
-            return await super().resume(session_id, prompt, task_id, effort)
+            return await super().resume(
+                session_id, prompt, task_id, effort, asker, ask_right
+            )
         except SessionFailed:
             self._resumed.pop(session_id, None)
             raise
@@ -239,12 +231,12 @@ class AgentSessionAgents(AgentSessionRuns):
         await _as_caller(lambda: self._sessions.cancel(session_id))
 
     async def stop(self, session_id: str) -> None:
-        """Its turn cancelled: the session stays open until the `agent_session` service stops its idle agent, and a
-        start resumes it. One ended already is nothing to stop; one that is gone too."""
+        """Its agent ends and gives its place back at once: the session keeps its sandbox, and a start resumes it. One
+        ended already is nothing to stop; one that is gone too."""
         state = await self.state(session_id)
         if state is None or state.ended:
             return
-        await self.cancel(session_id)
+        await _as_caller(lambda: self._sessions.stop(session_id))
 
     async def close(self, session_id: str) -> bool:
         """Its agent stops, its waits close and its sandbox is removed (`AgentSessions.close`): it never resumes.
@@ -283,31 +275,8 @@ class AgentSessionAgents(AgentSessionRuns):
         first (`CLEAN_STOPS`): a prompt that the offer refuses writes an error with no status, its agent stays up, and
         the idle stop that comes later is no stop on that error. Raises SessionUnavailable when it can't be read."""
 
-        def read() -> SessionFailure | None:
-            session = self._sessions.get(session_id)
-            if session.state not in (AgentState.STOPPED, AgentState.FAILED):
-                return None
-            events = self._sessions.events(
-                session_id,
-                after_seq=max(0, session.last_seq - FAILURE_EVENTS),
-                limit=FAILURE_EVENTS,
-            )
-            for event in reversed(list(events)):
-                if event.kind is EventKind.STATUS and (
-                    event.data.get("state") in UP_STATES
-                    or event.data.get("detail") in CLEAN_STOPS
-                ):
-                    return None
-                if event.kind is EventKind.ERROR:
-                    return SessionFailure(
-                        str(event.data.get("message") or "").strip() or None,
-                        str(event.data.get("code") or "") or None,
-                        str(event.data.get("sandbox") or "") or None,
-                    )
-            return None
-
         try:
-            return await _as_caller(read)
+            return await _as_caller(lambda: _last_failure(self._sessions, session_id))
         except SessionUnavailable:
             raise
         except SessionFailed as failed:

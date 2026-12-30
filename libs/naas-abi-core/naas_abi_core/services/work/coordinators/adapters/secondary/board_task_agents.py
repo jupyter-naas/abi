@@ -155,7 +155,7 @@ class BoardTaskAgents:
                 or run.agent
                 or "agent you linked",
                 run.column,
-                run.status.value,
+                run.shown.value,
                 run.session_id,
                 run.error,
                 run.ended_at,

@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## Next release: an agent stopped, a run that waits for a place
+
+- **agent_session**: `StopRequest`/`Response` on `abi.svc.agent_session.v1.stop`.
+- **work**: `TaskRun.ahead` (field 11), set while `status` is `waiting`: how many
+  starts are ahead of this one. New messages and a new field only: no field number
+  changes, and `contract_major` stays 1.
+
 ## Next release: the waits another service takes
 
 - **agent_session**: `RequestRef.taken` (field 3): the work service took the

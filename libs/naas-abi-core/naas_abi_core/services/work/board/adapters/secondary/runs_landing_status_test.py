@@ -10,6 +10,7 @@ from naas_abi_core.services.work.board.adapters.contracts.landing_status_contrac
 from naas_abi_core.services.work.board.adapters.secondary.runs_landing_status import (
     RunsLandingStatus,
 )
+from naas_abi_core.services.work.board.domain.models import AgentAtWork
 from naas_abi_core.services.work.runs.adapters.secondary.document_landing_repository import (
     DocumentLandingRepository,
 )
@@ -31,6 +32,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.in_memory_run_repositor
 from naas_abi_core.services.work.runs.domain.models import (
     CheckState,
     LandingStatus,
+    PlaceWait,
     PullCheck,
     PullRequestRecord,
     PullState,
@@ -151,6 +153,27 @@ async def test_a_failed_start_is_no_session_and_a_shared_checkout_build_has_noth
     [work] = (await harness.status.of([task(1, "done")], {1: "done"})).values()
 
     assert (work.sessions, work.branch, work.landed) == (1, None, True)
+
+
+async def test_a_start_that_waits_for_a_place_is_no_session_yet_and_says_how_many_are_ahead():
+    harness = Harness(
+        InMemoryRunRepository(),
+        InMemoryLandingRepository(),
+        InMemoryPullRequestRepository(),
+    )
+    await harness.runs.save(
+        Run(
+            "1:w", 1, PROJECT, Role.BUILDS, AgentPreset("claude"), RunStatus.WAITING, T0, "in_progress", "build",
+            wait=PlaceWait(T0, "in_progress", entry=True, ahead=2),
+        )
+    )  # fmt: skip
+
+    [work] = (
+        await harness.status.of([task(1, "in_progress")], {1: "in_progress"})
+    ).values()
+
+    assert (work.sessions, work.branch) == (0, None)
+    assert work.agents == (AgentAtWork("build", "in_progress", "waiting", 2),)
 
 
 async def test_a_run_whose_card_was_not_saved_is_no_session_of_its_task():

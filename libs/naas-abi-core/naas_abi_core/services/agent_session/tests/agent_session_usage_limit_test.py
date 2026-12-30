@@ -13,7 +13,10 @@ The tokens are made at run time (``fake_token``): none sits in the source."""
 
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
@@ -437,6 +440,95 @@ def test_with_no_login_with_room_the_session_waits_and_continues_at_the_reset(ri
     assert rig.delivery.launched == []
     with rig.as_(rig.world.alice):
         assert rig.service.logins.get_login(login.id).state == LoginState.OK
+    assert runner.continue_waits() == []
+
+
+def test_a_stop_ends_the_wait_for_the_reset(rig):
+    """A stopped agent does not start again by itself."""
+    login = rig.world.add(rig.world.alice, "Only", fake_token("o"))
+    session = rig.started(credential=login.id)
+    _full(rig, hours=1)
+    _prompt(rig, session.id, "limit")
+    _waiting(rig, session.id)
+    with rig.as_(rig.world.alice):
+        stopped = rig.service.stop(session.id)
+    assert stopped.state == SessionState.STOPPED and stopped.usage_wait is None
+    rig.world.clock.advance(3601)
+    _low(rig)
+    assert rig.service.runner.continue_waits() == []
+
+
+@pytest.mark.parametrize("logins", [1, 2])
+@pytest.mark.parametrize("during", ["limit_reached", "choose"])
+def test_a_stop_while_the_limit_is_read_starts_nothing_again(
+    rig, monkeypatch, logins, during
+):
+    """With another login that has room, or none: no move and no wait."""
+    if logins == 2:
+        first, _ = _two_logins(rig)
+    else:
+        first = rig.world.add(rig.world.alice, "Only", fake_token("o"))
+    session = rig.started(credential=first.id)
+    _full(rig, hours=1)
+    chooser = rig.service.session_credentials
+    real, reading, go = getattr(chooser, during), threading.Event(), threading.Event()
+
+    def slow(*args, **kwargs):
+        reading.set()
+        assert go.wait(10)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(chooser, during, slow)
+    _prompt(rig, session.id, "limit")
+    assert reading.wait(10)
+    live = rig.service.runner._lives[session.id]
+    with ThreadPoolExecutor(1) as pool:
+
+        def stop():
+            with rig.as_(rig.world.alice):
+                return rig.service.stop(session.id)
+
+        stopping = pool.submit(stop)
+        wait_for(lambda: live.ending, what="the stop")
+        go.set()
+        stopped = stopping.result(20)
+    assert stopped.state == SessionState.STOPPED and stopped.usage_wait is None
+    assert rig.service.runner.live_count() == 0
+    assert _ends(rig, session.id) == ["cancelled"]
+    _low(rig)
+    rig.world.clock.advance(3601)
+    assert rig.service.runner.continue_waits() == []
+    assert rig.service.store.get_session(session.id) == stopped
+
+
+def test_a_stop_that_comes_as_the_wait_is_written_ends_it(rig, monkeypatch):
+    login = rig.world.add(rig.world.alice, "Only", fake_token("o"))
+    session = rig.started(credential=login.id)
+    _full(rig, hours=1)
+    runner = rig.service.runner
+    real, down, go = runner._stop_connection, threading.Event(), threading.Event()
+
+    async def slow(live):
+        down.set()
+        await asyncio.to_thread(go.wait, 10)
+        await real(live)
+
+    monkeypatch.setattr(runner, "_stop_connection", slow)
+    _prompt(rig, session.id, "limit")
+    assert down.wait(10)  # the session stops for its limit already
+    with ThreadPoolExecutor(1) as pool:
+
+        def stop():
+            with rig.as_(rig.world.alice):
+                return rig.service.stop(session.id)
+
+        stopping = pool.submit(stop)
+        time.sleep(0.2)
+        go.set()
+        stopped = stopping.result(20)
+    assert stopped.state == SessionState.STOPPED and stopped.usage_wait is None
+    rig.world.clock.advance(3601)
+    _low(rig)
     assert runner.continue_waits() == []
 
 

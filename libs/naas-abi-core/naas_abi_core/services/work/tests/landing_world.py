@@ -23,8 +23,16 @@ from typing import Any, Protocol
 
 import pytest
 
-from naas_abi_core.engine.call_context import as_service_account, current_call_context
+from naas_abi_core.engine.call_context import (
+    CallContext,
+    as_service_account,
+    current_call_context,
+    service_account,
+    use_call_context,
+    user,
+)
 from naas_abi_core.engine.IEngine import IEngine
+from naas_abi_core.engine.nats_auth import AGENT_SESSION_AUDIENCE
 from naas_abi_core.services.agent_session.adapters.secondary.CredentialDeliveryAdapters import (
     CredentialDeliveryInMemoryAdapter,
 )
@@ -33,6 +41,7 @@ from naas_abi_core.services.agent_session.adapters.secondary.LivePublisherAdapte
 )
 from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
     FakeClock,
+    OfferCheckStaticAdapter,
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     EventKind,
@@ -48,6 +57,10 @@ from naas_abi_core.services.agent_session.AgentSessionService import (
 )
 from naas_abi_core.services.agent_session.iam_catalog import (
     CATALOG as AGENT_SESSION_CATALOG,
+)
+from naas_abi_core.services.agent_session.tests.own_logins import (
+    login_catalog,
+    login_services,
 )
 from naas_abi_core.services.agent_session.tests.support import FAKE, build
 from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStoreMemory
@@ -72,6 +85,7 @@ from naas_abi_core.services.source_control.SourceControlService import (
     repo_key,
 )
 from naas_abi_core.services.work.board.domain.models import AgentLink
+from naas_abi_core.services.work.host.agent_accounts import AgentAccounts
 from naas_abi_core.services.work.host.composition import LandingBinding
 from naas_abi_core.services.work.host.history import InMemoryHistory
 from naas_abi_core.services.work.host.host import WorkHost
@@ -220,6 +234,29 @@ FEATURES = dataclasses.replace(
     ),
     actions=(*NEXUS.actions, ActionSpec("UseFeature", "read", ("feature",))),
 )
+
+
+AGENT_SESSIONS = "agent_session"  # the feature
+
+
+def uses_the_features(h: IAMHarness, person: str, workspace: str) -> None:
+    """The person may use Work and the agent sessions in the workspace, as a level gives them on a real server."""
+    switches = [f"${{scope}}/nexus:feature/{key}" for key in ("work", AGENT_SESSIONS)]
+    h.grant(person, statement("Allow", ["nexus:UseFeature"], switches), scope=workspace)
+
+
+class WorkspaceOffers(OfferCheckStaticAdapter):
+    """Each workspace offers the agent sessions, and IAM says who may use them, asked in the call's own context as
+    Nexus asks it: the account that makes the call and its person each need the right."""
+
+    def __init__(self, iam: IAMService) -> None:
+        super().__init__()
+        self._iam = iam
+
+    def caller_may_use(self, container: str | None) -> bool:
+        workspace = (container or "").partition("/work:project/")[0]
+        switch = f"{workspace}/nexus:feature/{AGENT_SESSIONS}"
+        return self._iam.authorize("nexus:UseFeature", switch).allowed
 
 
 class LocalBus:
@@ -459,6 +496,21 @@ class World:
         with self.as_ada():
             self.host.run(moves)
 
+    def agent_calls(self, session_id: str, op: str, **args: Any) -> dict[str, Any]:
+        """A Work tool of the agent of `session_id`, as ABI's MCP route calls it: with its session key, which acts for
+        the session's owner and is not their own call."""
+        session = self.agent.store.get_session(session_id)
+        assert session.container is not None
+        with use_call_context(
+            CallContext(
+                principal=service_account("api"),
+                on_behalf_of=user(session.owner),
+                audience=AGENT_SESSION_AUDIENCE,
+                container=session.container,
+            )
+        ):
+            return self.work.agent_task(session_id, session.container, op, args)
+
     def lands_on_a_new_branch(self, task_id: int) -> str:
         """Ada chooses that the task lands on a new branch, made from `main` and named after the task: its name. (The
         board's choice: the service has no operation for it yet.)"""
@@ -524,10 +576,17 @@ def landing_world(
     title: str = "Fix login",
     path: str = "login.py",
     given: Mapping[str, str] | None = None,
+    # An idle agent keeps its place: a family's builds, reviewers and helpers are more than the default 8.
+    settings: RunnerSettings = RunnerSettings(
+        idle_check_seconds=0, idle_stop_seconds=600, max_live_agents=16
+    ),
+    logins: bool = False,
 ) -> Iterator[World]:
     """The world on `sc` (its forges unbound to IAM yet), with `forge` beside it. `given`: the secrets (name to value)
     that the agents' profile names, in a secret service on the same IAM: each agent gets those its person may `Use`,
-    and the landing scans as `WorkService.landing_binding` binds it. None: no secret, and a scan that finds none."""
+    and the landing scans as `WorkService.landing_binding` binds it. None: no secret, and a scan that finds none.
+    `settings`: the agents' runner's, with how many may be live. `logins`: the agents run on the organisation's key, or on
+    a login of their person's own."""
     iam = IAMService(IAMStoreMemory())
     iam.bootstrap()
     for catalog in (
@@ -542,11 +601,7 @@ def landing_world(
     workspace = h.register(WS)
     people = {"ada": h.user("ada")}
     h.attach("builtin.admin", people["ada"].id, workspace)
-    h.grant(
-        people["ada"].id,
-        statement("Allow", ["nexus:UseFeature"], ["${scope}/nexus:feature/work"]),
-        scope=workspace,
-    )
+    uses_the_features(h, people["ada"].id, workspace)
     sc.set_services(IEngine.Services(iam=iam))
 
     profile, services = FAKE, {}
@@ -565,17 +620,18 @@ def landing_world(
 
     bus = LocalBus()
     sandboxes = Sandboxes(tmp_path / "sandboxes")
+    clock = FakeClock(datetime.now(UTC))
+    runs_on: dict[str, Any] = {"profiles": (profile,), "credentials": credentials}
+    if logins:
+        runs_on = {"profiles": login_catalog(profile), **login_services(clock.now)}
     agent = build(
         tmp_path,
         sandboxes=sandboxes,
         publisher=LivePublisherBusAdapter(bus),
-        profiles=(profile,),
-        credentials=credentials,
-        clock=FakeClock(datetime.now(UTC)),
-        # An idle agent keeps its place: a family's builds, reviewers and helpers are more than the default 8.
-        settings=RunnerSettings(
-            idle_check_seconds=0, idle_stop_seconds=600, max_live_agents=16
-        ),
+        offers=WorkspaceOffers(iam),
+        clock=clock,
+        settings=settings,
+        **runs_on,
     )
     agent.set_services(IEngine.Services(iam=iam, **services))
     agent.start_runner("engine-1")
@@ -588,6 +644,7 @@ def landing_world(
         {"claude": FAKE.id},
         repository_of=lambda w, p: holder[0]._project_repository(w, p),
         usable=lambda *asked: holder[0]._usable_at_a_start(*asked),
+        may_start=lambda task_id: holder[0]._may_start_runs(task_id),
     )
 
     def scan(workspace: str, runs: Any) -> Any:
@@ -604,6 +661,7 @@ def landing_world(
         lease_seconds=10.0,  # one host: a short lease is lost on a loaded machine, and nothing here takes it over
         sweep_seconds=times.sweep_every,
         heads=SourceControlBranchHeads(sc),
+        delegation=AgentAccounts(iam, None).delegation,
         landing=LandingBinding(
             sc,
             scan=scan,
@@ -623,7 +681,7 @@ def landing_world(
     work.set_services(
         IEngine.Services(iam=iam, source_control=sc, agent_session=agent, **services)
     )
-    AgentSessionRunEvents(bus).follow(host.session_reported)
+    AgentSessionRunEvents(bus).follow(host.session_reported, freed=host.place_free)
     host.start()  # with its own short sweep (`Times.sweep_every`), which tries a missed stop again
     wait_for(lambda: host.serving, what="the work lease")
     try:

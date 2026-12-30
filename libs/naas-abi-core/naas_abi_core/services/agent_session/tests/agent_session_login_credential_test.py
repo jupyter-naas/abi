@@ -23,6 +23,7 @@ from naas_abi_core.engine.call_context import (
     Principal,
     use_call_context,
 )
+from naas_abi_core.engine.nats_auth import AGENT_SESSION_AUDIENCE
 from naas_abi_core.services.agent_session.adapters.secondary.CredentialDeliveryAdapters import (
     CredentialDeliveryInMemoryAdapter,
 )
@@ -55,6 +56,15 @@ from naas_abi_core.services.agent_session.ProfileService import ProfileCatalog
 from naas_abi_core.services.agent_session.SessionCredentials import (
     AGENTS_LOGIN,
     AGENTS_NO_LOGIN,
+    ASK_FOR_THE_KEY,
+    CONNECT_LOGIN,
+    LOGIN_GONE,
+    NO_KEY,
+    NOT_OFFERED,
+    AskedBy,
+    asked_by,
+    current_asked,
+    follows,
     in_person,
 )
 from naas_abi_core.services.agent_session.tests.login_support import (
@@ -644,6 +654,401 @@ def test_a_resume_by_a_service_runs_a_login_session_on_the_key(rig):
     assert [x[0] for x in rig.delivery.launched_logins] == [
         session.id
     ]  # the first only
+
+
+# -- a start that waited: asked for in person, made later by the engine ------------
+
+
+def _asks(rig: Rig, context: CallContext | None = None) -> AskedBy | None:
+    """What is kept of who asks for a start: Alice in person, or ``context``."""
+    with rig.as_(rig.world.alice, context):
+        return rig.service.who_asks(rig.ws)
+
+
+def _begins(rig: Rig, asked: AskedBy | None, **options: Any) -> Session:
+    """The engine makes for Alice the start that ``asked`` asked for."""
+    assert asked is not None
+    with asked_by(asked):
+        session = rig.start(
+            context=rig.for_service("engine", rig.world.alice), **options
+        )
+    return rig.wait(session.id, SessionState.IDLE, SessionState.FAILED)
+
+
+def test_a_start_that_waited_runs_on_the_login_of_who_asked_for_it(rig):
+    login = rig.world.add(rig.world.alice)
+    asked = _asks(rig)
+    assert asked == AskedBy(rig.world.alice.id, (CLAUDE_CODE_TOKEN,))
+
+    session = _begins(rig, asked)
+
+    assert session.credential == login.id
+    assert rig.held(session.id) == {LOGIN_ENV: f"login:{login.id}"}
+    assert rig.delivery.launched == []  # never the organisation's key
+
+
+def test_a_start_that_waited_stays_on_its_login_at_a_key_renewal(rig):
+    login = rig.world.add(rig.world.alice)
+    session = _begins(rig, _asks(rig))
+    runner = rig.service.runner
+    live = runner._lives[session.id]
+
+    assert runner._call(runner._restart_for_key(live)) is True
+    wait_for(lambda: len(rig.delivery.launched_logins) == 2, what="the restart")
+
+    assert rig.wait(session.id, SessionState.IDLE).credential == login.id
+    assert rig.delivery.launched == []
+
+
+def test_a_resume_that_waited_runs_on_its_sessions_login(rig):
+    login = rig.world.add(rig.world.alice)
+    session = rig.started()
+    _stop(rig, session.id)
+    asked = _asks(rig)
+    assert asked is not None
+
+    engine = rig.for_service("engine", rig.world.alice)
+    with rig.as_(rig.world.alice, engine), asked_by(asked):
+        rig.service.resume(session.id)
+
+    assert rig.wait(session.id, SessionState.IDLE).credential == login.id
+    assert rig.delivery.launched == []
+
+
+def test_a_login_that_is_gone_when_its_start_begins_gives_no_other_key(rig):
+    login = rig.world.add(rig.world.alice)
+    asked = _asks(rig)
+    with rig.as_(rig.world.alice):
+        rig.service.logins.remove_login(login.id)
+
+    session = _begins(rig, asked)
+
+    assert session.state == SessionState.FAILED
+    [error] = rig.errors(session.id)
+    assert (error["code"], error["message"]) == ("no_credential", LOGIN_GONE)
+    assert rig.delivery.launched == [] and rig.held(session.id) == {}
+
+
+def test_logins_no_longer_offered_when_its_start_begins_give_no_other_key(rig):
+    rig.world.add(rig.world.alice)
+    asked = _asks(rig)
+    rig.world.offers.logins = False
+
+    session = _begins(rig, asked)
+
+    assert session.state == SessionState.FAILED
+    [error] = rig.errors(session.id)
+    assert (error["code"], error["message"]) == ("login_not_offered", NOT_OFFERED)
+    assert rig.delivery.launched == [] and rig.held(session.id) == {}
+
+
+def test_who_had_no_login_then_runs_on_the_key_as_their_own_start_does(rig):
+    asked = _asks(rig)
+    assert asked == AskedBy(rig.world.alice.id)
+    assert _begins(rig, asked).credential == ORGANISATION
+
+
+def test_who_asked_where_logins_are_not_offered_runs_on_the_key(rig):
+    rig.world.add(rig.world.alice)
+    rig.world.offers.logins = False
+    asked = _asks(rig)
+    assert asked == AskedBy(rig.world.alice.id)
+    assert _begins(rig, asked).credential == ORGANISATION
+
+
+def test_a_program_that_takes_no_login_runs_on_the_key_after_a_wait_too(rig):
+    rig.world.add(rig.world.alice)
+    session = _begins(rig, _asks(rig), profile_id=KEY_ONLY.id)
+    assert session.credential == ORGANISATION
+
+
+@pytest.mark.parametrize("caller", sorted(NOT_IN_PERSON))
+def test_a_call_that_is_not_in_person_asks_for_no_login(rig, caller):
+    rig.world.add(rig.world.alice)
+    assert _asks(rig, NOT_IN_PERSON[caller](rig, rig.world.alice)) is None
+
+
+def test_logins_that_cannot_be_read_all_count(rig, monkeypatch):
+    def down(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(rig.service.logins, "order_for_session", down)
+    asked = _asks(rig)
+    monkeypatch.undo()
+
+    assert asked == AskedBy(rig.world.alice.id, (CLAUDE_CODE_TOKEN,))
+    session = _begins(rig, asked)  # she has none: no other key takes its place
+    assert rig.errors(session.id)[0]["message"] == LOGIN_GONE
+
+
+def test_a_work_agents_start_that_waited_keeps_its_rule(rig):
+    """A coordinator's call: its person's own login, never the organisation's
+    key, at the start that waited and at each later one."""
+    login = rig.world.add(rig.world.alice)
+    asked = _asks(rig, _agent(rig, rig.world.alice))
+    assert asked is not None and asked.account is not None and not asked.logins
+
+    session = _begins(rig, asked)
+
+    assert session.credential == login.id
+    assert (session.started_by, session.started_by_name) == (
+        asked.account,
+        asked.account_name,
+    )
+    _stop(rig, session.id)
+    with rig.as_(rig.world.alice, rig.for_service("engine", rig.world.alice)):
+        rig.service.resume(session.id)
+    assert rig.wait(session.id, SessionState.IDLE).credential == login.id
+    assert rig.delivery.launched == []
+
+
+def test_a_work_agents_resume_that_waited_keeps_its_rule(rig):
+    session = rig.started()  # Alice's own, with no login: on the key
+    assert session.credential == ORGANISATION
+    _stop(rig, session.id)
+    login = rig.world.add(rig.world.alice)
+    asked = _asks(rig, _agent(rig, rig.world.alice))
+    assert asked is not None
+
+    engine = rig.for_service("engine", rig.world.alice)
+    with rig.as_(rig.world.alice, engine), asked_by(asked):
+        rig.service.resume(session.id)
+
+    assert rig.wait(session.id, SessionState.IDLE).credential == login.id
+
+
+def test_a_work_agents_start_that_waited_with_no_login_is_refused(rig):
+    session = _begins(rig, _asks(rig, _agent(rig, rig.world.alice)))
+    assert session.state == SessionState.FAILED
+    assert rig.errors(session.id)[0]["message"].startswith(AGENTS_LOGIN)
+    assert rig.delivery.launched == []
+
+
+def test_what_one_person_asked_for_opens_no_login_of_another(rig):
+    """The word is for its person's own sessions only."""
+    rig.world.add(rig.world.bob)
+    with asked_by(AskedBy(rig.world.alice.id, (CLAUDE_CODE_TOKEN,))):
+        session = rig.start(
+            rig.world.bob, context=rig.for_service("engine", rig.world.bob)
+        )
+    session = rig.wait(session.id, SessionState.IDLE)
+    assert session.credential == ORGANISATION
+    _nothing_reached_a_sandbox(rig)
+
+
+# -- what follows from the call of a session's agent -------------------------------
+
+
+def _by_key(user: PrincipalRecord) -> CallContext:
+    """A call with the session key of one of ``user``'s sessions, once its scope
+    was checked (the work service's own calls after a tool of the agent)."""
+    return replace(for_user(user), audience=AGENT_SESSION_AUDIENCE)
+
+
+def _next(rig: Rig, session: Session, **options: Any) -> Session:
+    """The start that the call of ``session``'s agent causes."""
+    call = _by_key(rig.world.alice)
+    with rig.as_(rig.world.alice, call):
+        asked = rig.service.agent_asks(session.id)
+    with rig.as_(rig.world.alice, call), follows(asked):
+        started = rig.start(context=call, **options)
+    return rig.wait(started.id, SessionState.IDLE, SessionState.FAILED)
+
+
+def _order(rig: Rig, *entries: str) -> None:
+    with rig.as_(rig.world.alice):
+        rig.service.logins.set_order(CLAUDE_CODE_TOKEN, list(entries))
+
+
+def _is(rig: Rig, login_id: str, state: LoginState, **fields: Any) -> None:
+    store = rig.service.logins.store
+    store.put_login(store.get_login(login_id).but(state=state, **fields))
+
+
+def test_what_follows_from_an_agents_call_runs_on_the_login_of_its_session(rig):
+    """On that login, not on the first of the order; and so on, call after call."""
+    first = rig.world.add(rig.world.alice, "First")
+    used = rig.world.add(rig.world.alice, "Used")
+    _order(rig, ORGANISATION, first.id, used.id)
+    session = rig.started(credential=used.id)
+
+    second = _next(rig, session)
+    third = _next(rig, second)
+
+    assert [s.credential for s in (second, third)] == [used.id, used.id]
+    assert {s.owner for s in (second, third)} == {rig.world.alice.id}
+    assert rig.delivery.launched == []
+
+
+def test_what_follows_from_the_call_of_an_agent_on_the_key_runs_on_the_key(rig):
+    session = rig.started()
+    rig.world.add(rig.world.alice)  # her own start would run on it
+
+    assert _next(rig, session).credential == ORGANISATION
+    assert rig.delivery.launched_logins == []
+
+
+def test_an_agents_call_whose_login_is_gone_starts_on_no_other_key(rig):
+    login = rig.world.add(rig.world.alice)
+    session = rig.started()
+    with rig.as_(rig.world.alice):
+        rig.service.logins.remove_login(login.id)
+
+    refused = _next(rig, session)
+
+    [error] = rig.errors(refused.id)
+    assert (error["code"], error["message"]) == ("no_credential", LOGIN_GONE)
+    assert rig.delivery.launched == [] and rig.held(refused.id) == {}
+
+
+def test_an_agents_call_whose_login_is_gone_runs_on_another_login_of_the_person(rig):
+    """Never on the organisation's key, not even when their order names it first."""
+    login = rig.world.add(rig.world.alice, "Used")
+    other = rig.world.add(rig.world.alice, "Other")
+    session = rig.started(credential=login.id)
+    with rig.as_(rig.world.alice):
+        rig.service.logins.remove_login(login.id)
+    _order(rig, ORGANISATION, other.id)
+
+    assert _next(rig, session).credential == other.id
+    assert rig.delivery.launched == []
+
+
+@pytest.mark.parametrize(
+    "state, code, says",
+    [
+        (LoginState.OUT, "usage_limit", "Usage limit"),
+        (LoginState.REJECTED, "no_credential", "paste a token again in"),
+    ],
+)
+def test_an_agents_call_whose_login_has_no_room_starts_on_no_other_key(
+    rig, state, code, says
+):
+    login = rig.world.add(rig.world.alice)
+    session = rig.started()
+    _order(rig, login.id, ORGANISATION)
+    until = rig.service.clock.now() + timedelta(hours=2)
+    _is(rig, login.id, state, **({"out_until": until} if code == "usage_limit" else {}))
+
+    call = _by_key(rig.world.alice)
+    with rig.as_(rig.world.alice, call):
+        asked = rig.service.agent_asks(session.id)
+        with follows(asked):
+            started = rig.start(context=call)
+    wait_for(lambda: rig.errors(started.id), what="its refusal")
+
+    [error] = rig.errors(started.id)
+    assert error["code"] == code and says in error["message"]
+    assert rig.delivery.launched == [] and rig.held(started.id) == {}
+
+
+def test_an_agents_call_where_logins_are_not_offered_any_more_starts_on_no_key(rig):
+    rig.world.add(rig.world.alice)
+    session = rig.started()
+    rig.world.offers.logins = False
+
+    refused = _next(rig, session)
+
+    [error] = rig.errors(refused.id)
+    assert (error["code"], error["message"]) == ("login_not_offered", NOT_OFFERED)
+    assert rig.delivery.launched == []
+
+
+def test_what_follows_from_a_work_agents_session_keeps_the_rule_of_its_account(rig):
+    login = rig.world.add(rig.world.alice)
+    session = rig.start(context=_agent(rig, rig.world.alice))
+    session = rig.wait(session.id, SessionState.IDLE)
+
+    after = _next(rig, session)
+
+    assert (after.credential, after.started_by) == (login.id, session.started_by)
+    assert after.started_by is not None
+
+
+def test_only_the_owner_of_the_session_asks_and_only_with_a_session_key(rig):
+    """An agent, a module or a request names no other person: the session's own
+    record and the verified call have to agree."""
+    login = rig.world.add(rig.world.alice)
+    session = rig.started()
+
+    def asks(context: CallContext) -> AskedBy | None:
+        with use_call_context(replace(context, container=rig.ws)):
+            return rig.service.agent_asks(session.id)
+
+    alice, bob = rig.world.alice, rig.world.bob
+    assert asks(_by_key(alice)) == AskedBy(
+        alice.id, (CLAUDE_CODE_TOKEN,), login=login.id
+    )
+    assert asks(_by_key(bob)) is None
+    assert asks(for_user(alice)) is None
+    for caller in NOT_IN_PERSON.values():
+        context = caller(rig, alice)
+        if context.audience != AGENT_SESSION_AUDIENCE:
+            assert asks(context) is None
+    with rig.as_(alice, _by_key(alice)):
+        assert rig.service.agent_asks("session-unknown") is None
+
+
+def test_what_an_agent_asked_for_is_for_its_person_and_its_own_call_only(rig):
+    alice, bob = rig.world.alice, rig.world.bob
+    asked = AskedBy(alice.id, (CLAUDE_CODE_TOKEN,), login="a-login")
+    with rig.as_(alice, _by_key(alice)), follows(asked):
+        assert current_asked() == asked
+        with rig.as_(alice, rig.for_service("engine", alice)):  # a landing's step
+            assert current_asked() == asked
+        with rig.as_(bob):
+            assert current_asked() is None
+        with rig.as_(alice, _agent(rig, alice)):  # a coordinator that it wakes
+            assert current_asked() is None
+        with follows(None):
+            assert current_asked() is None
+    with rig.as_(alice, _by_key(alice)):
+        assert current_asked() is None
+
+
+def test_a_session_key_alone_opens_no_login(rig):
+    """The call of an agent is not its person's own call, whatever they have."""
+    rig.world.add(rig.world.alice)
+    session = rig.start(context=_by_key(rig.world.alice))
+    assert rig.wait(session.id, SessionState.IDLE).credential == ORGANISATION
+
+
+# -- no key at all -----------------------------------------------------------------
+
+
+def test_with_no_key_at_all_the_person_is_told_to_connect_a_login(rig):
+    rig.delivery.unusable.add(ORG_KEY)
+    session = rig.start()
+    rig.wait(session.id, SessionState.FAILED)
+    [error] = rig.errors(session.id)
+    assert (error["code"], error["message"]) == (
+        "no_credential",
+        NO_KEY + CONNECT_LOGIN,
+    )
+    assert "Account › Logins" in error["message"]
+    assert KEY_ENV not in rig.held(session.id)
+
+
+def test_a_profile_with_no_key_tells_a_person_with_no_login_to_connect_one(rig):
+    session = rig.start(profile_id=LOGIN_ONLY.id)
+    rig.wait(session.id, SessionState.FAILED)
+    assert rig.errors(session.id)[0]["message"] == NO_KEY + CONNECT_LOGIN
+
+
+def test_where_a_login_cannot_help_the_person_is_told_to_ask_for_the_key(rig):
+    rig.delivery.unusable.add(ORG_KEY)
+    rig.world.offers.logins = False
+    session = rig.start()
+    rig.wait(session.id, SessionState.FAILED)
+    assert rig.errors(session.id)[0]["message"] == NO_KEY + ASK_FOR_THE_KEY
+
+
+def test_a_program_that_takes_no_login_names_the_secret_it_misses(rig):
+    rig.delivery.unusable.add(ORG_KEY)
+    session = rig.start(profile_id=KEY_ONLY.id)
+    rig.wait(session.id, SessionState.FAILED)
+    [error] = rig.errors(session.id)
+    assert error["code"] == "start_failed" and ORG_KEY in error["message"]
 
 
 # -- a work agent for its person: their own login ----------------------------------

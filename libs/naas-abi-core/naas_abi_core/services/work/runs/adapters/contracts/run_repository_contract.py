@@ -6,13 +6,19 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from naas_abi_core.services.work.runs.domain.models import (
+    Asker,
+    Caller,
     Origin,
+    PlaceWait,
     Role,
     Run,
     RunChanged,
+    RunEnd,
     RunStatus,
     StopDue,
     StopKind,
+    Tell,
+    TellKind,
 )
 from naas_abi_core.services.work.runs.domain.providers import AgentPreset
 from naas_abi_core.services.work.store.ops import new_op_id, op_document_id
@@ -66,6 +72,58 @@ class RunRepositoryContract:
         got = await repository.get("r1")
         assert got == ENDED and got.version == saved.version
         assert await repository.get("nope") is None
+
+    async def test_a_run_that_waits_for_a_place_keeps_its_wait(self, repository):
+        start = run("12:r1", 12, status=RunStatus.WAITING)
+        start = dataclasses.replace(
+            start,
+            wait=PlaceWait(
+                T0,
+                "in_progress",
+                entry=True,
+                ahead=2,
+                asker=Asker(("a", "b"), "sa_1", "coordinator", "login-1"),
+                caller=Caller("sa_1", "coordinator"),
+            ),
+        )
+        resume = dataclasses.replace(
+            ENDED,
+            id="12:r2",
+            status=RunStatus.WAITING,
+            wait=PlaceWait(
+                T0 + timedelta(hours=2),
+                "in_progress",
+                entry=False,
+                ahead=0,
+                calling=True,
+                tell=Tell(TellKind.BACK, "in_progress", "review", T0),
+                end=RunEnd(
+                    RunStatus.STOPPED,
+                    ENDED.ended_at,
+                    ENDED.end_reason,
+                    ENDED.reminded_at,
+                    ENDED.error,
+                    ENDED.asked_at,
+                    ENDED.person,
+                ),
+            ),
+        )
+
+        # The person themselves, whose start has no other limit, is not "not known" (`resume` has None).
+        assert start.wait is not None
+        alone = dataclasses.replace(
+            start, id="12:r3", wait=dataclasses.replace(start.wait, caller=Caller())
+        )
+
+        for waiting in (start, resume, alone):
+            saved = await repository.save(waiting)
+            got = await repository.get(waiting.id)
+            assert (got, got.wait) == (waiting, waiting.wait)
+            assert (got.live, got.ahead) == (True, waiting.wait.ahead)
+            await repository.save(
+                dataclasses.replace(saved, status=RunStatus.RUNNING, wait=None)
+            )
+            assert (await repository.get(waiting.id)).wait is None
 
     async def test_a_run_of_a_stage_change_keeps_its_op_until_marked_real(
         self, repository

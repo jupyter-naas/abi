@@ -10,7 +10,7 @@ import { memo } from 'react';
 import { ChevronDown, ChevronRight, Hand, Link2, ListTree } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { Badge } from '@/components/ui/badge';
-import { agentLabel, runMark, runsHere, type NeedsYou } from '@/lib/work/board-model';
+import { agentLabel, placeWait, runMark, runsHere, type NeedsYou } from '@/lib/work/board-model';
 import type { Task, TaskState, WorkflowDefinition } from '@/lib/work/types';
 
 export interface CardInfo {
@@ -37,7 +37,7 @@ function Marks({ info }: { info: CardInfo }) {
         const mark = runMark(run.status);
         const who = agentLabel(definition, run.agent);
         return (
-          <Badge key={run.id} variant={mark.tone} title={run.error ?? undefined} data-run-status={run.status}>
+          <Badge key={run.id} variant={mark.tone} title={run.error ?? placeWait(run) ?? undefined} data-run-status={run.status}>
             {who}: {mark.label}
           </Badge>
         );

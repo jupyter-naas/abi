@@ -271,8 +271,8 @@ export interface NeedsYouFacts {
   waiting?: ReadonlySet<string>;
 }
 
-/** A run that works now: it is starting, running, or waits for its owner's answer. */
-export const LIVE_RUN_STATUSES: readonly string[] = ['starting', 'running', 'needs_you'];
+/** A run that works now, or starts by itself: it waits for a free place, is starting, running, or waits for its owner's answer. */
+export const LIVE_RUN_STATUSES: readonly string[] = ['waiting', 'starting', 'running', 'needs_you'];
 
 export function isLiveRun(run: Pick<Run, 'status'>): boolean {
   return LIVE_RUN_STATUSES.includes(run.status);
@@ -626,6 +626,8 @@ export type RunTone = 'info' | 'warning' | 'destructive' | 'neutral';
 /** How a card names a run's status, and its tone. */
 export function runMark(status: string): { label: string; tone: RunTone } {
   switch (status) {
+    case 'waiting':
+      return { label: translate(msg('work.runs.mark.waiting')), tone: 'neutral' };
     case 'starting':
       return { label: translate(msg('work.runs.mark.starting')), tone: 'info' };
     case 'running':
@@ -641,6 +643,12 @@ export function runMark(status: string): { label: string; tone: RunTone } {
     default:
       return { label: status, tone: 'neutral' };
   }
+}
+
+/** What a run that waits for a free place says of its turn; null for any other run. */
+export function placeWait(run: Pick<Run, 'status' | 'ahead'>): string | null {
+  if (run.status !== 'waiting' || run.ahead === null || run.ahead === undefined) return null;
+  return run.ahead === 0 ? translate(msg('work.runs.next')) : translate(msg('work.runs.ahead', { count: run.ahead }));
 }
 
 /** An agent's label in its workflow, else its id. */

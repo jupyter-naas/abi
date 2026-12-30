@@ -665,6 +665,8 @@ class AgentTaskOps:
                 else {}
             ),
             "subtasks": _members(task, subtasks, work, workflows),
+            # Its live agents. One that waits for a free place starts by itself, once the `ahead` ones before it did.
+            "agents": [dataclasses.asdict(agent) for agent in work[task.id].agents],
             "branch": work[task.id].branch,
             "landing": _landing(work[task.id]),
             # Its pull request at the forge, or why it has none.

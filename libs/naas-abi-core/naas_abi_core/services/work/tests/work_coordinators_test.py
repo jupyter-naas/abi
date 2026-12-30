@@ -500,23 +500,26 @@ def test_a_suspended_persons_coordinator_and_its_threads_agents_all_stop(world):
         what="both sessions recorded as live",
     )
 
-    # A stop cancels the agent's turn (the service stops the idle agent later): who cancels each one, as whom.
-    cancelled: dict[str, str] = {}
-    cancel = world.agent.cancel
+    # Who stops each agent, as whom.
+    stopped: dict[str, str] = {}
+    stop = world.agent.stop
 
-    def cancelling(session_id: str, *args: Any, **kwargs: Any) -> Any:
-        cancelled[session_id] = current_call_context().principal.id
-        return cancel(session_id, *args, **kwargs)
+    def stopping(session_id: str, *args: Any, **kwargs: Any) -> Any:
+        stopped[session_id] = current_call_context().principal.id
+        return stop(session_id, *args, **kwargs)
 
-    world.agent.cancel = cancelling  # type: ignore[method-assign]
+    world.agent.stop = stopping  # type: ignore[method-assign]
     with as_service_account("engine"):
         world.h.iam.suspend_principal(mia)
     world.on_loop(org.check_rights)
 
     # Halted with the reason, and every session of it stopped: its account could no longer act, the system did.
     assert org.coordinators.halted(key) is not None
-    assert set(cancelled) == ids
-    assert set(cancelled.values()) == {WORK_ACCOUNT}
+    assert set(stopped) == ids
+    assert set(stopped.values()) == {WORK_ACCOUNT}
+    wait_for(
+        lambda: not _live(world, ids), what="both agents to give their places back"
+    )
     assert not ids & set(org.coordinators.live_sessions())
     state = world.on_loop(lambda: org.coordinators.state(key))
     assert not state.live

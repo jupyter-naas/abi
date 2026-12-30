@@ -233,18 +233,9 @@ class AgentAccounts:
                 if person.status == "suspended"
                 else "person_deleted",
             )
-        try:
-            with as_service_account("engine"):
-                issued = self._iam.exchange_token(
-                    TokenExchange(
-                        subject_token=account.person,
-                        subject_token_type=TOKEN_TYPE_SESSION,
-                        audience=AGENT_AUDIENCE,
-                        resource=resource_name("iam", "principal", record.id),
-                    )
-                )
-        except (IAMError, ValueError):
-            raise NotActing(name, "refused") from None
+        token = self.delegation(record.id, account.person)
+        if token is None:
+            raise NotActing(name, "refused")
         context = replace(
             current_call_context(),
             principal=Principal(id=record.id, kind="service_account", name=name),
@@ -253,10 +244,27 @@ class AgentAccounts:
             token_id=None,
             token_issued_at=None,
             scope=None,
-            delegated_token=issued.token,
+            delegated_token=token,
         )
         with use_call_context(context):
             yield context
+
+    def delegation(self, account_id: str, person: str) -> str | None:
+        """A new delegation of `person` to the account, as the engine: what its calls to a service in another process
+        carry. None when IAM refuses it: the account or the person is not active, or it is not that person's."""
+        try:
+            with as_service_account("engine"):
+                issued = self._iam.exchange_token(
+                    TokenExchange(
+                        subject_token=person,
+                        subject_token_type=TOKEN_TYPE_SESSION,
+                        audience=AGENT_AUDIENCE,
+                        resource=resource_name("iam", "principal", account_id),
+                    )
+                )
+        except (IAMError, ValueError):
+            return None
+        return str(issued.token)
 
     # -- helpers ----------------------------------------------------------------------------------------------------
 

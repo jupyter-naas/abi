@@ -112,6 +112,8 @@ class RunsTargetRules:
         for run in await self._real(await self._runs.of_task(task_id)):
             if run.role is not Role.BUILDS or run.origin is not Origin.STARTED:
                 continue
+            if run.not_begun:
+                continue  # it waits for a free place: it built nothing yet
             if run.branch is not None:
                 if run.session_id or run.base:
                     return Built(run.branch)

@@ -1,11 +1,14 @@
 """Agent sessions held in memory, for tests of the stage engine: what was started, prompted, resumed, cancelled and
 stopped, and each session's state, which a test moves on as the `agent_session` service would report it."""
 
+import contextlib
 import dataclasses
 import itertools
 from dataclasses import dataclass, field
 
 from naas_abi_core.services.work.runs.domain.models import (
+    Asker,
+    NoPlace,
     Recipient,
     SessionBlocked,
     SessionFailed,
@@ -47,6 +50,8 @@ class InMemoryRuns:
         # Why a session failed or stopped, as the agent session service says it (`fail_session`, `stop_session`).
         self.reasons: dict[str, SessionFailure] = {}
         self.waiting = False
+        # How many live agents run at the same time (None: no limit): a start or a resume over it finds no place.
+        self.places: int | None = None
         # The state a new session reports first, when not RUNNING (or WAITING with `waiting`): STARTING, as the
         # service reports an agent still coming up.
         self.start_state: SessionState | None = None
@@ -58,6 +63,11 @@ class InMemoryRuns:
         self.starts_for = Recipient("ada", ())
         self._ids = itertools.count(1)
         self._by_run: dict[str, str] = {}
+        # The sessions whose agents' calls the changes followed from (`follows`).
+        self.followed_calls: list[str] = []
+        # Who asks (`asker`), and who asked for each resume, as it was told.
+        self.asks: Asker | None = None
+        self.resumed_for: list[Asker | None] = []
 
     def set_state(self, session_id: str, state: SessionState) -> None:
         """What the agent session service reports next: a turn ended (`IDLE`), a request opened (`WAITING`)…"""
@@ -90,6 +100,14 @@ class InMemoryRuns:
             SessionFailed(error) if isinstance(error, str) else error
         )
 
+    @property
+    def live(self) -> list[str]:
+        return [s.id for s in self.sessions.values() if not s.state.ended]
+
+    def _take_place(self) -> None:
+        if self.places is not None and len(self.live) >= self.places:
+            raise NoPlace("No free agent slot.")
+
     def _raise(self, operation: str) -> None:
         if (error := self.failures.pop(operation, None)) is not None:
             raise error
@@ -103,6 +121,7 @@ class InMemoryRuns:
         if (known := self._by_run.get(spec.run_id)) is not None:
             return self._started(self.sessions[known], spec)
         self._raise("start")
+        self._take_place()
         session_id = f"session-{next(self._ids)}"
         state = SessionState.WAITING if self.waiting else SessionState.RUNNING
         if self.start_state is not None:
@@ -118,6 +137,13 @@ class InMemoryRuns:
 
     def _clones(self, spec: SessionStart) -> bool:
         return self.repository and bool(spec.branch)
+
+    async def asker(self, workspace_id: str, project_id: int) -> Asker | None:
+        return self.asks
+
+    def follows(self, session_id: str) -> contextlib.AbstractContextManager[None]:
+        self.followed_calls.append(session_id)
+        return contextlib.nullcontext()
 
     def _started(self, session: Session, spec: SessionStart) -> SessionStarted:
         if self.cut is not None and spec.branch:
@@ -150,12 +176,16 @@ class InMemoryRuns:
         prompt: str,
         task_id: int | None = None,
         effort: str | None = None,
+        asker: Asker | None = None,
+        ask_right: bool = False,
     ) -> SessionStarted:
         session = self._session(session_id)
         self._raise("resume")
         if session.state is SessionState.FAILED:
             # As the service says it: a failed session never runs again.
             raise SessionGone(f"Session {session_id} is failed")
+        if session.state.ended:
+            self._take_place()
         session.state = (
             SessionState.WAITING
             if self.waiting
@@ -165,6 +195,7 @@ class InMemoryRuns:
             session.prompts.append(prompt)
         self.resumed.append((session_id, prompt))
         self.resumed_efforts.append(effort)
+        self.resumed_for.append(asker)
         return SessionStarted(session_id, session.state is SessionState.WAITING)
 
     async def prompt(self, session_id: str, text: str) -> None:

@@ -547,3 +547,22 @@ def test_a_session_s_open_requests_say_which_another_service_took():
         RequestRef("r1", "permission"),
         RequestRef("r2", "question", taken=True),
     ]
+
+
+def test_a_stop_gives_the_session_as_it_is_then():
+    """Its deadline is the one of a takeover: the engine gives the turn its time to end."""
+    from naas_abi_sdk.services.agent_session import TERMINAL_CALL_SECONDS
+
+    client = AsyncMock()
+    client._transport.call.return_value = pb.StopResponse(
+        session=pb.AgentSession(id="s-1", state="stopped", owner="m")
+    )
+    sessions = FACTORIES["agent_session"](client)
+
+    session = asyncio.run(sessions.stop("s-1"))
+
+    subject, request, response = client._transport.call.call_args.args
+    assert subject == "abi.svc.agent_session.v1.stop" and response is pb.StopResponse
+    assert request.session_id == "s-1"
+    assert client._transport.call.call_args.kwargs == {"timeout": TERMINAL_CALL_SECONDS}
+    assert (session.id, session.state) == ("s-1", "stopped")

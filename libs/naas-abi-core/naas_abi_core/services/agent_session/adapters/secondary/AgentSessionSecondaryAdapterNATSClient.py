@@ -355,6 +355,18 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
         response = self._rpc.call("cancel", request, pb.CancelResponse, session_id)
         return response.cancelled
 
+    def stop(self, session_id: str) -> Session:
+        # Longer than the time the engine gives the turn to end.
+        request = pb.StopRequest(session_id=session_id)
+        response = self._rpc.call(
+            "stop",
+            request,
+            pb.StopResponse,
+            session_id,
+            timeout_seconds=TERMINAL_CALL_SECONDS,
+        )
+        return pb_to_session(response.session)
+
     def resume(
         self,
         session_id: str,

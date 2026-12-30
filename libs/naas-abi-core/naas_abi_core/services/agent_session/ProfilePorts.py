@@ -774,6 +774,15 @@ class OfferCheck(ABC):
         return False
 
 
+class SecretNotAvailableError(PermissionError):
+    """A secret of the profile has no value, or the session's owner may not use
+    it. It names the key, never a value."""
+
+    def __init__(self, key: str) -> None:
+        super().__init__(f"The secret {key} is not available to this session")
+        self.key = key
+
+
 class SecretToMachineError(PermissionError):
     """A secret, a secret grant or a key asked for a session on an enrolled
     machine: none goes there."""
@@ -848,7 +857,8 @@ class CredentialDelivery(ABC):
     def launch(self, session: Session, profile: Profile) -> dict[str, str]:
         """The profile's secrets, on the organisation's key. A credential of
         the profile's logins that the agent still holds goes first: an agent
-        never holds a login and the key it replaces."""
+        never holds a login and the key it replaces. A secret that has no
+        value, or that the owner may not use: ``SecretNotAvailableError``."""
 
     def launch_login(
         self, session: Session, profile: Profile, login: LoginLaunch

@@ -241,6 +241,7 @@ SESSION = (
     "agent_label",
     "role",
     "status",
+    "ahead",
     "session_id",
     "started_at",
     "error",
@@ -1061,7 +1062,11 @@ class CoordinatorOps:
         live one. Another person's agent session, or one whose owner isn't known, is none of them."""
         agents: list[tuple[str, str]] = []
         for session in task.sessions:
-            if session.live and session.session_id is not None:
+            if (
+                session.live
+                and session.session_id is not None
+                and session.status != "waiting"  # its session runs no agent
+            ):
                 agents.append((session.label, session.session_id))
         for session_id in task.linked:
             if all(s != session_id for _, s in agents):
@@ -1162,7 +1167,8 @@ class CoordinatorOps:
                 "sessions": [
                     {k: s[k] for k in SESSION if k in s}
                     for s in board.sessions.get(t["id"], [])
-                    if not s.get("ended_at")
+                    # One that waits for a free place to resume keeps when it ended.
+                    if not s.get("ended_at") or s.get("status") == "waiting"
                 ],
                 "thread": (
                     {"id": thread.id, "title": thread.title}

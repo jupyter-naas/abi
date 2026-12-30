@@ -203,12 +203,13 @@ import of the TUI's turns. Neither holds a terminal byte.
 
 | Operation | What it does |
 |---|---|
-| `start(workspace_id, profile_id, title?, prompt?, machine_id?, direct?, repository?, branch?, credential?, effort?)` | Checks `StartSession`, the machine ("Sessions on a machine"), the `repository` and `branch` names ([Sandboxes](#sandboxes); `INVALID_REQUEST`), `UseProfile` on the profile, the profile itself, a named `credential` ([The credential of a session](#the-credential-of-a-session)) and the workspace's offer (the feature and the profile's model: a refusal is a 403 at once, no session, no agent), and the live-agent limit; writes the session (`starting`) with its profile copy and returns at once. In the background: open the transport, `initialize`, `session/new`, `session/set_mode` if the profile names a mode, `session/set_config_option` if an effort is chosen (the start's `effort`, else the profile's), then the first prompt if given. An `effort` that is not a level's name: `INVALID_CONTENT`. |
+| `start(workspace_id, profile_id, title?, prompt?, machine_id?, direct?, repository?, branch?, credential?, effort?)` | Checks `StartSession`, the machine ("Sessions on a machine"), the `repository` and `branch` names ([Sandboxes](#sandboxes); `INVALID_REQUEST`), `UseProfile` on the profile, the profile itself, a named `credential` ([The credential of a session](#the-credential-of-a-session)) and the workspace's offer (the feature and the profile's model: a refusal is a 403 at once, no session, no agent), and the live-agent limit (`CAPACITY`: no session is written); writes the session (`starting`) with its profile copy and returns at once. In the background: open the transport, `initialize`, `session/new`, `session/set_mode` if the profile names a mode, `session/set_config_option` if an effort is chosen (the start's `effort`, else the profile's), then the first prompt if given. An `effort` that is not a level's name: `INVALID_CONTENT`. |
 | `prompt(session, content)` | Returns the turn id at once; the turn runs in the background. On `stopped`, it resumes first. A turn running: `TURN_RUNNING`. `content`: text blocks, and `resource_link` blocks to the session's own files ([Files](#files)); links only are a prompt too. |
 | `add_file(session, name, content_type, data, size?)` | Checks `AddFile` (the owner only) and the state (not `closed` or `failed`), writes the file into the session's sandbox, outside its clone, and returns its `resource_link` block, for a next prompt. See [Files](#files). |
 | `read_file(session, path, max_bytes)` | In process only. Checks `ReadFile` (the owner only), the state (not `closed` or `failed`) and the path's form, reads the regular file at `path` in the session's sandbox (under `/sandbox` or `/tmp` on OpenShell) and returns a `SessionFile` (name, size, sha256, bytes on the engine). See [Files that ABI reads](#files-that-abi-reads). |
 | `answer(session, request_id, Answer)` | A permission takes an offered `option_id`; a question takes `action` (`accept` with `content`, `decline`, `cancel`). Not open: `REQUEST_NOT_OPEN`; an option not offered: `INVALID_ANSWER`. |
 | `cancel(session)` | Sends `session/cancel` and answers each open request with `cancelled`, as ACP requires. The turn ends with the agent's `cancelled`. A turn not sent to the agent yet ends at once with `cancelled`. No turn: nothing (returns False, no audit event). A process that does not run the runner: `UNAVAILABLE`. |
+| `stop(session)` | Stops the agent and frees its place before it returns: the turn is cancelled as `cancel` does (an agent that does not end it in `takeover_cancel_seconds` is stopped all the same: the turn ends `cancelled`), open requests close, the state is `stopped`. The sandbox and its files stay; a prompt or a resume loads the session again. Checks `Cancel`; the audit event only when a turn was cancelled. An agent that had no ACP session yet: `failed` (nothing can load it), its sandbox goes. A session that waits for a usage limit waits no more, and one that meets the limit during the stop neither waits nor moves to another login. Over NATS the client waits `TERMINAL_CALL_SECONDS`, more than the turn gets to end. An agent that its owner holds in a terminal goes on. A session `stopped`, `closed` or `failed`: nothing. A process that does not run the runner: `UNAVAILABLE`. The work service stops the agent of a run that ended with it. |
 | `resume(session, credential?, effort?)` | A named `credential` is checked first, as at a start. On `stopped`: open the transport, `initialize`, `session/load`. The updates that `session/load` sends again are dropped (they are stored). No `loadSession`: `RESUME_UNSUPPORTED`, the session stays `stopped` and readable. A live agent: nothing. `effort`: the session's from now on, asked of a live agent too (empty: its profile's own, as at a start with none; none: no change). |
 | `close(session)` | Ends a running turn (`cancelled`), closes the waits, stops the agent, state `closed`. Can be done again. |
 | `list(workspace_id?, state?, cursor, limit)`, `list_all(...)`, `get(session)` | The caller's own sessions, newest first; `list_all` is every user's (admin). |
@@ -235,7 +236,8 @@ not take the file), `CAPACITY` 503, `PROFILE_NOT_FOUND` 404,
 built-in profile), `PROFILE_CONFLICT` 409 (a stale `version`),
 `MODEL_NOT_OFFERED` 403 (its message names the model), `FEATURE_NOT_OFFERED`
 403,
-`UNAVAILABLE` 503 (this engine does not run the runner), `NO_TURN` 409 (`ask`
+`UNAVAILABLE` 503 (this engine does not run the runner), `OFFER_NOT_READ` 503
+(the workspace's offer could not be read), `NO_TURN` 409 (`ask`
 with no turn), `MCP_KEY_REFUSED` 401 (a session key that is not the session's
 current one), `TAKEN_OVER` 409 (a prompt, a resume or a second takeover of a
 taken-over session), `TAKEOVER_UNSUPPORTED` 409 (no TUI in the profile's
@@ -363,7 +365,12 @@ effort; the store is the truth.
   request for `idle_stop_seconds` (1800) stops; the session becomes `stopped`
   (checked each `idle_check_seconds`, 30).
 - **Limit:** `max_live_agents` (8) live agents per engine. Over it, `start`,
-  `prompt` on `stopped` and `resume` give `CAPACITY`.
+  `prompt` on `stopped` and `resume` give `CAPACITY`. A start holds its place
+  (`place_for`) before it writes its session, so one that finds no place leaves
+  no session. The runner never stops an agent to give its place to another one:
+  a place becomes free at an idle stop, a `stop`, a `close`, an exit or a failed
+  start. The work service's runs wait for one (`services/work/AGENTS.md`); any
+  other caller gets the refusal.
 - **Engine shutdown:** each running turn ends with `interrupted`, open requests
   are answered `cancelled`, waits close, agents stop, `runner` is cleared; a
   session becomes `stopped` (or `failed` if it never had an ACP session).
@@ -448,7 +455,7 @@ runner sends all this only to the program that answers
 | `WaitNotifier` | `WaitNotifierNotificationAdapter` (default: the engine's notification service, see [Waits](#waits)); `WaitNotifierNoopAdapter`; `WaitNotifierRecordingAdapter` for tests |
 | `ProfileResolver` | `ProfileCatalog` (`ProfileService.py`): the engine configuration's programs and built-in profiles, and the workspace profiles of a `ProfileStore` |
 | `ProfileStore` | `ProfileStoreDocumentAdapter` (the same namespace, collection `profiles`, id `<workspace id>:<profile id>`, index `workspace_id`; compare-and-set on `version`), `ProfileStoreInMemoryAdapter`. Contract: `tests/agent_session__profile_store__generic_test.py` |
-| `OfferCheck` | Registered by the host that knows the workspaces' offers (Nexus, at its start: `register_offer_check`); `OfferCheckStaticAdapter` for tests. No adapter: every check refuses |
+| `OfferCheck` | Registered by the host that knows the workspaces' offers (Nexus, at its start: `register_offer_check`); `OfferCheckStaticAdapter` for tests. No adapter: every check refuses (`UNAVAILABLE`) |
 | `CredentialDelivery` | How an agent gets its profile's secrets and its session key (`mcp_headers`, `rotate`; `rotates_live` says whether it can change the key under a live agent). Each adapter refuses `launch`, `mcp_headers` and `rotate` for a session on an enrolled machine (`refuse_on_machine`, `SecretToMachineError`) before it grants anything: `CredentialDeliveryInMemoryAdapter` (tests), `CredentialDeliveryLocalAdapter` (`single_user_development` only: the secret service's values, by name, into the local agent's environment; the real key in the header; no rotation), `CredentialDeliveryOpenShellAdapter` (credentials of the session's sandbox: placeholders only, the key rotates under the live agent; see [Sandboxes](#sandboxes)) |
 | `McpSessionKey` | `McpSessionKeyIAMAdapter` (default: personal keys of the session's owner, made and revoked by the engine's IAM as `engine`), `McpSessionKeyInMemoryAdapter` (tests) |
 | `SessionSandboxes` | `SessionSandboxesOpenShellAdapter`: one sandbox for each session, through `coding_environment` ([Sandboxes](#sandboxes)). None: no sandbox |
@@ -1692,8 +1699,14 @@ session's container, never a request field):
   starts again), and at **each prompt**: an `error` event with code
   `offer_refused`, and no turn (`turn_start` is not written; the reserved
   turn is cleared).
-- **It fails closed.** No adapter registered, or an offer that cannot be
-  read: refused. Only `offer_check: false`, which needs
+- **It fails closed.** No adapter registered: refused, as `UNAVAILABLE` (503,
+  `ServiceNotRunningError`), for the whole engine; Nexus registers its adapter
+  some seconds after the engine starts. An offer that cannot be read: refused,
+  as `OFFER_NOT_READ` (503, `OfferNotReadError`), for this workspace. Both say
+  that nobody said no: the caller may try again, and no refusal is audited. A
+  resume and a prompt read the offer before they are accepted, so the call
+  itself gives these two; when the runner's read just after fails, the yes of
+  that call counts. Only `offer_check: false`, which needs
   `single_user_development: true`, turns it off.
 - **The caller's own use of the feature** (`OfferCheck.caller_may_use`, in
   the caller's call): a level or a Deny can keep a person from the feature
@@ -1702,7 +1715,9 @@ session's container, never a request field):
   a give-back does not (it gives the agent back). It is asked whoever calls the service (a route, a work run, a call over NATS), with the
   session's container; a refusal is a `PermissionDeniedError` ("You may not
   use agent sessions in this workspace"), and nothing is done. A check that
-  cannot be made refuses. The runner's own checks (at a resume and at each
+  cannot be made refuses as `UNAVAILABLE` or `OFFER_NOT_READ`. A work agent's account, and `engine`
+  when it goes on for a person (a start that waited, a landing), are checked as
+  that person: neither holds the feature itself. The runner's own checks (at a resume and at each
   prompt) read the offer only: they run for no caller. Without IAM, or with
   `offer_check: false`, nothing is checked; the base class allows everyone (a
   host with no grants of features). Nexus checks `nexus:UseFeature` on the
@@ -1714,7 +1729,7 @@ session's container, never a request field):
   load, so the check is there when it takes the lease. A Nexus API that is a
   NATS client of another engine refuses to start while `offer_check` is on.
   Another serving engine (a CLI with role `auto` when no engine serves)
-  refuses every start, prompt and resume (`NO_OFFER_CHECK`): there is no
+  refuses every start, prompt and resume (`UNAVAILABLE`, `NO_OFFER_CHECK`): there is no
   serving-engine adapter yet.
 - A prompt that comes while a resume reads the offer gets that resume's
   refusal: the reserved turn is read again after the check.
@@ -1972,7 +1987,7 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
 |---|---|
 | list | `ListSessions`: each of the caller's sessions (`list`) |
 | read | `GetSession` (`get`), `ReadEvents` (`events`, `stream`): `session` |
-| write | `StartSession`: `session/<the call's principal>/-` (creates, `start`); `Prompt`, `Answer` (`answer`, and `answer_access` for an owner's rejection), `Cancel`, `Resume`, `CloseSession`: `session`; `AddFile` (the `add_file` upload, on `transfer.open`): `session`; `ReadFile` (`read_file`, in process only): `session`; `AskUser` (`ask`, in process only): `session`; `TakeOver` (`take_over`, `give_back`, `attach_terminal`): `session` |
+| write | `StartSession`: `session/<the call's principal>/-` (creates, `start`); `Prompt`, `Answer` (`answer`, and `answer_access` for an owner's rejection), `Cancel` (`cancel`, `stop`), `Resume`, `CloseSession`: `session`; `AddFile` (the `add_file` upload, on `transfer.open`): `session`; `ReadFile` (`read_file`, in process only): `session`; `AskUser` (`ask`, in process only): `session`; `TakeOver` (`take_over`, `give_back`, `attach_terminal`): `session` |
 | admin | `ListAllSessions`: each session (`list_all`), read only |
 | list | `ListMachines`: each of the caller's machines (`list_machines`); and `direct_mode` (whether the workspace's organisation allows direct mode; the service also asks the workspace's offer) |
 | read | `GetMachine` (`get_machine`): `machine` |
@@ -2065,7 +2080,8 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
   `AgentSessionTerminalWriterChanged` (tab ids and reasons: never a terminal
   byte). A platform admin reads a taken-over session and its lease
   (`ListAllSessions`, `GetSession`), and gets no terminal.
-  `AgentSessionCancelled` is emitted only when a turn was cancelled.
+  `AgentSessionCancelled` is emitted only when a turn was cancelled, by a
+  `cancel` or a `stop`.
 - More audit events, one for each write and admin action (catalog version
   12): `AgentSessionResumed` (`Resume`); `AgentSessionQuestionAsked` and
   `AgentSessionQuestionWithdrawn` (`AskUser`: the request id and the number
@@ -2137,8 +2153,8 @@ is the operations' port: the service implements it, and so does the NATS client.
   outside a workspace, is `INVALID_REQUEST`. A spec's fields are checked as a
   Nexus request's are.
 - **Errors.** A refusal of the service goes as `CallError` with its `code`
-  (the table in "Operations") and `status`; `CAPACITY` and `UNAVAILABLE` are
-  `retryable`. A session the caller cannot see: `NOT_FOUND`; one it sees but
+  (the table in "Operations") and `status`; `CAPACITY`, `UNAVAILABLE` and
+  `OFFER_NOT_READ` are `retryable`. A session the caller cannot see: `NOT_FOUND`; one it sees but
   cannot act on: `PERMISSION_DENIED`. The client raises the same exceptions
   (`agent_session_nats_contract.raise_for_error`); no engine to answer is
   `ServiceNotRunningError` (`UNAVAILABLE`).
@@ -2649,6 +2665,30 @@ an `error` event with the rule's code):
   `offer_check` on, this cannot occur: logins are offered only on the engine
   where Nexus's offer check is registered, which serves Nexus in process. It
   can occur only with `offer_check: false` (single-user development);
+* or the owner asked for the start **in person, and it waited** (a run in the
+  `work` service's queue for a free place). `who_asks` reads who makes the
+  call as it is made, and the engine makes the start later inside
+  `asked_by(...)`: it counts as in person, and so do the restarts of its
+  agent. When the owner had a login of a kind that the profile takes, it is
+  never moved to the organisation's key: with no login left it is
+  `no_credential` (`LOGIN_GONE`), and with logins no longer offered
+  `login_not_offered`. A start that a work agent's account asked for keeps
+  that agent's rule (below), and records it (`started_by`). In process only:
+  no request, token or operation carries it, so no caller can claim it;
+* or **an agent on a login of the owner caused the start**, with a call it
+  made with its session key (the `work` service: an agent moves its task, and
+  the next one starts). `agent_asks(session id)` reads who asks: the session's
+  owner, when the call is made with a session key (its audience) for that same
+  owner, and the session runs on a login. The caller makes the change inside
+  `follows(...)`, and what it starts, at once or in the background, runs on
+  that login, call after call. The login is out: the next one of the owner
+  that has room. None can run it, or logins are no longer offered: refused, as
+  above. Never the organisation's key, not even when the owner's order names
+  it. The id is the one of the verified key, and the person and the login are
+  those of the session's record: no request names one. A session on the
+  organisation's key gives nothing: what follows runs on that key. A session of
+  a work agent's account keeps that agent's rule and records it. In process
+  only, as above;
 * the session's workspace offers `agent_session_logins`
   (`login_not_offered`; checked at each prompt too: a prompt after the offer
   ended is refused with that `error` event, and the agent stops). In Nexus
@@ -2657,6 +2697,13 @@ an `error` event with the rule's code):
   organisation that turns the feature off stops its members' logins in each
   of its workspaces, even one whose own offer still names it;
 * the login is `ok` and has room (`usage_limit`, `login_not_usable`).
+
+**No key at all.** When the organisation's key in a slot that a login can fill
+is not available (no value, or the owner may not use it:
+`SecretNotAvailableError`), or the profile has none and the owner has no login,
+the `error` event is `no_credential` and says what to do (`no_key`): connect a
+login in Account › Logins, or, where logins cannot run agents, ask an
+administrator for the key.
 
 **A work agent: its person's own login.** A coordinator, a thread's agent or
 a Master starts for its person through its own account, which acts on behalf
@@ -3085,6 +3132,11 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   `TURN_RUNNING`, `CAPACITY`, an agent that never asks, a turn with no event
   for more than 600 s (fake clock), the stream with lost live messages,
   truncation, waits.
+- `agent_session_stop_test.py`: a stop while idle, during a turn, during a
+  request, during the start and during a resume; an agent that does not hear
+  the cancel; an idle stop at the same time; a terminal that its owner holds;
+  the place free at the return, and the same ACP session loaded again; a start
+  with no place, or that fails, leaves no session and no place held.
 - `agent_session_files_test.py`: `add_file` writes a file that the fake
   agent reads from its link (`files`: the sha256), streamed in pieces, and an
   image named by its time; a prompt of links only; a link of another session,

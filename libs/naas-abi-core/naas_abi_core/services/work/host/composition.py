@@ -127,6 +127,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.sources import (
     CatalogProjects,
 )
 from naas_abi_core.services.work.runs.domain.landing import LandingService
+from naas_abi_core.services.work.runs.domain.places import StartQueue
 from naas_abi_core.services.work.runs.domain.providers import PROVIDERS as AGENTS
 from naas_abi_core.services.work.runs.domain.pull_landing import (
     CHECKS_GRACE,
@@ -381,6 +382,8 @@ def compose(
     owners: OwnerAccess | None = None,
     landing: LandingBinding | None = None,
     heads: BranchHeads | None = None,
+    places: StartQueue | None = None,
+    acting: Acting | None = None,
 ) -> WorkspaceWork:
     """`sessions`: the agent sessions runs start (`AgentSessionRuns`, or `RefusingRuns` without the `agent_session`
     service).
@@ -389,7 +392,8 @@ def compose(
     `owners`: whether a schedule's owner works on its project (`IAMOwnerAccess`); None: they always do.
     `landing`: how tasks land (`source_control`); None: no task lands, and a final task archives. `heads`: the
     branches of the projects' repositories (`SourceControlBranchHeads`), for the head of each review round; None:
-    rounds record no head."""
+    rounds record no head. `places`: the queue of the starts that wait for a free place, one for every workspace of the
+    host. `acting`: whom each start is for (`CallActing`), so that one that waited acts for that person."""
     recipes = recipes or RecipeBinding()
     workflow_catalog: list[
         WorkflowCatalog
@@ -481,6 +485,8 @@ def compose(
         rounds=BoardRounds(board),
         heads=heads,
         stop_wait=landing.stop_wait if landing is not None else STOP_WAIT,
+        places=places,
+        acting=acting,
     )
     engines.append(engine)
     _follow(board, order, engine)
@@ -596,6 +602,8 @@ def _follow(board: TaskBoard, order: TaskOrder, engine: RunService) -> None:
     board.on_archive(lambda task: engine.task_archived(task.id))
     board.on_halt(lambda task: engine.task_halted(task.id))
     board.on_stage_ops_leaving(engine.mark_real)
+    board.on_change(engine.board_changed)
+    order.on_change(engine.board_changed)
     order.on_lift(lifted)
 
 

@@ -248,6 +248,22 @@ class CancelResponse(_message.Message):
     cancelled: bool
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., cancelled: bool = ...) -> None: ...
 
+class StopRequest(_message.Message):
+    __slots__ = ("context", "session_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    session_id: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., session_id: _Optional[str] = ...) -> None: ...
+
+class StopResponse(_message.Message):
+    __slots__ = ("error", "session")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    SESSION_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    session: AgentSession
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., session: _Optional[_Union[AgentSession, _Mapping]] = ...) -> None: ...
+
 class ResumeRequest(_message.Message):
     __slots__ = ("context", "session_id", "credential", "effort")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]

@@ -100,6 +100,7 @@ from naas_abi_core.services.agent_session.agent_reports import (
     reports_of,
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    ASKED_STOP,
     ENGINE_RESTART,
     ENGINE_SHUTDOWN,
     FINAL_STATES,
@@ -110,6 +111,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     PLACEMENT_ENVIRONMENT,
     PLACEMENT_WORKDIR,
     SOURCE_TERMINAL,
+    START_FAILED,
     TAKEN_OVER_STOP,
     TERMINAL_ENGINE_SECONDS,
     TERMINAL_SESSION_ID,
@@ -181,11 +183,16 @@ from naas_abi_core.services.agent_session.paste_files import (
     DEFAULT_MAX_FILE_BYTES,
     DEFAULT_MAX_PROMPT_FILES,
 )
-from naas_abi_core.services.agent_session.ProfilePorts import CredentialDelivery
+from naas_abi_core.services.agent_session.ProfilePorts import (
+    CredentialDelivery,
+    SecretNotAvailableError,
+)
 from naas_abi_core.services.agent_session.sandbox_files import SessionFile, spool
 from naas_abi_core.services.agent_session.SessionCredentials import (
+    AskedBy,
     Credential,
     SessionCredentials,
+    current_asked,
 )
 from naas_abi_core.services.agent_session.terminal import (
     TerminalHub,
@@ -302,6 +309,8 @@ class _Live:
 
     session: Session
     context: CallContext
+    # Who asked for this start before, when it waited.
+    asked: AskedBy | None = None
     connection: AgentConnection | None = None
     client: ClientSideConnection | None = None
     ready: bool = False
@@ -324,6 +333,9 @@ class _Live:
     text: tuple[str, str] | None = None  # (role, text) not yet written
     text_timer: asyncio.TimerHandle | None = None
     stopping: bool = False  # the runner stops it: its exit is expected
+    # A stop or a takeover was asked for and waits for its turn to end: a usage
+    # limit that the turn ends on starts no other agent, and sets no wait.
+    ending: bool = False
     fenced: bool = False
     recovering: bool = False  # one recovery only, whatever failed first
     # A new session on a machine: what its first ``status`` event says of
@@ -332,6 +344,10 @@ class _Live:
     # The turn whose offer is checked already (at the start, or at the
     # bring-up that came with it): ``_turn`` does not ask again.
     offer_checked_turn: str | None = None
+    # The prompt or the resume that asked for this read the offer when it was
+    # accepted, and it said yes: when the runner's own read fails, that answer
+    # counts, once.
+    offered: bool = False
     # The profile's prompt goes in the next prompt sent to the agent (a
     # program whose prompt method is ``first_prompt``, after ``session/new``).
     prompt_pending: bool = False
@@ -799,6 +815,8 @@ class AcpRunner:
         # Guards _lives, and each live session's stopping, turn and requests.
         self._lock = threading.RLock()
         self._lives: dict[str, _Live] = {}
+        # The sessions of the starts that hold a place, before their live one.
+        self._held: set[str] = set()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
         self._idle_task: Future[None] | None = None
@@ -924,8 +942,35 @@ class AcpRunner:
     # -- what the service asks (any thread) -----------------------------------------------
 
     def live_count(self) -> int:
+        """The places in use: the live agents, and the places held for starts."""
         with self._lock:
-            return len(self._lives)
+            return self._places_used()
+
+    def _places_used(self) -> int:
+        """The caller holds the lock."""
+        return len(self._lives) + len(self._held)
+
+    def _check_room(self) -> None:
+        """Refuse when every place is in use (the caller holds the lock)."""
+        if self._places_used() >= self.settings.max_live_agents:
+            raise CapacityError(
+                f"This engine runs {self.settings.max_live_agents} live agents already"
+            )
+
+    @contextlib.contextmanager
+    def place_for(self, session_id: str) -> Iterator[None]:
+        """Hold a place for a session that is not stored yet: a start that
+        finds no place (``CapacityError``) writes nothing. ``start_session``
+        takes the place; one that it did not take is free after the block."""
+        self._require_loop()
+        with self._lock:
+            self._check_room()
+            self._held.add(session_id)
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._held.discard(session_id)
 
     def is_live(self, session_id: str) -> bool:
         with self._lock:
@@ -941,11 +986,13 @@ class AcpRunner:
         """A slot for a live agent (the caller holds the lock). A live session
         of the same session that is stopping becomes its predecessor."""
         held = self._lives.get(session.id)
-        if held is None and len(self._lives) >= self.settings.max_live_agents:
-            raise CapacityError(
-                f"This engine runs {self.settings.max_live_agents} live agents already"
-            )
-        live = _Live(session=session, context=context, predecessor=held)
+        if session.id in self._held:
+            self._held.discard(session.id)  # its start held this place
+        elif held is None:
+            self._check_room()
+        live = _Live(
+            session=session, context=context, asked=current_asked(), predecessor=held
+        )
         self._lives[session.id] = live
         return live
 
@@ -985,7 +1032,14 @@ class AcpRunner:
                 f"The agent of session {session.id} cannot load a session again"
             )
 
-    def prompt(self, session: Session, content: list[dict[str, Any]]) -> str:
+    def prompt(
+        self,
+        session: Session,
+        content: list[dict[str, Any]],
+        *,
+        offered: bool = False,
+    ) -> str:
+        """``offered``: the caller just read that the workspace offers it."""
         self._require_loop()
         with self._lock:
             live = self._usable(session.id)
@@ -1004,6 +1058,7 @@ class AcpRunner:
             turn_id = live.turn_id = self.ids.new("turn")
             live.turn_content = content
             live.turn_source = None  # a person's prompt
+            live.offered = offered
             load = _loads(live.session)
             live.recheck_offer = bring_up and not load
         if bring_up:
@@ -1016,10 +1071,13 @@ class AcpRunner:
         session: Session,
         credential: str | None = None,
         effort: str | None = None,
+        *,
+        offered: bool = False,
     ) -> SessionState:
         """Start a stopped session's agent again. ``credential``: the resume's
         explicit choice (an agent that is live keeps its own). ``effort``: the
-        session's from now on, for a live agent too."""
+        session's from now on, for a live agent too. ``offered``: as
+        ``prompt``'s."""
         self._require_loop()
         with self._lock:
             held = self._usable(session.id)
@@ -1037,6 +1095,7 @@ class AcpRunner:
             live = self._reserve(session, _current_context())
             live.credential_choice = credential
             live.effort_choice = effort
+            live.offered = offered
             load = _loads(session)
             live.recheck_offer = not load
         self._submit(live, lambda: self._run_bring_up(live, load=load))
@@ -1077,6 +1136,11 @@ class AcpRunner:
             if live is None or live.turn_id is None:
                 return False
         return bool(self._call(self._cancel(live, by)))
+
+    def stop_agent(self, session: Session, by: str) -> tuple[Session, bool]:
+        """Stop the session's agent and free its place before it returns; the
+        session, and whether a turn was cancelled."""
+        return self._call(self._stop_agent(session, by))
 
     def close(self, session: Session, by: str) -> Session:
         return self._call(self._close(session, by))
@@ -2224,9 +2288,13 @@ class AcpRunner:
             # Before the call: a launch that fails after a grant is revoked too.
             live.credentials_given = True
             self._keys_given(live, profile, None, usable)
-            return await asyncio.to_thread(
-                self.credentials.launch, live.session, profile
-            )
+            try:
+                return await asyncio.to_thread(
+                    self.credentials.launch, live.session, profile
+                )
+            except SecretNotAvailableError as exc:
+                refusal = self._no_key(live.session, profile, exc.key)
+                raise (refusal or exc) from exc
         chooser = self.session_credentials
         assert chooser is not None
         session = live.session
@@ -2242,6 +2310,20 @@ class AcpRunner:
             del grant  # the token: no reference stays in this frame
         await asyncio.to_thread(chooser.used, credential, session)
         return env
+
+    def _no_key(
+        self, session: Session, profile: Profile, key: str
+    ) -> CredentialRefused | None:
+        """When ``key`` is the organisation's key in a slot that a login can
+        fill: the refusal that says what the person can do. None: another
+        secret of the profile."""
+        chooser = self.session_credentials
+        replaced = {replaces for _k, _e, _p, replaces in profile.logins}
+        if chooser is None or not any(
+            env in replaced and key == name for env, _p, name in profile.secrets
+        ):
+            return None
+        return chooser.no_key(session)
 
     def _keys_given(
         self,
@@ -2291,6 +2373,7 @@ class AcpRunner:
                 live.credential_choice,
                 live.context,
                 moving=live.moving,
+                asked=live.asked,
             )
         )
         live.credential = credential
@@ -2724,14 +2807,19 @@ class AcpRunner:
     async def _offer_refused(self, live: _Live, at: str) -> AgentSessionError | None:
         """The refusal of the session's workspace offer (the feature, the model
         of its profile copy), or None. It reads the container of the start
-        call, stored with the session. A refusal is audited."""
+        call, stored with the session. A refusal is audited; an offer that is not
+        known (``ServiceNotRunningError``) refused nothing."""
         check = self.offer_refusal
         if check is None:
             return None
         session = live.session
         model = session.profile.model if session.profile is not None else None
+        offered, live.offered = live.offered, False
         refusal = await asyncio.to_thread(check, session.container, model)
-        if refusal is not None and self.audit is not None:
+        not_known = isinstance(refusal, ServiceNotRunningError)
+        if not_known and offered:
+            return None
+        if refusal is not None and not not_known and self.audit is not None:
             from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOntology import (
                 AgentSessionOfferRefused,
             )
@@ -2935,7 +3023,7 @@ class AcpRunner:
             self._status(
                 live,
                 final,
-                "usage limit" if wait else "start failed",
+                "usage limit" if wait else START_FAILED,
                 runner=None,
                 current_turn_id=None,
                 usage_wait=wait,
@@ -3359,6 +3447,25 @@ class AcpRunner:
                 await task
         await self._stop_connection(live)
 
+    async def _cancel_and_halt(self, live: _Live, by: str) -> bool:
+        """Stop a live session's agent after its turn (a takeover, a stop). The
+        turn is cancelled first (ACP ``session/cancel``; open requests answer
+        ``cancelled``), so the agent's own history has its end; it gets
+        ``takeover_cancel_seconds`` for that, then the caller ends it. True
+        when there was a turn."""
+        live.ending = True
+        cancelled = live.turn_id is not None
+        if cancelled:
+            await self._cancel_turn(live, by)
+            turn = live.turn_task
+            if turn is not None and not turn.done():
+                await asyncio.wait(
+                    {turn}, timeout=self.settings.takeover_cancel_seconds
+                )
+        await self._halt(live)
+        await self._settle(live)
+        return cancelled
+
     async def _settle(self, live: _Live) -> None:
         """After ``_halt``: the predecessor is down, and ``live.session`` is the
         stored one, at its newest event."""
@@ -3473,6 +3580,84 @@ class AcpRunner:
         elif mark is not None or session.lease is not None:
             self._save(live, lease=None, import_mark=None)
 
+    async def _stop_agent(self, session: Session, by: str) -> tuple[Session, bool]:
+        stopped, cancelled = await self._stop_live(session, by)
+        if stopped.usage_wait is not None and session.id not in self._lives:
+            # It met a usage limit just before: it must not start again by
+            # itself at the reset.
+            stopped = await self._stop_without_agent(session, by)
+        return stopped, cancelled
+
+    async def _stop_live(self, session: Session, by: str) -> tuple[Session, bool]:
+        with self._lock:
+            live = self._lives.get(session.id)
+            going = live is not None and live.stopping
+        if live is None:
+            return await self._stop_without_agent(session, by), False
+        if going:
+            # It stops already (idle, a close): its place is free once it is down.
+            await asyncio.wait_for(live.down.wait(), CLOSE_TIMEOUT)
+            return self._fresh(session.id), False
+        if live.terminal:
+            # Its owner holds it, or takes it over now: not this stop's to end.
+            return live.session, False
+        try:
+            cancelled = await self._cancel_and_halt(live, by)
+            if live.fenced or live.session.state in FINAL_STATES:
+                return live.session, cancelled
+            if self._without_agent(live) in FINAL_STATES:
+                # Stopped before its agent session: nothing loads it again.
+                await self._delete_sandbox(live.session)
+            self._end_without_agent(live, StopReason.CANCELLED, ASKED_STOP)
+            return live.session, cancelled
+        except _Fenced:
+            await self._drop(live)
+            return self._fresh(session.id), False
+        finally:
+            self._forget(live)
+
+    async def _stop_without_agent(self, session: Session, by: str) -> Session:
+        """A stop of a session with no agent here: nothing to stop. One that
+        waits for a usage limit waits no more: its agent must not start again
+        by itself."""
+        current = self._fresh(session.id)
+        if current.state in LIVE_STATES and current.runner not in (
+            None,
+            self.instance_id,
+        ):
+            raise ServiceNotRunningError(f"Session {session.id} runs on another engine")
+        if current.state != SessionState.STOPPED or current.usage_wait is None:
+            return current
+        live = _Live(session=current, context=_current_context())
+        with contextlib.suppress(_Fenced):  # it starts again now, or it is closed
+            self._status(
+                live,
+                self._without_agent(live),
+                ASKED_STOP,
+                runner=None,
+                usage_wait=None,
+            )
+        stopped = self._fresh(session.id)
+        if stopped.state in FINAL_STATES:  # a first start: nothing loads it again
+            await self._delete_sandbox(stopped)
+        return stopped
+
+    def _end_without_agent(self, live: _Live, reason: StopReason, detail: str) -> None:
+        """After ``_halt`` and ``_settle``: the turn ends with ``reason``, the
+        open requests close, and the session has the state of one whose agent
+        stopped."""
+        final = self._without_agent(live)
+        turn_id = live.turn_id
+        if turn_id is not None and live.active_turn == turn_id:
+            self._end_turn(
+                live, turn_id, reason, state=final, detail=detail, runner=None
+            )
+        else:
+            self._end_unstarted_turn(live, reason)
+        if live.session.state != final or live.session.runner is not None:
+            self._close_requests(live, SERVICE_ACTOR)
+            self._status(live, final, detail, runner=None, current_turn_id=None)
+
     async def _interrupt(self, live: _Live, detail: str) -> None:
         try:
             if live.tui is not None:
@@ -3503,22 +3688,7 @@ class AcpRunner:
                         by=SERVICE_ACTOR,
                     )
                 return
-            final = self._without_agent(live)
-            turn_id = live.turn_id
-            if turn_id is not None and live.active_turn == turn_id:
-                self._end_turn(
-                    live,
-                    turn_id,
-                    StopReason.INTERRUPTED,
-                    state=final,
-                    detail=detail,
-                    runner=None,
-                )
-            else:
-                self._end_unstarted_turn(live, StopReason.INTERRUPTED)
-            if live.session.state != final or live.session.runner is not None:
-                self._close_requests(live, SERVICE_ACTOR)
-                self._status(live, final, detail, runner=None, current_turn_id=None)
+            self._end_without_agent(live, StopReason.INTERRUPTED, detail)
         except _Fenced:
             pass
         except Exception as exc:  # noqa: BLE001 - every other session still stops
@@ -3907,7 +4077,12 @@ class AcpRunner:
         context is the engine's, not its owner's in person), stays on the
         login it runs on: the restart keeps ``moving`` and names that login,
         so it never goes to the organisation's key by itself."""
-        fresh = _Live(session=live.session, context=live.context, predecessor=live)
+        fresh = _Live(
+            session=live.session,
+            context=live.context,
+            asked=live.asked,
+            predecessor=live,
+        )
         if live.moving:
             fresh.moving = True
             credential = live.credential
@@ -3998,8 +4173,8 @@ class AcpRunner:
         )
         if profile is None:
             return False
-        if live.stopping:
-            return True  # closed or interrupted meanwhile: that ends the turn
+        if live.stopping or live.ending:
+            return True  # closed, stopped or interrupted: that ends the turn
         try:
             target = await asyncio.to_thread(
                 lambda: chooser.choose(
@@ -4022,8 +4197,8 @@ class AcpRunner:
         goes), a new agent starts on ``target`` and loads the session, and a
         short prompt continues the turn."""
         with self._lock:
-            if live.stopping:
-                return
+            if live.stopping or live.ending:
+                return  # what stops it ends the turn
             live.stopping = True  # from now on, a prompt uses the new agent
             fresh = _Live(session=live.session, context=live.context, predecessor=live)
             fresh.bring_up_detail = "usage limit"
@@ -4054,6 +4229,8 @@ class AcpRunner:
         the runner starts it again and continues the turn. Any other refusal
         (the offer ended): its error, and no wait."""
         with self._lock:
+            if live.stopping or live.ending:
+                return  # what stops it ends the turn
             live.stopping = True
         wait: UsageWait | None = None
         data = refused.event_data()
@@ -4217,7 +4394,7 @@ class AcpRunner:
         with self._lock:
             if session.id in self._lives:
                 return False  # its agent runs here: a resume or a prompt came first
-            full = len(self._lives) >= self.settings.max_live_agents
+            full = self._places_used() >= self.settings.max_live_agents
         if full:
             return False  # the next check tries again
         if session.state != SessionState.STOPPED or not (
@@ -4411,23 +4588,11 @@ class AcpRunner:
             live.tasks.discard(task)
 
     async def _stop_for_takeover(self, old: _Live, by: str) -> bool:
-        """Stop the ACP agent of a takeover. A turn is cancelled first (ACP
-        ``session/cancel``; open requests answer ``cancelled``), so the
-        agent's own history has its end; one that does not end in
-        ``takeover_cancel_seconds`` ends ``cancelled`` here. True when a turn
-        was cancelled."""
+        """Stop the ACP agent of a takeover. A turn that did not end when it
+        was cancelled ends ``cancelled`` here. True when a turn was
+        cancelled."""
         try:
-            turn_id = old.turn_id
-            cancelled = turn_id is not None
-            if cancelled:
-                await self._cancel_turn(old, by)
-                turn = old.turn_task
-                if turn is not None and not turn.done():
-                    await asyncio.wait(
-                        {turn}, timeout=self.settings.takeover_cancel_seconds
-                    )
-            await self._halt(old)
-            await self._settle(old)
+            cancelled = await self._cancel_and_halt(old, by)
             if old.session.state not in FINAL_STATES:
                 left = old.turn_id
                 if left is not None and old.active_turn == left:

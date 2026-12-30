@@ -675,6 +675,7 @@ class TaskRun:
     ended_at: datetime | None = None
     error: str | None = None
     asked_at: datetime | None = None
+    ahead: int | None = None
 
 
 @dataclass

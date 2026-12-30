@@ -118,6 +118,6 @@ class InMemoryLandingStatus:
                 record.pull_number,
                 record.waiting,
                 record.error,
-                record.nothing,
+                nothing=record.nothing,
             )
         return work

@@ -17,7 +17,9 @@ import pytest
 from naas_abi_core.engine.call_context import (
     ANONYMOUS_PRINCIPAL,
     CallContext,
+    Principal,
     current_call_context,
+    service_account,
     use_call_context,
     user,
 )
@@ -25,6 +27,8 @@ from naas_abi_core.services.agent_session.adapters.secondary.LivePublisherAdapte
     encode_event,
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    ASKED_STOP,
+    START_FAILED,
     CapacityError,
     EventKind,
     ServiceNotRunningError,
@@ -33,19 +37,34 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionEvent,
     SessionNotFoundError,
     SessionState,
+    UsageWait,
 )
+from naas_abi_core.services.agent_session.SessionCredentials import (
+    AskedBy,
+    current_asked,
+)
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+from naas_abi_core.services.iam.roles import WORK_ACCOUNT
 from naas_abi_core.services.work.runs.adapters.contracts.runs_contract import (
     StartContract,
 )
 from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
+    MAY_NOT_START_IT,
+    NO_RIGHT,
+    NO_RIGHT_OF_AN_ACCOUNT,
+    NO_RIGHT_OF_THE_KEY,
     AgentSessionRunEvents,
     AgentSessionRuns,
     cut_points,
 )
 from naas_abi_core.services.work.runs.domain.models import (
+    Asker,
+    NoPlace,
+    NotAsked,
     Phase,
     Recipient,
     SessionFailed,
+    SessionFailure,
     SessionGone,
     SessionStart,
     SessionStarted,
@@ -142,6 +161,21 @@ def test_the_events_that_report_a_change_of_a_session(kind, reported):
     bus.handler(encode_event(SessionEvent("s1", 3, NOW, kind, {"request_id": "r1"})))
 
     assert heard == (["s1"] if reported else [])
+
+
+@pytest.mark.parametrize("state", list(SessionState))
+def test_a_session_that_runs_no_agent_any_more_frees_its_place(state):
+    bus = Bus()
+    freed: list[bool] = []
+    AgentSessionRunEvents(bus).follow(lambda _: None, lambda: freed.append(True))
+
+    bus.handler(
+        encode_event(SessionEvent("s1", 3, NOW, EventKind.STATUS, {"state": state}))
+    )
+    bus.handler(encode_event(SessionEvent("s1", 4, NOW, EventKind.PERMISSION, {})))
+
+    ended = (SessionState.STOPPED, SessionState.CLOSED, SessionState.FAILED)
+    assert freed == ([True] if state in ended else [])
 
 
 class StartedSessions:
@@ -376,6 +410,43 @@ async def test_a_session_not_found_is_gone_only_when_the_account_finds_none_eith
     assert service.reads == ["s1"]
 
 
+KEY = CallContext(
+    principal=service_account("api"),
+    on_behalf_of=user("usr_mia"),
+    scope=({"effect": "Allow", "actions": ["work:*"], "resources": ["*"]},),
+)
+COORDINATOR = CallContext(
+    principal=Principal("sa_1", "service_account", name="coordinator/o/usr_mia/p"),
+    on_behalf_of=user("usr_mia"),
+)
+NOT_ALLOWED = PermissionDeniedError("agent_session:Prompt", "abi:nexus:organization/o")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("context", "error", "why"),
+    [
+        (CallContext(principal=user("usr_mia")), NOT_ALLOWED, NO_RIGHT),
+        (KEY, NOT_ALLOWED, NO_RIGHT_OF_THE_KEY),
+        (KEY, SessionNotFoundError("s1"), NO_RIGHT_OF_THE_KEY),
+        (COORDINATOR, NOT_ALLOWED, NO_RIGHT_OF_AN_ACCOUNT),
+        (
+            CallContext(principal=user("usr_mia")),
+            PermissionDeniedError(message="You may not use agent sessions"),
+            "You may not use agent sessions",
+        ),
+    ],
+)
+async def test_a_resume_that_iam_refuses_says_so_in_words(context, error, why):
+    """No action, no container, and no "no such session" for a key; the service's own texts stay."""
+    adapter = AgentSessionRuns(Refusing(error, "a session"), lambda w, p: f"{w}/{p}")
+
+    with use_call_context(context), pytest.raises(SessionFailed) as refused:
+        await adapter.resume("s1", "")
+
+    assert (str(refused.value), isinstance(refused.value, SessionGone)) == (why, False)
+
+
 class Copied(StartedSessions):
     """A session service that gives each session its copy of the profile, as the in-process one does."""
 
@@ -509,3 +580,327 @@ def test_only_a_refusal_of_the_service_says_that_no_agent_was_started():
         with pytest.raises(Exception) as raised:
             _start(_runs(Failing()), _spec())
         assert isinstance(raised.value, SessionFailed) is refused, error
+
+
+@pytest.mark.anyio
+async def test_a_full_engine_is_no_place_for_a_start_and_for_a_resume():
+    class Full(Refusing):
+        def start(self, **asked: Any) -> Any:
+            raise self.error
+
+    full = _runs(Full(CapacityError("4 live agents already")))
+    with use_call_context(CallContext(principal=user("u-1"))):
+        with pytest.raises(NoPlace, match="4 live agents already"):
+            await full.start(_spec())
+        with pytest.raises(NoPlace):
+            await full.resume("s1", "")
+
+
+@pytest.mark.parametrize("reads", ["repository", "container"])
+def test_a_project_that_can_t_be_read_asks_for_no_start(reads):
+    def fails(workspace: str, project: int) -> str:
+        raise ConnectionError("no store")
+
+    sessions = StartedSessions()
+    runs = AgentSessionRuns(
+        sessions,
+        fails if reads == "container" else lambda w, p: "c",
+        repository_of=fails if reads == "repository" else lambda w, p: None,
+    )
+
+    with pytest.raises(NotAsked, match="no store"):
+        _start(runs, _spec())
+    assert sessions.starts == []
+
+
+class Ended(Sessions):
+    """A session with the events `kinds` gives, oldest first."""
+
+    def __init__(self, *events: tuple[EventKind, dict[str, Any]]) -> None:
+        session = a_session(last_seq=len(events))
+        super().__init__(replace(session, state=SessionState.FAILED))
+        self._events = [
+            SessionEvent("s1", seq, NOW, kind, data)
+            for seq, (kind, data) in enumerate(events, start=1)
+        ]
+
+    def events(self, session_id: str, *, after_seq: int, limit: int) -> Any:
+        return [e for e in self._events if e.seq > after_seq][:limit]
+
+
+def _error(message: str, code: str | None = None) -> tuple[EventKind, dict[str, Any]]:
+    return EventKind.ERROR, {"message": message, "code": code}
+
+
+def _status(state: SessionState) -> tuple[EventKind, dict[str, Any]]:
+    return EventKind.STATUS, {"state": state.value}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("events", "failure"),
+    [
+        (
+            [_status(SessionState.STARTING), _error("No sandbox.", "start_failed")],
+            SessionFailure("No sandbox.", "start_failed", at_start=True),
+        ),
+        (
+            [_error("Old."), _error("New.")],
+            SessionFailure("New.", None, at_start=True),
+        ),
+        # A resume with no login or key to run on, and a login taken from an agent that runs.
+        (
+            [
+                _error("No login.", "login_not_usable"),
+                (EventKind.STATUS, {"state": "stopped", "detail": START_FAILED}),
+            ],
+            SessionFailure("No login.", "login_not_usable", at_start=True),
+        ),
+        (
+            [
+                _error("Not offered.", "login_not_offered"),
+                (EventKind.STATUS, {"state": "stopped", "detail": "login not offered"}),
+            ],
+            SessionFailure("Not offered.", "login_not_offered"),
+        ),
+        (
+            [_error("No sandbox."), _status(SessionState.FAILED)],
+            SessionFailure("No sandbox.", None),
+        ),
+        # Its agent ran after the error: something else ended it.
+        ([_error("Old."), _status(SessionState.IDLE)], None),
+        ([_status(SessionState.FAILED)], None),
+        ([_error("Too old."), *[(EventKind.TEXT, {})] * 60], None),
+        # A stop on request, after an error that did not end its agent.
+        (
+            [
+                _error("Refused."),
+                (EventKind.STATUS, {"state": "stopped", "detail": ASKED_STOP}),
+            ],
+            None,
+        ),
+    ],
+)
+async def test_why_a_session_failed_is_its_last_error(events, failure):
+    adapter = AgentSessionRuns(Ended(*events), lambda w, p: "c")
+
+    assert await adapter.failure("s1") == failure
+
+
+@pytest.mark.anyio
+async def test_a_failure_that_can_t_be_read_is_not_known():
+    assert await runs().failure("s1") is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("state", list(SessionState))
+async def test_a_stop_ends_the_agent_and_is_not_asked_for_one_that_ended(state):
+    class Stopping(Sessions):
+        stops: list[tuple[str, str]] = []
+
+        def stop(self, session_id: str) -> Session:
+            self.stops.append((session_id, current_call_context().principal.id))
+            return self.get(session_id)
+
+    sessions = Stopping(replace(a_session(), state=state))
+    sessions.stops = []
+
+    await AgentSessionRuns(sessions, lambda w, p: "c").stop("s1")
+
+    ended = (SessionState.STOPPED, SessionState.CLOSED, SessionState.FAILED)
+    assert sessions.stops == ([] if state in ended else [("s1", WORK_ACCOUNT)])
+
+
+@pytest.mark.anyio
+async def test_a_stop_ends_the_wait_of_a_stopped_session_for_a_usage_limit():
+    """It would start again by itself at the reset."""
+    stops: list[str] = []
+
+    class Stopping(Sessions):
+        def stop(self, session_id: str) -> Session:
+            stops.append(session_id)
+            return self.get(session_id)
+
+    waits = replace(
+        a_session(), state=SessionState.STOPPED, usage_wait=UsageWait(until=NOW)
+    )
+
+    await AgentSessionRuns(Stopping(waits), lambda w, p: "c").stop("s1")
+
+    assert stops == ["s1"]
+
+
+@pytest.mark.anyio
+async def test_a_start_by_hand_that_waited_needs_its_persons_right_again():
+    sessions = Asked()
+    allowed = [False]
+
+    def unread(task_id: int) -> bool:
+        raise RuntimeError("the store is down")
+
+    with use_call_context(CallContext(principal=user("usr_mia"))):
+        adapter = AgentSessionRuns(
+            sessions, lambda w, p: "c", may_start=lambda task: allowed[0]
+        )
+        with pytest.raises(SessionFailed) as refused:
+            await adapter.resume("s1", "", task_id=7, ask_right=True)
+        assert str(refused.value) == MAY_NOT_START_IT
+        with pytest.raises(SessionFailed, match="may not start agents"):
+            await adapter.start(_spec(ask_right=True))
+        assert sessions.told == []
+        await adapter.resume("s1", "", task_id=7)  # checked before its call
+        allowed[0] = True
+        await adapter.resume("s1", "", task_id=7, ask_right=True)
+        assert len(sessions.told) == 2
+        adapter = AgentSessionRuns(sessions, lambda w, p: "c", may_start=unread)
+        with pytest.raises(NotAsked, match="the store is down"):
+            await adapter.resume("s1", "", task_id=7, ask_right=True)
+
+
+@pytest.mark.anyio
+async def test_who_asks_is_not_known_when_the_project_is_not_read():
+    """Its person's logins would count as not offered there, and the start would run on another key."""
+
+    def unread(workspace_id: str, project_id: int) -> str:
+        raise RuntimeError("the store is down")
+
+    sessions = Asked()
+    with (
+        use_call_context(CallContext(principal=user("usr_mia"))),
+        pytest.raises(NotAsked, match="the store is down"),
+    ):
+        await AgentSessionRuns(sessions, unread).asker("w", 1)
+    assert sessions.containers == []
+
+
+class Asked:
+    """An agent session service that says who asks, and what each start and resume was told of who asked for it."""
+
+    def __init__(self) -> None:
+        self.told: list[Any] = []
+        self.containers: list[Any] = []
+
+    def who_asks(self, container: Any) -> AskedBy | None:
+        self.containers.append(container)
+        person = current_call_context().user
+        return AskedBy(person.id, ("a_kind",), "sa_1", "coord") if person else None
+
+    def resume(self, session_id: str, **options: Any) -> SessionState:
+        self.told.append(current_asked())
+        return SessionState.STARTING
+
+    def prompt(self, session_id: str, text: str) -> None:
+        self.told.append(current_asked())
+
+
+@pytest.mark.anyio
+async def test_a_resume_that_waited_says_who_asked_for_it_in_that_call_only():
+    sessions = Asked()
+    adapter = AgentSessionRuns(sessions, lambda w, p: f"{w}/{p}")
+    with use_call_context(CallContext(principal=user("usr_mia"))):
+        asker = await adapter.asker("w", 1)
+        assert asker == Asker(("a_kind",), "sa_1", "coord")
+        await adapter.resume("s1", "", asker=asker)
+        await adapter.resume("s1", "go on", asker=Asker())
+        await adapter.resume("s1", "")
+        await adapter.prompt("s1", "hello")
+    assert await adapter.asker("w", 1) is None  # no person
+
+    assert sessions.containers == ["w/1", "w/1"]
+    assert sessions.told == [
+        AskedBy("usr_mia", ("a_kind",), "sa_1", "coord"),
+        AskedBy("usr_mia"),
+        None,
+        None,
+    ]
+
+
+class Followed(Asked):
+    """The session s1 runs on a login of its person; no other session does."""
+
+    def agent_asks(self, session_id: str) -> AskedBy | None:
+        if session_id != "s1":
+            return None
+        return AskedBy("usr_mia", ("a_kind",), login="login-1")
+
+    def who_asks(self, container: Any) -> AskedBy | None:
+        return current_asked()
+
+
+@pytest.mark.anyio
+async def test_what_follows_from_an_agent_is_asked_for_by_the_person_of_its_login():
+    sessions = Followed()
+    adapter = AgentSessionRuns(sessions, lambda w, p: "c", may_start=lambda task: True)
+    with use_call_context(CallContext(principal=user("usr_mia"))):
+        with adapter.follows("s1"):
+            later = asyncio.create_task(adapter.resume("s2", "", task_id=1))
+            asker = await adapter.asker("w", 1)
+        await later  # begun in the block, made after it
+        with adapter.follows("s2"):
+            await adapter.resume("s2", "", task_id=1)
+        await adapter.resume("s2", "", task_id=1, asker=asker)  # it waited
+
+    assert asker == Asker(("a_kind",), login="login-1")
+    kept = AskedBy("usr_mia", ("a_kind",), login="login-1")
+    assert sessions.told == [kept, None, kept]
+
+
+@pytest.mark.anyio
+async def test_a_start_an_agent_asked_for_needs_its_persons_right_to_start_runs():
+    sessions = Followed()
+    asked: list[int] = []
+
+    def lost(task_id: int) -> bool:
+        asked.append(task_id)
+        return False
+
+    def unread(task_id: int) -> bool:
+        raise RuntimeError("the store is down")
+
+    with use_call_context(CallContext(principal=user("usr_mia"))):
+        adapter = AgentSessionRuns(sessions, lambda w, p: "c", may_start=lost)
+        with (
+            adapter.follows("s1"),
+            pytest.raises(SessionFailed, match="may not start agents"),
+        ):
+            await adapter.resume("s2", "", task_id=7)
+        await adapter.resume("s2", "", task_id=7)  # a person's own: as before
+        adapter = AgentSessionRuns(sessions, lambda w, p: "c", may_start=unread)
+        with (
+            adapter.follows("s1"),
+            pytest.raises(NotAsked, match="the store is down"),
+        ):
+            await adapter.resume("s2", "", task_id=7)
+
+    assert asked == [7] and sessions.told == [None]
+
+
+@pytest.mark.anyio
+async def test_a_service_in_another_process_names_nobody_for_an_agents_call():
+    sessions = Asked()  # it has no `agent_asks`
+    adapter = AgentSessionRuns(sessions, lambda w, p: "c")
+    mia = CallContext(principal=user("usr_mia"))
+    with use_call_context(mia), adapter.follows("s1"):
+        assert current_asked() is None
+
+
+def test_a_start_that_waited_says_who_asked_for_it():
+    told: list[Any] = []
+
+    class Sessions(StartedSessions):
+        def start(self, **options: Any) -> Any:
+            told.append(current_asked())
+            return super().start(**options)
+
+    sessions = Sessions()
+    _start(_runs(sessions), _spec(asker=Asker(("a_kind",))))
+    _start(_runs(sessions), _spec(run_id="r2"))
+
+    assert told == [AskedBy("u-1", ("a_kind",)), None]
+
+
+@pytest.mark.anyio
+async def test_a_service_in_another_process_is_not_told_who_asked():
+    adapter = AgentSessionRuns(object(), lambda w, p: f"{w}/{p}")
+    with use_call_context(CallContext(principal=user("usr_mia"))):
+        assert await adapter.asker("w", 1) is None

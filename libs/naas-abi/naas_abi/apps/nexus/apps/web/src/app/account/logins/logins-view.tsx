@@ -342,6 +342,7 @@ export function AddLoginForm({ acknowledgement, busy, onAdd, onCancel }: AddLogi
     >
       <h3 className="account-api-keys-secret-title">{t('form.subscription')}</h3>
       <p className="account-api-keys-usage-description">{translate(SETUP_INSTRUCTION)}</p>
+      <p className="account-api-keys-usage-description">{t('nextAgents')}</p>
       <label className="account-logins-label">
         {tCommon('name')}
         <input

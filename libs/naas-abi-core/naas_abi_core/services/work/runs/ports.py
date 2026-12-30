@@ -12,10 +12,12 @@ from typing import Protocol, runtime_checkable
 
 from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.runs.domain.models import (
+    Asker,
     BaseFollow,
     BaseUpdate,
     BranchPush,
     Brief,
+    Caller,
     Checkout,
     CommitChange,
     DiscardResult,
@@ -66,7 +68,8 @@ class Runs(Protocol):
     async def start(self, spec: SessionStart) -> SessionStarted:
         """Starts an agent session for the run, in its task's sandbox, and gives it its brief as its first prompt. A
         repeat with the same `run_id` gives the same session. Raises SessionFailed only when no agent was launched (or
-        with the branch its sandbox cut): any other exception says nothing of the result."""
+        with the branch its sandbox cut): any other exception says nothing of the result. `NoPlace`: the engine runs as
+        many live agents as it may, and no session was made. `NotAsked`: what the start needs could not be read."""
         ...
 
     async def recipient(self, spec: SessionStart) -> Recipient:
@@ -75,16 +78,34 @@ class Runs(Protocol):
         None, not an error."""
         ...
 
+    async def asker(self, workspace_id: str, project_id: int) -> Asker | None:
+        """Who makes this call, for a start in the project that has to wait: None when an agent of a task on the
+        organisation's key does, or no one. The start or the resume made later gives it back, and runs on the login or
+        the key that this call would have run on: never on another key in place of a login that is gone. Raises when
+        it can't tell: a start that waits for nobody could run on another key."""
+        ...
+
+    def follows(self, session_id: str) -> AbstractContextManager[None]:
+        """A block that makes a change for the agent of this session (its call with its session key): the starts and
+        resumes that follow from it, at once or in the background, are asked for by the person whose login that session
+        runs on, and run on that login, never on another key in its place. Nothing changes for a session on the
+        organisation's key. No login and no person is named here: the session's own record has them."""
+        ...
+
     async def resume(
         self,
         session_id: str,
         prompt: str,
         task_id: int | None = None,
         effort: str | None = None,
+        asker: Asker | None = None,
+        ask_right: bool = False,
     ) -> SessionStarted:
         """Starts the ended session's agent again with its conversation, then prompts it with `prompt` (none when
         empty). `task_id`: the task of the run it resumes, so that its reports are followed again. `effort`: the
-        session's from now on (empty: its profile's own, as at a start with none; None: the one it has). Raises SessionFailed."""
+        session's from now on (empty: its profile's own, as at a start with none; None: the one it has).
+        `asker`: who asked for it, when it waited. `ask_right`: as `SessionStart.ask_right`. Raises
+        SessionFailed; `NoPlace` when the engine runs as many live agents as it may: the session is as it was."""
         ...
 
     async def prompt(self, session_id: str, text: str) -> None:
@@ -97,8 +118,9 @@ class Runs(Protocol):
         ...
 
     async def stop(self, session_id: str) -> None:
-        """Stops the session's agent for good: its history stays. Stopping a session that ended does nothing. Raises
-        SessionFailed."""
+        """Ends the session's agent, and its turn in progress: its place is free once this returns. The session keeps
+        its history and its sandbox, and a resume starts its agent again. Stopping a session that ended does nothing.
+        Raises SessionFailed."""
         ...
 
     async def state(self, session_id: str) -> SessionState | None:
@@ -110,6 +132,11 @@ class Runs(Protocol):
         """Whether the work service took the wait of every open request of the session as it opened: the agent session
         service recorded it with each request, and opened no "Needs you" item for any (`Session.taken_requests`).
         False with no open request, or for a session it doesn't know. Raises SessionUnavailable as `state` does."""
+        ...
+
+    async def failure(self, session_id: str) -> SessionFailure | None:
+        """Why the session's agent did not start, or did not go on: its last error, with its code. None when it gave
+        none since its agent last ran, or when it can't be read."""
         ...
 
 
@@ -831,8 +858,17 @@ class Acting(Protocol):
         """The person the current call acts for (a principal id); None for no person (the engine, an account)."""
         ...
 
-    def acting_for(self, person: str) -> AbstractContextManager[object]:
-        """A block in which each call acts for `person`, as their own calls do."""
+    def acting_for(
+        self, person: str, caller: Caller | None = None
+    ) -> AbstractContextManager[object]:
+        """A block in which each call acts for `person`, as their own calls do. With `caller`, no more than what the call
+        it names may do: the rights of its account limit it too. It may read IAM before the block: call it in a worker
+        thread then, and enter the block after."""
+        ...
+
+    def caller(self) -> Caller | None:
+        """What limits the current call besides its person, to make it later with the same limits. None: a call that can't
+        be made later, as the key or the token that makes it allows only some of its person's actions."""
         ...
 
 

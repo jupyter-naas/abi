@@ -211,6 +211,8 @@ export interface Run {
   ended_at: string | null;
   error: string | null;
   asked_at: string | null;
+  /** `waiting` for a free place among the live agents: how many starts are ahead of it. A waiting resume keeps its `ended_at`. */
+  ahead?: number | null;
 }
 
 /** The task panel's read. */

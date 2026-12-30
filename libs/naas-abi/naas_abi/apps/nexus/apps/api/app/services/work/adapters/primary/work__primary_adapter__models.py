@@ -313,6 +313,7 @@ class RunResponse(_Response):
     ended_at: datetime | None
     error: str | None
     asked_at: datetime | None = None  # its last start or resume: its current stay began then
+    ahead: int | None = None  # ``waiting`` for a free place: how many starts are ahead of it
 
 
 class LandingResponse(_Response):

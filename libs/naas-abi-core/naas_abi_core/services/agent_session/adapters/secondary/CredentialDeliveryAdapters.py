@@ -13,6 +13,7 @@ from naas_abi_core.services.agent_session.LoginPorts import LoginToken
 from naas_abi_core.services.agent_session.ProfilePorts import (
     CredentialDelivery,
     LoginLaunch,
+    SecretNotAvailableError,
     refuse_on_machine,
 )
 
@@ -77,9 +78,7 @@ class CredentialDeliveryInMemoryAdapter(CredentialDelivery):
         """Before anything is given: a key its owner may not use, or a broken delivery."""
         refused = [key for key in keys if key in self.unusable]
         if refused:
-            raise PermissionError(
-                f"The secret {refused[0]} is not available to this session"
-            )
+            raise SecretNotAvailableError(refused[0])
         if self.broken:
             raise RuntimeError("The delivery stopped before it gave anything")
 
@@ -184,9 +183,7 @@ class CredentialDeliveryLocalAdapter(CredentialDelivery):
             value = self._secrets.use(key)
             if value is None:
                 # The key name only: never a value in an error.
-                raise PermissionError(
-                    f"The secret {key} is not available to this session"
-                )
+                raise SecretNotAvailableError(key)
             env[name] = value
         return env
 

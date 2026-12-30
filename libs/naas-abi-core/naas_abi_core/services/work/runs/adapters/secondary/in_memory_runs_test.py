@@ -8,6 +8,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.in_memory_runs import (
     InMemoryRuns,
 )
 from naas_abi_core.services.work.runs.domain.models import (
+    NoPlace,
     SessionBlocked,
     SessionState,
 )
@@ -46,3 +47,16 @@ async def test_a_build_is_cut_from_the_base_it_asked_for():
         "origin/develop",
         None,
     )
+
+
+async def test_a_full_engine_starts_and_resumes_nothing_until_an_agent_stops():
+    runs = InMemoryRuns()
+    runs.places = 1
+    first = await runs.start(spec("r1"))
+    with pytest.raises(NoPlace):
+        await runs.start(spec("r2"))
+
+    await runs.stop(first.session_id)
+    await runs.start(spec("r2"))
+    with pytest.raises(NoPlace):
+        await runs.resume(first.session_id, "Carry on.")

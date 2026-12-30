@@ -157,7 +157,7 @@ def test_what_the_owner_does_with_the_session_after_the_run_is_not_given(
     session_id = sid(run)
     _stop(world, task_id, run.id)
     wait_for(lambda: world.turn_ends(session_id) == ["cancelled"], what="the cancel")
-    wait_for(lambda: world.state(session_id) == "idle", what="idle")
+    wait_for(lambda: world.state(session_id) == "stopped", what="the stop")
     with world.as_("mia"):
         turn = world.agent.prompt(session_id, "text")
     wait_for(lambda: len(world.turn_ends(session_id)) == 2, what="her own turn")
@@ -284,7 +284,7 @@ def test_over_nats_the_owner_s_use_after_the_run_is_not_given(
     session_id = sid(run)
     _stop(world, task_id, run.id)
     wait_for(lambda: world.turn_ends(session_id) == ["cancelled"], what="the cancel")
-    wait_for(lambda: world.state(session_id) == "idle", what="idle")
+    wait_for(lambda: world.state(session_id) == "stopped", what="the stop")
     with world.as_("mia"):
         turn = world.agent.prompt(session_id, "text")
     wait_for(lambda: len(world.turn_ends(session_id)) == 2, what="her own turn")

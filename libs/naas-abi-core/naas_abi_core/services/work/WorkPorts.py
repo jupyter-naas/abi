@@ -300,6 +300,9 @@ class Run:
     asked_at: datetime | None = (
         None  # its last start or resume: its current stay began then
     )
+    # While it waits for a free place (`status` "waiting"): how many starts are ahead of it, of any workspace. It then
+    # starts by itself.
+    ahead: int | None = None
 
 
 @dataclass(frozen=True)

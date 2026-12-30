@@ -83,7 +83,7 @@ Content = str | list[dict[str, Any]]
 
 # A terminal message, both ways, and a control message (agent_session.proto).
 TERMINAL_MESSAGE_BYTES = 1024 * 1024
-# How long ``take_over`` and ``give_back`` wait: more than the engine's own
+# How long ``take_over``, ``give_back`` and ``stop`` wait: more than the engine's own
 # bound (90 s, then ``TERMINAL_TIMEOUT``: the work goes on).
 TERMINAL_CALL_SECONDS = 120.0
 SUBJECT_PREFIX = "abi.svc.agent_session.v1"
@@ -400,6 +400,15 @@ class AgentSessionService:
         """Cancel the running turn; False when no turn runs."""
         request = pb.CancelRequest(session_id=session_id)
         return (await self._call("cancel", request)).cancelled
+
+    async def stop(self, session_id: str) -> AgentSession:
+        """Stop the agent: its turn is cancelled, its open requests close and
+        its place among the engine's live agents is free on return. The
+        session is ``stopped`` with its sandbox and files: a prompt or a
+        resume loads it again. An agent that its owner holds in a terminal
+        goes on; an ended session does not change."""
+        request = pb.StopRequest(session_id=session_id)
+        return decode((await self._long_call("stop", request, pb.StopResponse)).session)
 
     async def resume(
         self,

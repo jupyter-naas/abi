@@ -30,6 +30,7 @@ from naas_abi_core.services.work.runs.domain.landing import (
 )
 from naas_abi_core.services.work.runs.domain.models import (
     NO_REPOSITORY,
+    Caller,
     DiscardResult,
     DiscardSpec,
     ForgeInfo,
@@ -2129,18 +2130,21 @@ class Acting:
     Each landing records whom its lander acted for (`for_whom`)."""
 
     def __init__(self, caller: str | None) -> None:
-        self.caller = caller
+        self.person = caller
 
     def who(self):
-        return self.caller
+        return self.person
+
+    def caller(self):
+        return Caller()
 
     @contextlib.contextmanager
-    def acting_for(self, person):
-        before, self.caller = self.caller, person
+    def acting_for(self, person, caller=None):
+        before, self.person = self.person, person
         try:
             yield
         finally:
-            self.caller = before
+            self.person = before
 
 
 class ActingLander(Lander):
@@ -2177,9 +2181,9 @@ async def lifted_by(
     w.tasks.task_info = dataclasses.replace(
         w.tasks.task_info, lands_after=None, held=held
     )
-    acting.caller = caller
+    acting.person = caller
     w.service.links_lifted(12, linked_at=linked_at)
-    acting.caller = (
+    acting.person = (
         "user:nobody"  # what runs in the background copies nothing from here on
     )
     await w.service.settled()

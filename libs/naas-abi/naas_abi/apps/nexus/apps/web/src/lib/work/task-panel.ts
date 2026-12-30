@@ -192,14 +192,15 @@ export function historyInOrder(events: readonly TaskEvent[]): TaskEvent[] {
 
 export type RunTone = 'neutral' | 'info' | 'success' | 'warning' | 'destructive';
 
-const LIVE = new Set(['starting', 'running', 'needs_you']);
+const LIVE = new Set(['waiting', 'starting', 'running', 'needs_you']);
 
-/** A run whose agent session is live: starting, running, or stopped at a request. */
+/** A run whose agent session is live, or starts by itself: waiting for a free place, starting, running, or stopped at a request. */
 export function isLiveRun(run: Pick<Run, 'status'>): boolean {
   return LIVE.has(run.status);
 }
 
 const RUN_LABELS: Record<string, Message> = {
+  waiting: msg('work.runs.status.waiting'),
   starting: msg('work.runs.status.starting'),
   running: msg('work.runs.status.running'),
   needs_you: msg('work.runs.status.needs_you'),
@@ -209,6 +210,7 @@ const RUN_LABELS: Record<string, Message> = {
 };
 
 const RUN_TONES: Record<string, RunTone> = {
+  waiting: 'neutral',
   starting: 'info',
   running: 'info',
   needs_you: 'warning',
@@ -253,7 +255,9 @@ export function runsSummary(runs: readonly Run[]): { label: string; tone: RunTon
   if (runs.length === 0) return null;
   const live = runs.filter(isLiveRun);
   if (live.some((run) => run.status === 'needs_you')) return { label: translate(msg('work.runs.status.needs_you')), tone: 'warning' };
-  if (live.length > 0) return { label: translate(msg('work.runs.live', { count: live.length })), tone: 'info' };
+  const working = live.filter((run) => run.status !== 'waiting');
+  if (live.length > 0 && working.length === 0) return { label: runStateLabel('waiting'), tone: runStateTone('waiting') };
+  if (working.length > 0) return { label: translate(msg('work.runs.live', { count: working.length })), tone: 'info' };
   const [last] = [...runs].sort((a, b) => at(b.started_at) - at(a.started_at));
   return { label: translate(msg('work.runs.last', { status: runStateLabel(last.status).toLocaleLowerCase() })), tone: runStateTone(last.status) };
 }

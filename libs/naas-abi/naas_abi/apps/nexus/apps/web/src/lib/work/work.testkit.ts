@@ -108,6 +108,7 @@ export function fakeRun(id: string, extra: Partial<Run> = {}): Run {
     ended_at: null,
     error: null,
     asked_at: null,
+    ahead: null,
     ...extra,
   };
 }

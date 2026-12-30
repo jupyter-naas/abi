@@ -1629,6 +1629,7 @@
       }
     },
     "logins": {
+      "nextAgents": "When your agent moves a task on, the next agents use this login too.",
       "setupInstruction": "Run `claude setup-token` on your own computer, then paste the token here.",
       "noUsage": "Usage not available for this token",
       "notRead": "Not read yet",
@@ -13943,6 +13944,7 @@
     },
     "runs": {
       "mark": {
+        "waiting": "waits for a place",
         "needsYou": "waits for an answer",
         "starting": "starting",
         "running": "running",
@@ -13951,6 +13953,7 @@
         "exited": "ended"
       },
       "status": {
+        "waiting": "Waiting for a free place",
         "starting": "Starting",
         "running": "Running",
         "needs_you": "Needs you",
@@ -13974,7 +13977,12 @@
       "openSession": "Open the session",
       "stop": "Stop",
       "stopTitle": "Stop this run?",
-      "stopDetail": "{agent} stops for good. Its session and what it did stay on the task."
+      "stopDetail": "{agent} stops for good. Its session and what it did stay on the task.",
+      "next": "It is next. It starts by itself.",
+      "ahead": "{count, plural, one {# agent is ahead.} other {# agents are ahead.}} It starts by itself.",
+      "waitEnded": "The agent no longer waits",
+      "endWaitTitle": "Stop this wait?",
+      "endWaitDetail": "{agent} does not start by itself any more."
     },
     "author": {
       "agent": "Agent",

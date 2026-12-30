@@ -810,7 +810,8 @@ class SessionView:
     agent: str
     label: str
     column: str
-    status: str  # "starting", "running", "needs_you", "failed", "stopped" or "exited"
+    # "waiting" (for a free place), "starting", "running", "needs_you", "failed", "stopped" or "exited"
+    status: str
     session_id: str | None = None
     error: str | None = None
     ended_at: datetime | None = None
@@ -821,7 +822,7 @@ class SessionView:
 
     @property
     def live(self) -> bool:
-        return self.status in ("starting", "running", "needs_you")
+        return self.status in ("waiting", "starting", "running", "needs_you")
 
 
 @dataclass(frozen=True)

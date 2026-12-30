@@ -262,3 +262,40 @@ def test_the_sdk_waits_for_a_slow_takeover_and_give_back(tmp_path):
         finally:
             served.stop()
             service.stop_runner()
+
+
+def test_the_sdk_waits_for_a_slow_stop(tmp_path):
+    """``stop`` too: the engine gives the turn its time to end first."""
+
+    async def stop(url: str) -> str:
+        client = ABIClient(url, TEST_TOKENS.token(MODULE), timeout=1.0)
+        sessions = ServicesProxy(
+            client, ModuleDependencies(services=("agent_session",)), MODULE
+        ).agent_session
+        try:
+            with inside(workspace_container("ws-1")):
+                session = await sessions.start(workspace_id="ws-1", profile_id="fake")
+            for _ in range(300):
+                if (await sessions.get(session.id)).state == "idle":
+                    break
+                await asyncio.sleep(0.05)
+            return (await sessions.stop(session.id)).state
+        finally:
+            await client.close()
+
+    with nats_server() as url:
+        service = build(tmp_path)
+        service.start_runner("engine-1")
+        real = service.runner._cancel_and_halt
+
+        async def slow(*args, **kwargs):
+            await asyncio.sleep(1.5)
+            return await real(*args, **kwargs)
+
+        service.runner._cancel_and_halt = slow
+        served = Served(service, url)
+        try:
+            assert asyncio.run(stop(url)) == "stopped"
+        finally:
+            served.stop()
+            service.stop_runner()

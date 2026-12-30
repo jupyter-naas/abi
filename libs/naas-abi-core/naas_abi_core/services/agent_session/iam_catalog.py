@@ -232,7 +232,7 @@ CATALOG = ActionCatalog(
         _action("StartSession", "write", ("session",), "start", creates=True),
         _action("Prompt", "write", ("session",), "prompt"),
         _action("Answer", "write", ("session",), "answer", "answer_access"),
-        _action("Cancel", "write", ("session",), "cancel"),
+        _action("Cancel", "write", ("session",), "cancel", "stop"),
         _action("Resume", "write", ("session",), "resume"),
         _action("CloseSession", "write", ("session",), "close"),
         _action(

@@ -45,7 +45,6 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     AgentSessions,
     AgentTransport,
     Answer,
-    CapacityError,
     Clock,
     EventKind,
     FeatureNotOfferedError,
@@ -56,7 +55,9 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     McpKeyRefusedError,
     ModelNotOfferedError,
     NotOwnerError,
+    OfferNotReadError,
     RandomIds,
+    ServiceNotRunningError,
     Session,
     SessionClosedError,
     SessionEvent,
@@ -155,7 +156,12 @@ from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts impo
 from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyService import (
     SandboxPolicyService,
 )
-from naas_abi_core.services.agent_session.SessionCredentials import SessionCredentials
+from naas_abi_core.services.agent_session.SessionCredentials import (
+    AskedBy,
+    SessionCredentials,
+    asked_before,
+    current_asked,
+)
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     MAX_CUT_FROM,
     branch_name_ok,
@@ -196,9 +202,14 @@ CANCELS_FOR_OWNERS = frozenset({WORK_ACCOUNT})
 # The actions an account of ``CANCELS_FOR_OWNERS`` takes on a session it does not own.
 FOR_OWNERS_ACTIONS = frozenset({"Cancel", "CloseSession"})
 NO_OFFER_CHECK = (
-    "Agent sessions are refused: no offer check is registered on this engine "
+    "Agent sessions do not start now: no offer check is registered on this engine "
     "(the host that knows the workspaces' offers registers it at its start; "
     "in NATS mode the Nexus API must be the serving engine)"
+)
+OFFER_NOT_READ = "The workspace's offer could not be read: try again later"
+USE_NOT_READ = (
+    "Whether you may use agent sessions in this workspace could not be read: try "
+    "again later"
 )
 FEATURE_NOT_USABLE = "You may not use agent sessions in this workspace"
 # The MCP tool ``ask``: a question of at most this many characters, and at
@@ -206,6 +217,13 @@ FEATURE_NOT_USABLE = "You may not use agent sessions in this workspace"
 QUESTION_CHARS = 4000
 MAX_CHOICES = 20
 CHOICE_CHARS = 200
+
+
+def _is_engine(principal: Any) -> bool:
+    return (
+        principal.kind == "service_account"
+        and (principal.name or principal.id) == "engine"
+    )
 
 
 def question_schema(choices: builtins.list[str] | None) -> dict[str, Any]:
@@ -623,6 +641,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
             ),
             clock=self.clock,
             agent_account=self._is_agent_account,
+            account_name=lambda p: principal_name(p, self._guard.iam),
         )
         self.runner.session_credentials = self.session_credentials
         self.logins.on_token_end = self.runner.stop_on_login
@@ -754,11 +773,29 @@ class AgentSessionService(ServiceBase, AgentSessions):
             )
             return False
 
+    def who_asks(self, container: str | None) -> AskedBy | None:
+        """Who makes this call, for a start in ``container`` that waits and is
+        made for them later (``SessionCredentials.asked_by``): in process
+        only."""
+        return self.session_credentials.who_asks(container, current_call_context())
+
+    def agent_asks(self, session_id: str) -> AskedBy | None:
+        """Who asks for what follows from this call of the session's agent,
+        made with its session key (``SessionCredentials.follows``): in process
+        only. ``session_id`` is the one of the verified key, never a value of
+        a request."""
+        try:
+            session = self.store.get_session(session_id)
+        except StoredSessionNotFound:
+            return None
+        return self.session_credentials.agent_asks(session, current_call_context())
+
     # -- the offer --------------------------------------------------------------------
 
     def register_offer_check(self, offers: OfferCheck) -> None:
         """The host that knows the workspaces' offers (Nexus) registers its
-        adapter at its start: until then, the check refuses."""
+        adapter at its start: until then, the check refuses, as
+        ``UNAVAILABLE``: the engine does not serve sessions yet."""
         self.offers = offers
 
     def offer_refusal(
@@ -766,12 +803,14 @@ class AgentSessionService(ServiceBase, AgentSessions):
     ) -> AgentSessionError | None:
         """Why the workspace of ``container`` refuses a session on ``model``
         (``FEATURE_NOT_OFFERED``, ``MODEL_NOT_OFFERED``), or None. Fails
-        closed: no adapter, or an offer that cannot be read, refuses."""
+        closed: no adapter yet (``UNAVAILABLE``), or an offer that cannot be read
+        (``OFFER_NOT_READ``), refuses too: nobody said no, so the caller may try
+        again."""
         if not self.offer_check:
             return None
         offers = self.offers
         if offers is None:
-            return FeatureNotOfferedError(NO_OFFER_CHECK)
+            return ServiceNotRunningError(NO_OFFER_CHECK)
         try:
             if not offers.feature_offered(container):
                 return FeatureNotOfferedError()
@@ -781,29 +820,41 @@ class AgentSessionService(ServiceBase, AgentSessions):
             logger.warning(
                 f"agent_session: the workspace's offer could not be read ({type(exc).__name__})"
             )
-            return FeatureNotOfferedError(
-                "The workspace's offer could not be read: try again later"
-            )
+            return OfferNotReadError(OFFER_NOT_READ)
         return None
+
+    def _offered(self, session: Session) -> bool:
+        """Before a prompt or a resume is accepted: whether the workspace offers
+        ``session``. An offer that is not known (``ServiceNotRunningError``) refuses
+        the call, so that its caller can make it again. A no is the runner's to
+        say: an ``offer_refused`` event."""
+        model = session.profile.model if session.profile is not None else None
+        refusal = self.offer_refusal(session.container, model)
+        if isinstance(refusal, ServiceNotRunningError):
+            raise refusal
+        return refusal is None
 
     def _require_use(self, container: str | None) -> None:
         """The caller may use agent sessions in the workspace of ``container``
         (``OfferCheck.caller_may_use``, in this call), or
         ``PermissionDeniedError``. A start, a resume, a prompt and an answer ask
         it: whoever calls the service (a route, a work run, a call over NATS).
-        Fails closed: a check that cannot be made refuses. Nothing is checked
+        Fails closed: a check that cannot be made refuses too (no adapter yet:
+        ``UNAVAILABLE``; one that fails: ``OFFER_NOT_READ``). Nothing is checked
         without the offer check (single-user development) or without IAM."""
         if not self.offer_check or not self._guard.enforcing:
             return
         offers = self.offers
         if offers is None:
-            raise FeatureNotOfferedError(NO_OFFER_CHECK)
+            raise ServiceNotRunningError(NO_OFFER_CHECK)
         context = current_call_context()
-        if context.on_behalf_of is not None and self._is_agent_account(
-            context.principal
+        if context.on_behalf_of is not None and (
+            self._is_agent_account(context.principal) or _is_engine(context.principal)
         ):
-            # A work agent's account uses the feature as its person: the person
-            # is checked (the account's own side is its policy, on the session).
+            # A work agent's account, and the engine that goes on for a person (a
+            # start that waited, a landing), use the feature as that person: the
+            # person is checked, as the account holds no feature itself (its own
+            # side is its policy, on the session). A scope still narrows.
             context = replace(
                 context,
                 principal=context.on_behalf_of,
@@ -814,12 +865,12 @@ class AgentSessionService(ServiceBase, AgentSessions):
         try:
             with use_call_context(context):
                 allowed = bool(offers.caller_may_use(container))
-        except Exception as exc:  # noqa: BLE001 - refused, never let through
+        except Exception as exc:
             logger.warning(
                 "agent_session: the caller's use of the feature could not be "
                 f"checked ({type(exc).__name__})"
             )
-            allowed = False
+            raise OfferNotReadError(USE_NOT_READ) from exc
         if not allowed:
             raise PermissionDeniedError(
                 "UseFeature", "agent_session", message=FEATURE_NOT_USABLE
@@ -944,7 +995,10 @@ class AgentSessionService(ServiceBase, AgentSessions):
         """The service account that acts on behalf of the call's user, by id
         (a work agent's account, or any actor that is not first party); None
         when the user acts, or a first-party service (``api``, ``engine``) for
-        them. Recorded on a session it starts and in the audit events."""
+        them. The one that asked for it, for a start that waited. Recorded in
+        the audit events, and on a session it starts (``_started_by``)."""
+        if (asked := asked_before()) is not None:
+            return asked.account
         context = current_call_context()
         principal = context.principal
         if (
@@ -961,7 +1015,17 @@ class AgentSessionService(ServiceBase, AgentSessions):
         name."""
         if self._acting_account() is None:
             return None
+        if (asked := asked_before()) is not None:
+            return asked.account_name
         return principal_name(current_call_context().principal, self._guard.iam)
+
+    def _started_by(self) -> tuple[str | None, str | None]:
+        """The account a session that starts now records, and its name: the one
+        that asked for it, also when an agent of it caused the start (its
+        person's agents keep the rule of a work agent's session)."""
+        if (asked := current_asked()) is not None:
+            return asked.account, asked.account_name
+        return self._acting_account(), self._acting_account_name()
 
     def _emit(self, event: object) -> None:
         if self.services_wired and self.services.events_available():
@@ -1123,62 +1187,61 @@ class AgentSessionService(ServiceBase, AgentSessions):
         )
         refusal = self.offer_refusal(container, profile.model)
         if refusal is not None:
-            # At once: no session, no agent, no sandbox.
-            self._emit(
-                AgentSessionOfferRefused(
-                    user=principal,
-                    workspace_id=workspace,
-                    profile_id=profile_id,
-                    model=profile.model,
-                    reason=refusal.code.lower(),
-                    at="start",
+            # At once: no session, no agent, no sandbox. An offer that was not
+            # read refused nothing.
+            if not isinstance(refusal, ServiceNotRunningError):
+                self._emit(
+                    AgentSessionOfferRefused(
+                        user=principal,
+                        workspace_id=workspace,
+                        profile_id=profile_id,
+                        model=profile.model,
+                        reason=refusal.code.lower(),
+                        at="start",
+                    )
                 )
-            )
             raise refusal
         runner = self.runner
-        runner._require_loop()
-        if runner.live_count() >= runner.settings.max_live_agents:
-            raise CapacityError(
-                f"This engine runs {runner.settings.max_live_agents} live agents already"
-            )
         now = self.clock.now()
-        session = self.store.create_session(
-            Session(
-                id=self.ids.new("session"),
-                owner=principal,
-                workspace_id=workspace_id,
-                container=container,
-                profile_id=profile_id,
-                title=title or "",
-                state=SessionState.STARTING,
-                created_at=now,
-                updated_at=now,
-                last_activity_at=now,
-                runner=runner.instance_id,
-                machine_id=machine.id if machine is not None else None,
-                direct=direct,
-                profile=profile,
-                repository=repository,
-                branch=branch,
-                cut_from=cut_from,
-                started_by=self._acting_account(),
-                started_by_name=self._acting_account_name(),
-                # None: not recorded, as for a session stored before, or one on an
-                # enrolled machine, whose node gives its own credentials.
-                keys_given=() if machine is None else None,
+        session_id = self.ids.new("session")
+        started_by, started_by_name = self._started_by()
+        # The place first: a start that finds none leaves no session.
+        with runner.place_for(session_id):
+            session = self.store.create_session(
+                Session(
+                    id=session_id,
+                    owner=principal,
+                    workspace_id=workspace_id,
+                    container=container,
+                    profile_id=profile_id,
+                    title=title or "",
+                    state=SessionState.STARTING,
+                    created_at=now,
+                    updated_at=now,
+                    last_activity_at=now,
+                    runner=runner.instance_id,
+                    machine_id=machine.id if machine is not None else None,
+                    direct=direct,
+                    profile=profile,
+                    repository=repository,
+                    branch=branch,
+                    cut_from=cut_from,
+                    started_by=started_by,
+                    started_by_name=started_by_name,
+                    # None: not recorded, as for a session stored before, or one on an
+                    # enrolled machine, whose node gives its own credentials.
+                    keys_given=() if machine is None else None,
+                )
             )
-        )
-        self._guard.place_new("session", [principal, session.id], action="StartSession")
-        try:
+            self._guard.place_new(
+                "session", [principal, session.id], action="StartSession"
+            )
             runner.start_session(
                 session,
                 content,
                 placement=None if machine is None else self._placement(direct, missing),
                 credential=credential,
             )
-        except CapacityError:
-            self.store.put_session(session.but(state=SessionState.FAILED, runner=None))
-            raise
         self._emit(
             AgentSessionStarted(
                 user=principal,
@@ -1403,8 +1466,9 @@ class AgentSessionService(ServiceBase, AgentSessions):
             max_files=self.max_prompt_files,
             max_bytes=self.max_file_bytes,
         )
+        offered = self._offered(session)
         direct_on = self._machine_ready(session)
-        turn_id = self.runner.prompt(session, blocks)
+        turn_id = self.runner.prompt(session, blocks, offered=offered)
         if direct_on is not None:
             self._audit_direct_start(principal, session, direct_on)
         self._emit(
@@ -1563,6 +1627,29 @@ class AgentSessionService(ServiceBase, AgentSessions):
             )
         return cancelled
 
+    def stop(self, session_id: str) -> Session:
+        """Stop the session's agent: its turn is cancelled, its open requests
+        close, and its place among the live agents is free when this returns.
+        The session is ``stopped``: its sandbox and its files stay, and a
+        prompt or a resume loads it again. One whose agent had no agent session
+        yet is ``failed``: nothing can load it. An agent that its owner holds
+        in a terminal goes on, and an ended session does not change. A process
+        that does not run the runner gives ``UNAVAILABLE``, as ``cancel``."""
+        session, principal = self._act("Cancel", session_id)
+        self.runner._require_loop()  # UNAVAILABLE
+        if session.state in FINAL_STATES:
+            return session
+        stopped, cancelled = self.runner.stop_agent(session, principal)
+        if cancelled:
+            self._emit(
+                AgentSessionCancelled(
+                    user=principal,
+                    actor=self._acting_account(),
+                    session_id=session_id,
+                )
+            )
+        return stopped
+
     def resume(
         self,
         session_id: str,
@@ -1591,10 +1678,11 @@ class AgentSessionService(ServiceBase, AgentSessions):
                 machine_id=session.machine_id,
                 context=current_call_context(),
             )
+        offered = self._offered(session)
         direct_on = None
         if session.state not in FINAL_STATES:
             direct_on = self._machine_ready(session)
-        state = self.runner.resume(session, credential, effort)
+        state = self.runner.resume(session, credential, effort, offered=offered)
         self._emit(
             AgentSessionResumed(
                 user=principal,

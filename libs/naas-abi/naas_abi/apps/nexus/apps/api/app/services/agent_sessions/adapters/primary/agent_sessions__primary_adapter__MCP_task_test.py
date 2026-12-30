@@ -100,8 +100,17 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     InvalidContentError,
 )
 from naas_abi_core.services.agent_session.AgentSessionService import AgentSessionService
+from naas_abi_core.services.agent_session.LoginPorts import ORGANISATION
 from naas_abi_core.services.agent_session.McpKeyPorts import WORK_TOOLS as TASK_TOOL_NAMES
+from naas_abi_core.services.agent_session.ProfilePorts import SecretSlot
 from naas_abi_core.services.agent_session.ProfileService import ProfileCatalog
+from naas_abi_core.services.agent_session.tests.own_logins import (
+    KEY_ENV,
+    LOGIN,
+    ORG_KEY,
+    add_login,
+    login_services,
+)
 from naas_abi_core.services.document.DocumentOutboxRelay import DocumentOutboxRelay
 from naas_abi_core.services.object_storage.adapters.secondary.ObjectStorageSecondaryAdapterFS import (  # noqa: E501
     ObjectStorageSecondaryAdapterFS,
@@ -298,6 +307,16 @@ def _profiles() -> ProfileCatalog:
     )
 
 
+def _login_profiles() -> ProfileCatalog:
+    """The same profile, on the organisation's key or on a login of its person's own."""
+    slot = SecretSlot(name="model_key", env=KEY_ENV, provider="fake-key", logins=(LOGIN,))
+    program = replace(FAKE_PROGRAM, env={"FAKE_ACP_WORDS": "call"}, secrets=(slot,))
+    spec = replace(FAKE_SPEC, name="Run", secrets={"model_key": ORG_KEY})
+    return ProfileCatalog(
+        programs=[program], builtins=[("run", spec)], store=ProfileStoreDocumentAdapter()
+    )
+
+
 def _app(nexus: NexusIam, agent: Any, work: Any, hub: Any) -> FastAPI:
     app = build_app(nexus, work, hub)
     app.user_middleware.clear()
@@ -317,18 +336,20 @@ def _app(nexus: NexusIam, agent: Any, work: Any, hub: Any) -> FastAPI:
 
 @pytest.fixture
 def world(request: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
-    kind = getattr(request, "param", "sqlite")
+    kind, _, logins = getattr(request, "param", "sqlite").partition("+")
     monkeypatch.setattr(AppStatus, "should_exit_event", None)
     with work_iam() as nexus, document_root(tmp_path, kind) as root, activity():
         previous = credentials.configure_iam(lambda: nexus.iam)
         bus: Any = LocalBus()
-        delivery = CredentialDeliveryInMemoryAdapter()
+        given = login_services(lambda: datetime.now(UTC)) if logins else {}
+        delivery = given.pop("credentials", None) or CredentialDeliveryInMemoryAdapter()
         agent = build_service(
             tmp_path,
             nexus,
             root,
-            profiles=_profiles(),
+            profiles=_login_profiles() if logins else _profiles(),
             credentials=delivery,
+            **given,
             mcp_keys=McpSessionKeyIAMAdapter(nexus.iam),
         )
         agent.publisher = agent.runner.publisher = LivePublisherBusAdapter(bus)
@@ -438,6 +459,33 @@ def test_a_runs_agent_moves_its_task_on_and_the_next_columns_agent_starts(world:
     assert note["author"] == "build"
     # The board's stream had the agent's note and its move, as it has a person's.
     assert any(str(task) in names(c, "task_cards") for c in board.changes(project))
+
+
+@pytest.mark.parametrize("world", ["sqlite+logins"], indirect=True)
+@pytest.mark.parametrize("on_login", [True, False], ids=["login", "key"])
+def test_the_next_agent_runs_on_what_the_one_that_moved_the_task_runs_on(
+    world: World, on_login: bool
+):
+    """With the session's real key, on the real route: its person's login, or the
+    organisation's key, also when the person has a login since."""
+
+    def add() -> str:
+        with world.as_("mia"):
+            return str(add_login(world.agent).id)
+
+    login = add() if on_login else ORGANISATION
+    _project_id, task, build = _building(world)
+    if not on_login:
+        add()
+    assert world.agent.store.get_session(build).credential == login
+
+    assert _data(world.tool(build, "task_move", stage="review"))["moved"] is True
+
+    review = world.agent.store.get_session(world.session_of(task, "review"))
+    assert (review.credential, review.owner) == (
+        login,
+        world.agent.store.get_session(build).owner,
+    )
 
 
 def test_an_sse_client_of_the_board_gets_the_agents_move(world: World):

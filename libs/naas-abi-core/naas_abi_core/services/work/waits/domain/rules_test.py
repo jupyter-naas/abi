@@ -379,6 +379,24 @@ def test_an_agent_session_that_ended_is_no_live_agent_of_the_run_that_named_it()
     assert open_waits(facts, NOW) == []
 
 
+@pytest.mark.parametrize(
+    ("status", "waited"), [("waiting", 0), ("starting", 0), ("running", 1)]
+)
+def test_an_agent_that_starts_by_itself_did_not_finish(status, waited):
+    """Its task does not wait for you, as it does once an agent that ran is idle."""
+    facts = facts_of(
+        {
+            "agents": [{"status": "idle"}],
+            "tasks": [{}],
+            "sessions": [{"status": status}],
+        }
+    )
+    [run] = facts.sessions[12]
+
+    assert run.live
+    assert len([w for w in open_waits(facts, NOW) if w.task_id == 12]) == waited
+
+
 def test_the_exited_worker_is_the_newest_run_of_the_column_that_is_no_helper_s():
     def run(run_id: str, role: str, status: str, origin: str = "started") -> RunFact:
         return RunFact(

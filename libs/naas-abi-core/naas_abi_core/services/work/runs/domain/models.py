@@ -262,6 +262,7 @@ NO_WORKFLOW = Workflow(0, "", ())
 
 
 class RunStatus(StrEnum):
+    WAITING = "waiting"  # it waits for a free place, then starts or resumes by itself
     STARTING = "starting"  # being started or resumed
     RUNNING = "running"
     NEEDS_YOU = "needs_you"  # stopped at a prompt before getting its brief
@@ -271,7 +272,12 @@ class RunStatus(StrEnum):
 
     @property
     def live(self) -> bool:
-        return self in (RunStatus.STARTING, RunStatus.RUNNING, RunStatus.NEEDS_YOU)
+        return self in (
+            RunStatus.WAITING,
+            RunStatus.STARTING,
+            RunStatus.RUNNING,
+            RunStatus.NEEDS_YOU,
+        )
 
 
 class Origin(StrEnum):
@@ -295,6 +301,87 @@ class StopDue:
     kind: StopKind
     reason: str
     stamp: str = ""
+
+
+class TellKind(StrEnum):
+    """What a resumed session is told."""
+
+    BACK = "back"  # its task entered its column: the notes since then, and what to do again
+    WORKFLOW = "workflow"  # its task follows another workflow
+    LANDING = "landing"  # why the task's landing failed
+    MISSED = "missed"  # what happened since it stopped
+
+
+@dataclass(frozen=True)
+class Tell:
+    """What a resumed session is told, as data: its text is made at each try of the resume, so that it holds the notes
+    written while the resume waited. For `BACK`: the column the task entered (`stage`), the one it came from (`previous`),
+    and when it entered that one (`since`)."""
+
+    kind: TellKind
+    stage: str = ""
+    previous: str = ""
+    since: datetime | None = None
+
+
+@dataclass(frozen=True)
+class RunEnd:
+    """How a run had ended before its resume: what it goes back to when the resume does not take place."""
+
+    status: RunStatus
+    ended_at: datetime | None = None
+    end_reason: str | None = None
+    reminded_at: datetime | None = None
+    error: str | None = None
+    asked_at: datetime | None = None
+    person: str | None = None
+
+
+@dataclass(frozen=True)
+class Asker:
+    """Who asked for a start that waits, as the agent session service tells them apart (`Runs.asker`): the run's person
+    themselves, with the kinds of login of their own that could run it then, or the `account` of their coordinator.
+    `login`: the login that the session of the task's agent runs on, when a move of that agent asked for it: a login of
+    the run's person, by its id."""
+
+    logins: tuple[str, ...] = ()
+    account: str | None = None
+    account_name: str | None = None
+    login: str | None = None
+
+
+@dataclass(frozen=True)
+class Caller:
+    """What a call may do less than its person, for a start made later for that call (`Acting.caller`): `account`, the
+    id of the service account that made it for them, and its `name`. A coordinator's account may do less than its
+    person. None: the person themselves, or a first-party service for them."""
+
+    account: str | None = None
+    name: str | None = None
+
+
+@dataclass(frozen=True)
+class PlaceWait:
+    """The wait of a start or a resume for a free place (`places.StartQueue`). The run has it until it starts, fails or
+    ends: also during a try, when its status is `STARTING`."""
+
+    since: datetime  # when it was asked for: its position in the queue
+    stage: str  # the task's column then: the wait is over once the task leaves it
+    # The work service started it by itself for the task's stay in the column: no person asked for it.
+    entry: bool = False
+    # How many starts are ahead of it.
+    ahead: int = 0
+    # Its start call is made, and its result is not recorded yet.
+    calling: bool = False
+    # For a resume: what its session is told, and how the run had ended.
+    tell: Tell | None = None
+    end: RunEnd | None = None
+    # Who asked for it: it starts as that call would have started it. None: an agent of the task on the organisation's
+    # key, or the service.
+    asker: Asker | None = None
+    # Which call asked for it: each try has that call's limits. None: not known (it could not be read), so no try
+    # starts anything.
+    caller: Caller | None = None
 
 
 @dataclass(frozen=True)
@@ -355,6 +442,8 @@ class Run:
     # The principal id of the person it starts for, recorded with `secret_keys` just before the start call. None: no
     # start call was made, or a run stored before the field.
     person: str | None = None
+    # Its wait for a free place, while it waits (and `person` is then whom it will start for).
+    wait: PlaceWait | None = None
     # Whether its session cloned a repository of the project, so its work may be on a branch there. It follows the start
     # as `secret_keys` does: what the start would do from just before the start call, then what it did, and False once it
     # is refused. None: no start call was made, or a run stored before the field (`builds.cloned` reads it).
@@ -366,6 +455,21 @@ class Run:
     @property
     def live(self) -> bool:
         return self.status.live
+
+    @property
+    def shown(self) -> RunStatus:
+        """Its status as people and agents see it: a run that waits for a place still waits while a try is made."""
+        return RunStatus.WAITING if self.wait is not None else self.status
+
+    @property
+    def ahead(self) -> int | None:
+        """How many starts are ahead of it, while it waits for a free place."""
+        return self.wait.ahead if self.wait is not None else None
+
+    @property
+    def not_begun(self) -> bool:
+        """A first start that waits for a place: it has no session and no branch."""
+        return self.wait is not None and self.session_id is None
 
     @property
     def phase(self) -> Phase:
@@ -428,6 +532,9 @@ class SessionStart:
     setup: str = ""  # the project's setup, run once in a new checkout
     organisation_id: str | None = None  # an organisation coordinator's scope
     on_behalf_of: str | None = None  # the principal id a Master runs for
+    asker: Asker | None = None  # of a start that waited (`PlaceWait.asker`)
+    # A start by hand that waited: its person's right to start runs on the task is read again before it.
+    ask_right: bool = False
 
 
 @dataclass(frozen=True)
@@ -1396,6 +1503,16 @@ class SessionFailed(RunError):
         self.made_from = made_from
 
 
+class NoPlace(SessionFailed):
+    """The engine runs as many live agents as it may: nothing was started or resumed. The same call works once an agent
+    gives its place back."""
+
+
+class NotAsked(SessionFailed):
+    """The work service could not read what the call needs, so it did not make it: nothing was done, and this says
+    nothing about the session."""
+
+
 class SessionBlocked(SessionFailed):
     """The agent session waits for an answer to a request: it takes no prompt until someone answers it."""
 
@@ -1416,14 +1533,23 @@ CONVERSATION_LOST = "conversation_lost"
 SANDBOX_REPLACED = "replaced"
 
 
+# The code of a session whose resume failed: it stays stopped, and can be resumed again.
+RESUME_FAILED = "resume_failed"
+# The codes of a start that found no login or key it may run on, or that the workspace's offer refused. Not
+# `usage_limit`: that session goes on by itself at the reset.
+REFUSED_STARTS = LASTING_FAILURES | {"login_not_in_person", "offer_refused"}
+
+
 @dataclass(frozen=True)
 class SessionFailure:
     """Why an agent session failed or stopped, as the agent session service said it: its text, its code and, for a lost
-    conversation, what it says of its sandbox (`replaced`, `kept`)."""
+    conversation, what it says of its sandbox (`replaced`, `kept`). `at_start`: its agent did not come up (a login can
+    be refused to an agent that runs, too)."""
 
     reason: str | None = None
     code: str | None = None
     sandbox: str | None = None
+    at_start: bool = False
 
     @property
     def lost(self) -> bool:
@@ -1435,6 +1561,15 @@ class SessionFailure:
         """The sandbox that held the lost conversation is gone, and an empty one took its place. False in doubt: files
         that were not pushed may still be in it."""
         return self.lost and self.sandbox == SANDBOX_REPLACED
+
+    @property
+    def not_resumed(self) -> bool:
+        """The resume of an ended session did not bring its agent back."""
+        return (
+            self.lost
+            or self.code == RESUME_FAILED
+            or (self.at_start and self.code in REFUSED_STARTS)
+        )
 
     @property
     def said(self) -> str:
@@ -1450,6 +1585,11 @@ class SessionFailure:
 class SessionUnavailable(SessionFailed):
     """The agent session service does not serve the call here now (this process runs no agent): nothing was done, and
     the same call may work shortly."""
+
+
+class OfferNotRead(SessionUnavailable):
+    """The service could not read the offer of this one workspace, or whether the person may use agent sessions there:
+    nothing was done. A call for another workspace may work now."""
 
 
 class NoChanges(RunRefused):
