@@ -17,7 +17,9 @@ wherever they are. It runs with none of the commands a repository can configure:
   These go through git's environment (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>`, `GIT_CONFIG_VALUE_<n>`), which keeps
   each key apart from its value: a filter's name may hold a `=`, where `-c` would split it.
 
-**A write** is a request that its approver approved (`by`): it runs once, with `core.fsmonitor=false`.
+**A write** is a request that its approver approved (`by`): it runs once, with `core.fsmonitor=false`. Its commits name
+the sandbox's owner (`Sandboxes.identity`, git's own variables), whatever name the repository's or the sandbox's
+configuration holds. It does not run while that name can't be read.
 
 Nothing waits for a person: no editor, no credential prompt, no pager. What git prints is cut at `budget` characters
 each (`GitResult.truncated`); the Master's domain hides the credentials in it. A run past `GitRun.timeout` is killed
@@ -104,6 +106,12 @@ class Sandboxes(Protocol):
         it can't be read now."""
         ...
 
+    async def identity(self, sandbox: Sandbox) -> Mapping[str, str]:
+        """git's variables that name the sandbox's owner, the Master's person, as the author and the committer of
+        what a write commits. Raises GitUnavailable when they can't be read now, PlaceRefused when the person has no
+        email. Empty when there is nobody to name (no IAM)."""
+        ...
+
     async def open_process(
         self, sandbox: Sandbox, argv: Sequence[str], env: Mapping[str, str]
     ) -> Any:
@@ -145,6 +153,8 @@ class SandboxMasterGit:
             await self._work_tree(sandbox, label)
             env.update(READ_ENV)
             env.update(_environment((*READ_ONLY, *await self._filters(sandbox, label))))
+        else:
+            env.update(await self._sandboxes.identity(sandbox))
         argv = ("git", *_dash_c(config), *run.argv)
         ran = await self._run(sandbox, argv, env, run.timeout, label)
         return GitResult(

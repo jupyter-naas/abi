@@ -38,6 +38,7 @@ if TYPE_CHECKING:
         AccessRequest,
         AccessRequestPage,
     )
+    from naas_abi_core.services.agent_session.git_identity import GitIdentity
     from naas_abi_core.services.agent_session.LoginPorts import Logins
     from naas_abi_core.services.agent_session.MachinePorts import Machines
     from naas_abi_core.services.agent_session.ProfilePorts import (
@@ -508,12 +509,12 @@ class Profile:
     terminal: tuple[str, ...] = ()
     terminal_env: dict[str, str] = field(default_factory=dict)
     # The ACP ``_meta`` its program takes in ``session/new`` and
-    # ``session/load`` besides the prompt's: the program's ``tools_meta``, for
-    # a profile that names a work tool group (no permission request for ABI's
-    # own tools). No secret: checked at load.
+    # ``session/load`` besides the prompt's: the program's ``session_meta``, with
+    # its ``tools_meta`` for a profile that names a work tool group (no
+    # permission request for ABI's own tools). No secret: checked at load.
     meta: dict[str, Any] = field(default_factory=dict)
     # The same, in place of ``meta``, for a session with the Work tools of its
-    # own task (a work's run): the program's ``task_tools_meta``.
+    # own task (a work's run): ``session_meta`` with ``task_tools_meta``.
     task_meta: dict[str, Any] = field(default_factory=dict)
     # The effort to set at each start of the agent (the start's, else the
     # profile's); None: the program keeps its own default.
@@ -1478,6 +1479,9 @@ class SessionSandboxes(ABC):
 
     * ``ensure``: find or make the session's sandbox, with the clone of its
       repository on its branch. Safe to repeat.
+    * ``set_git_identity``: name the session's owner in the git configuration
+      of its sandbox. The runner calls it at each start of the agent, once
+      ``ensure`` returned.
     * ``delete``: delete it (close, a failed start): by the session's
       ``environment_id``, or, when none is recorded (``ensure`` failed or was
       cancelled), the sandbox that ``ensure`` makes for it. Safe to repeat.
@@ -1492,6 +1496,10 @@ class SessionSandboxes(ABC):
 
     @abstractmethod
     def ensure(self, session: Session) -> SessionSandbox: ...
+
+    def set_git_identity(self, session: Session, identity: GitIdentity) -> None:
+        """Nothing for a backend with no git configuration of its own: the
+        launch's environment names the owner already."""
 
     @abstractmethod
     def delete(self, session: Session) -> None: ...

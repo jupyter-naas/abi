@@ -37,6 +37,12 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     ServiceNotRunningError,
     SessionNotFoundError,
 )
+from naas_abi_core.services.agent_session.git_identity import (
+    GitIdentityNotReadError,
+    GitIdentityReader,
+    NoGitIdentityError,
+    read_git_identity,
+)
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     repository_folder,
 )
@@ -79,13 +85,21 @@ OTHER_CLONE = "The Master's sandbox holds another clone than the home project's 
 NO_SANDBOXES = "This engine runs no sandboxes: the Masters' git needs the coding environment service."
 UNAVAILABLE = "The agent sessions can't be read now: try again soon."
 REFUSED = "IAM refused git in {label}: {why}"
+NO_NAME = (
+    "The name and email of the sandbox's person, which a commit carries, can't be read now: git didn't run, try again "
+    "soon."
+)
+
+# The seconds between the tries of a read of that name: its approver waits for the answer.
+IDENTITY_WAITS = (0.5, 1.0, 2.0)
 
 
 class AgentSessionSandboxes:
     """`Sandboxes` of the organisation of `scope`. `home()`: the home project, as (workspace, project id); None while
     none is chosen. `masters()`: the live Masters' agent sessions, by session id. `sessions`: the `agent_session`
     service (sync, called in a worker thread). `environments()`: the `coding_environment` service, in process; None
-    where this engine runs no sandboxes."""
+    where this engine runs no sandboxes. `person()`: the git name and email of a person, from IAM; None for nobody to
+    name."""
 
     def __init__(
         self,
@@ -94,12 +108,14 @@ class AgentSessionSandboxes:
         masters: Callable[[], Mapping[str, Any]],
         sessions: Any,
         environments: Callable[[], Any | None],
+        person: GitIdentityReader,
     ) -> None:
         self._scope = scope
         self._home = home
         self._masters = masters
         self._sessions = sessions
         self._environments = environments
+        self._person = person
 
     async def sandbox(self, place: Place, *, by: Actor | None = None) -> Sandbox:
         if place.task_id is None:
@@ -180,6 +196,17 @@ class AgentSessionSandboxes:
                 else "the Master's sandbox"
             )
             raise PlaceRefused(REFUSED.format(label=what, why=denied)) from None
+
+    async def identity(self, sandbox: Sandbox) -> Mapping[str, str]:
+        try:
+            person = await read_git_identity(
+                self._person, sandbox.owner, IDENTITY_WAITS
+            )
+        except NoGitIdentityError as refused:
+            raise PlaceRefused(str(refused)) from None
+        except GitIdentityNotReadError:
+            raise GitUnavailable(NO_NAME) from None
+        return {} if person is None else person.environment()
 
     async def open_process(
         self, sandbox: Sandbox, argv: Sequence[str], env: Mapping[str, str]

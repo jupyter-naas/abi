@@ -6,11 +6,13 @@ import pytest
 from naas_abi_core.services.work.runs.adapters.secondary.workflow_view import seeded
 from naas_abi_core.services.work.runs.domain.briefs import (
     ATTACH_ASK,
+    COMMIT_AS_ME,
     COORDINATOR_COMMANDS,
     FROM_COORDINATOR,
     NEW_TASKS,
     NOTES_FIRST,
     OPERATIONS_ARE_TOOLS,
+    PUSH_ASK,
     SCREENSHOTS,
     Changes,
     CoordinatorCommand,
@@ -3640,6 +3642,20 @@ def test_a_builder_of_a_project_with_no_repository_is_asked_for_no_push():
     brief = build_brief(TASK, "work/12-x", BUILDING)
 
     assert "Commit your work on this branch." in brief and "git push" not in brief
+
+
+def test_each_brief_that_leads_to_a_commit_asks_for_the_person_s_name_alone():
+    asked = [
+        build_brief(TASK, "work/12-x", BUILDING),
+        build_brief(TASK, "work/12-x", dataclasses.replace(BUILDING, clone=True)),
+        folder_build_brief(TASK, BUILDING),
+        PUSH_ASK,  # a builder resumed on work that was sent back
+    ]
+
+    for brief in asked:
+        assert brief.count(COMMIT_AS_ME) == 1
+    assert "don't change git's user" in COMMIT_AS_ME
+    assert "no co-author line" in COMMIT_AS_ME and "AI tool" in COMMIT_AS_ME
 
 
 def test_a_reviewer_with_a_clone_reads_the_branch_as_it_was_pushed():

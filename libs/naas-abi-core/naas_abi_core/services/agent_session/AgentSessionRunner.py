@@ -49,6 +49,7 @@ from collections.abc import (
     Coroutine,
     Iterable,
     Iterator,
+    Mapping,
     Sequence,
 )
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -164,6 +165,12 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     WaitNotifier,
     asked_settings,
 )
+from naas_abi_core.services.agent_session.git_identity import (
+    READ_WAITS,
+    GitIdentity,
+    GitIdentityReader,
+    read_git_identity,
+)
 from naas_abi_core.services.agent_session.LoginPorts import (
     OUT_UNKNOWN_SECONDS,
     USAGE_WATCH_SECONDS,
@@ -262,6 +269,8 @@ class RunnerSettings:
     # A person's files: the size of one, and the links of one prompt.
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES
     max_prompt_files: int = DEFAULT_MAX_PROMPT_FILES
+    # The seconds between the tries of a read of the owner's git name that failed.
+    git_identity_waits: tuple[float, ...] = READ_WAITS
 
 
 # The code of ACP's "Resource not found": an agent's answer to a
@@ -794,6 +803,7 @@ class AcpRunner:
         sandboxes: SessionSandboxes | None = None,
         mcp_keys: McpSessionKey | None = None,
         mcp_url: str | None = None,
+        git_identity: GitIdentityReader | None = None,
     ) -> None:
         self.store, self.transport, self.publisher = store, transport, publisher
         self.waits, self.profiles, self.clock, self.ids = waits, profiles, clock, ids
@@ -808,6 +818,9 @@ class AcpRunner:
         # ABI's MCP route, and the keys an agent calls it with.
         self.mcp_keys = mcp_keys
         self.mcp_url = mcp_url
+        # The git name and email of a session's owner, read at each start of an
+        # agent. None: no agent gets one.
+        self.git_identity = git_identity
         # The choice of each agent's credential (the organisation's key or its
         # owner's own login); None: every agent runs on the organisation's key.
         self.session_credentials: SessionCredentials | None = None
@@ -2092,11 +2105,13 @@ class AcpRunner:
             )
             if live.effort_choice is not None:
                 profile = _with_effort(profile, live.effort_choice)
-            # Its credential before its sandbox: a refusal makes none.
+            # Whom its commits name, then its credential, before its sandbox: a
+            # refusal makes none.
+            identity = await self._git_identity_of(session)
             await self._choose_credential(live, profile)
             # The session's sandbox first: its credentials go to it.
             launch_placement = dict(profile.placement)
-            launch_placement.update(await self._sandbox_for(live))
+            launch_placement.update(await self._sandbox_for(live, identity))
             live.launch_placement = dict(launch_placement)
             secret_env = await self._credentials_for(live, profile)
             mcp_servers = await self._mcp_servers(live, profile)
@@ -2104,7 +2119,7 @@ class AcpRunner:
                 LaunchSpec(
                     command=profile.command,
                     args=profile.args,
-                    env=dict(profile.env),
+                    env=_launch_env(profile.env, identity),
                     cwd=profile.cwd,
                     placement=launch_placement,
                     owner=session.owner,
@@ -2403,10 +2418,25 @@ class AcpRunner:
         elif credential is not None and live.session.credential != credential.ref:
             self._save(live, credential=credential.ref)
 
-    async def _sandbox_for(self, live: _Live) -> dict[str, str]:
+    async def _git_identity_of(self, session: Session) -> GitIdentity | None:
+        """Whom the commits of the session's agent name: its owner, as IAM knows
+        them now. A read that fails is tried again, then refuses the start
+        (``git_identity``). None in direct mode: the agent runs as the person on
+        their own machine, with their own git settings."""
+        if self.git_identity is None or session.direct:
+            return None
+        return await read_git_identity(
+            self.git_identity, session.owner, self.settings.git_identity_waits
+        )
+
+    async def _sandbox_for(
+        self, live: _Live, identity: GitIdentity | None
+    ) -> dict[str, str]:
         """The session's sandbox (``SessionSandboxes.ensure``), found or made for
         its owner, and recorded on the session: the launch placement of its
-        agent. None for a session on an enrolled machine, or with no sandboxes."""
+        agent. Its git configuration names ``identity``, in a sandbox that was
+        there already too. None for a session on an enrolled machine, or with no
+        sandboxes."""
         session = live.session
         if self.sandboxes is None or session.machine_id:
             return {}
@@ -2414,6 +2444,10 @@ class AcpRunner:
         if live.session.environment_id != sandbox.environment_id:
             self._save(live, environment_id=sandbox.environment_id)
         live.sandbox_created_at = sandbox.created_at
+        if identity is not None:
+            await asyncio.to_thread(
+                self.sandboxes.set_git_identity, live.session, identity
+            )
         return {
             PLACEMENT_ENVIRONMENT: sandbox.environment_id,
             PLACEMENT_WORKDIR: sandbox.workdir,
@@ -4511,11 +4545,12 @@ class AcpRunner:
             pending = session.import_mark
             profile = session.profile
             assert profile is not None  # checked by take_over
+            identity = await self._git_identity_of(session)
             placement = dict(profile.placement)
-            placement.update(await self._sandbox_for(live))
+            placement.update(await self._sandbox_for(live, identity))
             live.launch_placement = dict(placement)  # a file goes there too
             secret_env = await self._credentials_for(live, profile)
-            updates = await self._replay(live, profile, placement, secret_env)
+            updates = await self._replay(live, profile, placement, secret_env, identity)
             if pending is not None:
                 # The TUI of an earlier takeover, given back by an engine stop:
                 # its turns first, from the same replay.
@@ -4523,7 +4558,9 @@ class AcpRunner:
                 pending = None
             self._save(live, import_mark=import_mark_of(updates))
             connection = await self._open(
-                self._terminal_spec(live.session, profile, placement, secret_env),
+                self._terminal_spec(
+                    live.session, profile, placement, secret_env, identity
+                ),
                 terminal=TERMINAL_SIZE,
             )
             live.connection = connection
@@ -4617,6 +4654,7 @@ class AcpRunner:
         profile: Profile,
         placement: dict[str, str],
         secret_env: dict[str, str],
+        identity: GitIdentity | None,
     ) -> list[Any]:
         """The history as ``session/load`` replays it, from a short ACP
         process of the program (no ABI tools, nothing written)."""
@@ -4628,7 +4666,7 @@ class AcpRunner:
             LaunchSpec(
                 command=profile.command,
                 args=profile.args,
-                env=dict(profile.env),
+                env=_launch_env(profile.env, identity),
                 cwd=profile.cwd,
                 placement=placement,
                 owner=session.owner,
@@ -4677,6 +4715,7 @@ class AcpRunner:
         profile: Profile,
         placement: dict[str, str],
         secret_env: dict[str, str],
+        identity: GitIdentity | None = None,
     ) -> LaunchSpec:
         """The TUI's launch: the profile's ``terminal`` with the ACP session
         id, the program's environment and the TUI's first-run settings."""
@@ -4692,7 +4731,7 @@ class AcpRunner:
         return LaunchSpec(
             command=argv[0],
             args=tuple(argv[1:]),
-            env={**profile.env, **profile.terminal_env},
+            env=_launch_env({**profile.env, **profile.terminal_env}, identity),
             cwd=profile.cwd,
             placement=placement,
             owner=session.owner,
@@ -5024,6 +5063,12 @@ def _with_effort(profile: Profile, effort: str) -> Profile:
     """The session's copy with a resume's effort; empty: the profile's own, as
     a start with none."""
     return replace(profile, effort=effort or profile.own_effort)
+
+
+def _launch_env(env: Mapping[str, str], identity: GitIdentity | None) -> dict[str, str]:
+    """The environment of an agent's launch: the program's and the profile's
+    ``env``, then git's variables for its owner, which nothing in it changes."""
+    return {**env, **(identity.environment() if identity is not None else {})}
 
 
 def _prompt_meta(profile: Profile, session: Session) -> dict[str, Any]:

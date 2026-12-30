@@ -193,6 +193,12 @@ class Program:
     # trust) and in the same mode rules. Empty: no takeover.
     terminal: tuple[str, ...] = ()
     terminal_env: Mapping[str, str] = field(default_factory=dict)
+    # The ACP ``_meta`` (in ``session/new`` and ``session/load``) of every
+    # session of the program, under ``tools_meta`` or ``task_tools_meta``, which
+    # win. Claude Code's holds the setting that adds no co-author line to a commit
+    # and no tool's name to a pull request: ``{"claudeCode": {"options":
+    # {"settings": {"attribution": {"commit": "", "pr": ""}}}}}``.
+    session_meta: Mapping[str, Any] = field(default_factory=dict)
     # The ACP ``_meta`` (in ``session/new`` and ``session/load``) that lets the
     # agent call ABI's own MCP tools (the server ``abi``) with no permission
     # request, every other tool still asking. Only a profile that names a tool
@@ -270,6 +276,7 @@ def check_program(program: Program) -> None:
     if program.mcp_timeout_ms is not None and program.mcp_timeout_ms < 1:
         raise ValueError(f"{where}: mcp_timeout_ms is positive")
     check_terminal(program.terminal, program.terminal_env, where)
+    check_tools_meta(program.session_meta, where, "session_meta")
     check_tools_meta(program.tools_meta, where)
     check_tools_meta(program.task_tools_meta, where, "task_tools_meta")
 
@@ -293,7 +300,7 @@ RESERVED_META_KEYS = (
 def check_tools_meta(
     meta: Mapping[str, Any], where: str, setting: str = "tools_meta"
 ) -> None:
-    """A program's ``tools_meta`` (or ``task_tools_meta``): a JSON object of at most ``MAX_TOOLS_META``
+    """A program's ``session_meta``, ``tools_meta`` or ``task_tools_meta``: a JSON object of at most ``MAX_TOOLS_META``
     bytes, with no value that looks like a secret and no key of
     ``RESERVED_META_KEYS`` at its top level."""
     try:
@@ -630,6 +637,20 @@ def _set_key(config: dict[str, Any], path: str, value: Any) -> None:
     node[last] = value
 
 
+def _merged(under: Mapping[str, Any], over: Mapping[str, Any]) -> dict[str, Any]:
+    """A deep copy of ``under`` with ``over`` on it: objects are merged key by
+    key, any other value of ``over`` wins."""
+    merged: dict[str, Any] = json.loads(json.dumps(under))
+    for key, value in over.items():
+        held = merged.get(key)
+        merged[key] = (
+            _merged(held, value)
+            if isinstance(held, dict) and isinstance(value, Mapping)
+            else json.loads(json.dumps(value))
+        )
+    return merged
+
+
 def resolve(profile: AgentProfile, program: Program) -> Profile:
     """The ``Profile`` the runner starts: the program's command and image, its
     environment defaults, then the profile's allowed values, then the model
@@ -690,12 +711,11 @@ def resolve(profile: AgentProfile, program: Program) -> Profile:
         version=profile.version,
         terminal=tuple(program.terminal),
         terminal_env=dict(program.terminal_env),
-        meta=(
-            json.loads(json.dumps(program.tools_meta))  # a deep copy
-            if any(t in TOOL_GROUPS for t in spec.tools)
-            else {}
+        meta=_merged(
+            program.session_meta,
+            program.tools_meta if any(t in TOOL_GROUPS for t in spec.tools) else {},
         ),
-        task_meta=json.loads(json.dumps(program.task_tools_meta)),
+        task_meta=_merged(program.session_meta, program.task_tools_meta),
         effort=spec.effort,
         own_effort=spec.effort,
         program_name=program.name or program.id,

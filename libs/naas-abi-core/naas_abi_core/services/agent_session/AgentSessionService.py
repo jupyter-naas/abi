@@ -79,6 +79,7 @@ from naas_abi_core.services.agent_session.AgentSessionRunner import (
     AcpRunner,
     RunnerSettings,
 )
+from naas_abi_core.services.agent_session.git_identity import identity_in_iam
 from naas_abi_core.services.agent_session.iam_catalog import CATALOG
 from naas_abi_core.services.agent_session.LoginPorts import (
     LoginSealer,
@@ -526,6 +527,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
             sandboxes=sandboxes,
             mcp_keys=mcp_keys,
             mcp_url=mcp_url,
+            git_identity=lambda person: identity_in_iam(self._guard.iam, person),
         )
         self._guard = ServiceGuard.of(CATALOG, self)
         self.profile_ops = ProfileService(
