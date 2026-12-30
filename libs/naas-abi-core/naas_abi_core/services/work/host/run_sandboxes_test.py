@@ -19,15 +19,16 @@ from naas_abi_core.engine.call_context import current_call_context
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     PHASE_RUNNING,
     PHASE_STOPPED,
+    NotAloneError,
     WorkspaceNotFoundError,
 )
 from naas_abi_core.services.work.host.run_sandboxes import (
-    FREEZE,
-    THAW,
+    ALONE,
     EngineRunSandboxes,
 )
 from naas_abi_core.services.work.runs.domain.models import (
     Look,
+    PushUnsafe,
     SandboxUnread,
     TakeOverRefused,
     Taker,
@@ -88,7 +89,8 @@ class Environments:
         self.gone = False
         self.grants = {"login", "key"}
         self.git: str | None = "ada"
-        self.freeze_hangs = False
+        self.alone = True  # nothing else runs in it once it is held
+        self.old = False  # made before ABI chose its main process
         self.woken = False
         self.did: list[str] = []
         self.fails: dict[str, int] = {}  # how many times each operation still fails
@@ -131,6 +133,14 @@ class Environments:
         if woken and idle():
             self.stop(workspace_id=workspace_id)
 
+    def hold(self, *, workspace_id: str) -> None:
+        if self.old:
+            raise NotAloneError("it starts files of its owner")
+        self._does("hold")
+
+    def release(self, *, workspace_id: str) -> None:
+        self._does("release")
+
     def wait_until_ready(self, *, workspace_id: str, timeout_seconds: float) -> None:
         self._does("ready")
 
@@ -162,13 +172,9 @@ class Environments:
     ) -> Process:
         self._does("process")
         script = argv[2]
-        if script in (FREEZE, THAW):
-            self.did.append("freeze" if script == FREEZE else "thaw")
-            if script == FREEZE and self.freeze_hangs:
-                raise ConnectionError("the freeze did not end")
-            argv = ["/bin/true"]
-        else:
-            assert "kill" not in script, "it would stop this machine's processes"
+        if script == ALONE:  # not of this machine's processes
+            self.did.append("alone")
+            argv = ["/bin/true"] if self.alone else ["/bin/false"]
         return Process(
             await asyncio.create_subprocess_exec(
                 *argv,
@@ -408,21 +414,47 @@ async def test_a_sandbox_with_no_clone_is_work(box):
     assert await box.sandboxes.look("s1") == Look(("its work folder",), clone=False)
 
 
-async def test_a_freeze_that_does_not_end_is_undone(box):
-    """Some processes may be frozen already: they go on, no credential comes in, and nothing is pushed."""
-    (box.clone / "one.txt").write_text("one\n")
-    box.environments.freeze_hangs = True
+async def test_no_credential_comes_in_beside_another_process(box):
+    changed(box.clone)
+    box.environments.alone = False
     with pytest.raises(SandboxUnread):
-        await box.sandboxes.save_on_branch("s1", BRANCH, ADMIN, "Save it")
+        await saved(box)
     did = box.environments.did
-    assert did.index("freeze") < did.index("thaw")
-    assert "lend" not in did
+    assert "lend" not in did and did[-1] == "release"
     assert await box.head(REPOSITORY, BRANCH) is None
 
 
-@pytest.mark.parametrize("refuses", [False, True])
-def test_the_freeze_stops_every_process_but_those_that_started_it(tmp_path, refuses):
-    """On a made-up `/proc`, with a `kill` that only writes there: never the processes of this machine."""
+async def test_a_sandbox_that_starts_files_of_its_person_gets_no_credential(box):
+    changed(box.clone)
+    box.environments.old = True
+    with pytest.raises(PushUnsafe):
+        await saved(box)
+    assert not {"hold", "lend"} & set(box.environments.did)
+    assert await box.head(REPOSITORY, BRANCH) is None
+
+
+async def test_a_sandbox_that_is_not_held_gets_no_credential(box):
+    changed(box.clone)
+    box.environments.fails["hold"] = 1
+    with pytest.raises(SandboxUnread):
+        await saved(box)
+    assert "lend" not in box.environments.did
+
+
+@pytest.mark.parametrize(
+    ("others", "alone"),
+    [
+        ({}, True),
+        ({60: (1, "S")}, True),  # the main process
+        ({60: (1, "S"), 61: (60, "S")}, False),
+        ({60: (1, "S"), 70: (1, "S")}, False),
+        ({60: (1, "S"), 70: (1, "T")}, False),  # stopped: it can wake
+        ({60: (1, "S"), 70: (1, "Z")}, False),  # its other threads can still run
+        ({70: (60, "S")}, False),
+    ],
+)
+def test_whether_a_sandbox_is_alone(tmp_path, others, alone):
+    """On a made-up `/proc`: never the processes of this machine."""
     proc = tmp_path / "proc"
 
     def process(pid: int, parent: int, state: str = "S", name: str = "sh") -> None:
@@ -430,32 +462,21 @@ def test_the_freeze_stops_every_process_but_those_that_started_it(tmp_path, refu
         (proc / str(pid) / "stat").write_text(f"{pid} ({name}) {state} {parent} 1 1\n")
 
     process(1, 0, name="runtime")
-    process(40, 1, name="wrapper of this very command")
+    process(40, 1, name="a :) wrapper (1) S 9")  # a name is the process's own
     process(41, 40, name="its guard")
-    process(50, 1, name="a :) loop (1) S 40")  # a name is the process's own
-    process(51, 50, state="R")
-    process(52, 1, state="T")
-    process(53, 1, state="Z")
-    script = f"""
-kill() {{
-  [ "$1" = -STOP ] || exit 9
-  {"return 1" if refuses else ""}
-  sed -i 's/\\(.*) \\)[SR]/\\1T/' "{proc}/$2/stat"; echo "$2"
-}}
-mkdir "{proc}/$$"; echo "$$ (sh) R 40 1 1" > "{proc}/$$/stat"
-""" + FREEZE.replace("/proc", str(proc))
+    process(42, 41, name="sleep")
+    for pid, (parent, state) in others.items():
+        process(pid, parent, state)
+    script = f'''mkdir "{proc}/$$"; echo "$$ (sh) R 40 1 1" > "{proc}/$$/stat"
+''' + ALONE.replace("/proc", str(proc))
     ran = subprocess.run(
-        ["/bin/sh", "-c", script],
+        ["/bin/sh", "-c", script, "abi-work", "0"],
         capture_output=True,
         text=True,
         timeout=60,
         check=False,
     )
-    if refuses:
-        assert ran.returncode == 5
-        return
-    assert (ran.returncode, ran.stderr) == (0, "")
-    assert sorted(map(int, ran.stdout.split())) == [41, 50, 51]
+    assert (ran.returncode, ran.stderr) == (0 if alone else 6, "")
 
 
 async def test_whether_there_is_a_sandbox_is_read_without_a_start(box):
@@ -572,9 +593,9 @@ async def test_a_save_puts_commits_and_files_on_the_branch_as_the_admin(box):
     ]
     assert git(box.clone, "status", "--porcelain") == before
     assert box.forge_users == [("root", REPOSITORY)]
-    # The admin's credential was there for the push alone, with every other process stopped.
-    did = [d for d in box.environments.did if d in ("freeze", "lend", "thaw")]
-    assert did == ["freeze", "freeze", "lend", "thaw"] and box.environments.git is None
+    # The admin's credential was there for the push alone, with no other process alive.
+    did = [d for d in box.environments.did if d in ("hold", "alone", "lend", "release")]
+    assert did == ["hold", "alone", "lend", "release"] and box.environments.git is None
 
 
 async def test_a_save_runs_nothing_of_the_clone(box):
@@ -695,7 +716,7 @@ async def test_a_save_leaves_no_copy_in_the_sandbox(box, monkeypatch):
     box.environments.fails["lend"] = 1
     with pytest.raises(SandboxUnread):
         await saved(box)
-    assert not folder.exists() and box.environments.did[-1] == "thaw"
+    assert not folder.exists() and box.environments.did[-1] == "release"
 
 
 async def test_a_push_the_forge_refuses_says_why(box):
@@ -782,7 +803,7 @@ async def test_a_commit_needs_the_admin_s_email(box):
     nameless = Taker("root", "Root Admin", "")
     with pytest.raises(TakeOverRefused, match="needs your email"):
         await box.sandboxes.save_on_branch("s1", BRANCH, nameless, "Save the work")
-    assert "freeze" not in box.environments.did
+    assert "hold" not in box.environments.did
     assert (await box.sandboxes.save_as_archive("s1", 10_000_000)).archive
 
 
@@ -794,7 +815,7 @@ async def test_the_admin_s_credential_goes_when_the_push_fails(box):
     with pytest.raises(SandboxUnread):
         await box.sandboxes.save_on_branch("s1", BRANCH, ADMIN, "Save the work")
     assert box.environments.git is None
-    assert box.environments.did[-1] == "thaw"
+    assert box.environments.did[-1] == "release"
 
 
 async def test_the_work_folder_is_saved_without_what_is_the_agent_s(box):

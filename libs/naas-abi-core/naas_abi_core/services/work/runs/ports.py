@@ -176,11 +176,12 @@ class RunSandboxes(Protocol):
         self, session_id: str, branch: str, taker: Taker, message: str
     ) -> Taken:
         """Saves the work of the clone, files not committed too, on `branch` at the forge, as the taker, and reads it
-        there again. It never replaces what the branch has. Raises TakeOverRefused."""
+        there again. It never replaces what the branch has. Raises TakeOverRefused, and PushUnsafe when the push would
+        put the taker's credential beside programs of the sandbox's person: nothing was done then."""
         ...
 
     async def save_as_archive(self, session_id: str, limit: int) -> Taken:
-        """The work folder of a sandbox with no clone, as a `tar.gz` of `limit` bytes at most: without the agent's own
+        """The work folder of a sandbox, for one with no clone or whose work can't be pushed safely, as a `tar.gz` of `limit` bytes at most: without the agent's own
         folders (its settings, its chat, its logins). Raises TakeOverRefused."""
         ...
 

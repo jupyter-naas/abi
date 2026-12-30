@@ -44,11 +44,13 @@ from naas_abi_core.services.work.runs.domain.models import (
     Kept,
     LandingStatus,
     Look,
+    PushUnsafe,
     Role,
     Run,
     RunError,
     SandboxUnread,
     SessionFailed,
+    Taken,
     TakeOverRefused,
     Taker,
     TaskInfo,
@@ -95,6 +97,7 @@ SAVED_ONLY = "Its work is saved, but the task could not be given to you: try aga
 TAKEN_NOTE = "{name} took over the work of a person who left the workspace: {where}."
 ON_BRANCH = "it is on `{branch}` at {commit}. The next run of a build starts from there"
 IN_FILE = "its work folder is in the files of the task, as `{file}`"
+NOT_PUSHED = " Its sandbox was made before ABI could push from it safely, so nothing is on `{branch}`."
 STAYS = " The old sandbox stays, as this could not be saved: {left}."
 
 
@@ -467,7 +470,7 @@ class Closing:
 
     async def check_people(self, project_ids: Iterable[int]) -> None:
         """Each person of a run whose session is not closed: one with no role left in the workspace has their agent
-        stopped and their keys taken away, until none is left; one who came back has their runs back. A role that is
+        stopped and their keys taken away, until none is left; one who came back has their runs back, once that is done. A role that is
         not read changes nothing. Each run ends by itself, so that one that takes long holds up no other person, nor
         the next check; what becomes of its sandbox is settled after, in the background."""
         if self._member is None:
@@ -495,12 +498,24 @@ class Closing:
                     if run.id not in self._ending and not _ended(run):
                         ends.add(self._end_soon(run))
                 elif run.left_at is not None and run.id not in self._ending:
+                    if self._may_hold(run):
+                        ends.add(self._end_soon(run))  # given back by the next check
+                        continue
                     try:
                         await self._engine.person_back(run.id)
                     except Exception:
                         log.exception("the run %s was not given back", run.id)
         if ends:
             await asyncio.wait(ends, timeout=self._call_wait)
+
+    def _may_hold(self, run: Run) -> bool:
+        """Whether the sandbox of a person who left can hold a credential still: theirs, or the one of a take-over that
+        ABI did not end."""
+        return (
+            not run.stripped
+            and run.session_id is not None
+            and self._sandboxes is not None
+        )
 
     async def _person_of(self, run: Run) -> str | None:
         """The owner of the session of a run stored before it named its person; None when it can't be read."""
@@ -684,6 +699,7 @@ class Closing:
                 raise TakeOverRefused(CAME_BACK)
             if not await self._end_for(run):
                 raise TakeOverRefused(NOT_NOW)
+            taken: Taken | None = None
             if run.branch is not None and cloned(run):
                 # The save lends the sandbox a credential of the taker: should this process end meanwhile, the next
                 # check of the people takes it away.
@@ -695,9 +711,11 @@ class Closing:
                         taker,
                         f"Save the work of task {task_id}",
                     )
+                except PushUnsafe:
+                    taken = None  # its files need no credential
                 finally:
                     await self._strip(run)
-            else:
+            if taken is None:
                 taken = await sandboxes.save_as_archive(
                     run.session_id, self._archive_limit
                 )
@@ -735,6 +753,8 @@ class Closing:
             else ON_BRANCH.format(branch=run.branch, commit=(taken.commit or "")[:12])
         )
         note = TAKEN_NOTE.format(name=taker.name, where=where)
+        if file is not None and run.branch is not None and cloned(run):
+            note += NOT_PUSHED.format(branch=run.branch)
         if taken.left:
             note += STAYS.format(left=", ".join(taken.left))
         self._taking.pop(task_id, None)  # the page that hears of the note reads the end

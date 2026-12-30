@@ -3,6 +3,7 @@ another person for one push. The forge can fail at each step: the next call fini
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import pytest
@@ -14,6 +15,8 @@ from naas_abi_core.engine.call_context import (
     user,
 )
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+    InvalidRequestError,
+    ProvisionFailedError,
     WorkspaceNotFoundError,
 )
 from naas_abi_core.services.coding_environment.tests.coding_environment_forges_test import (
@@ -127,6 +130,7 @@ def test_a_loan_is_a_token_of_the_lender_for_the_forges_own_address_and_ends(wor
     _with_forge_user(world, bob, "bob")
     with as_service_account("engine"):
         world.ce.revoke_git_credential(workspace_id=env)
+        world.ce.hold(workspace_id=env)
         loan = world.ce.lend_git_credential(
             workspace_id=env, repository=REPO, lender=_lender(bob)
         )
@@ -145,6 +149,7 @@ def test_a_loan_that_the_sandbox_does_not_take_leaves_no_token(world, monkeypatc
     _with_forge_user(world, bob, "bob")
     with as_service_account("engine"):
         world.ce.revoke_git_credential(workspace_id=env)
+        world.ce.hold(workspace_id=env)
 
     def refused(*_a, **_kw):
         raise RuntimeError("the gateway refused")
@@ -155,6 +160,78 @@ def test_a_loan_that_the_sandbox_does_not_take_leaves_no_token(world, monkeypatc
             workspace_id=env, repository=REPO, lender=_lender(bob)
         )
     assert _providers(world) == [] and world.forge.git_token_names("bob") == []
+
+
+def test_a_loan_of_another_person_needs_a_hold(world):  # noqa: F811
+    alice, bob = _owner(world, "alice"), _owner(world, "bob")
+    env = _cloned(world, alice)
+    _with_forge_user(world, bob, "bob")
+    with as_service_account("engine"):
+        world.ce.revoke_git_credential(workspace_id=env)
+        with pytest.raises(InvalidRequestError, match="held"):
+            world.ce.lend_git_credential(
+                workspace_id=env, repository=REPO, lender=_lender(bob)
+            )
+    assert _providers(world) == [] and world.forge.git_token_names("bob") == []
+
+
+def test_a_hold_whose_loan_was_not_taken_back_ends_with_the_revoke(world, monkeypatch):  # noqa: F811
+    """The owner who comes back meanwhile never gets a sandbox with the lender's credential in it."""
+    alice, bob = _owner(world, "alice"), _owner(world, "bob")
+    env = _cloned(world, alice)
+    _with_forge_user(world, bob, "bob")
+    with as_service_account("engine"):
+        world.ce.revoke_git_credential(workspace_id=env)
+        world.ce.hold(workspace_id=env)
+        world.ce.lend_git_credential(
+            workspace_id=env, repository=REPO, lender=_lender(bob)
+        )
+        world.ce.release(workspace_id=env)  # its revoke had failed
+    with pytest.raises(ProvisionFailedError, match="being saved"):
+        _provision(world, alice, repository=REPO)
+    with as_service_account("engine"):
+        world.ce.revoke_git_credential(workspace_id=env)
+    assert _provision(world, alice, repository=REPO) == env
+    (provider,) = _providers(world)
+    assert provider.metadata.annotations["abi.git-principal"] == alice.id
+
+
+def test_a_loan_that_a_stopped_engine_left_keeps_the_owner_out(world):  # noqa: F811
+    """The hold is in memory only: the sandbox itself says whose token it has."""
+    alice, bob = _owner(world, "alice"), _owner(world, "bob")
+    env = _cloned(world, alice)
+    _with_forge_user(world, bob, "bob")
+    with as_service_account("engine"):
+        world.ce.revoke_git_credential(workspace_id=env)
+        world.ce.hold(workspace_id=env)
+        world.ce.lend_git_credential(
+            workspace_id=env, repository=REPO, lender=_lender(bob)
+        )
+    world.ce._uses.clear()  # a new engine
+    with pytest.raises(ProvisionFailedError, match="being saved"):
+        _provision(world, alice, repository=REPO)
+    with _for(world, alice), pytest.raises(ProvisionFailedError, match="being saved"):
+        asyncio.run(world.ce.open_process(workspace_id=env, argv=["true"]))
+    with as_service_account("engine"):
+        world.ce.revoke_git_credential(workspace_id=env)
+    assert _provision(world, alice, repository=REPO) == env
+    assert world.forge.git_token_names("bob") == []
+
+
+def test_a_hold_whose_credential_cannot_be_read_goes_on(world, monkeypatch):  # noqa: F811
+    env = _cloned(world, _owner(world, "alice"))
+
+    def down(**_kw):
+        raise ConnectionError("the gateway is down")
+
+    with as_service_account("engine"):
+        world.ce.hold(workspace_id=env)
+        with monkeypatch.context() as patch:
+            patch.setattr(world.ce.adapter, "git_grant", down)
+            world.ce.release(workspace_id=env)
+        assert world.ce._uses[env].held
+        world.ce.revoke_git_credential(workspace_id=env)
+    assert env not in world.ce._uses
 
 
 def test_an_owner_who_takes_the_sandbox_again_gives_their_git_credential_again(world):  # noqa: F811

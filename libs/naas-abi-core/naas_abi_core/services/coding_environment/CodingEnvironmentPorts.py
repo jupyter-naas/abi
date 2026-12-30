@@ -101,6 +101,11 @@ class WorkspaceNameConflictError(CodingEnvironmentError):
     """A workspace with that name already exists for the user."""
 
 
+class NotAloneError(CodingEnvironmentError):
+    """What starts with the sandbox can be its owner's: it is never held for
+    the credential of another person."""
+
+
 class QuotaExceededError(CodingEnvironmentError):
     """The user/organization workspace quota is exhausted."""
 
@@ -583,6 +588,11 @@ class ISandboxAdapter(ICodingEnvironmentAdapter, ISandboxProcessAdapter):
         """The sandbox's git credential (never its value), or None: no clone,
         or an unknown sandbox."""
         return None
+
+    def starts_alone(self, *, workspace_id: str) -> bool:
+        """Whether nothing of the sandbox's files runs when it starts: its
+        main process is the backend's own, by the backend's record."""
+        return False
 
     def cloned_repository(self, *, workspace_id: str) -> str | None:
         """The repository that the sandbox was made with a clone of, or None."""

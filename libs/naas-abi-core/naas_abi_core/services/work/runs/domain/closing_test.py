@@ -823,6 +823,20 @@ async def test_a_take_over_saved_but_not_handed_over_says_so_and_ends_at_the_nex
     assert w.sessions.closed == [build.session_id]
 
 
+async def test_work_that_cannot_be_pushed_safely_goes_in_the_files_of_the_task():
+    """Its sandbox can start programs of the person who left: no credential of the admin goes in it."""
+    w = await world()
+    build = await left_behind(w)
+    w.boxes.unsafe.add(build.session_id)
+    taken = await w.closing.take_over(12, ADMIN)
+    await w.closing.settled()
+    assert taken.commit is None and taken.file == "task-12-work.tar.gz"
+    assert not w.boxes.saved and w.board.owners == {12: "root"}
+    assert w.sessions.closed == [build.session_id]
+    note = (await w.tasks.notes(12))[0].body
+    assert "task-12-work.tar.gz" in note and f"nothing is on `{build.branch}`" in note
+
+
 async def test_what_a_take_over_could_not_save_keeps_the_sandbox():
     w = await world()
     build = await left_behind(w)
@@ -833,6 +847,23 @@ async def test_what_a_take_over_could_not_save_keeps_the_sandbox():
     assert not w.sessions.closed
     assert (await w.runs.get(build.id)).saved is None
     assert "stashed changes" in (await w.tasks.notes(12))[0].body
+
+
+async def test_a_person_who_comes_back_gets_no_run_back_that_can_hold_a_loan():
+    """ABI stopped in the middle of a take-over: the token of the admin may be in the sandbox still."""
+    w = await world()
+    build = await left_behind(w)
+    await w.service.to_strip(build.id)
+    w.boxes.keys[build.session_id] = {"the admin's git token"}
+    w.gone.clear()
+    w.boxes.fails["strip"] = SandboxUnread("the forge is down")
+    await w.closing.check_people([10])
+    assert (await w.runs.get(build.id)).left_at is not None
+    w.boxes.fails.clear()
+    await w.closing.check_people([10])
+    assert not w.boxes.keys.get(build.session_id)
+    await w.closing.check_people([10])
+    assert (await w.runs.get(build.id)).left_at is None
 
 
 async def test_the_work_of_a_person_who_is_here_or_came_back_is_not_taken_over():

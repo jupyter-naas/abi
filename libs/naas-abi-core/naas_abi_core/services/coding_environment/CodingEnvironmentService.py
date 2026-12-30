@@ -39,6 +39,7 @@ from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     ICodingEnvironmentAdapter,
     InvalidRequestError,
     ISandboxAdapter,
+    NotAloneError,
     ProvisionFailedError,
     ProvisionTimeoutError,
     SandboxProcess,
@@ -95,6 +96,13 @@ _KEY_LIKE = re.compile(r"sk-ant-[A-Za-z0-9_\-]+")
 # gives one hour), and how long before its end it is renewed.
 REPO_TOKEN_SECONDS = 3600
 REPO_TOKEN_RENEW_BEFORE = timedelta(minutes=15)
+# How long a sandbox may take to stop before it starts again (``hold``).
+HOLD_STOP_SECONDS = 120.0
+
+
+HELD = (
+    "The work of this sandbox is being saved for somebody else: try again in a moment."
+)
 
 
 @dataclass
@@ -106,6 +114,9 @@ class _Use:
     # A borrower started it, and nobody else took it since: it stops with the last borrower.
     woken: bool = False
     waiting: int = 0  # the calls that hold the lock, or wait for it
+    # Nobody but the engine uses it (``hold``), and whether that ends with its git credential.
+    held: bool = False
+    held_until_revoked: bool = False
 
 
 @dataclass
@@ -534,6 +545,7 @@ class CodingEnvironmentService(ServiceBase):
         self, existing: WorkspaceStatus, repository: str | None = None
     ) -> WorkspaceStatus:
         with self._using(existing.id) as use:
+            self._refuse_held(existing.id)
             use.woken = False  # from now on it is its owner's again
             status = self.get_status(workspace_id=existing.id)
             if status.phase in (PHASE_STOPPED, "stopping"):
@@ -918,6 +930,7 @@ class CodingEnvironmentService(ServiceBase):
     ) -> WorkspaceStatus:
         self._check("Start", workspace_id)
         with self._using(workspace_id) as use:
+            self._refuse_held(workspace_id)
             use.woken = False
             status = self._adapter.start(workspace_id=workspace_id, params=params)
         self._sandbox_started(workspace_id)
@@ -946,7 +959,7 @@ class CodingEnvironmentService(ServiceBase):
         finally:
             with self._uses_lock:
                 use.waiting -= 1
-                if not (use.waiting or use.borrowers or use.woken):
+                if not (use.waiting or use.borrowers or use.woken or use.held):
                     self._uses.pop(workspace_id, None)
 
     def borrow(self, *, workspace_id: str) -> None:
@@ -972,6 +985,77 @@ class CodingEnvironmentService(ServiceBase):
             use.woken = False
             if idle():
                 self.stop(workspace_id=workspace_id)
+
+    def hold(
+        self,
+        *,
+        workspace_id: str,
+        sleep: Callable[[float], None] = time.sleep,
+        monotonic: Callable[[], float] = time.monotonic,
+    ) -> None:
+        """The sandbox for the engine alone, until ``release``: before the credential of another person comes in
+        (``lend_git_credential``). It stops, then starts again, so no process from before is alive: a process of its
+        owner that is only stopped can wake by itself (a timer that sends SIGCONT). From then on its owner can't take
+        it, start it, or start a process in it. Ready when it returns.
+
+        ``NotAloneError``: its start can run a file of its owner (``starts_alone``: a sandbox made before the backend
+        chose the main process), so it was not touched. A sandbox that is held is refused, and one that did not stop is
+        not held. Checks ``GetStatus``, ``Stop`` and ``Start``. In process only."""
+        self._check("GetStatus", workspace_id)
+        if not self._sandbox_adapter().starts_alone(workspace_id=workspace_id):
+            raise NotAloneError(f"Workspace {workspace_id} starts files of its owner")
+        with self._using(workspace_id) as use:
+            if use.held:
+                raise ProvisionFailedError(HELD)
+            woken, use.held = use.woken, True
+            try:
+                self.stop(workspace_id=workspace_id)
+                deadline = monotonic() + HOLD_STOP_SECONDS
+                while self.get_status(workspace_id=workspace_id).phase != PHASE_STOPPED:
+                    if monotonic() >= deadline:
+                        raise ProvisionTimeoutError(
+                            f"Workspace {workspace_id} did not stop"
+                        )
+                    sleep(0.5)
+                self.start(workspace_id=workspace_id)
+                self.wait_until_ready(
+                    workspace_id=workspace_id, poll_interval_seconds=0.5, sleep=sleep
+                )
+            except BaseException:
+                use.held = False
+                raise
+            finally:
+                use.woken = woken
+
+    def release(self, *, workspace_id: str) -> None:
+        """The end of a ``hold``. A sandbox that has a git credential still (a revoke that failed), or whose
+        credentials can't be read, stays held until ``revoke_git_credential`` succeeds. In process only."""
+        with self._using(workspace_id) as use:
+            if not use.held:
+                return
+            try:
+                kept = self.git_credential_held(workspace_id=workspace_id)
+            except WorkspaceNotFoundError:
+                kept = False
+            except Exception:  # noqa: BLE001 - in doubt, it stays held
+                kept = True
+            use.held = use.held_until_revoked = kept
+
+    def _refuse_held(self, workspace_id: str) -> None:
+        """Refuses everybody but the engine alone while a sandbox is held (``hold``), or has a git credential of
+        somebody else than its owner: an engine that stopped before it took a loan back does not know the hold."""
+        adapter = self._adapter
+        if _engine_alone(current_call_context()) or not isinstance(
+            adapter, ISandboxAdapter
+        ):
+            return
+        with self._uses_lock:
+            use = self._uses.get(workspace_id)
+        if use is not None and use.held:
+            raise ProvisionFailedError(HELD)
+        lent = set(adapter.git_token_principals(workspace_id=workspace_id).values())
+        if lent - {self._owner(workspace_id)}:
+            raise ProvisionFailedError(HELD)
 
     def delete(self, *, workspace_id: str) -> None:
         """Delete an environment. A sandbox's git tokens are revoked first: by
@@ -1101,6 +1185,7 @@ class CodingEnvironmentService(ServiceBase):
         adapter = self._sandbox_adapter()
         # The check may read the backend: off the event loop, in this context.
         await asyncio.to_thread(self._check, "Exec", workspace_id)
+        await asyncio.to_thread(self._refuse_held, workspace_id)
         process = await adapter.open_process(
             workspace_id=workspace_id,
             argv=argv,
@@ -1301,6 +1386,9 @@ class CodingEnvironmentService(ServiceBase):
         self._revoke_held_tokens(adapter, workspace_id, self._owner(workspace_id))
         self._forget_repo_token(workspace_id)
         adapter.forget_git_credential(workspace_id=workspace_id)
+        with self._using(workspace_id) as use:
+            if use.held_until_revoked:
+                use.held = use.held_until_revoked = False
         if held:
             self.__publish_event(
                 CredentialRevoked(workspace_id=workspace_id, provider="git")
@@ -1320,9 +1408,18 @@ class CodingEnvironmentService(ServiceBase):
         for one push of a person who is not the sandbox's owner. The caller
         needs ``GrantSecret`` on the environment; the token is minted as
         ``lender`` (``_mint_git_credential``: their own rights at the forge).
-        ``revoke_git_credential`` ends the loan. In process only."""
+        ``revoke_git_credential`` ends the loan. A sandbox gets a credential
+        of somebody else than its owner only while it is held (``hold``). In
+        process only."""
         adapter = self._sandbox_adapter()
         self._check("GrantSecret", workspace_id)
+        with use_call_context(lender):
+            person = self._principal()
+        with self._using(workspace_id) as use:
+            if not use.held and person != self._owner(workspace_id):
+                raise InvalidRequestError(
+                    "Another person's credential goes only in a sandbox that is held"
+                )
         with use_call_context(lender):
             git = self._mint_git_credential(adapter, repository)
         try:

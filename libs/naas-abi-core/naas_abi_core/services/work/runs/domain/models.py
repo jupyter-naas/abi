@@ -1657,6 +1657,11 @@ class TakeOverRefused(RunError, ValueError):
     """A run's work can't be taken over now: the message says why. Its sandbox stays as it is."""
 
 
+class PushUnsafe(RunError):
+    """A run's work can't be pushed from its sandbox: programs of its person could run beside the credential of the
+    push. Nothing was done: its files can still be saved."""
+
+
 class SessionUnavailable(SessionFailed):
     """The agent session service does not serve the call here now (this process runs no agent): nothing was done, and
     the same call may work shortly."""

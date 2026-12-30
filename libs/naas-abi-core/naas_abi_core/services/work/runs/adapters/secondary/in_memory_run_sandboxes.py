@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from naas_abi_core.services.work.runs.domain.models import (
     Look,
+    PushUnsafe,
     SandboxUnread,
     Taken,
     TakeOverRefused,
@@ -15,6 +16,7 @@ class InMemoryRunSandboxes:
     def __init__(self) -> None:
         self.work: dict[str, tuple[str, ...]] = {}  # what is only in the sandbox
         self.without_clone: set[str] = set()
+        self.unsafe: set[str] = set()  # no push may go from these
         self.gone: set[str] = set()  # the sessions with no sandbox
         self.keys: dict[str, set[str]] = {}  # the credentials each one holds
         self.owners: dict[str, str] = {}
@@ -53,6 +55,8 @@ class InMemoryRunSandboxes:
         self, session_id: str, branch: str, taker: Taker, message: str
     ) -> Taken:
         self._raise("save")
+        if session_id in self.unsafe:
+            raise PushUnsafe("it starts files of its person")
         self.saved.append((session_id, branch, taker))
         self.work[session_id] = self.unsaved
         return Taken(commit="c0ffee" * 6 + "c0ff", left=self.unsaved)

@@ -464,6 +464,11 @@ def _git_annotations(git: GitCredential) -> dict[str, str]:
     return annotations
 
 
+# The main process of each sandbox, from the image: it reads no file of the
+# sandbox's home. The gateway's own choice, a login shell, runs ``~/.profile``.
+MAIN_COMMAND = ("/bin/sh", "-c", "exec sleep infinity")
+
+
 class OpenShellAdapter(ISandboxAdapter):
     """Coding environments as OpenShell sandboxes (see the module docstring)."""
 
@@ -932,6 +937,7 @@ class OpenShellAdapter(ISandboxAdapter):
                     providers=providers,
                     labels=labels,
                     annotations=annotations,
+                    command=MAIN_COMMAND,
                 )
                 created = True
                 self._client.wait_ready(workspace, sandbox)
@@ -1375,6 +1381,15 @@ class OpenShellAdapter(ISandboxAdapter):
         return GitGrant(
             repository=repository, kind=kind, provider=provider.metadata.name
         )
+
+    def starts_alone(self, *, workspace_id: str) -> bool:
+        workspace, sandbox = self._parse(workspace_id)
+        with _ported():
+            found = self._sandbox(workspace, sandbox)
+        if found is None:
+            raise WorkspaceNotFoundError(f"Sandbox {sandbox} not found")
+        # The gateway's record: no process of the sandbox can change it.
+        return tuple(found.spec.command) == MAIN_COMMAND
 
     def cloned_repository(self, *, workspace_id: str) -> str | None:
         try:

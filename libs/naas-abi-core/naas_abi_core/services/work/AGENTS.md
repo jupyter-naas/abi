@@ -980,19 +980,24 @@ those of a person who left before the records said it.
 **Taking the work over** (`take_over_work`, IAM `TakeOverWork`, level `admin`). A workspace administrator gets the work,
 never the session, its chat or its logins:
 
-- With a clone: the sandbox's processes are frozen, everything that is not committed goes in one commit of the
+- With a clone: the sandbox is held (`coding_environment.hold`): it stops and starts again, so no process of the person
+  is alive, and nobody but the engine uses it until the push ended. Everything that is not committed goes in one commit of the
   administrator on top of the last commit, and it is pushed to the task's branch with a git token of the administrator
   for this push only. All that is read of the clone is read before the token comes in (`PREPARE`), and the push goes from
   a repository of its own (`SAVE`): no git command reads the settings of the clone while the token is there. No program
   of the clone runs in either. The branch is never forced: when the forge has commits that the sandbox does not have, the
   take-over is refused. The head of the branch is then read at the forge before anything goes.
+- With a clone in a sandbox made before ABI chose the main process of its sandboxes: its start can run a file of the
+  person (`~/.profile`), so no token goes in it (`PushUnsafe`). The work folder goes in the task's files, as with no
+  clone, and the note says so.
 - With no clone: the work folder goes in the task's files as `task-<id>-work.tar.gz`, without the agent's own hidden
   folders. Over 25 MB it is refused, and the sandbox stays.
 - The task is then the administrator's, a note says who took it over and where it is, and the next run is a new session
   that starts from the branch. What could not be saved is named, and keeps the old sandbox.
 - While it runs, nothing else touches the sandboxes of the task (`Closing._taking`): no check of the people takes the
   token of the push away, no look starts, no session closes. If ABI stops in the middle, the next check takes the token
-  away (`Run.stripped` is False).
+  away (`Run.stripped` is False). Until then the person can't use the sandbox, also if they came back: their run is
+  given back only after that.
 - Saved, but the task could not change hands (the store failed): the page says so, and the next try ends it. It finds
   the commit on the branch, or the same archive in the files, and adds no second one.
 - A push that the forge refuses says why, in the words of the forge.

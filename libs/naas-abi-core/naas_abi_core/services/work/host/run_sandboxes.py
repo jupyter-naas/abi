@@ -11,10 +11,13 @@ filter, monitor or credential helper of the clone, or of a repository nested in 
 for its commits and its list of files alone; it then fetches nothing (`ENVIRONMENT`), so a remote that they name starts
 no program either.
 
-A save has two steps. `PREPARE` reads all that it takes of the clone, with every other process of the sandbox frozen.
-Only then does the sandbox get a git credential of the admin (`lend_git_credential`), whose value no process sees, and
-`SAVE` pushes from a repository of its own: no git command reads the clone's settings while the credential is there. It
-is taken away before anything else of the clone is read.
+A push starts with a restart of the sandbox (`CodingEnvironmentService.hold`), which ends every process of its person: a
+process that is only stopped can wake by itself. The main process that starts again is ABI's own and reads no file of
+the person, and nobody but the engine uses the sandbox until the end. `PREPARE` then reads all that the save takes of the
+clone. Only then does the sandbox get a git credential of the admin (`lend_git_credential`), whose value no process
+sees, and `SAVE` pushes from a repository of its own: no git command reads the clone's settings while the credential is
+there. It is taken away before anything else of the clone is read. A sandbox whose start can run a file of its person (one
+made before ABI chose the main process) gets no credential at all (`PushUnsafe`).
 
 **What counts as work**: files of the clone that differ from its last commit or that git does not track, commits of a
 branch, of the head of each work tree or of a stash that no remote branch holds, and the same in a repository nested in
@@ -45,12 +48,14 @@ from naas_abi_core.engine.call_context import (
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import LIVE_STATES
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+    NotAloneError,
     WorkspaceNotFoundError,
     repository_folder,
 )
 from naas_abi_core.services.iam.roles import WORK_ACCOUNT
 from naas_abi_core.services.work.runs.domain.models import (
     Look,
+    PushUnsafe,
     SandboxUnread,
     Taken,
     TakeOverRefused,
@@ -238,33 +243,32 @@ printf 'saved %s\n' "$new"
 """
 CLEAR = r"""rm -rf -- "$1" """
 
-# Freezes each other process of the sandbox (pid 1 is its runtime), until two passes in a row find none that runs. The
-# processes that started this script stay: they give its end to the gateway. No process can make itself one of them.
-FREEZE = r"""set -u
-mine=" 1 " up=$$
-while [ "$up" -gt 1 ]; do
-  mine="$mine$up "
-  IFS= read -r line < "/proc/$up/stat" || exit 5
-  rest=${line##*) }; rest=${rest#* }; up=${rest%% *}
-done
-calm=0 pass=0
-while [ $calm -lt 2 ]; do
-  pass=$((pass+1)); [ $pass -le 200 ] || exit 4
-  moved=0
+# Whether the sandbox is alone: pid 1 (its runtime), its one main process, and what started this script. Nothing of its
+# person is alive after a hold; should something be all the same, no credential comes in. What started the command before
+# this one can live a moment longer: it is waited for. A process is this script's own when one of its parents, before
+# pid 1, started this script.
+ALONE = r"""set -u
+parent() { { IFS= read -r line < "/proc/$1/stat"; } 2>/dev/null || return 1; line=${line##*) }; line=${line#* }; up=${line%% *}; }
+mine=" " p=$$
+while [ "$p" -gt 1 ]; do mine="$mine$p "; parent "$p" || exit 5; p=$up; done
+alone() {
+  main=
   for d in /proc/[0-9]*; do
-    p=${d#/proc/}
-    case $mine in *" $p "*) continue;; esac
-    IFS= read -r line < "$d/stat" 2>/dev/null || continue
-    rest=${line##*) }; state=${rest%% *}
-    case $state in T|t|Z|X) continue;; esac
-    if kill -STOP "$p" 2>/dev/null; then moved=1; elif [ -d "$d" ]; then exit 5; fi
+    one=${d#/proc/} p=${d#/proc/}
+    [ "$one" != 1 ] && parent "$one" || continue
+    first=$up
+    while [ "$p" -gt 1 ]; do
+      case $mine in *" $p "*) continue 2;; esac
+      parent "$p" || break
+      p=$up
+    done
+    [ -z "$main" ] && [ "$first" = 1 ] || return 1
+    main=$one
   done
-  if [ $moved = 0 ]; then calm=$((calm+1)); else calm=0; fi
-done
+}
+for try in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do alone && exit 0; sleep "$1"; done
+exit 6
 """
-THAW = r"""for d in /proc/[0-9]*; do
-  p=${d#/proc/}; [ "$p" = 1 ] || [ "$p" = $$ ] || kill -CONT "$p" 2>/dev/null
-done; exit 0"""
 # The entries of the home, each ended by a NUL.
 ENTRIES = r"""cd "$1" && find . -mindepth 1 -maxdepth 1 -printf '%f\0'"""
 PACK = r"""cd "$1" && shift && exec tar --create --gzip --sort=name --file=- -- "$@" """
@@ -443,11 +447,13 @@ class EngineRunSandboxes:
             ) from refused
         own = _new_folder()
         try:
-            await self._freeze(session)
+            await self._call(
+                session, lambda service: service.hold(workspace_id=environment)
+            )
             real, tree = await self._prepare(session, own)
-            # Nothing of the clone ran in that. Should a git to come run something of it all the same, it is frozen
-            # too before the credential is there.
-            await self._freeze(session)
+            code, *_ = await self._run(session, ALONE, "0.5")
+            if code != 0:
+                raise SandboxUnread("something else runs in it")
             try:
                 loan = await self._call(
                     session,
@@ -475,9 +481,11 @@ class EngineRunSandboxes:
                 )
             finally:
                 await self._take_back(session)
+        except NotAloneError as unsafe:
+            raise PushUnsafe(str(unsafe)) from unsafe
         finally:
             await self._run_quietly(session, CLEAR, own)
-            await self._run_quietly(session, THAW)
+            await self._release(session)
         words = out.decode("utf-8", "replace").split()
         if code == 0 and len(words) == 2 and words[0] == "saved":
             return words[1], real
@@ -488,10 +496,24 @@ class EngineRunSandboxes:
             raise TakeOverRefused(NOT_PUSHED.format(branch=branch, why=_reason(said)))
         raise SandboxUnread("the push did not end")
 
-    async def _freeze(self, session: Any) -> None:
-        code, *_ = await self._run(session, FREEZE)
-        if code != 0:
-            raise SandboxUnread("its processes did not stop")
+    async def _release(self, session: Any) -> None:
+        """The end of the hold, whatever became of the save, and shielded from the end of the call. A sandbox that has
+        the credential still stays held (`release`)."""
+
+        async def release() -> None:
+            try:
+                await self._call(
+                    session,
+                    lambda service: service.release(
+                        workspace_id=session.environment_id
+                    ),
+                )
+            except Exception:
+                log.warning(
+                    "work: the sandbox of %s stays held", session.id, exc_info=True
+                )
+
+        await asyncio.shield(asyncio.ensure_future(release()))
 
     async def _prepare(self, session: Any, own: str) -> tuple[str, str]:
         """The clone's last commit, and the tree of its files as they are."""
@@ -638,8 +660,8 @@ class EngineRunSandboxes:
         return await asyncio.to_thread(contextvars.copy_context().run, call)
 
     async def _call(self, session: Any, call: Callable[[Any], Any]) -> Any:
-        """`call` on the `coding_environment` service, as the engine alone. No sandbox is WorkspaceNotFoundError, any
-        other failure SandboxUnread."""
+        """`call` on the `coding_environment` service, as the engine alone. No sandbox is WorkspaceNotFoundError, one
+        that can't be held NotAloneError, any other failure SandboxUnread."""
         service = self._environments()
         if service is None:
             raise SandboxUnread(NOT_HERE)
@@ -651,7 +673,7 @@ class EngineRunSandboxes:
 
         try:
             return await self._in_thread(as_engine)
-        except WorkspaceNotFoundError:
+        except (WorkspaceNotFoundError, NotAloneError):
             raise
         except Exception as error:
             log.warning(
@@ -712,8 +734,7 @@ class EngineRunSandboxes:
         try:
             await self._run(session, script, *arguments)
         except SandboxUnread:
-            what = "processes stay frozen" if script == THAW else "copy stays"
-            log.warning("work: after the save of %s, its %s", session.id, what)
+            log.warning("work: after the save of %s, its copy stays", session.id)
 
 
 def _is_work(name: str) -> bool:
