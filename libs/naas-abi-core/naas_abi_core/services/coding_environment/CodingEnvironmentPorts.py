@@ -423,6 +423,8 @@ class GitCredential:
     token: str = field(repr=False)
     kind: str = GIT_USER_TOKEN
     expires_at: str | None = None
+    # The principal whose forge user a ``user`` token is of: who can revoke it.
+    principal: str = ""
 
 
 @dataclass(frozen=True)
@@ -472,6 +474,21 @@ class CredentialGrant:
     provider: str
     profile: str
     env_vars: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class GitLoan:
+    """A git credential that one sandbox holds for one push, for a person who is
+    not its owner (``CodingEnvironmentService.lend_git_credential``): the
+    sandbox's processes see only the placeholder in ``env_var``. ``url`` is the
+    repository at its forge, as the sandbox reaches it: never what the clone's
+    own settings say. ``username`` goes with the token."""
+
+    workspace_id: str
+    provider: str
+    url: str
+    username: str
+    env_var: str
 
 
 class ISandboxAdapter(ICodingEnvironmentAdapter, ISandboxProcessAdapter):
@@ -567,6 +584,10 @@ class ISandboxAdapter(ICodingEnvironmentAdapter, ISandboxProcessAdapter):
         or an unknown sandbox."""
         return None
 
+    def cloned_repository(self, *, workspace_id: str) -> str | None:
+        """The repository that the sandbox was made with a clone of, or None."""
+        return None
+
     def update_git_credential(self, *, workspace_id: str, token: str) -> None:
         """A new value of the sandbox's git credential (a renewed ``repo``
         token), under the placeholder its processes hold already. No error
@@ -574,6 +595,32 @@ class ISandboxAdapter(ICodingEnvironmentAdapter, ISandboxProcessAdapter):
         raise NotImplementedError(
             f"{type(self).__name__} does not renew a git credential"
         )
+
+    def attach_git_credential(
+        self, *, workspace_id: str, repository: str, git: GitCredential
+    ) -> GitLoan:
+        """Attach ``git`` to a sandbox that is there already, for its next
+        processes, in place of a git credential it still holds (one a sandbox).
+        A failure leaves nothing attached. No error or log holds the token."""
+        raise NotImplementedError(
+            f"{type(self).__name__} gives no git credential to a sandbox that runs"
+        )
+
+    def detach_git_credential(self, *, workspace_id: str) -> bool:
+        """The sandbox's processes hold its git credential no longer. What names
+        its token stays (``git_token_names``) until ``forget_git_credential``, so
+        that a token not revoked yet still can be. False when it held none."""
+        return False
+
+    def git_token_principals(self, *, workspace_id: str) -> dict[str, str]:
+        """Whose each token of ``git_token_names`` is, by its name, where the
+        backend recorded it: else it is the sandbox's owner's."""
+        return {}
+
+    def forget_git_credential(self, *, workspace_id: str) -> None:
+        """Delete each git credential of the sandbox, once its tokens are
+        revoked. Safe to repeat."""
+        return
 
     # -- the sandbox policy (not abstract: a backend with no policy has none) --
 

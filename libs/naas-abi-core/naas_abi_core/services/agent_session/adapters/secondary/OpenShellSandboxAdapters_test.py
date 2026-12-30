@@ -570,6 +570,75 @@ def test_the_sweep_deletes_the_sandbox_of_an_owner_who_lost_the_right(world, run
     assert (workspace, sandbox) not in world.state.sandboxes
 
 
+def _checks(running, count: int = 1) -> None:
+    runner = running.service.runner
+
+    async def check() -> None:
+        with as_service_account("engine"):
+            for _ in range(count):
+                await runner._sweep_again()
+                await runner._revoke_again()
+
+    runner._call(check())
+
+
+def test_a_delete_that_failed_is_tried_again_at_the_checks_with_no_new_lease(
+    world, running, monkeypatch
+):
+    alice = _owner(world)
+    session = _start(world, running, alice)
+    wait_state(running.service, session.id, "idle")
+    place = _split(running.service.store.get_session(session.id).environment_id)
+    delete = world.ce.delete
+    tries: list[str] = []
+
+    def down(*, workspace_id: str) -> None:
+        tries.append(workspace_id)
+        raise ConnectionError("the gateway is down")
+
+    monkeypatch.setattr(world.ce, "delete", down)
+    with world.h.as_(actor="api", on_behalf_of=alice):
+        running.service.close(session.id)
+    assert place in world.state.sandboxes
+    _checks(running)  # still down: it waits for one more check, then for two
+    assert len(tries) == 2
+    _checks(running, 2)
+    assert len(tries) == 3
+    monkeypatch.setattr(world.ce, "delete", delete)
+    _checks(running, 2)
+    assert place in world.state.sandboxes
+    _checks(running)
+    assert place not in world.state.sandboxes
+    monkeypatch.setattr(world.ce, "list_all_environments", down)
+    _checks(running, 40)  # none is left: nothing is read again
+
+
+def test_credentials_that_stayed_are_taken_away_at_the_checks(
+    world, running, monkeypatch
+):
+    alice = _owner(world)
+    session = _start(world, running, alice)
+    wait_state(running.service, session.id, "idle")
+    environment = running.service.store.get_session(session.id).environment_id
+    revoke = world.ce.revoke_credential
+
+    def down(**_kw) -> None:
+        raise ConnectionError("the gateway is down")
+
+    monkeypatch.setattr(world.ce, "revoke_credential", down)
+    running.service.runner._call(running.service.runner._stop_idle())
+    wait_state(running.service, session.id, "stopped")
+    assert _grants(world, environment) != []
+    _checks(running)
+    assert _grants(world, environment) != []
+    monkeypatch.setattr(world.ce, "revoke_credential", revoke)
+    # Its owner left meanwhile: the engine takes them away on its own.
+    world.h.grant(alice.id, statement("Deny", ["coding_environment:*"], ["*"]))
+    _checks(running)
+    assert _grants(world, environment) == []
+    assert running.service.runner._unrevoked == {}
+
+
 def test_a_failed_start_deletes_its_sandbox(world, running):
     alice = _owner(world)
     world.memory.values.pop(KEY)  # the grant fails: no secret to give
@@ -745,8 +814,8 @@ def test_the_engine_that_takes_the_lease_revokes_the_grants_of_a_crashed_one(
     assert _grants(world, environment) == []
 
 
-def test_a_sweep_the_engine_may_not_list_deletes_nothing_and_warns(
-    world, running, caplog_lines, monkeypatch
+def test_a_sweep_the_engine_may_not_list_deletes_nothing_and_says_so(
+    world, running, monkeypatch
 ):
     alice = _owner(world)
     with world.h.as_(actor="engine", on_behalf_of=alice):
@@ -758,10 +827,9 @@ def test_a_sweep_the_engine_may_not_list_deletes_nothing_and_warns(
         raise PermissionDeniedError("coding_environment:ListAllEnvironments", "*")
 
     monkeypatch.setattr(world.ce, "list_all_environments", refused)
-    with world.h.as_(actor="engine"):
-        assert running.sandboxes.sweep(lambda _id: False) == []
+    with world.h.as_(actor="engine"), pytest.raises(PermissionDeniedError):
+        running.sandboxes.sweep(lambda _id: False)
     assert _split(gone) in world.state.sandboxes
-    assert any("were not listed" in line for line in caplog_lines)
 
 
 # -- start with a repository and a branch -------------------------------------------------

@@ -160,14 +160,17 @@ def _delete_ended(service: Any, environment_id: str, owner: CallContext) -> None
         return
     except (PermissionDeniedError, WorkspaceNotFoundError):
         pass
-    with use_call_context(
-        CallContext(
-            principal=service_account("engine"),
-            container=owner.container,
-            trace_id=owner.trace_id,
-        )
-    ):
+    with use_call_context(_engine_alone(owner)):
         service.delete(workspace_id=environment_id)
+
+
+def _engine_alone(owner: CallContext) -> CallContext:
+    """The engine for no person, where ``owner`` acts."""
+    return CallContext(
+        principal=service_account("engine"),
+        container=owner.container,
+        trace_id=owner.trace_id,
+    )
 
 
 class _CodingEnvironment:
@@ -259,13 +262,15 @@ class SessionSandboxesOpenShellAdapter(_CodingEnvironment, SessionSandboxes):
         environment_id = session.environment_id
         if not environment_id:
             name = self.name_of(session.id)
-            with use_call_context(owner):
+            # As the engine: an owner who left lists nothing.
+            with use_call_context(_engine_alone(owner)):
                 environment_id = next(
                     (
                         environment.id
-                        for environment in service.list_environments()
+                        for environment in service.list_all_environments()
                         if environment.name == name
                         and environment.purpose == SANDBOX_PURPOSE
+                        and environment.owner == session.owner
                     ),
                     None,
                 )
@@ -289,18 +294,13 @@ class SessionSandboxesOpenShellAdapter(_CodingEnvironment, SessionSandboxes):
         """Lists every sandbox as the caller (the engine: ``ListAllEnvironments``),
         and deletes each of this adapter's (marked ``SANDBOX_PURPOSE``, named
         with the prefix) whose session ``keep`` refuses, for its owner. Not
-        the template: a sandbox made before a change of it goes too. A refused
-        list or delete is a warning: the next lease tries again."""
+        the template: a sandbox made before a change of it goes too. A list or
+        a delete that failed raises once each sandbox was tried: the runner
+        sweeps again."""
         service = self.service
-        try:
-            environments = service.list_all_environments()
-        except Exception as exc:  # noqa: BLE001 - the start goes on
-            logger.warning(
-                f"agent_session: the sandboxes of closed sessions were not "
-                f"listed ({type(exc).__name__}): they stay until the next sweep"
-            )
-            return []
+        environments = service.list_all_environments()
         deleted: list[str] = []
+        stayed = 0
         for environment in environments:
             if environment.purpose != SANDBOX_PURPOSE:
                 continue  # not made by an agent session
@@ -319,10 +319,13 @@ class SessionSandboxesOpenShellAdapter(_CodingEnvironment, SessionSandboxes):
                 )
                 deleted.append(session_id)
             except Exception as exc:  # noqa: BLE001 - one sandbox never stops the rest
+                stayed += 1
                 logger.warning(
                     f"agent_session {session_id}: its sandbox was not deleted "
                     f"({type(exc).__name__})"
                 )
+        if stayed:
+            raise SandboxUnavailableError(f"{stayed} sandboxes were not deleted")
         return deleted
 
 
@@ -496,14 +499,21 @@ class CredentialDeliveryOpenShellAdapter(_CodingEnvironment, CredentialDelivery)
         is raised after every grant was tried."""
         if not session.environment_id:
             return
+        owner = acting_for(session)
+        try:
+            self._revoke_each(session.environment_id, owner)
+        except (PermissionDeniedError, WorkspaceNotFoundError):
+            # Its owner may no longer: they left. The engine takes them away.
+            self._revoke_each(session.environment_id, _engine_alone(owner))
+
+    def _revoke_each(self, environment_id: str, by: CallContext) -> None:
         service = self.service
         failed: Exception | None = None
-        with use_call_context(acting_for(session)):
-            grants = service.credential_grants(workspace_id=session.environment_id)
-            for grant in grants:
+        with use_call_context(by):
+            for grant in service.credential_grants(workspace_id=environment_id):
                 try:
                     service.revoke_credential(
-                        workspace_id=session.environment_id, provider=grant.provider
+                        workspace_id=environment_id, provider=grant.provider
                     )
                 except Exception as exc:  # noqa: BLE001 - every grant is tried
                     failed = exc

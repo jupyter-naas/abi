@@ -67,7 +67,9 @@ from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     AccessDeniedError,
     CodingEnvironmentError,
     CredentialGrant,
+    GitCredential,
     GitGrant,
+    GitLoan,
     InvalidRequestError,
     ISandboxAdapter,
     ProcessOutput,
@@ -166,6 +168,8 @@ ANNOTATION_ENVIRONMENT = "abi.environment"
 ANNOTATION_TEMPLATE = "abi.template"
 ANNOTATION_REPOSITORY = "abi.repository"
 ANNOTATION_GIT_TOKEN = "abi.git-token"
+# The principal whose forge user that token is of (``GitCredential.principal``).
+ANNOTATION_GIT_PRINCIPAL = "abi.git-principal"
 # The kind of a git provider's credential (``GIT_CREDENTIAL_KINDS``).
 ANNOTATION_GIT_KIND = "abi.git-kind"
 ANNOTATION_SECRET = "abi.secret"
@@ -445,6 +449,19 @@ def _forge_git_profile(name: str, forge: _Forge) -> dict[str, Any]:
         ],
         "binaries": ["/usr/bin/git"],
     }
+
+
+def _git_annotations(git: GitCredential) -> dict[str, str]:
+    """What a git credential's provider records of it: its kind and its name."""
+    annotations = {ANNOTATION_GIT_KIND: git.kind}
+    if git.kind == GIT_USER_TOKEN:
+        # Only a user token is revoked by its name.
+        annotations[ANNOTATION_GIT_TOKEN] = git.name
+        if git.principal:
+            annotations[ANNOTATION_GIT_PRINCIPAL] = git.principal
+    elif git.kind == GIT_BOT_TOKEN:
+        annotations[ANNOTATION_SECRET] = git.name
+    return annotations
 
 
 class OpenShellAdapter(ISandboxAdapter):
@@ -892,12 +909,6 @@ class OpenShellAdapter(ISandboxAdapter):
                 providers = []
                 if request.git is not None and place is not None:
                     git_provider = random_name("g")
-                    git_annotations = {ANNOTATION_GIT_KIND: request.git.kind}
-                    if request.git.kind == GIT_USER_TOKEN:
-                        # Only a user token is revoked by its name.
-                        git_annotations[ANNOTATION_GIT_TOKEN] = request.git.name
-                    elif request.git.kind == GIT_BOT_TOKEN:
-                        git_annotations[ANNOTATION_SECRET] = request.git.name
                     self._client.create_provider(
                         workspace,
                         git_provider,
@@ -908,7 +919,7 @@ class OpenShellAdapter(ISandboxAdapter):
                             LABEL_SANDBOX: sandbox,
                             LABEL_KIND: "git",
                         },
-                        annotations=git_annotations,
+                        annotations=_git_annotations(request.git),
                         scrub=request.git.token,
                     )
                     made.append(git_provider)
@@ -1365,6 +1376,16 @@ class OpenShellAdapter(ISandboxAdapter):
             repository=repository, kind=kind, provider=provider.metadata.name
         )
 
+    def cloned_repository(self, *, workspace_id: str) -> str | None:
+        try:
+            workspace, sandbox = self._parse(workspace_id)
+            found = self._sandbox(workspace, sandbox)
+        except WorkspaceNotFoundError:
+            return None
+        if found is None:
+            return None
+        return found.metadata.annotations.get(ANNOTATION_REPOSITORY) or None
+
     def update_git_credential(self, *, workspace_id: str, token: str) -> None:
         workspace, _sandbox = self._parse(workspace_id)
         if not token:
@@ -1384,6 +1405,83 @@ class OpenShellAdapter(ISandboxAdapter):
                 scrub=token,
             )
         logger.info(f"coding_environment: the git token of {workspace_id} is renewed")
+
+    def attach_git_credential(
+        self, *, workspace_id: str, repository: str, git: GitCredential
+    ) -> GitLoan:
+        workspace, sandbox = self._parse(workspace_id)
+        base, profile, local = self._git_place(repository)
+        if self._sandbox(workspace, sandbox) is None:
+            raise WorkspaceNotFoundError(f"Workspace {workspace_id} not found")
+        if (
+            not _GIT_USER.fullmatch(git.username)
+            or git.kind not in GIT_CREDENTIAL_KINDS
+        ):
+            raise InvalidRequestError("Bad git user name")
+        # One provider a variable: an earlier one leaves the sandbox first.
+        self.detach_git_credential(workspace_id=workspace_id)
+        provider = random_name("g")
+        with _ported():
+            self._client.create_provider(
+                workspace,
+                provider,
+                profile=profile,
+                credentials={GIT_TOKEN_ENV: git.token},
+                labels={
+                    LABEL_MANAGED: "true",
+                    LABEL_SANDBOX: sandbox,
+                    LABEL_KIND: "git",
+                },
+                annotations=_git_annotations(git),
+                scrub=git.token,
+            )
+        try:
+            self._attach(workspace, sandbox, provider, scrub=git.token)
+        except BaseException:
+            self._detach(workspace, sandbox, provider)
+            self._delete_providers(workspace, [provider])
+            raise
+        logger.info(
+            f"coding_environment: a git credential for {repository} is lent to "
+            f"{workspace_id}"
+        )
+        return GitLoan(
+            workspace_id=workspace_id,
+            provider=provider,
+            url=f"{base}/{local}.git",
+            username=git.username,
+            env_var=GIT_TOKEN_ENV,
+        )
+
+    def detach_git_credential(self, *, workspace_id: str) -> bool:
+        try:
+            workspace, sandbox = self._parse(workspace_id)
+            found = self._providers(workspace, sandbox, kind="git")
+        except WorkspaceNotFoundError:
+            return False
+        for provider in found:
+            self._detach(workspace, sandbox, provider.metadata.name)
+        return bool(found)
+
+    def git_token_principals(self, *, workspace_id: str) -> dict[str, str]:
+        try:
+            workspace, sandbox = self._parse(workspace_id)
+            found = self._providers(workspace, sandbox, kind="git")
+        except WorkspaceNotFoundError:
+            return {}
+        return {
+            a[ANNOTATION_GIT_TOKEN]: a[ANNOTATION_GIT_PRINCIPAL]
+            for a in (p.metadata.annotations for p in found)
+            if a.get(ANNOTATION_GIT_TOKEN) and a.get(ANNOTATION_GIT_PRINCIPAL)
+        }
+
+    def forget_git_credential(self, *, workspace_id: str) -> None:
+        try:
+            workspace, sandbox = self._parse(workspace_id)
+            found = self._providers(workspace, sandbox, kind="git")
+        except WorkspaceNotFoundError:
+            return
+        self._delete_providers(workspace, [p.metadata.name for p in found])
 
     # -- processes -------------------------------------------------------------------------
 
