@@ -27,6 +27,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     ForgeInfo,
     LandResult,
     LandSpec,
+    Look,
     MergedResult,
     MergedSpec,
     MovedIn,
@@ -49,6 +50,8 @@ from naas_abi_core.services.work.runs.domain.models import (
     StageAgent,
     StageOverride,
     StageRecipe,
+    Taken,
+    Taker,
     TaskInfo,
     TaskLanding,
     Workflow,
@@ -123,6 +126,12 @@ class Runs(Protocol):
         Raises SessionFailed."""
         ...
 
+    async def close(self, session_id: str) -> bool:
+        """Closes the session for good: its agent stops, its waits close and its sandbox is removed; it never resumes.
+        Whether it closed one still open: a session that `stop` ended is open still, its sandbox kept. Raises
+        SessionFailed, and closed nothing, when it can't tell which session it is or the close fails."""
+        ...
+
     async def state(self, session_id: str) -> SessionState | None:
         """The session's state as last reported; None for a session it doesn't know. Raises SessionUnavailable when it
         cannot tell (the service does not answer, or refuses the read)."""
@@ -137,6 +146,42 @@ class Runs(Protocol):
     async def failure(self, session_id: str) -> SessionFailure | None:
         """Why the session's agent did not start, or did not go on: its last error, with its code. None when it gave
         none since its agent last ran, or when it can't be read."""
+        ...
+
+
+class RunSandboxes(Protocol):
+    """The sandboxes of the runs' sessions, as the work service looks into them once a task is finished or a person
+    left: with its own rights, never the person's. `host/run_sandboxes.py` binds it on `coding_environment`. A
+    sandbox's content is its person's: nothing in it is trusted. Each method raises SandboxUnread when it can't tell."""
+
+    async def owner(self, session_id: str) -> str:
+        """The person whose session it is: their principal id."""
+        ...
+
+    async def exists(self, session_id: str) -> bool:
+        """Whether the session has a sandbox, running or not."""
+        ...
+
+    async def look(self, session_id: str) -> Look:
+        """What the session's sandbox holds that is not on the forge: files not committed, and commits not pushed; with
+        no clone, whatever its work folder holds."""
+        ...
+
+    async def strip(self, session_id: str) -> None:
+        """Takes each key, login and git token away from the sandbox, which stays. Returns only once none is left; safe
+        to repeat."""
+        ...
+
+    async def save_on_branch(
+        self, session_id: str, branch: str, taker: Taker, message: str
+    ) -> Taken:
+        """Saves the work of the clone, files not committed too, on `branch` at the forge, as the taker, and reads it
+        there again. It never replaces what the branch has. Raises TakeOverRefused."""
+        ...
+
+    async def save_as_archive(self, session_id: str, limit: int) -> Taken:
+        """The work folder of a sandbox with no clone, as a `tar.gz` of `limit` bytes at most: without the agent's own
+        folders (its settings, its chat, its logins). Raises TakeOverRefused."""
         ...
 
 

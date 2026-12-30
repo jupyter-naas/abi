@@ -280,6 +280,13 @@ class WorkLandingChanged(_WorkEvent):
     _name: ClassVar[str] = "WorkLandingChanged"
 
 
+class WorkTaskTakenOver(_WorkEvent):
+    """An administrator took over the work of a person who left the workspace: the task is theirs now. (``TakeOverWork``)"""
+
+    _class_uri: ClassVar[str] = f"{_NS}WorkTaskTakenOver"
+    _name: ClassVar[str] = "WorkTaskTakenOver"
+
+
 class WorkRunStarted(_WorkEvent):
     """A person, or a coordinator for its person, started, restarted, resumed or reminded an agent on a task. (``StartRun``)"""
 
@@ -406,6 +413,7 @@ OPERATION_EVENTS: dict[str, type[_WorkEvent]] = {
     "land_task": WorkLandingChanged,
     "discard_landing": WorkLandingChanged,
     "open_pull_request": WorkLandingChanged,
+    "take_over_work": WorkTaskTakenOver,
     "coordinator_retry_landing": WorkLandingChanged,
     "coordinator_reopen_pull": WorkLandingChanged,
     "start_run": WorkRunStarted,

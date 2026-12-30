@@ -92,6 +92,7 @@ from naas_abi_core.services.work.board.domain.comments import line_comments
 from naas_abi_core.services.work.board.domain.workflow import crosses_a_gate
 from naas_abi_core.services.work.host import agent_tools as host_agent_tools
 from naas_abi_core.services.work.host.composition import (
+    ClosingBinding,
     LandingBinding,
     RecipeBinding,
     WorkspaceWork,
@@ -127,6 +128,8 @@ from naas_abi_core.services.work.projects.domain import models as project_models
 from naas_abi_core.services.work.projects.domain.models import repository_ok
 from naas_abi_core.services.work.runs.domain import models as run_models
 from naas_abi_core.services.work.runs.domain.agent_tools import NAME as TOOL_NAME
+from naas_abi_core.services.work.runs.domain.closing import Closing
+from naas_abi_core.services.work.runs.domain.closing import KeptSandbox as ClosingKept
 from naas_abi_core.services.work.schedules.adapters.secondary.iam_owner_access import (
     IAMOwnerAccess,
 )
@@ -152,6 +155,7 @@ from naas_abi_core.services.work.WorkPorts import (
     File,
     FileContent,
     History,
+    KeptSandbox,
     Landing,
     LineComment,
     Link,
@@ -173,6 +177,7 @@ from naas_abi_core.services.work.WorkPorts import (
     ScheduleRun,
     SendBack,
     SentBack,
+    TakeOver,
     Task,
     TaskChanges,
     TaskDetail,
@@ -236,6 +241,7 @@ _INVALID: tuple[type[BaseException], ...] = (
 # The most due times a preview gives.
 MAX_PREVIEW = 20
 # Why a coordinator stops when its person may no longer have it act for them.
+SANDBOXES_LEFT = "The sandboxes of the deleted tasks of project {project} are still being removed: try again in a minute."
 LOST_RIGHT = "its person no longer holds work:ConfigureCoordinator on it"
 NO_ROLE = "its person has no role in its workspace or organisation any more"
 
@@ -421,6 +427,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
             landing=self.landing_binding(),
             heads=heads,
             delegation=self._delegation,
+            closing=self.closing_binding(heads),
         )
         if sessions is not None and services.bus_available():
             from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
@@ -871,6 +878,42 @@ class WorkService(CoordinatorOperations, ServiceBase):
         if host is None:
             return False
         return await host.takes_session_wait(session.id, session.owner)
+
+    def closing_binding(self, heads: Any | None) -> ClosingBinding:
+        """How the sessions of finished runs close: on the sandboxes of the engine's `agent_session` service, which
+        `coding_environment` runs in process, each reached as the engine alone. `heads`: the branches of the forge
+        (`SourceControlBranchHeads`), read to confirm what a take-over pushed. Who left a workspace is IAM's answer, in
+        process only: an IAM elsewhere finds no one to have left."""
+        services = self.services
+        iam = self._iam()
+
+        def member(organisation: str, workspace: str, person: str) -> bool:
+            """Raises when IAM does not know the places: that says nothing of the person."""
+            self._workspace_name(workspace)
+            if self._organisation_container(organisation) is None:
+                raise WorkNotFound(f"No organisation {organisation}")
+            return self._member(organisation, workspace, person=person)
+
+        known = iam is not None and getattr(iam, "authorizer", None) is not None
+        if not services.agent_session_available():
+            return ClosingBinding(member=member if known else None)
+        from naas_abi_core.services.work.host.run_sandboxes import EngineRunSandboxes
+
+        async def head(repository: str, branch: str) -> str | None:
+            if heads is None:
+                raise WorkUnavailable("This engine has no source control.")
+            with as_service_account("engine"):
+                return await heads.head(repository, branch)
+
+        return ClosingBinding(
+            sandboxes=EngineRunSandboxes(
+                services.agent_session,
+                self._coding_environment,
+                head,
+                self._ensure_forge_user,
+            ),
+            member=member if known else None,
+        )
 
     def landing_binding(self) -> LandingBinding | None:
         """How tasks land: on the engine's `source_control` service, forge only, each call as the caller of the work
@@ -1365,6 +1408,11 @@ class WorkService(CoordinatorOperations, ServiceBase):
                         f"Project {project_id} has schedules: delete them or move them to another project first, "
                         "paused ones included."
                     )
+                if work.closing is not None and not await work.closing.settle(
+                    project_id
+                ):
+                    # No check reads the runs of a project that is gone.
+                    raise WorkUnavailable(SANDBOXES_LEFT.format(project=project_id))
                 await work.projects.delete_project(project_id)
 
         self._in(workspace, delete)
@@ -1470,9 +1518,12 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 places,
                 await work.board.history(task_id),
                 await work.runs.sessions(task_id),
+                await work.closing.kept(task_id) if work.closing is not None else [],
             )
 
-        view, notes, files, links, places, history, sessions = self._in(workspace, read)
+        view, notes, files, links, places, history, sessions, kept = self._in(
+            workspace, read
+        )
         return TaskDetail(
             _task(view, workspace),
             tuple(_note(n) for n in notes),
@@ -1480,6 +1531,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
             tuple(self._link(link, places) for link in links),
             tuple(_event(e) for e in history),
             tuple(_run(r) for r in sessions),
+            tuple(_kept(k) for k in kept),
         )
 
     def create_task(self, project_id: int, new: NewTask) -> Task:
@@ -1942,6 +1994,56 @@ class WorkService(CoordinatorOperations, ServiceBase):
             "open_pull_request", workspace, project=card.project_id, task=task_id
         )
         return self.get_landing(task_id)
+
+    def check_sandboxes(self, task_id: int) -> list[KeptSandbox]:
+        card, workspace = self._task_place(task_id)
+        self._require_task("ArchiveTask", card, workspace)
+        return [
+            _kept(kept)
+            for kept in self._in(
+                workspace, lambda work: _closing(work).kept(task_id, look=True)
+            )
+        ]
+
+    def take_over_work(self, task_id: int) -> TakeOver:
+        card, workspace = self._task_place(task_id)
+        try:
+            self._require_task("TakeOverWork", card, workspace)
+        except PermissionDeniedError as denied:
+            raise WorkRefused(
+                f"You may not take the work of #{card.id} over (work:TakeOverWork): a workspace administrator can.",
+                action=denied.action,
+                resource=denied.resource,
+            ) from denied
+        taker = self._taker()
+        taken = self._in(
+            workspace, lambda work: _closing(work).take_over(task_id, taker)
+        )
+        self._record("take_over_work", workspace, project=card.project_id, task=task_id)
+        if taken is None:
+            return TakeOver(task_id, running=True)
+        return TakeOver(
+            task_id,
+            branch=taken.run.branch if taken.commit is not None else None,
+            commit=taken.commit,
+            file=taken.file,
+            left=taken.left,
+        )
+
+    def _taker(self) -> run_models.Taker:
+        """The caller, as the commit of what they take over names them: a person, with the name and the email that
+        IAM has for them."""
+        person = call_subject()
+        iam = self._iam()
+        if person is None or iam is None:
+            raise WorkInvalid("Only a person can take work over.")
+        with as_service_account("engine"):
+            record = person_record(iam, person)
+        if record.kind != "user":
+            raise WorkInvalid("Only a person can take work over.")
+        email = (record.email or "").strip()
+        name = (record.display_name or "").strip() or email.split("@")[0] or person
+        return run_models.Taker(person, name, email)
 
     def _require_landing(
         self,
@@ -3500,6 +3602,11 @@ def _project(project: project_models.Project) -> Project:
     )
 
 
+def _closing(work: WorkspaceWork) -> Closing:
+    assert work.closing is not None  # `compose` makes it
+    return work.closing
+
+
 def _served(found: T | None) -> T:
     """The landing's domain of a workspace; `WorkInvalid` when this engine lands nothing (no `source_control`)."""
     if found is None:
@@ -3667,6 +3774,18 @@ def _state(
         tuple(sorted(link.other_id for link in links if not link.landed)),
         str(hold.kind.value) if hold is not None else None,
         tuple(_run(run) for run in newest.values()),
+    )
+
+
+def _kept(kept: ClosingKept) -> KeptSandbox:
+    return KeptSandbox(
+        kept.run.id,
+        kept.run.agent,
+        why=kept.why.value if kept.why is not None else None,
+        left=kept.left,
+        taking=kept.taking,
+        refused=kept.refused,
+        only_copy=kept.only_copy,
     )
 
 

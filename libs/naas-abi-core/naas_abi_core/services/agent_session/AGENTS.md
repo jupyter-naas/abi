@@ -594,7 +594,8 @@ when the owner lost the right (no sandbox, a `start_failed` error).
   store. A person's own environment whose name has the prefix has no mark:
   it stays. The template is not checked: a sandbox made before a change of
   it goes too. A session that cannot be read keeps its sandbox. A refused
-  list is a warning: the next lease tries again.
+  list is a warning. A list, a delete or a revoke that failed is tried again
+  at the next checks of the runner, with no wait for a new lease.
 - **A sandbox whose owner left still goes** (`_delete_ended`): the close and
   the sweep delete a session's sandbox for its owner first. One its owner may
   no longer delete (a person with no role left: their sandbox is not found to

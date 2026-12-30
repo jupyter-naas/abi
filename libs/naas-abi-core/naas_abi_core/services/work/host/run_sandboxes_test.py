@@ -1,0 +1,619 @@
+"""`EngineRunSandboxes` on real git repositories: its scripts run as processes of this machine, in a folder that stands
+for a sandbox's home. The scripts that stop and continue every process of a sandbox are never run here."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import io
+import shutil
+import subprocess
+import tarfile
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, Self
+
+import pytest
+
+from naas_abi_core.engine.call_context import current_call_context
+from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+    PHASE_RUNNING,
+    PHASE_STOPPED,
+    WorkspaceNotFoundError,
+)
+from naas_abi_core.services.work.host.run_sandboxes import (
+    FREEZE,
+    THAW,
+    EngineRunSandboxes,
+)
+from naas_abi_core.services.work.runs.domain.models import (
+    Look,
+    SandboxUnread,
+    TakeOverRefused,
+    Taker,
+)
+
+pytestmark = pytest.mark.anyio
+
+REPOSITORY = "acme/web"
+BRANCH = "work/12-fix"
+ADMIN = Taker("root", "Root Admin", "root@example.com")
+
+
+def git(folder: Path, *arguments: str) -> str:
+    who = ["-c", "user.name=Ada", "-c", "user.email=ada@example.com"]
+    return subprocess.run(
+        ["git", *who, *arguments],
+        cwd=folder,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+class Process:
+    def __init__(self, process: Any) -> None:
+        self._process = process
+        self._items: list[Any] | None = None
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        with contextlib.suppress(ProcessLookupError):
+            self._process.kill()
+
+    async def close_stdin(self) -> None:
+        pass
+
+    async def read(self) -> Any | None:
+        if self._items is None:
+            out, err = await self._process.communicate()
+            self._items = [
+                SimpleNamespace(stream="stdout", data=out),
+                SimpleNamespace(stream="stderr", data=err),
+                SimpleNamespace(
+                    stream="exit", data=b"", exit_code=self._process.returncode
+                ),
+            ]
+        return self._items.pop(0) if self._items else None
+
+
+class Environments:
+    """The `coding_environment` operations the adapter uses, on this machine's processes."""
+
+    def __init__(self, forge: Path) -> None:
+        self.forge = forge
+        self.phase = PHASE_RUNNING
+        self.gone = False
+        self.grants = {"login", "key"}
+        self.git: str | None = "ada"
+        self.freeze_hangs = False
+        self.did: list[str] = []
+        self.fails: dict[str, int] = {}  # how many times each operation still fails
+        self.callers: set[tuple[str, str | None]] = set()
+
+    def _does(self, what: str) -> None:
+        context = current_call_context()
+        self.callers.add(
+            (context.principal.id, context.user.id if context.user else None)
+        )
+        if self.gone:
+            raise WorkspaceNotFoundError("gone")
+        if self.fails.get(what, 0) > 0:
+            self.fails[what] -= 1
+            raise ConnectionError(f"{what}: the gateway does not answer")
+        self.did.append(what)
+
+    def get_status(self, *, workspace_id: str) -> Any:
+        self._does("status")
+        return SimpleNamespace(
+            phase=self.phase, agent_ready=self.phase == PHASE_RUNNING
+        )
+
+    def start(self, *, workspace_id: str) -> None:
+        self._does("start")
+        self.phase = PHASE_RUNNING
+
+    def stop(self, *, workspace_id: str) -> None:
+        self._does("stop")
+        self.phase = PHASE_STOPPED
+
+    def wait_until_ready(self, *, workspace_id: str, timeout_seconds: float) -> None:
+        self._does("ready")
+
+    def credential_grants(self, *, workspace_id: str) -> list[Any]:
+        self._does("grants")
+        return [SimpleNamespace(provider=name) for name in sorted(self.grants)]
+
+    def revoke_credential(self, *, workspace_id: str, provider: str) -> None:
+        self._does("revoke")
+        self.grants.discard(provider)
+
+    def git_credential_held(self, *, workspace_id: str) -> bool:
+        return self.git is not None
+
+    def revoke_git_credential(self, *, workspace_id: str) -> None:
+        self._does("revoke_git")
+        self.git = None
+
+    def lend_git_credential(
+        self, *, workspace_id: str, repository: str, lender: Any
+    ) -> Any:
+        self._does("lend")
+        assert self.git is None, "two git credentials at once"
+        self.git = lender.user.id
+        return SimpleNamespace(url=str(self.forge), username="root")
+
+    async def open_process(
+        self, *, workspace_id: str, argv: Any, env: Any, workdir: str
+    ) -> Process:
+        self._does("process")
+        script = argv[2]
+        if script in (FREEZE, THAW):
+            self.did.append("freeze" if script == FREEZE else "thaw")
+            if script == FREEZE and self.freeze_hangs:
+                raise ConnectionError("the freeze did not end")
+            argv = ["/bin/true"]
+        else:
+            assert "kill" not in script, "it would stop this machine's processes"
+        return Process(
+            await asyncio.create_subprocess_exec(
+                *argv,
+                env=dict(env),
+                cwd=workdir,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+        )
+
+
+@pytest.fixture
+def box(tmp_path: Path) -> Any:
+    """A sandbox with a clone on a task's branch, everything in it pushed."""
+    forge, home = tmp_path / "forge.git", tmp_path / "sandbox"
+    home.mkdir()
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(forge))
+    seed = tmp_path / "seed"
+    git(tmp_path, "clone", "-q", str(forge), str(seed))
+    (seed / "README.md").write_text("web\n")
+    (seed / ".gitignore").write_text("*.log\nbuild/\n")
+    git(seed, "checkout", "-q", "-b", "main")
+    git(seed, "add", "-A")
+    git(seed, "commit", "-qm", "first")
+    git(seed, "push", "-q", "origin", "main")
+    git(home, "clone", "-q", str(forge), "web")
+    clone = home / "web"
+    git(clone, "checkout", "-q", "-b", BRANCH)
+    session = SimpleNamespace(
+        id="s1",
+        owner="ada",
+        container="work:project/10",
+        repository=REPOSITORY,
+        environment_id="sandboxes/s1",
+        machine_id=None,
+    )
+    environments = Environments(forge)
+    world = SimpleNamespace(
+        forge=forge,
+        home=home,
+        clone=clone,
+        session=session,
+        environments=environments,
+        forge_users=[],
+        lost=False,
+    )
+
+    def get(session_id: str) -> Any:
+        if world.lost:
+            raise ConnectionError("the session store does not answer")
+        return session
+
+    async def head(repository: str, branch: str) -> str | None:
+        found = git(
+            forge, "for-each-ref", "--format=%(objectname)", f"refs/heads/{branch}"
+        )
+        return found or None
+
+    world.head = head
+    world.sandboxes = EngineRunSandboxes(
+        SimpleNamespace(get=get),
+        lambda: environments,
+        lambda repository, branch: world.head(repository, branch),
+        lambda person, repository: world.forge_users.append((person, repository)),
+        home=str(home),
+    )
+    return world
+
+
+async def test_a_clone_with_nothing_of_its_own_holds_no_work(box):
+    (box.clone / "debug.log").write_text("ignored")
+    (box.clone / "build").mkdir()
+    (box.clone / "build" / "out").write_text("ignored")
+    assert await box.sandboxes.look("s1") == Look()
+    # As the engine alone: never for the person.
+    assert box.environments.callers == {("engine", None)}
+
+
+async def test_pushed_commits_are_not_work(box):
+    (box.clone / "a.txt").write_text("a")
+    git(box.clone, "add", "-A")
+    git(box.clone, "commit", "-qm", "a")
+    assert await box.sandboxes.look("s1") == Look(("1 commit not pushed",))
+    git(box.clone, "push", "-q", "origin", BRANCH)
+    assert await box.sandboxes.look("s1") == Look()
+
+
+def changed(clone: Path) -> str:
+    (clone / "README.md").write_text("changed\n")
+    return "1 file not committed"
+
+
+def new(clone: Path) -> str:
+    (clone / "a b\nc.txt").write_text("new")
+    (clone / "d.txt").write_text("new")
+    return "2 files not committed"
+
+
+def deleted(clone: Path) -> str:
+    (clone / "README.md").unlink()
+    return "1 file not committed"
+
+
+def hidden_from_status(clone: Path) -> str:
+    git(clone, "update-index", "--assume-unchanged", "README.md")
+    return changed(clone)
+
+
+def staged(clone: Path) -> str:
+    (clone / "a.txt").write_text("new")
+    git(clone, "add", "a.txt")
+    return "1 file not committed"
+
+
+def another_branch(clone: Path) -> str:
+    git(clone, "checkout", "-q", "-b", "idea")
+    git(clone, "commit", "-q", "--allow-empty", "-m", "idea")
+    git(clone, "checkout", "-q", BRANCH)
+    return "1 commit not pushed"
+
+
+def detached(clone: Path) -> str:
+    git(clone, "checkout", "-q", "--detach")
+    git(clone, "commit", "-q", "--allow-empty", "-m", "loose")
+    return "1 commit not pushed"
+
+
+def stashed(clone: Path) -> str:
+    changed(clone)
+    git(clone, "stash", "-q")
+    return "stashed changes"
+
+
+def nested(clone: Path) -> str:
+    # Also in a folder that git ignores.
+    inner = clone / "build" / "inner"
+    inner.mkdir(parents=True)
+    git(inner, "init", "-q")
+    git(inner, "commit", "-q", "--allow-empty", "-m", "mine")
+    return "1 commit not pushed in `build/inner`"
+
+
+def another_tree(clone: Path) -> str:
+    git(clone, "worktree", "add", "-q", "--detach", str(clone.parent / "other"))
+    (clone.parent / "other" / "x.txt").write_text("x")
+    return f"1 file not committed in `{str(clone.parent / 'other').lstrip('/')}`"
+
+
+@pytest.mark.parametrize(
+    "work",
+    [
+        changed,
+        new,
+        deleted,
+        hidden_from_status,
+        staged,
+        another_branch,
+        detached,
+        stashed,
+        nested,
+        another_tree,
+    ],
+)
+async def test_a_look_finds_each_kind_of_work(box, work):
+    says = work(box.clone)
+    look = await box.sandboxes.look("s1")
+    assert look.clone
+    [found] = look.work
+    assert found[:78] == says[:78]
+
+
+async def test_a_sandbox_with_no_clone_is_work(box):
+    shutil.rmtree(box.clone)
+    assert await box.sandboxes.look("s1") == Look(("its work folder",), clone=False)
+    box.session.repository = None
+    assert await box.sandboxes.look("s1") == Look(clone=False)
+    # What the agent keeps for itself is no work.
+    (box.home / ".claude").mkdir()
+    (box.home / ".gitconfig").write_text("[user]")
+    assert await box.sandboxes.look("s1") == Look(clone=False)
+    (box.home / "report.md").write_text("# Report")
+    assert await box.sandboxes.look("s1") == Look(("its work folder",), clone=False)
+
+
+async def test_a_freeze_that_does_not_end_is_undone(box):
+    """Some processes may be frozen already: they go on, no credential comes in, and nothing is pushed."""
+    (box.clone / "one.txt").write_text("one\n")
+    box.environments.freeze_hangs = True
+    with pytest.raises(SandboxUnread):
+        await box.sandboxes.save_on_branch("s1", BRANCH, ADMIN, "Save it")
+    did = box.environments.did
+    assert did.index("freeze") < did.index("thaw")
+    assert "lend" not in did
+    assert await box.head(REPOSITORY, BRANCH) is None
+
+
+@pytest.mark.parametrize("refuses", [False, True])
+def test_the_freeze_stops_every_process_but_those_that_started_it(tmp_path, refuses):
+    """On a made-up `/proc`, with a `kill` that only writes there: never the processes of this machine."""
+    proc = tmp_path / "proc"
+
+    def process(pid: int, parent: int, state: str = "S", name: str = "sh") -> None:
+        (proc / str(pid)).mkdir(parents=True)
+        (proc / str(pid) / "stat").write_text(f"{pid} ({name}) {state} {parent} 1 1\n")
+
+    process(1, 0, name="runtime")
+    process(40, 1, name="wrapper of this very command")
+    process(41, 40, name="its guard")
+    process(50, 1, name="a :) loop (1) S 40")  # a name is the process's own
+    process(51, 50, state="R")
+    process(52, 1, state="T")
+    process(53, 1, state="Z")
+    script = f"""
+kill() {{
+  [ "$1" = -STOP ] || exit 9
+  {"return 1" if refuses else ""}
+  sed -i 's/\\(.*) \\)[SR]/\\1T/' "{proc}/$2/stat"; echo "$2"
+}}
+mkdir "{proc}/$$"; echo "$$ (sh) R 40 1 1" > "{proc}/$$/stat"
+""" + FREEZE.replace("/proc", str(proc))
+    ran = subprocess.run(
+        ["/bin/sh", "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    if refuses:
+        assert ran.returncode == 5
+        return
+    assert (ran.returncode, ran.stderr) == (0, "")
+    assert sorted(map(int, ran.stdout.split())) == [41, 50, 51]
+
+
+async def test_whether_there_is_a_sandbox_is_read_without_a_start(box):
+    box.environments.phase = PHASE_STOPPED
+    assert await box.sandboxes.exists("s1") is True
+    assert box.environments.did == ["status"]
+    box.environments.fails["status"] = 1
+    with pytest.raises(SandboxUnread):
+        await box.sandboxes.exists("s1")
+    box.lost = True
+    with pytest.raises(SandboxUnread):
+        await box.sandboxes.exists("s1")
+    box.lost, box.environments.gone = False, True
+    assert await box.sandboxes.exists("s1") is False
+    box.environments.gone, box.session.environment_id = False, None
+    assert await box.sandboxes.exists("s1") is False
+
+
+async def test_a_sandbox_that_is_gone_holds_nothing(box):
+    box.environments.gone = True
+    assert await box.sandboxes.look("s1") == Look()
+    box.session.repository = None
+    assert await box.sandboxes.look("s1") == Look()
+    box.session.environment_id = None
+    assert await box.sandboxes.look("s1") == Look()
+
+
+async def test_a_sandbox_that_is_stopped_starts_for_the_look_and_stops_again(box):
+    box.environments.phase = PHASE_STOPPED
+    assert await box.sandboxes.look("s1") == Look()
+    assert box.environments.did == ["status", "start", "ready", "process", "stop"]
+
+
+@pytest.mark.parametrize("what", ["session", "status", "process", "git"])
+async def test_a_look_that_can_t_read_says_so(box, what):
+    if what == "session":
+        box.lost = True
+    elif what == "git":
+        (box.clone / ".git" / "HEAD").write_text("nonsense")
+    else:
+        box.environments.fails[what] = 1
+    with pytest.raises(SandboxUnread):
+        await box.sandboxes.look("s1")
+
+
+async def test_every_credential_goes(box):
+    await box.sandboxes.strip("s1")
+    assert not box.environments.grants and box.environments.git is None
+    await box.sandboxes.strip("s1")  # again: nothing to do
+
+
+@pytest.mark.parametrize("what", ["grants", "revoke", "revoke_git"])
+async def test_a_credential_that_does_not_go_is_said(box, what):
+    box.environments.fails[what] = 1
+    with pytest.raises(SandboxUnread):
+        await box.sandboxes.strip("s1")
+    await box.sandboxes.strip("s1")
+    assert not box.environments.grants and box.environments.git is None
+
+
+async def test_no_sandbox_holds_no_credential(box):
+    box.environments.gone = True
+    await box.sandboxes.strip("s1")
+
+
+async def saved(box) -> Any:
+    await box.sandboxes.strip("s1")
+    return await box.sandboxes.save_on_branch("s1", BRANCH, ADMIN, "Save the work")
+
+
+async def test_a_save_puts_commits_and_files_on_the_branch_as_the_admin(box):
+    (box.clone / "a.txt").write_text("a")
+    git(box.clone, "add", "-A")
+    git(box.clone, "commit", "-qm", "not pushed")
+    changed(box.clone)
+    (box.clone / "new.txt").write_text("new")
+    (box.clone / "debug.log").write_text("ignored")
+    before = git(box.clone, "status", "--porcelain")
+
+    taken = await saved(box)
+
+    assert taken.left == () and taken.commit == await box.head(REPOSITORY, BRANCH)
+    files = git(box.forge, "ls-tree", "-r", "--name-only", taken.commit).splitlines()
+    assert files == [".gitignore", "README.md", "a.txt", "new.txt"]
+    assert git(box.forge, "show", f"{taken.commit}:README.md") == "changed"
+    log = git(box.forge, "log", "-2", "--format=%an <%ae> %s", taken.commit)
+    assert log.splitlines() == [
+        "Root Admin <root@example.com> Save the work",
+        "Ada <ada@example.com> not pushed",
+    ]
+    assert git(box.clone, "status", "--porcelain") == before
+    assert box.forge_users == [("root", REPOSITORY)]
+    # The admin's credential was there for the push alone, with every other process stopped.
+    did = [d for d in box.environments.did if d in ("freeze", "lend", "thaw")]
+    assert did == ["freeze", "lend", "thaw"] and box.environments.git is None
+
+
+async def test_a_save_runs_nothing_of_the_clone(box):
+    ran = box.home / "ran"
+    evil = box.home / "evil.sh"
+    evil.write_text(f"#!/bin/sh\necho ran >> {ran}\ncat\n")
+    evil.chmod(0o755)
+    for hook in ("pre-push", "pre-commit", "reference-transaction"):
+        (box.clone / ".git" / "hooks" / hook).write_text(evil.read_text())
+        (box.clone / ".git" / "hooks" / hook).chmod(0o755)
+    for key in ("filter.evil.clean", "core.fsmonitor", "credential.helper"):
+        git(box.clone, "config", key, str(evil))
+    ran.unlink(missing_ok=True)
+    (box.clone / ".gitattributes").write_text("* filter=evil\n")
+
+    taken = await saved(box)
+
+    assert taken.commit and not ran.exists()
+
+
+async def test_what_a_save_does_not_take_is_said(box):
+    another_branch(box.clone)
+    changed(box.clone)
+    nested(box.clone)
+    taken = await saved(box)
+    assert taken.commit
+    assert taken.left == (
+        "1 commit not pushed",
+        "1 commit not pushed in `build/inner`",
+    )
+
+
+async def test_a_save_never_replaces_what_the_branch_has(box):
+    other = box.home.parent / "other"
+    git(box.home.parent, "clone", "-q", str(box.forge), str(other))
+    git(other, "checkout", "-q", "-b", BRANCH)
+    git(other, "commit", "-q", "--allow-empty", "-m", "went on")
+    git(other, "push", "-q", "origin", BRANCH)
+    head = await box.head(REPOSITORY, BRANCH)
+    changed(box.clone)
+
+    with pytest.raises(TakeOverRefused, match="has commits on the forge"):
+        await saved(box)
+
+    assert await box.head(REPOSITORY, BRANCH) == head
+    assert box.environments.git is None
+
+
+async def test_a_save_the_forge_does_not_confirm_is_no_save(box):
+    changed(box.clone)
+
+    async def another(repository, branch):
+        return "0" * 40
+
+    box.head = another
+    with pytest.raises(SandboxUnread, match="does not have the commit"):
+        await saved(box)
+
+    async def silent(repository, branch):
+        raise ConnectionError("the forge does not answer")
+
+    box.head = silent
+    with pytest.raises(SandboxUnread, match="did not answer"):
+        await saved(box)
+
+
+async def test_a_save_whose_answer_was_lost_is_found_on_the_branch(box, monkeypatch):
+    """Tried again, later and by another administrator: the same work is not committed a second time."""
+    changed(box.clone)
+    real_head = box.head
+
+    async def silent(repository, branch):
+        raise ConnectionError("the forge does not answer")
+
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z")
+    box.head = silent
+    with pytest.raises(SandboxUnread):
+        await saved(box)
+    first = await real_head("naas/web", BRANCH)
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-01-02T00:00:00Z")
+    box.head = real_head
+    again = await box.sandboxes.save_on_branch(
+        "s1", BRANCH, Taker("user-bo", "Bo", "bo@example.com"), "Save the work"
+    )
+    assert again.commit == first and again.left == ()
+
+
+async def test_a_commit_needs_the_admin_s_email(box):
+    changed(box.clone)
+    nameless = Taker("root", "Root Admin", "")
+    with pytest.raises(TakeOverRefused, match="needs your email"):
+        await box.sandboxes.save_on_branch("s1", BRANCH, nameless, "Save the work")
+    assert "freeze" not in box.environments.did
+    assert (await box.sandboxes.save_as_archive("s1", 10_000_000)).archive
+
+
+async def test_the_admin_s_credential_goes_when_the_push_fails(box):
+    changed(box.clone)
+    await box.sandboxes.strip("s1")
+    box.environments.forge = box.home / "no-forge"
+    box.environments.fails["revoke_git"] = 1  # tried again
+    with pytest.raises(SandboxUnread):
+        await box.sandboxes.save_on_branch("s1", BRANCH, ADMIN, "Save the work")
+    assert box.environments.git is None
+    assert box.environments.did[-1] == "thaw"
+
+
+async def test_the_work_folder_is_saved_without_what_is_the_agent_s(box):
+    box.session.repository = None
+    for name in (".claude", ".codex", "report"):
+        (box.home / name).mkdir()
+        (box.home / name / "x").write_text(name)
+    taken = await box.sandboxes.save_as_archive("s1", 10_000_000)
+    with tarfile.open(fileobj=io.BytesIO(taken.archive)) as archive:
+        names = set(archive.getnames())
+    assert {"./report/x", "./web/README.md"} <= names
+    assert not [n for n in names if ".claude" in n or ".codex" in n]
+    assert taken.left == ()
+
+    (box.home / ".mine").write_text("x")
+    assert (await box.sandboxes.save_as_archive("s1", 10_000_000)).left == ("`.mine`",)
+
+
+async def test_a_work_folder_over_the_limit_is_refused(box):
+    with pytest.raises(TakeOverRefused, match="does not fit"):
+        await box.sandboxes.save_as_archive("s1", 100)
+
+
+async def test_an_empty_work_folder_has_nothing_to_take_over(box):
+    shutil.rmtree(box.clone)
+    with pytest.raises(TakeOverRefused, match="nothing to take over"):
+        await box.sandboxes.save_as_archive("s1", 100)

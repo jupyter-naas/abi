@@ -43,6 +43,17 @@ class Engine:
         self.answers = {op: list(a) for op, a in answers.items()}
         self.requests: dict[str, list] = {}
         self._transport = Streams()
+        self._transfer = self._transport.call
+        self._transport.call = self._timed
+        self.timeouts: dict[str, float] = {}
+
+    async def _timed(self, subject, request, response, *, timeout=None, **options):
+        """A call with a time limit of its own; any other is a transfer's."""
+        if timeout is None:
+            return await self._transfer(subject, request, response, **options)
+        operation = subject.rsplit(".", 1)[1]
+        self.timeouts[operation] = timeout
+        return await getattr(self, operation)(request)
 
     def __getattr__(self, operation):
         async def call(request):
@@ -477,3 +488,29 @@ def test_a_read_s_refusal_after_the_start_keeps_its_class():
     engine._transport.fail = RPCError("NOT_FOUND", "no file")
     with pytest.raises(NotFound):
         asyncio.run(_work(engine).read_file(7, 5))
+
+
+def test_the_sandboxes_of_a_task_and_a_take_over_are_models():
+    kept = pb.KeptSandbox(run_id="r1", agent="build", why="unpushed", left=True)
+    asked = pb.KeptSandbox(run_id="r1", agent="build", only_copy=False)
+    engine = Engine(
+        get_task=[pb.GetTaskResponse(detail=pb.TaskDetail(kept=[kept]))],
+        check_sandboxes=[pb.CheckSandboxesResponse(sandboxes=[asked])],
+        take_over_work=[
+            pb.TakeOverWorkResponse(
+                taken=pb.TakeOver(
+                    task_id=7, branch="work/7", commit="abc", left=["stashed changes"]
+                )
+            )
+        ],
+    )
+    work = _work(engine)
+    [shown] = asyncio.run(work.get_task(7)).kept
+    assert (shown.why, shown.left, shown.only_copy) == ("unpushed", True, None)
+    [looked] = asyncio.run(work.check_sandboxes(7))
+    assert looked.only_copy is False and looked.why is None
+    taken = asyncio.run(work.take_over_work(7))
+    assert (taken.branch, taken.commit, taken.file) == ("work/7", "abc", None)
+    assert taken.left == ["stashed changes"] and not taken.running
+    # The engine may wait 20 s for a sandbox: longer than the transport's own limit.
+    assert engine.timeouts == {"check_sandboxes": 60.0, "take_over_work": 60.0}

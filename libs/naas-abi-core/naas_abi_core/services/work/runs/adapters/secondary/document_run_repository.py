@@ -21,6 +21,7 @@ from naas_abi_core.services.document.DocumentPort import (
 from naas_abi_core.services.work.runs.domain.models import (
     Asker,
     Caller,
+    Kept,
     Origin,
     PlaceWait,
     Role,
@@ -85,6 +86,12 @@ def run_data(run: Run) -> dict[str, Value]:
         "task_version": run.task_version,
         "real": run.real,
         "wait": _wait_data(run.wait),
+        "closed_at": run.closed_at,
+        "kept": run.kept.value if run.kept else None,
+        "left_at": run.left_at,
+        "stripped": run.stripped,
+        "saved": run.saved,
+        "not_taken": run.not_taken,
     }
 
 
@@ -178,6 +185,12 @@ def run_of(stored: Stored) -> Run:
         else None,
         person=data.get("person"),
         cloned=data.get("cloned"),
+        closed_at=data.get("closed_at"),
+        kept=Kept(kept) if (kept := data.get("kept")) else None,
+        left_at=data.get("left_at"),
+        stripped=bool(data.get("stripped")),
+        saved=data.get("saved"),
+        not_taken=data.get("not_taken"),
         asked_at=data["asked_at"],
         reminded_at=data["reminded_at"],
         stop_due=_stop_due(data),

@@ -371,6 +371,8 @@ The routes of the core `work` service (projects, the board, tasks, workflows and
 | `POST /api/work/tasks/{task_id}/land` (`reopen?`) | `LandTask` (and `source_control:Merge` on the repository) | the landing, started: land, retry, or reopen and retry |
 | `POST /api/work/tasks/{task_id}/landing/discard` | `LandTask` | the landing: the work of a task whose landing is off, thrown away |
 | `POST /api/work/tasks/{task_id}/pull-request` | `LandTask` | as `GET .../landing`: its pull request opens, or updates, again |
+| `POST /api/work/tasks/{task_id}/sandboxes/check` | `ArchiveTask` | each sandbox of the task's runs, looked into now: whether it holds work that is nowhere else (`only_copy`; null: not known). For the dialogs of Archive and Delete |
+| `POST /api/work/tasks/{task_id}/take-over` | `TakeOverWork` | what a workspace admin saved of the sandbox of a person who left: a commit on the task's branch, or a file of the task. `running`: it goes on, read the task's `kept` |
 | `POST /api/work/tasks/{task_id}/archive`, `/unarchive` | `ArchiveTask` | the task |
 | `POST /api/work/tasks/{task_id}/runs` (`agent`) | `StartRun` | 201, the run |
 | `POST /api/work/tasks/{task_id}/runs/{run_id}/stop` | `StopRun` | the run |

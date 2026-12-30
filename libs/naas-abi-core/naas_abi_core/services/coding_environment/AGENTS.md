@@ -379,8 +379,17 @@ coding_environment_adapter:
   changes nothing). A failed provision leaves no sandbox and no provider, and
   the service revokes its token. A repository of a named forge: see "Git on
   each forge".
-- **Limit: a delete by another principal** (an administrator) cannot revoke the
-  owner's tokens: `revoke_git_token` reaches the caller's own tokens only. The
+- **A person who left.** `revoke_git_credential` takes the git credential out of
+  a sandbox that stays, and revokes its token at the forge. The engine alone
+  may do it for another person (`SourceControlService` takes the owner of the
+  token from the engine, from no one else). `git_credential_held` says if one is
+  left, so that a failed revoke is tried again.
+- **A loan for one push.** `lend_git_credential(workspace_id, repository, lender)`
+  gives a sandbox of another person a git credential of `lender`, for the
+  engine alone: a workspace administrator who takes work over. The caller
+  revokes it (`revoke_git_credential`) once the push ended.
+- **Limit: a delete by another principal** (an administrator, not the engine)
+  cannot revoke the owner's tokens: `revoke_git_token` reaches the caller's own tokens only. The
   sandbox and its git provider are deleted, and the token names are only in a
   warning of the engine log (`... its git tokens <names> stay until their
   owner revokes them`). The owner (or a forge administrator) revokes them in

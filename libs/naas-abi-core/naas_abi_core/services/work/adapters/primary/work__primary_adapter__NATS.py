@@ -254,6 +254,16 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
                 pb.OpenPullRequestResponse,
                 self._open_pull_request,
             ),
+            "check_sandboxes": (
+                pb.CheckSandboxesRequest,
+                pb.CheckSandboxesResponse,
+                self._check_sandboxes,
+            ),
+            "take_over_work": (
+                pb.TakeOverWorkRequest,
+                pb.TakeOverWorkResponse,
+                self._take_over_work,
+            ),
             "list_workflows": (
                 pb.ListWorkflowsRequest,
                 pb.ListWorkflowsResponse,
@@ -707,6 +717,18 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
     ) -> pb.OpenPullRequestResponse:
         landing = self._work.open_pull_request(req.task_id)
         return pb.OpenPullRequestResponse(landing=to_pb(landing, pb.TaskLanding))
+
+    def _check_sandboxes(
+        self, req: pb.CheckSandboxesRequest
+    ) -> pb.CheckSandboxesResponse:
+        found = self._work.check_sandboxes(req.task_id)
+        return pb.CheckSandboxesResponse(
+            sandboxes=[to_pb(kept, pb.KeptSandbox) for kept in found]
+        )
+
+    def _take_over_work(self, req: pb.TakeOverWorkRequest) -> pb.TakeOverWorkResponse:
+        taken = self._work.take_over_work(req.task_id)
+        return pb.TakeOverWorkResponse(taken=to_pb(taken, pb.TakeOver))
 
     # -- workflows ---------------------------------------------------------------------
 

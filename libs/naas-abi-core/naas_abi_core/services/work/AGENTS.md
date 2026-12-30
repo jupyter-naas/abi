@@ -883,8 +883,8 @@ lands nothing, and needs no `LandTask`.
 project names no repository now, no review started, and no build of it cloned one (`builds.cloned`; for a parent, none
 of its subtasks' builds either). Its landing is `landed`, so its links lift and its parent goes on, with
 `TaskLanding.nothing = "no_repository"`, and one note says it. `nothing` is None for any other landing and for one
-stored before the field. The only copy of the work is in the task's sandbox and files: whatever removes a sandbox must
-keep that of such a task. It is decided after the task's agents stopped, on a new read of the project
+stored before the field. The only copy of the work is in the task's sandbox and files, so that sandbox stays (see
+"When the sandbox of a run goes"). It is decided after the task's agents stopped, on a new read of the project
 (`LandingService._land_at`); a read that fails finishes nothing, and a Retry tries again.
 
 | The task | Its landing |
@@ -919,12 +919,69 @@ later, the task can land there, with the rights of a first landing.
   reviewer or a helper opened, or no session.
 - `TaskLanding.nothing` alone does not tell if a sandbox may go: a landing that failed, or that was turned off, after
   the project named a repository has none, and the old sandbox still holds the only copy. A build with `Run.cloned`
-  False says it.
+  False says it, and `closing.fate` reads that.
 
-**Decision: who archives the only copy.** `ArchiveRules.auto_archivable` says no for such a task: the work service
+**Decision: who archives the only copy.** `ArchiveRules.auto_archivable` says no for such a task, and for each task with
+a run whose session is not closed yet, as its sandbox may hold work that is nowhere else: the work service
 never archives it by itself, alone or with its parent. A person can. `ArchiveRules.finished` is the other question,
 whether a subtask leaves with a parent that a person archives: it does, also when it holds the only copy of its work.
-The pages say it before the person confirms.
+The pages say it before the person confirms (`check_sandboxes` looks into each sandbox for it).
+
+### When the sandbox of a run goes
+
+A session is only stopped between columns: the next round goes on in it, with its conversation. It closes for good,
+and the `agent_session` service deletes its sandbox, once the work of its task is settled. `runs/domain/closing.py`
+does it, and `fate` there is the one rule (`closing_test.py` has a test for each row):
+
+| The task | The sandbox of its run |
+|---|---|
+| Archived or deleted | Goes |
+| Landed, or discarded | Goes |
+| Nothing to land, in a project with a repository | Goes once a look finds nothing in it that is not on the forge |
+| Nothing to land, as the project has no repository (`no_repository`) | Stays: it is the only copy |
+| Landing failed, in conflict, turned off, or in progress | Stays |
+| Not finished | Stays: its next round goes on in it |
+
+- **What closes.** Each session that a run of the task started, live or stopped, a helper's too. Never one that a person
+  linked by hand (`Origin.LINKED`). `Run.closed_at` records it: such a run never resumes, its reason says so (`CLOSED`),
+  and a task that comes back from Done starts a new session.
+- **When.** At the event (a move, an archive, a delete, a landing that ends), again after 5, 30 and 120 s, and at each
+  sweep of the host while something is left. The sweep also closes the sessions of tasks settled before this rule. A
+  project is deleted only once its sessions are closed, else the delete is refused (`WorkUnavailable`).
+- **No clone.** A build with no clone (`Run.cloned` is False) keeps its sandbox whatever the landing's record says, but
+  for a discard: its project named no repository when it ran. An agent that works on no branch (Scoping) has no clone in
+  any project: the record alone decides. A run that ended before its sandbox came has none to keep, and closes.
+- **What counts as work** (`EngineRunSandboxes.look`): commits on no branch of the forge, files that are not committed,
+  stashes, and a nested repository that can't be read. Not work: files that git ignores, tags, and files outside the
+  clone. With no clone, every file of the home but the agent's own (`AGENTS_OWN`). The look runs in the sandbox as the engine, with a git that runs no hook, filter or helper of the clone. A
+  sandbox that holds work is looked into again after its agent ran, or after 6 hours.
+- **The task page says what stays, and why** (`TaskDetail.kept`, `KeptSandbox.why`): `only_copy`, `unpushed`, `unread`,
+  `landing`, `failed`, `conflict`, `not_landed`, `in_work`.
+
+**A person who left the workspace** (no role left in it: each workspace on its own). The host checks the people of the
+runs every `rights_every` (60 s). Their agent stops, then the engine takes away each key, login and git token of the
+sandbox and revokes the token at the forge (`RunSandboxes.strip`), again at each check until all are gone
+(`Run.stripped`). The sandbox goes by the table; not settled, it stays. Its runs start and resume for nobody. A person
+who comes back has their runs back. The threads of their coordinators are marked closed in `coordinator_threads`, also
+those of a person who left before the records said it.
+
+**Taking the work over** (`take_over_work`, IAM `TakeOverWork`, level `admin`). A workspace administrator gets the work,
+never the session, its chat or its logins:
+
+- With a clone: the sandbox's processes are frozen, everything that is not committed goes in one commit of the
+  administrator on top of the last commit, and it is pushed to the task's branch with a git token of the administrator
+  for this push only. The branch is never forced: when the forge has commits that the sandbox does not have, the
+  take-over is refused. The head of the branch is then read at the forge before anything goes.
+- With no clone: the work folder goes in the task's files as `task-<id>-work.tar.gz`, without the agent's own hidden
+  folders. Over 25 MB it is refused, and the sandbox stays.
+- The task is then the administrator's, a note says who took it over and where it is, and the next run is a new session
+  that starts from the branch. What could not be saved is named, and keeps the old sandbox.
+- A call answers within 20 s. A take-over that takes longer goes on: `kept` says `taking`, then why it did not end
+  (`Run.not_taken`). Started again after its answer was lost, it finds its own commit on the branch.
+
+**A read error decides nothing.** The task, its runs and its landing are read again under the engine's lock just before
+a close. A failed read of the store, of IAM, of the forge or of the `agent_session` service closes nothing, takes
+nothing away, and gives nothing back; the next check tries again. A look that fails keeps the sandbox (`unread`).
 
 **Decision: a task that lands once its links lift.** A task moved into Done while a `lands` link holds it lands when
 the link lifts, for the person whose move put it into Done (`TaskSource.moved_in`: the newest move into its column in
@@ -1283,7 +1340,8 @@ Runs are read by task or by project: no read takes every run of the platform.
 ## Landing on `source_control`
 
 Landing is forge only: no git runs in the work service. The agent commits and pushes its task's branch from its own
-sandbox; QA opens a pull request on the forge, and Done merges it. No sandbox has to be alive at QA or at Done.
+sandbox; QA opens a pull request on the forge, and Done merges it. No sandbox has to be alive at QA or at Done, and that of a
+task goes once its work landed ("When the sandbox of a run goes").
 
 **The head that Done merges.** Done merges only the head that was reviewed: the first head of the task's branch read
 in the task's last stay in the column that opens its pull request (QA on Standard). The record holds the review as a

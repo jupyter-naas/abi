@@ -84,6 +84,7 @@ from naas_abi_core.services.agent_session.adapters.secondary.LivePublisherAdapte
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     CLEAN_STOPS,
+    FINAL_STATES,
     START_FAILED,
     AgentSessionError,
     CapacityError,
@@ -477,6 +478,21 @@ class AgentSessionRuns:
         if run_state(session.state).ended and session.usage_wait is None:
             return  # ended already: nothing to stop. One that waits for a usage limit would start again by itself
         await _as_account(lambda: self._sessions.stop(session_id))
+
+    async def close(self, session_id: str) -> bool:
+        try:
+            session = await _as_account(lambda: self._sessions.get(session_id))
+        except SessionUnavailable:
+            raise
+        except SessionFailed as failed:
+            # As in `stop`: a run's session is never deleted, so one that is not read is not known to be closed.
+            if isinstance(failed.__cause__, SessionNotFoundError):
+                raise SessionFailed(NOT_READ) from failed.__cause__
+            raise
+        if session.state in FINAL_STATES:
+            return False
+        await _as_account(lambda: self._sessions.close(session_id))
+        return True
 
     async def state(self, session_id: str) -> SessionState | None:
         try:
