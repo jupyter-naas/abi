@@ -1687,6 +1687,30 @@ def test_set_branch_protection_for_the_service_only_keeps_reviews_and_checks() -
     }
 
 
+def test_another_count_of_approvals_keeps_the_other_rules_of_the_reviews() -> None:
+    old = {
+        "required_pull_request_reviews": {
+            "dismiss_stale_reviews": True,
+            "require_code_owner_reviews": True,
+            "required_approving_review_count": 1,
+        }
+    }
+    session = (
+        FakeSession()
+        .on("GET", _PROTECTION, FakeResponse(200, old))
+        .on("PUT", _PROTECTION, FakeResponse(200, {}))
+    )
+    _adapter(session).set_branch_protection(
+        repo_id="o/r", branch="main", required_approvals=2
+    )
+    put = session.find("PUT", _PROTECTION)["json"]
+    assert put["required_pull_request_reviews"] == {
+        "dismiss_stale_reviews": True,
+        "require_code_owner_reviews": True,
+        "required_approving_review_count": 2,
+    }
+
+
 @pytest.mark.parametrize(
     ("asked", "kept"),
     [

@@ -41,6 +41,7 @@ from naas_abi_core.services.source_control.adapters.secondary.ForgejoAdapter imp
 from naas_abi_core.services.source_control.SourceControlPorts import (
     PROPOSAL_CLOSED,
     PROPOSAL_MERGED,
+    BranchNotFoundError,
     FileWrite,
     MergeBlockedError,
     MergeConflictError,
@@ -284,8 +285,14 @@ def test_live_branch_protection_keeps_what_a_pattern_rule_asks() -> None:
         "block_on_rejected_reviews": True,
     }
     try:
+        adapter._request(
+            "POST", rules, json={"rule_name": pattern, "enable_push": True, **asks}
+        )
+        with pytest.raises(BranchNotFoundError):  # no rule before the branch is there
+            adapter.set_branch_protection(
+                repo_id=repo, branch=branch, service_only=True
+            )
         adapter.create_branch(repo_id=repo, name=branch, from_ref=default)
-        adapter._request("POST", rules, json={"rule_name": pattern, **asks})
         for _ in range(2):
             adapter.set_branch_protection(
                 repo_id=repo, branch=branch, service_only=True

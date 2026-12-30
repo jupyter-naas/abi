@@ -910,9 +910,11 @@ administrator of the repository neither: people merge in the Code app or in Work
   branch or comes back from the archive, and each adoption of the workspace, so a project from before gets its
   protection at the first start. The record is stored before the forge is asked, in the background: no move waits for it.
 - *When it fails*, the project says it (`Project.unprotected`, the Projects page), and each sweep tries again. A failure
-  before the record is stored (the document service is away) is one too: the project says that its branches could not be
-  checked, and the next sweep reads the projects and their tasks again. Until then `source_control` doesn't know a new
-  branch. A branch that has its protection is checked again each hour (`CHECK_EVERY`), with a full read of the projects
+  before the record, or the forge's answer, is stored (the document service is away) is one too: the project says that its
+  branches could not be checked, and the next sweeps read the projects and their tasks again and ask the forge for each
+  of its branches, until each answer is stored. Until then `source_control` doesn't know a new branch. A branch that is
+  not on the forge yet gets no protection there (Forgejo, GitHub): the project says so, and it gets it at the first sweep
+  after it comes. A branch that has its protection is checked again each hour (`CHECK_EVERY`), with a full read of the projects
   and the tasks, so what somebody took off comes back.
 - A project that leaves its repository, or is deleted, gives up its records. The protection on the forge stays: a
   forge administrator removes it there.
@@ -920,6 +922,11 @@ administrator of the repository neither: people merge in the Code app or in Work
 Limits:
 - The approvals and the checks that a protection asks for hold for ABI's own merge too: a landing waits for them on the
   forge, and fails without them. `service_only` never lets ABI's account go around them.
+- When a branch has a rule of its own on Forgejo, a later change of the pattern that held it does not reach it.
+- GitLab applies the most permissive of the rules that hold a branch. ABI does not change a pattern (`release/*`) or a
+  rule of the group: the project says which rule lets others in.
+- `Task.lands` reads the project's repository only. When a project drops its repository while a task has a pull request,
+  the page says that the task lands nowhere, and the server still asks for the right to merge.
 - GitHub with `auth: app`: an agent's token is a token of the App, which is the account the protection lets through.
   So there GitHub does not stop a push of an agent to a landing branch. Use a forge where people and agents have their
   own accounts (Forgejo, GitLab) when that matters.

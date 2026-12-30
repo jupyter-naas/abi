@@ -10,8 +10,14 @@ from typing import Any, TypeVar
 from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.services.iam.IAMPorts import IAMError
 from naas_abi_core.services.source_control.names import full_repo_id, split_repo_id
-from naas_abi_core.services.source_control.SourceControlPorts import SourceControlError
-from naas_abi_core.services.work.protection.domain.models import ProtectionFailed
+from naas_abi_core.services.source_control.SourceControlPorts import (
+    BranchNotFoundError,
+    SourceControlError,
+)
+from naas_abi_core.services.work.protection.domain.models import (
+    BranchNotThere,
+    ProtectionFailed,
+)
 
 T = TypeVar("T")
 
@@ -55,6 +61,8 @@ class SourceControlBranchProtection:
             return await asyncio.to_thread(run)
         except NotImplementedError as exc:
             raise ProtectionFailed(NOT_HERE) from exc
+        except BranchNotFoundError as exc:
+            raise BranchNotThere(_reason(exc)) from exc
         except (SourceControlError, IAMError) as exc:
             raise ProtectionFailed(_reason(exc)) from exc
         except (OSError, TimeoutError) as exc:

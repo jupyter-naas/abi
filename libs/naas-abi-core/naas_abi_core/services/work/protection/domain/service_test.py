@@ -7,10 +7,15 @@ import pytest
 from naas_abi_core.services.work.protection.adapters.secondary.in_memory_landing_branches import (
     InMemoryLandingBranches,
 )
-from naas_abi_core.services.work.protection.domain.models import ProtectionFailed
+from naas_abi_core.services.work.protection.domain.models import (
+    BranchNotThere,
+    LandingBranchChanged,
+    ProtectionFailed,
+)
 from naas_abi_core.services.work.protection.domain.service import (
     CHECK_EVERY,
     MISSED,
+    NOT_THERE,
     UNKNOWN,
     LandingBranches,
 )
@@ -313,6 +318,86 @@ async def test_an_answer_of_the_forge_that_is_not_stored_is_asked_again(
     assert set(await world.branches.problems()) == {1}
     await one_sweep(world)
     assert world.forge.asked[2:] == [("acme/web", "main")]
+    assert await world.branches.problems() == {}
+
+
+@pytest.mark.parametrize("broken", ["records.save", "places.projects"])
+async def test_what_a_start_missed_is_asked_again_though_it_was_checked_just_before(
+    world, monkeypatch, broken
+):
+    """The forge lost the protection of a branch, and the start that would see it fails: no sweep forgets that."""
+    world.places.named = {1: ("acme/web", "main"), 2: ("acme/api", "main")}
+    world.branches.start()
+    await world.branches.settled()
+    world.now += timedelta(minutes=10)  # no check is due
+    world.forge.refusal = ProtectionFailed("no")
+    world.forge.asked.clear()
+    place, name = broken.split(".")
+
+    async def away(*_):
+        raise OSError("the document service is away")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(getattr(world, place), name, away)
+        world.branches.start()
+        await world.branches.settled()
+        await one_sweep(world)
+    if name == "save":
+        assert set(await world.branches.problems()) == {1, 2}
+    await one_sweep(world)
+    said = await world.branches.problems()
+    assert set(said) == {1, 2}
+    assert said[1].startswith("main in acme/web is not protected on the forge")
+    assert MISSED.format(repository="acme/web") not in said[1]
+
+    world.forge.refusal = None
+    await one_sweep(world)
+    assert await world.branches.problems() == {}
+    world.forge.asked.clear()
+    await one_sweep(world)
+    assert world.forge.asked == []
+
+
+async def test_a_sweep_asks_again_only_for_the_project_a_step_failed_for(
+    world, monkeypatch
+):
+    world.places.named = {1: ("acme/web", "main"), 2: ("acme/api", "main")}
+    world.branches.start()
+    await world.branches.settled()
+    world.forge.asked.clear()
+    save, told = world.records.save, []
+
+    async def changed(record):
+        if record.project_id == 1 and not told:
+            told.append(record)
+            raise LandingBranchChanged
+        return await save(record)
+
+    monkeypatch.setattr(world.records, "save", changed)
+    world.branches.lands_on(1, "release")
+    await world.branches.settled()
+    assert set(await world.branches.problems()) == {1}
+    world.places.chosen = {1: ["release"]}
+    await one_sweep(world)
+    assert world.forge.asked == [("acme/web", "main"), ("acme/web", "release")]
+    assert await world.branches.problems() == {}
+
+
+async def test_a_branch_that_is_not_there_yet_says_so_and_is_protected_when_it_comes(
+    world,
+):
+    world.places.named = {1: ("acme/web", "release/2")}
+    world.forge.refusal = BranchNotThere("Branch release/2 is not in acme/web")
+    world.branches.projects_changed()
+    await world.branches.settled()
+    assert await world.branches.problems() == {
+        1: NOT_THERE.format(branch="release/2", repository="acme/web")
+    }
+    # A write there through the platform needs the right to merge from now on.
+    assert await world.names() == [(1, "acme/web", "release/2")]
+
+    world.forge.refusal = None
+    await one_sweep(world)
     assert await world.branches.problems() == {}
 
 

@@ -2004,7 +2004,13 @@ _ME = ("GET", "/api/v1/user", FakeResponse(200, {"login": "abi-bot"}))
 
 
 def test_set_branch_protection_makes_the_rule_of_a_branch_that_has_none() -> None:
-    session = FakeSession([_ME, ("POST", _RULES, FakeResponse(201, {}))])
+    session = FakeSession(
+        [
+            _ME,
+            ("GET", "/branches/release%2F1", FakeResponse(200, {"name": "release/1"})),
+            ("POST", _RULES, FakeResponse(201, {})),
+        ]
+    )
     _adapter(session).set_branch_protection(
         repo_id="abi/web", branch="release/1", service_only=True
     )
@@ -2110,9 +2116,39 @@ def test_set_branch_protection_makes_no_rule_when_the_pattern_s_can_t_be_read() 
     assert session.find("POST", _RULES) is None
 
 
+@pytest.mark.parametrize(
+    ("repository", "raised"),
+    [
+        (FakeResponse(200, {"name": "web"}), BranchNotFoundError),
+        (FakeResponse(404, {"message": "x"}), RepoNotFoundError),
+    ],
+    ids=["no branch", "no repository"],
+)
+def test_set_branch_protection_makes_no_rule_for_a_branch_that_is_not_there(
+    repository, raised
+) -> None:
+    """Forgejo does not say which pattern will hold it, and a rule of its name
+    would take that pattern's approvals from it the day it comes."""
+    session = FakeSession(
+        [
+            _ME,
+            ("GET", _RULES, FakeResponse(404, {"message": "x"})),
+            ("GET", "/branches/release%2F2", FakeResponse(404, {"message": "x"})),
+            ("GET", "/repos/abi/web", repository),
+            ("POST", _RULES, FakeResponse(201, {})),
+        ]
+    )
+    with pytest.raises(raised):
+        _adapter(session).set_branch_protection(
+            repo_id="abi/web", branch="release/2", service_only=True
+        )
+    assert session.find("POST", _RULES) is None
+
+
 def test_set_branch_protection_that_another_writer_just_made_is_changed() -> None:
     session = SequencingSession(
         [
+            ("GET", "/branches/main", [FakeResponse(200, {"name": "main"})]),
             (
                 "GET",
                 f"{_RULES}/main",
@@ -2139,7 +2175,11 @@ def test_set_branch_protection_that_another_writer_just_made_is_changed() -> Non
 
 def test_set_branch_protection_that_the_forge_refuses_is_an_error() -> None:
     session = FakeSession(
-        [_ME, ("POST", _RULES, FakeResponse(403, {"message": "must be an admin"}))]
+        [
+            _ME,
+            ("GET", "/branches/main", FakeResponse(200, {"name": "main"})),
+            ("POST", _RULES, FakeResponse(403, {"message": "must be an admin"})),
+        ]
     )
     with pytest.raises(AccessDeniedError):
         _adapter(session).set_branch_protection(

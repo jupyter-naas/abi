@@ -1744,102 +1744,231 @@ def test_set_branch_protection_replaces_the_protection_and_requires_the_pipeline
     }
 
 
-def test_set_branch_protection_for_the_service_only_lets_maintainers_merge() -> None:
-    session = FakeSession(
+_ONE = "/protected_branches/main"
+_LIST = f"{PROJECT}/protected_branches"
+_BOT = {"id": 7, "username": "abi-bot"}
+
+
+def _roles(*levels: int) -> list[dict]:
+    names = ("user_id", "group_id", "deploy_key_id")
+    return [
+        {"id": 100 + level, "access_level": level, **dict.fromkeys(names)}
+        for level in levels
+    ]
+
+
+def _held(push: list[dict], merge: list[dict], **more: Any) -> dict:
+    return {
+        "id": 31,
+        "name": "main",
+        "push_access_levels": push,
+        "merge_access_levels": merge,
+        "allow_force_push": False,
+        **more,
+    }
+
+
+_STRICT = _held(_roles(40), _roles(40))
+
+
+def _protecting(held: list[dict], *routes: Any, rules: Any = ()) -> FakeSession:
+    """A project whose `main` has the protections of `held`, one read after the other."""
+    return FakeSession(
         [
-            ("GET", "/protected_branches/main", FakeResponse(200, _WANTED_PROTECTION)),
-            ("DELETE", "/protected_branches/main", FakeResponse(204)),
-            (
-                "POST",
-                f"{PROJECT}/protected_branches",
-                FakeResponse(201, {"id": 32, "name": "main"}),
-            ),
+            *routes,
+            ("GET", _ONE, [FakeResponse(200, one) for one in held]),
+            ("GET", _LIST, FakeResponse(200, [_STRICT])),
+            ("GET", "/approval_rules", FakeResponse(200, list(rules))),
+            ("GET", "/user", FakeResponse(200, _BOT)),
+            ("DELETE", _ONE, FakeResponse(204)),
+            ("POST", _LIST, FakeResponse(201, {"id": 32, "name": "main"})),
+            ("PATCH", _ONE, FakeResponse(200, {})),
         ]
     )
+
+
+def _for_the_service(session: FakeSession) -> None:
     _adapter(session).set_branch_protection(
         repo_id="grp/proj", branch="main", service_only=True
     )
-    assert session.one("POST", "/protected_branches")["json"] == {
+
+
+def _writes(session: FakeSession) -> list[str]:
+    return [c["method"] for c in session.calls if c["method"] != "GET"]
+
+
+@pytest.mark.parametrize(
+    ("push", "merge", "made"),
+    [
+        ([40], [30], (40, 40)),
+        ([0], [30], (0, 40)),  # "No one" stays
+        ([60], [30], (60, 40)),  # so do administrators
+        ([30], [0], (40, 0)),
+        ([], [30], (0, 40)),  # an empty list lets in no one
+    ],
+)
+@pytest.mark.parametrize(
+    "answer",
+    [FakeResponse(404, {"message": "404 Not Found"}), FakeResponse(200, {})],
+    ids=["no such call", "ignored"],
+)
+def test_a_protection_that_is_replaced_never_gets_a_lower_level(
+    push, merge, made, answer
+):
+    """A GitLab that can't change the levels in place."""
+    held = _held(_roles(*push), _roles(*merge))
+    session = _protecting([held], ("PATCH", _ONE, answer))
+    _for_the_service(session)
+    assert session.one("POST", _LIST)["json"] == {
         "name": "main",
-        "push_access_level": 40,
-        "merge_access_level": 40,
+        "push_access_level": made[0],
+        "merge_access_level": made[1],
     }
     # The approvals and the pipeline stay as they are.
-    assert session.find("PUT", PROJECT) is None
+    assert _writes(session) == ["PATCH", "DELETE", "POST"]
+
+
+@pytest.mark.parametrize("service_only", [True, False])
+@pytest.mark.parametrize(
+    ("push", "merge"), [([40], [40]), ([0], [40]), ([0], [0]), ([60], [60]), ([], [40])]
+)
+def test_a_protection_that_is_strict_enough_stays(push, merge, service_only):
+    session = _protecting([_held(_roles(*push), _roles(*merge))])
+    _adapter(session).set_branch_protection(
+        repo_id="grp/proj", branch="main", service_only=service_only
+    )
+    assert _writes(session) == []
 
 
 _RULE = {
     "id": 9,
     "name": "security",
     "approvals_required": 2,
-    "users": [{"id": 5}],
-    "groups": [{"id": 6}],
     "protected_branches": [{"id": 31, "name": "main"}, {"id": 40, "name": "v2"}],
 }
 
 
-def _with_rules(*made: FakeResponse) -> FakeSession:
-    held = {**_WANTED_PROTECTION, "code_owner_approval_required": True}
-    other = {"id": 10, "name": "other", "protected_branches": [{"id": 40}]}
-    return FakeSession(
-        [
-            ("GET", "/protected_branches/main", FakeResponse(200, held)),
-            ("GET", "/approval_rules", FakeResponse(200, [_RULE, other])),
-            ("DELETE", "/protected_branches/main", FakeResponse(204)),
-            ("POST", f"{PROJECT}/protected_branches", list(made)),
-            ("PUT", "/approval_rules/9", FakeResponse(200, {"id": 9})),
-        ]
-    )
-
-
-def test_a_protection_made_again_keeps_its_approval_rules_and_code_owners() -> None:
-    session = _with_rules(FakeResponse(201, {"id": 32, "name": "main"}))
-    _adapter(session).set_branch_protection(
-        repo_id="grp/proj", branch="main", service_only=True
-    )
-    made = session.one("POST", "/protected_branches")["json"]
-    assert made["code_owner_approval_required"] is True
-    [linked] = session.all("PUT")  # not the rule of another branch
-    assert linked["json"] == {
-        "name": "security",
-        "approvals_required": 2,
-        "user_ids": [5],
-        "group_ids": [6],
-        "protected_branch_ids": [40, 32],
+def test_a_protection_changes_in_place() -> None:
+    """A DELETE would open the branch, and unlink its approval rules."""
+    open_ = _held(_roles(0), _roles(30))
+    session = _protecting([open_, _held(_roles(0), _roles(40))], rules=[_RULE])
+    _for_the_service(session)
+    assert _writes(session) == ["PATCH"]
+    assert session.one("PATCH", _ONE)["json"] == {
+        "allow_force_push": False,
+        "allowed_to_push": [],
+        "allowed_to_merge": [{"id": 130, "_destroy": True}, {"access_level": 40}],
     }
 
 
-def test_a_protection_put_back_gets_its_approval_rules_again() -> None:
-    session = _with_rules(
-        FakeResponse(503, {"message": "Service Unavailable"}),
-        FakeResponse(201, {"id": 33}),
+@pytest.mark.parametrize(
+    "answer",
+    [
+        FakeResponse(503, {"message": "x"}),
+        FakeResponse(403, {"message": "x"}),
+        FakeResponse(200, {}),  # taken, and nothing changed
+    ],
+    ids=["away", "refused", "ignored"],
+)
+def test_a_change_in_place_that_fails_is_an_error_each_time(answer) -> None:
+    """The branch has an approval rule: nothing replaces its protection."""
+    session = _protecting(
+        [_held(_roles(40), _roles(30))], ("PATCH", _ONE, answer), rules=[_RULE]
+    )
+    for _ in range(2):
+        with pytest.raises(SourceControlError):
+            _for_the_service(session)
+    assert "DELETE" not in _writes(session)  # the rules are still on the branch
+
+
+def _named(entry_id: int, **who: int) -> dict:
+    return {"id": entry_id, "access_level": None, **who}
+
+
+@pytest.mark.parametrize(
+    ("entries", "changes"),
+    [
+        # Who is named passes no more, and nobody else gets in for them.
+        (
+            [_named(1, user_id=5), _named(2, group_id=6)],
+            [{"id": 1, "_destroy": True}, {"id": 2, "_destroy": True}, {"user_id": 7}],
+        ),
+        ([_named(1, user_id=5), *_roles(40)], [{"id": 1, "_destroy": True}]),
+        ([_named(1, user_id=5), _named(3, user_id=7)], [{"id": 1, "_destroy": True}]),
+        ([_named(3, user_id=7), *_roles(0)], []),
+    ],
+    ids=["names", "a name and a role", "the bot too", "the bot only"],
+)
+def test_who_is_named_on_a_protection_for_the_service_only(entries, changes) -> None:
+    held = _held(entries, _roles(30))
+    session = _protecting([held, _STRICT])
+    _for_the_service(session)
+    assert session.one("PATCH", _ONE)["json"]["allowed_to_push"] == changes
+
+
+@pytest.mark.parametrize(
+    "more",
+    [
+        {"code_owner_approval_required": True},
+        {"unprotect_access_levels": _roles(60)},
+    ],
+    ids=["code owners", "who may unprotect"],
+)
+def test_a_protection_with_a_part_of_premium_is_never_replaced(more) -> None:
+    session = _protecting(
+        [_held(_roles(40), _roles(30), **more)],
+        ("PATCH", _ONE, FakeResponse(400, {"message": "x"})),
     )
     with pytest.raises(SourceControlError):
-        _adapter(session).set_branch_protection(
-            repo_id="grp/proj", branch="main", service_only=True
-        )
-    back = session.all("POST", "/protected_branches")[1]["json"]
-    assert (back["merge_access_level"], back["code_owner_approval_required"]) == (
-        30,
-        True,
+        _for_the_service(session)
+    assert _writes(session) == ["PATCH"]
+
+
+def test_a_gitlab_that_is_away_gets_no_replacement() -> None:
+    session = _protecting(
+        [_held(_roles(40), _roles(30))],
+        ("PATCH", _ONE, FakeResponse(503, {"message": "x"})),
     )
-    [linked] = session.all("PUT")
-    assert linked["json"]["protected_branch_ids"] == [40, 33]
+    with pytest.raises(SourceControlError):
+        _for_the_service(session)
+    assert "DELETE" not in _writes(session)
 
 
-@pytest.mark.parametrize("service_only", [True, False])
-def test_set_branch_protection_leaves_one_for_the_service_only_as_it_is(
-    service_only,
-) -> None:
-    held = {**_WANTED_PROTECTION, "merge_access_levels": [{"access_level": 40}]}
+@pytest.mark.parametrize(
+    ("name", "level", "opens"),
+    [
+        ("release/*", 30, True),
+        ("*", 30, True),
+        ("release/1", 30, True),  # the group's rule for the same name
+        ("release/*", 40, False),
+        ("feature/*", 30, False),
+        ("release.1", 30, False),
+    ],
+)
+def test_a_wider_rule_that_opens_the_branch_is_an_error(name, level, opens) -> None:
+    """GitLab applies the most permissive of the rules that hold a branch."""
+    own = {**_STRICT, "name": "release/1"}
+    wider = {**_held(_roles(level), _roles(40)), "id": 50, "name": name}
     session = FakeSession(
-        [("GET", "/protected_branches/main", FakeResponse(200, held))]
+        [
+            ("GET", "/protected_branches/release%2F1", FakeResponse(200, own)),
+            ("GET", _LIST, FakeResponse(200, [wider, own])),
+        ]
     )
-    _adapter(session).set_branch_protection(
-        repo_id="grp/proj", branch="main", service_only=service_only
-    )
-    assert session.find("DELETE", "/protected_branches") is None
-    assert session.find("POST", "/protected_branches") is None
+    adapter = _adapter(session)
+
+    def protect(service_only: bool) -> None:
+        adapter.set_branch_protection(
+            repo_id="grp/proj", branch="release/1", service_only=service_only
+        )
+
+    if opens:
+        with pytest.raises(SourceControlError, match="most permissive"):
+            protect(True)
+    else:
+        protect(True)
+    protect(False)  # nobody asked for one account only
+    assert _writes(session) == []
 
 
 def test_set_branch_protection_of_an_unprotected_branch_and_no_rules() -> None:

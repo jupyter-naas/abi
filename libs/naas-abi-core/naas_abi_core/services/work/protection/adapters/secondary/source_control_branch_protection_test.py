@@ -2,13 +2,19 @@ import pytest
 
 from naas_abi_core.engine.call_context import current_call_context
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
-from naas_abi_core.services.source_control.SourceControlPorts import AccessDeniedError
+from naas_abi_core.services.source_control.SourceControlPorts import (
+    AccessDeniedError,
+    BranchNotFoundError,
+)
 from naas_abi_core.services.work.protection.adapters.secondary.source_control_branch_protection import (
     MAX_REASON,
     NOT_HERE,
     SourceControlBranchProtection,
 )
-from naas_abi_core.services.work.protection.domain.models import ProtectionFailed
+from naas_abi_core.services.work.protection.domain.models import (
+    BranchNotThere,
+    ProtectionFailed,
+)
 from naas_abi_core.services.work.runs.adapters.secondary.in_memory_source_control import (
     SourceControlWorld,
 )
@@ -77,6 +83,17 @@ async def test_what_the_forge_says_is_the_reason(world, monkeypatch, raised, sai
             "acme/web", "main"
         )
     assert str(failed.value) == said
+
+
+async def test_a_branch_that_is_not_there_is_told_apart(world, monkeypatch):
+    def refuse(**_):
+        raise BranchNotFoundError("Branch release/2 is not in acme/web", status=404)
+
+    monkeypatch.setattr(world.source_control, "set_branch_protection", refuse)
+    with pytest.raises(BranchNotThere):
+        await SourceControlBranchProtection(world.source_control).protect(
+            "acme/web", "release/2"
+        )
 
 
 async def test_a_repository_the_forge_does_not_list_has_no_default_branch(world):

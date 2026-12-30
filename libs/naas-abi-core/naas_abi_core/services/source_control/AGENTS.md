@@ -423,7 +423,10 @@ in its message.
   second `POST` is a 403 "Branch protection already exist"). A branch that a
   pattern rule holds (`release/*`) gets its own rule, which wins over the
   pattern: it starts with all that the pattern asks for (approvals, checks,
-  files). A later change of the pattern does not reach it. `service_only`
+  files). A later change of the pattern does not reach it. A branch that is
+  not there gets no rule (`BranchNotFoundError`): Forgejo names the pattern
+  that holds a branch only when it exists, and a rule made before would take
+  the approvals of that pattern from it the day it comes. `service_only`
   puts the token's account (`GET /user`) alone on the push and merge
   whitelists, with `apply_to_admins`. Verified on Forgejo 9.0.3 and 11.0.16: a
   write collaborator's commit, push and merge are then refused, the account's
@@ -788,7 +791,7 @@ source_control:
 | `submit_review` | See "Reviews on GitLab" |
 | `list_checks` | The jobs of the head pipeline (`head_pipeline.id`, then `GET /projects/{id}/pipelines/{pipeline}/jobs`, all pages). See "Checks on GitLab" |
 | `list_workflow_runs` | `GET /projects/{id}/pipelines?per_page=<limit>`: `name` (else `pipeline`), `workflow_id` `.gitlab-ci.yml`, `run_number` (`iid`), `event` (`source`), `head_branch` (`ref`), `head_sha` (`sha`), `url` (`web_url`) |
-| `set_branch_protection` | `GET /projects/{id}/protected_branches/{branch}`; a protection that is not push 40, merge 30 (`service_only`: merge 40): `DELETE`, then `POST /projects/{id}/protected_branches`. See "Protection on GitLab" |
+| `set_branch_protection` | `GET /projects/{id}/protected_branches/{branch}`; a protection that lets in more than push 40, merge 30 (`service_only`: merge 40): `PATCH`, or `DELETE`, then `POST /projects/{id}/protected_branches`. See "Protection on GitLab" |
 | `merge` | Reads the merge request first (not open: `MergeBlockedError`; another head than `head_sha`: `ProposalHeadChangedError`, nothing sent), then `PUT …/merge_requests/{iid}/merge` with `sha` = `head_sha`. 409 "SHA does not match HEAD" is `ProposalHeadChangedError`; 406, or 422 "cannot be merged", is `MergeConflictError`; 405 is `MergeBlockedError` with GitLab's reason and the `detailed_merge_status` |
 | `mint_repo_token` | `repo_tokens: true`: `POST /projects/{id}/access_tokens`. See "Repository tokens on GitLab". `repo_tokens: false`: `NotImplementedError` |
 | `revoke_repo_token` | `repo_tokens: true`: `DELETE /personal_access_tokens/self` with that token. `repo_tokens: false`: `NotImplementedError` |
@@ -816,17 +819,27 @@ GitLab limits:
   `canceling` fail; any other status is pending. The jobs list has no bridge
   (trigger) jobs: when the pipeline failed and no job check fails, one more
   check, `pipeline`, fails.
-- **Protection on GitLab.** A protection that is already push 40 and merge 30
-  (roles only, no force push) stays as it is; so does one of push 40 and merge
-  40, which `service_only` makes: ABI gives people and repository tokens
-  Developer (30) at most, so only its own account and the project's
-  Maintainers pass (GitLab names one account only on Premium). Another one is deleted and
-  made again; when GitLab refuses the new one (429, 5xx, a network error),
-  the adapter tries once to put the old one back, then raises the first
-  error. The one made keeps the approval of the code owners, and each approval
-  rule that names the branch is linked to it again (the `DELETE` unlinks them):
-  a rule that GitLab refuses to link is the error, and a maintainer links it by
-  hand. GitLab cannot require named checks: with `required_checks` the
+- **Protection on GitLab.** The adapter asks for push 40 and merge 30, or merge
+  40 with `service_only`: ABI gives people and repository tokens Developer (30)
+  at most, so only its own account and the project's Maintainers pass (GitLab
+  names one account only on Premium). A level that is stricter ("No one",
+  administrators) stays, and a protection that lets in nobody else is not
+  touched. When the ABI account can then not merge, GitLab's refusal says it.
+  With `service_only`, people, groups and deploy keys that the protection names
+  go; a list that held names only gets the adapter's own account.
+  The levels change in place (`PATCH`): the approval rules that name the
+  protection stay on it, and the branch is never open. Verified on GitLab
+  19.7 with no license; its documentation says that this needs Premium. A
+  GitLab that can't do it (4xx, or a level that did not change) gets the
+  protection deleted and made again; when it refuses the new one (429, 5xx, a
+  network error), the adapter tries once to put the old one back, then raises
+  the first error. A protection with a part that this would lose (an approval
+  rule that names it, the code owners' approval, a name, who may unprotect) is
+  never replaced: each call is the error. GitLab applies the most permissive of the rules that
+  hold a branch, so with `service_only` a pattern (`release/*`) or a rule of
+  the group that lets others in is an error that names it: the adapter does not
+  change that rule.
+  GitLab cannot require named checks: with `required_checks` the
   adapter turns on the project setting `only_allow_merge_if_pipeline_succeeds`
   (project-wide; an empty list leaves it as it is). `required_approvals` above
   0 is an approval rule (`abi <branch>`, `/projects/{id}/approval_rules`),
@@ -864,9 +877,11 @@ GitLab limits:
   `SOURCE_CONTROL_LIVE_GITLAB_PROJECT` are set (`SOURCE_CONTROL_LIVE_GITLAB_API_URL`
   for another GitLab than gitlab.com), with `repo_tokens: false`. Else it is
   skipped.
-- **Not run live yet.** The GitLab landing scenario has not run on a real
-  GitLab. The adapter is checked only against the fake GitLab answers of
-  `GitLabAdapter_test.py`. Run the live test before you depend on GitLab.
+- **Live, in part.** The protection of a branch ran on GitLab 19.7 with no
+  license (`test_live_branch_protection_for_the_service_only`). The landing
+  scenario, and what only Premium has (approval rules, names on a protection),
+  are checked only against the fake GitLab answers of `GitLabAdapter_test.py`.
+  Run the live test before you depend on GitLab.
 
 `get_diff(base, head)` reads like Forgejo's compare (`base...head`, from the merge
 base) on Forgejo and local git: one `DiffFile` per file with its status (`added`,

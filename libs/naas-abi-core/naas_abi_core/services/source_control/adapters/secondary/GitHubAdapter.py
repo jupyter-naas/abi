@@ -1559,7 +1559,10 @@ class GitHubAdapter(ISourceControlAdapter):
         reviews = old.get("required_pull_request_reviews")
         if required_approvals is not None:
             reviews = (
-                {"required_approving_review_count": int(required_approvals)}
+                {
+                    **(reviews or {}),
+                    "required_approving_review_count": int(required_approvals),
+                }
                 if required_approvals
                 else None
             )

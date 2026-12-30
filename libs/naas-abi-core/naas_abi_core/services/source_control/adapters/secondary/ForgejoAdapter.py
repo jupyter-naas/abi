@@ -1448,13 +1448,18 @@ class ForgejoAdapter(ISourceControlAdapter):
 
     def _pattern_rule(self, repo_id: str, branch: str) -> dict[str, Any]:
         """The settings of the rule in force on a branch with no rule of its own
-        name; empty when no rule holds it, or when the branch is not there."""
+        name; empty when no rule holds it. Forgejo names that rule only for a
+        branch that is there: without the branch this is an error, since a rule
+        of its name would take it out of the pattern's rule when it comes."""
         try:
             found = self._request(
                 "GET", self._repo(repo_id, f"/branches/{_seg(branch)}")
             )
         except (RepoNotFoundError, BranchNotFoundError):
-            return {}
+            self._request("GET", self._repo(repo_id))  # or the repository is not
+            raise BranchNotFoundError(
+                f"Branch {branch} is not in {repo_id}", status=404
+            ) from None
         name = (found or {}).get("effective_branch_protection_name")
         if not name:
             return {}
