@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from naas_abi_sdk.openshell.client import OpenShellError
 from naas_abi_sdk.openshell.fake_gateway import FakeState, fake_gateway
 
 from naas_abi_core import logger
@@ -65,6 +66,7 @@ from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellAdapt
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     AccessDeniedError,
     ProvisionTimeoutError,
+    WorkspaceNotFoundError,
 )
 from naas_abi_core.services.coding_environment.CodingEnvironmentService import (
     CodingEnvironmentService,
@@ -460,8 +462,15 @@ def test_the_runner_rotates_the_key_in_the_sandbox_and_ends_the_old_one_after_it
     runner, keys = running.service.runner, running.mcp_keys
     first = running.service.store.get_session(session.id)
     assert _mcp_values(world, first.environment_id) == [{MCP_KEY_ENV: keys.values[-1]}]
+    placeholder = _mcp_placeholder(running, session.id)
+    world.state.late_updates = True  # the sandbox applies it some seconds later
     running.clock.advance(4 * HOUR + 1)
     assert runner.renew_keys() == [session.id]
+    # The agent's own placeholder: the old key (in its grace), then the new one.
+    where = _split(first.environment_id)
+    assert world.state.resolve(*where, placeholder) == keys.values[0]
+    world.state.apply_updates()
+    assert world.state.resolve(*where, placeholder) == keys.values[1]
     renewed = running.service.store.get_session(session.id)
     assert renewed.mcp_key.previous.key_id == first.mcp_key.key_id
     assert _mcp_values(world, renewed.environment_id) == [
@@ -568,6 +577,202 @@ def test_the_sweep_deletes_the_sandbox_of_an_owner_who_lost_the_right(world, run
     with as_service_account("engine"):
         assert sandboxes.sweep(lambda _session_id: False) == [session.id]
     assert (workspace, sandbox) not in world.state.sandboxes
+
+
+def _mcp_placeholder(running: Running, session_id: str) -> str:
+    """The placeholder in the MCP header that the live agent got."""
+    server = _said(running.service, session_id, "mcp")["mcp"][0]
+    return server["headers"]["Authorization"].removeprefix("Bearer ")
+
+
+def _mcp_call(world: World, running: Running, user, session_id: str) -> str | None:
+    """What a call of the live agent to ABI's MCP route carries now: the
+    sandbox's proxy resolves the agent's placeholder, and the route takes the
+    key. The key, or None when the route refuses it (401)."""
+    stored = running.service.store.get_session(session_id)
+    value = world.state.resolve(
+        *_split(stored.environment_id), _mcp_placeholder(running, session_id)
+    )
+    if value not in running.mcp_keys.active:
+        return None
+    _session_id, ref = running.mcp_keys.active[value]
+    with world.h.as_(actor="api", on_behalf_of=user):
+        running.service.mcp_session(mcp_resource(session_id, ref))
+    return value
+
+
+def _stop_idle(running: Running, session_id: str) -> None:
+    running.clock.advance(1)
+    running.service.runner.check_idle()
+    wait_state(running.service, session_id, "stopped")
+
+
+def _resume(world: World, running: Running, user, session_id: str) -> None:
+    with world.h.as_(actor="api", on_behalf_of=user):
+        running.service.resume(session_id)
+
+
+def _grant_vars(world: World, environment_id: str) -> list[str]:
+    """The variable of each grant of the sandbox, one entry for each grant."""
+    return sorted(
+        var for p in _grants(world, environment_id) for var in dict(p.credentials)
+    )
+
+
+def _no_answer(world: World, monkeypatch) -> None:
+    """The gateway answers no call, until ``monkeypatch.undo``."""
+
+    def rpc(method: str, *_args: Any, **_kwargs: Any) -> Any:
+        raise OpenShellError(f"{method}: {world.value}", code="UNAVAILABLE")
+
+    adapter = cast(Any, world.ce._adapter)
+    monkeypatch.setattr(adapter._client, "rpc", rpc)
+
+
+REVOKE_FAILED = "credential revocation failed"
+# How a person who lost the right is refused: the sandbox that they see
+# (``PermissionDeniedError``), and one that they do not see any more
+# (``WorkspaceNotFoundError``).
+LOST_RIGHTS = [
+    pytest.param(
+        ["coding_environment:GrantSecret"], PermissionDeniedError, id="denied"
+    ),
+    pytest.param(["coding_environment:*"], WorkspaceNotFoundError, id="not seen"),
+]
+
+
+@pytest.mark.parametrize(("lost", "refusal"), LOST_RIGHTS)
+def test_an_owner_who_lost_the_right_leaves_no_grant_and_gets_the_tools_back(
+    world, running, caplog_lines, lost, refusal
+):
+    """The idle stop of an agent whose owner lost the right takes its grants
+    as the engine. With the right back, the first MCP call has the current key."""
+    alice = _owner(world)
+    session = _start(world, running, alice)
+    wait_state(running.service, session.id, "idle")
+    environment = running.service.store.get_session(session.id).environment_id
+    world.state.late_updates = True
+    for _ in range(2):
+        denied = world.h.grant(alice.id, statement("Deny", lost, ["*"]))
+        with world.h.as_(actor="engine", on_behalf_of=alice), pytest.raises(refusal):
+            world.ce.credential_grants(workspace_id=environment)
+        _stop_idle(running, session.id)
+        assert _grants(world, environment) == []
+        world.h.admin("detach_policy", denied.id, alice.id)
+        _resume(world, running, alice, session.id)
+        wait_state(running.service, session.id, "idle")
+        assert _mcp_call(world, running, alice, session.id) == running.keys[-1]
+    assert not any(REVOKE_FAILED in line for line in caplog_lines)
+
+
+def test_after_a_failed_revoke_the_first_mcp_call_has_the_current_key(
+    world, running, caplog_lines, monkeypatch
+):
+    """The gateway does not answer at the stop: the stop ends, with a warning.
+    The next start takes the grants that stayed, then gives new ones. It never
+    changes the old MCP key in place: the sandbox would apply it too late."""
+    alice = _owner(world)
+    session = _start(world, running, alice)
+    wait_state(running.service, session.id, "idle")
+    environment = running.service.store.get_session(session.id).environment_id
+    before = {p.metadata.name for p in _grants(world, environment)}
+    world.state.late_updates = True
+    _no_answer(world, monkeypatch)
+    _stop_idle(running, session.id)
+    monkeypatch.undo()
+    assert {p.metadata.name for p in _grants(world, environment)} == before
+    _resume(world, running, alice, session.id)
+    wait_state(running.service, session.id, "idle")
+    assert _mcp_call(world, running, alice, session.id) == running.keys[-1]
+    assert _grant_vars(world, environment) == [MCP_KEY_ENV, "ANTHROPIC_API_KEY"]
+    assert before.isdisjoint(p.metadata.name for p in _grants(world, environment))
+    [warning] = [line for line in caplog_lines if REVOKE_FAILED in line]
+    assert session.id in warning and "until the next start or the close" in warning
+    events = json.dumps([e.data for e in running.service.store.read_events(session.id)])
+    for value in (world.value, *running.keys):
+        assert value not in events
+        assert not any(value in line for line in caplog_lines)
+
+
+def test_after_a_failed_revoke_the_close_takes_the_sandbox_and_its_grants(
+    world, running, monkeypatch
+):
+    alice = _owner(world)
+    session = _start(world, running, alice)
+    wait_state(running.service, session.id, "idle")
+    environment = running.service.store.get_session(session.id).environment_id
+    _no_answer(world, monkeypatch)
+    _stop_idle(running, session.id)
+    monkeypatch.undo()
+    assert _grants(world, environment)
+    with world.h.as_(actor="api", on_behalf_of=alice):
+        running.service.close(session.id)
+    assert _split(environment) not in world.state.sandboxes
+    assert _grants(world, environment) == []
+
+
+def _one_stays(world: World, monkeypatch) -> list[str]:
+    """The revoke of the model key's grant fails; the providers tried."""
+    tried: list[str] = []
+    adapter = cast(Any, world.ce._adapter)
+    revoke = adapter.revoke_credential
+
+    def revoke_credential(*, workspace_id: str, provider: str) -> bool:
+        tried.append(provider)
+        held = world.state.providers[(_split(workspace_id)[0], provider)]
+        if held.type == "abi-claude-code":
+            raise RuntimeError("no answer")
+        return revoke(workspace_id=workspace_id, provider=provider)
+
+    monkeypatch.setattr(adapter, "revoke_credential", revoke_credential)
+    return tried
+
+
+def test_a_grant_that_stays_does_not_keep_the_others_and_stops_the_next_start(
+    world, running, caplog_lines, monkeypatch
+):
+    """A stop tries each grant. While one cannot be removed, the agent does
+    not start: it never runs with an old credential."""
+    alice = _owner(world)
+    session = _start(world, running, alice)
+    wait_state(running.service, session.id, "idle")
+    environment = running.service.store.get_session(session.id).environment_id
+    tried = _one_stays(world, monkeypatch)
+    _stop_idle(running, session.id)
+    assert len(tried) == 2
+    assert _grant_vars(world, environment) == ["ANTHROPIC_API_KEY"]
+    assert any(f"{REVOKE_FAILED} (RuntimeError)" in line for line in caplog_lines)
+    _resume(world, running, alice, session.id)
+    assert _until(
+        lambda: any(
+            e.data.get("code") == "resume_failed"
+            for e in of_kind(running.service, session.id, EventKind.ERROR)
+        )
+    )
+    wait_state(running.service, session.id, "stopped")
+    assert _grant_vars(world, environment) == ["ANTHROPIC_API_KEY"]
+    monkeypatch.undo()
+    _resume(world, running, alice, session.id)
+    wait_state(running.service, session.id, "idle")
+    assert _mcp_call(world, running, alice, session.id) == running.keys[-1]
+
+
+@pytest.mark.parametrize("left", [(), (("OPENAI_API_KEY", "abi-codex", KEY),)])
+def test_a_secret_that_left_the_profile_is_not_in_the_sandbox_after_a_launch(
+    world, running, monkeypatch, left
+):
+    """The grants of an earlier start go, also when the profile has no secret
+    and no login now."""
+    alice = _owner(world)
+    session = _start(world, running, alice)
+    wait_state(running.service, session.id, "idle")
+    stored = running.service.store.get_session(session.id)
+    _no_answer(world, monkeypatch)
+    _stop_idle(running, session.id)
+    monkeypatch.undo()
+    assert "ANTHROPIC_API_KEY" in _grant_vars(world, stored.environment_id)
+    running.credentials.launch(stored, replace(AGENT, secrets=left))
+    assert _grant_vars(world, stored.environment_id) == [env for env, _p, _k in left]
 
 
 def test_a_failed_start_deletes_its_sandbox(world, running):
@@ -1337,7 +1542,7 @@ def test_no_secret_grant_and_no_key_for_a_session_on_a_machine():
     # A session on ABI gets its grant.
     hosted = _session(environment_id="w.e")
     assert credentials.launch(hosted, profile) == {}
-    assert service.calls == ["grant_secret"]
+    assert service.calls == ["credential_grants", "grant_secret"]
 
 
 def test_a_secret_that_cannot_be_granted_is_named_as_not_available():

@@ -92,7 +92,7 @@ class TaskWork:
 
 
 class TaskScope:
-    """Task 44 in project 7; session `s-44` is its agent's."""
+    """Task 44 in project 7. The host follows no session: its agent's has ended."""
 
     def __init__(self) -> None:
         self.work = TaskWork(Board())
@@ -104,7 +104,7 @@ class TaskScope:
         return self.work if project_id == 7 else None
 
     async def of_session(self, session_id: str):
-        return (self.work, 44) if session_id == "s-44" else None
+        return None
 
 
 class Recording:
@@ -116,10 +116,10 @@ class Recording:
     async def restart(self, task_id, agent):
         self.ran.append("restart")
 
-    async def resume(self, session_id):
+    async def resume(self, task_id, run_id):
         self.ran.append("resume")
 
-    async def remind(self, session_id):
+    async def remind(self, task_id, run_id):
         self.ran.append("remind")
 
     async def link(self, task_id, other_id, lands, who):
@@ -168,8 +168,8 @@ class Rights:
     ("verb", "call"),
     [
         ("restart", lambda agents: agents.restart(44, "builder")),
-        ("resume", lambda agents: agents.resume("s-44")),
-        ("remind", lambda agents: agents.remind("s-44")),
+        ("resume", lambda agents: agents.resume(44, "s44-1")),
+        ("remind", lambda agents: agents.remind(44, "s44-1")),
     ],
 )
 async def test_a_coordinator_starts_no_agent_its_person_may_not_start(
@@ -274,8 +274,8 @@ async def test_each_checked_write_of_a_coordinator_is_audited_by_its_ids(monkeyp
         audit=audit,  # type: ignore[arg-type]
     )
     await agents.restart(44, "builder")
-    await agents.resume("s-44")
-    await agents.remind("s-44")
+    await agents.resume(44, "s44-1")
+    await agents.remind(44, "s44-1")
     await agents.note(44, "usr_mia", "A secret note")
     await agents.subtask(44, "A secret title", "", (), "usr_mia")
     await agents.move(44, "review", "in_progress", "usr_mia")
@@ -286,8 +286,8 @@ async def test_each_checked_write_of_a_coordinator_is_audited_by_its_ids(monkeyp
     await agents.unlink(44, 44, "usr_mia")
     assert audited == [
         ("coordinator_restart", {"task": 44}),
-        ("coordinator_resume", {"session": "s-44"}),
-        ("coordinator_remind", {"session": "s-44"}),
+        ("coordinator_resume", {"task": 44, "run": "s44-1"}),
+        ("coordinator_remind", {"task": 44, "run": "s44-1"}),
         ("coordinator_note", {"task": 44}),
         ("coordinator_subtask", {"task": 45, "other": 44}),
         ("coordinator_move", {"task": 44, "source": "in_progress", "target": "review"}),
