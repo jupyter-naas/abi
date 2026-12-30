@@ -343,6 +343,11 @@ class ISourceControlAdapter(ABC):
     # checks and routes them. A service on such an adapter has no named forge.
     forwards_forges: bool = False
 
+    # True for a forge with a user account for each person, on which the adapter can
+    # act as one (``as_user``). Else the forge's own account (the bot) does each call,
+    # and an ``as_user`` is ``NotImplementedError``.
+    acts_as_users: bool = False
+
     @abstractmethod
     def ensure_user(
         self,
@@ -529,8 +534,17 @@ class ISourceControlAdapter(ABC):
         source_branch: str,
         target_branch: str,
         reviewers: list[str] | None = None,
+        as_user: str | None = None,
     ) -> Proposal:
-        """Open a change proposal (pull/merge request)."""
+        """Open a change proposal (pull/merge request).
+
+        ``as_user``: the forge user (a username) who opens it, on an adapter with
+        ``acts_as_users``; None is the forge's own account. ``AccessDeniedError`` when
+        the forge does not let that user do it, or cannot act as them: nothing was
+        opened then, and the caller may open it with the forge's own account. A forge
+        that does not answer is another error. The service alone names the user, from
+        the call's person: never a value that a caller gave.
+        """
         raise NotImplementedError()
 
     @abstractmethod
@@ -627,12 +641,15 @@ class ISourceControlAdapter(ABC):
         number: int,
         method: str = "merge",
         head_sha: str | None = None,
+        as_user: str | None = None,
     ) -> MergeResult:
         """Merge a proposal; raise MergeBlockedError if protection forbids it.
 
         With ``head_sha`` (a full commit id, in lowercase), merge only while
         the proposal's head is that commit; else raise ProposalHeadChangedError
         and merge nothing. A proposal that is not open raises MergeBlockedError.
+        ``as_user``: who merges, as for ``create_proposal``; ``AccessDeniedError``
+        when the forge does not let that user merge it: nothing merged then.
         """
         raise NotImplementedError()
 

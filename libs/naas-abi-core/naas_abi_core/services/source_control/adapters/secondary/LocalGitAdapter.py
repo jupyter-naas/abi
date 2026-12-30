@@ -698,8 +698,9 @@ class LocalGitAdapter(ISourceControlAdapter):
         source_branch: str,
         target_branch: str,
         reviewers: list[str] | None = None,
+        as_user: str | None = None,
     ) -> Proposal:
-        del repo_id, title, body, source_branch, target_branch, reviewers
+        del repo_id, title, body, source_branch, target_branch, reviewers, as_user
         self._unsupported("create_proposal")
 
     def list_proposals(self, *, repo_id: str, state: str = "open") -> list[Proposal]:
@@ -779,8 +780,9 @@ class LocalGitAdapter(ISourceControlAdapter):
         number: int,
         method: str = "merge",
         head_sha: str | None = None,
+        as_user: str | None = None,
     ) -> MergeResult:
-        del repo_id, number, method, head_sha
+        del repo_id, number, method, head_sha, as_user
         self._unsupported("merge")
 
     def list_workflow_runs(self, *, repo_id: str, limit: int = 20) -> list[WorkflowRun]:

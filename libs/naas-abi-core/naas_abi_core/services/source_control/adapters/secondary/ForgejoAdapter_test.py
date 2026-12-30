@@ -1983,3 +1983,91 @@ def test_a_conditional_write_on_a_missing_branch_is_not_found() -> None:
     session = FakeSession([])
     with pytest.raises(BranchNotFoundError):
         _conditional(_adapter(session))
+
+
+# -- acting as a user -----------------------------------------------------------
+
+
+def _open(adapter: ForgejoAdapter, **values: Any):
+    return adapter.create_proposal(
+        repo_id="alice/proj",
+        title="Add feature",
+        body="body",
+        source_branch="feature",
+        target_branch="main",
+        **values,
+    )
+
+
+def test_a_proposal_is_opened_and_merged_as_a_user_with_sudo() -> None:
+    session = FakeSession(
+        [
+            ("POST", "/pulls/7/merge", FakeResponse(200, {"sha": "abc"})),
+            ("POST", "/pulls", FakeResponse(201, _PULL)),
+        ]
+    )
+    adapter = _adapter(session)
+    assert adapter.acts_as_users is True
+    _open(adapter, as_user="alice")
+    adapter.merge(repo_id="alice/proj", number=7, head_sha="a" * 40, as_user="alice")
+    _open(adapter)
+    adapter.merge(repo_id="alice/proj", number=7)
+    assert [call["headers"].get("Sudo") for call in session.calls] == [
+        "alice",
+        "alice",
+        None,
+        None,
+    ]
+    # The administrator's token carries it: no token of the user is used.
+    assert {c["headers"]["Authorization"] for c in session.calls} == {
+        "token admin-token"
+    }
+    assert session.calls[1]["json"] == {"Do": "merge", "head_commit_id": "a" * 40}
+
+
+@pytest.mark.parametrize(
+    ("status", "text"),
+    [
+        (403, "Only administrators allowed to sudo."),
+        (404, "The target couldn't be found."),
+        (405, "User not allowed to merge PR"),
+    ],
+)
+def test_what_forgejo_refuses_to_the_user_is_access_denied(status, text) -> None:
+    adapter = _adapter(
+        FakeSession([("POST", "/pulls", FakeResponse(status, {}, text))])
+    )
+    with pytest.raises(AccessDeniedError) as refused:
+        adapter.merge(repo_id="alice/proj", number=7, as_user="alice")
+    assert refused.value.status == status
+    if status != 405:
+        with pytest.raises(AccessDeniedError):
+            _open(adapter, as_user="alice")
+
+
+@pytest.mark.parametrize(
+    ("status", "text", "error"),
+    [
+        (405, "not allowed to merge [reason: Not enough approvals]", MergeBlockedError),
+        (409, "head out of date", ProposalHeadChangedError),
+        (409, "conflict", MergeConflictError),
+        (502, "bad gateway", SourceControlError),
+    ],
+)
+def test_any_other_refused_merge_as_a_user_is_the_merge_s_own(
+    status, text, error
+) -> None:
+    adapter = _adapter(
+        FakeSession([("POST", "/pulls/7/merge", FakeResponse(status, {}, text))])
+    )
+    with pytest.raises(error) as refused:
+        adapter.merge(repo_id="alice/proj", number=7, as_user="alice")
+    assert not isinstance(refused.value, AccessDeniedError)
+
+
+def test_an_answer_that_is_no_list_does_not_say_that_there_is_no_user() -> None:
+    adapter = _adapter(FakeSession([("GET", "/admin/users", FakeResponse(200))]))
+    with pytest.raises(SourceControlError, match="list of users"):
+        adapter.find_user(external_id="p-1")
+    adapter = _adapter(FakeSession([("GET", "/admin/users", FakeResponse(200, []))]))
+    assert adapter.find_user(external_id="p-1") is None

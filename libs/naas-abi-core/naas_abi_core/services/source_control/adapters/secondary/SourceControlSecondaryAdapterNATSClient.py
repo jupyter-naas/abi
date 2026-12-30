@@ -267,6 +267,10 @@ def _raise_for_error(error: common_pb2.CallError) -> None:
 # Forgejo checks the pull request, then reads its trees and blobs to tell a
 # conflict (at most 15 s, its ``CONFLICT_READ_BUDGET``).
 MERGE_TIMEOUT_SECONDS = 30.0
+_NO_AS_USER = (
+    "The owning service acts as the forge user of the verified caller: no request "
+    "names one"
+)
 
 
 class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapter):
@@ -622,7 +626,10 @@ class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapt
         source_branch: str,
         target_branch: str,
         reviewers: list[str] | None = None,
+        as_user: str | None = None,
     ) -> Proposal:
+        if as_user is not None:
+            raise NotImplementedError(_NO_AS_USER)
         request = source_control_pb2.CreateProposalRequest(
             context=self._context(),
             repo_id=repo_id,
@@ -837,7 +844,10 @@ class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapt
         number: int,
         method: str = "merge",
         head_sha: str | None = None,
+        as_user: str | None = None,
     ) -> MergeResult:
+        if as_user is not None:
+            raise NotImplementedError(_NO_AS_USER)
         # A forge can wait before it answers a merge (Forgejo: while it checks
         # the pull request), longer than the client's default deadline.
         timeout = max(self._timeout_seconds, MERGE_TIMEOUT_SECONDS)

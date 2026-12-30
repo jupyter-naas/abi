@@ -22,6 +22,12 @@ merge is sent at once, while Forgejo checks the new pull request: the other
 one merges after its wait, then the conflict is ``MergeConflictError``. It closes the conflicting pull request and deletes the
 branches at the end.
 
+Acting as a user (``Sudo``) needs an administrator's token, and is skipped without
+one. It makes three users (``live-…``) and deletes them at the end: one with write
+access opens and merges a pull request, which shows them as its author and as the one
+who merged it, and its merge commit as author and committer. One with no access, and
+one who may only read, are refused with ``AccessDeniedError``.
+
 On Forgejo 9.0.3 and 11.0.16, with a token of a user who is not an
 administrator, all pass: the landing scenario (all its steps), the branch
 diff and the merge conflict. The repository token step is skipped: Forgejo
@@ -41,6 +47,7 @@ from naas_abi_core.services.source_control.adapters.secondary.ForgejoAdapter imp
 from naas_abi_core.services.source_control.SourceControlPorts import (
     PROPOSAL_CLOSED,
     PROPOSAL_MERGED,
+    AccessDeniedError,
     FileWrite,
     MergeBlockedError,
     MergeConflictError,
@@ -264,3 +271,73 @@ def test_live_merge_conflict() -> None:
         for name in (clash, clean, base):
             with contextlib.suppress(Exception):
                 adapter.delete_branch(repo_id=repo, name=name)
+
+
+def test_live_a_proposal_is_opened_and_merged_as_a_user() -> None:
+    adapter = _adapter()
+    repo = _live()[2]
+    run = uuid.uuid4().hex[:8]
+    try:
+        adapter.find_user(external_id=run)
+    except AccessDeniedError:
+        pytest.skip("acting as a user needs an administrator's token")
+    writer, reader, stranger = (f"live-{kind}-{run}" for kind in ("w", "r", "s"))
+    base, head = f"user-base/{run}", f"user-head/{run}"
+
+    def opened(as_user: str):
+        return adapter.create_proposal(
+            repo_id=repo,
+            title="As a user",
+            body="",
+            source_branch=head,
+            target_branch=base,
+            as_user=as_user,
+        )
+
+    try:
+        for name in (writer, reader, stranger):
+            adapter.ensure_user(
+                external_id=f"p-{name}", email=f"{name}@example.com", username=name
+            )
+        adapter.add_collaborator(repo_id=repo, username=writer, permission="write")
+        adapter.add_collaborator(repo_id=repo, username=reader, permission="read")
+        default = adapter._request("GET", f"/repos/{repo}")["default_branch"]
+        for branch in (base, head):
+            adapter.create_branch(repo_id=repo, name=branch, from_ref=default)
+        adapter.upsert_file(
+            repo_id=repo,
+            path=f"user-{run}.txt",
+            content="one",
+            message="one",
+            branch=head,
+        )
+
+        with pytest.raises(AccessDeniedError):
+            opened(stranger)
+        proposal = opened(adapter.find_user(external_id=f"p-{writer}") or "")
+        assert proposal.author == writer
+        for name in (stranger, reader):
+            with pytest.raises(AccessDeniedError):
+                adapter.merge(repo_id=repo, number=proposal.number, as_user=name)
+        assert adapter.get_proposal(repo_id=repo, number=proposal.number).state == (
+            "open"
+        )
+        adapter.merge(
+            repo_id=repo,
+            number=proposal.number,
+            head_sha=proposal.head_sha,
+            as_user=writer,
+        )
+        pull = adapter._request("GET", f"/repos/{repo}/pulls/{proposal.number}")
+        assert (pull["user"]["login"], pull["merged_by"]["login"]) == (writer, writer)
+        commit = adapter._request(
+            "GET", f"/repos/{repo}/git/commits/{pull['merge_commit_sha']}"
+        )["commit"]
+        assert {commit["author"]["name"], commit["committer"]["name"]} == {writer}
+    finally:
+        for branch in (head, base):
+            with contextlib.suppress(Exception):
+                adapter.delete_branch(repo_id=repo, name=branch)
+        for name in (writer, reader, stranger):
+            with contextlib.suppress(Exception):
+                adapter._request("DELETE", f"/admin/users/{name}?purge=true")

@@ -6,6 +6,8 @@ and the PostgreSQL document adapters.
 - Ready → In progress (the build pushes) → Review → Security → QA (the pull request opens) → a round with a line
   comment (the task goes back; the builder is told the note and the round's head) → a new push → QA (the pull request
   shows it) → Done: merged, pinned to the head that was reviewed; the branch is deleted; the task has landed.
+- The pull request, its merge and its merge commit are the person's on a forge where they have an account; else the
+  forge's own account opens it, and its text names them.
 - The QA helper still works at the move to Done (its turn holds): leaving QA winds it down and stops it, and Done
   lands the task once it stopped.
 - A push after QA (the review) and before Done: Done finds a head that was not reviewed, nothing merges, and the task
@@ -46,6 +48,7 @@ from naas_abi_core.services.work.tests.landing_world import (
     landing_world,
     lands_after_a_review_round,
     lands_once_the_qa_helper_stopped,
+    the_forge_shows_who_landed_it,
     with_no_repository_tasks_finish_with_nothing_to_land,
 )
 
@@ -72,6 +75,13 @@ def test_a_task_lands_through_its_pull_request_after_a_review_round(
     world: World, repository: str
 ):
     lands_after_a_review_round(world, repository)
+
+
+@pytest.mark.parametrize("forge_user", [True, False], ids=["a user", "no user"])
+def test_the_forge_shows_the_person_who_landed_a_task(
+    world: World, repository: str, forge_user: bool
+):
+    the_forge_shows_who_landed_it(world, repository, forge_user)
 
 
 def test_a_qa_helper_still_working_at_done_stops_and_the_task_lands(

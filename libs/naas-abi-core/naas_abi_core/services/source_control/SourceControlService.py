@@ -1,19 +1,29 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
+from functools import partial
 from types import MappingProxyType
-from typing import Any, cast
+from typing import Any, TypeVar, cast
 
 from naas_abi_core import logger
 from naas_abi_core.engine.call_context import (
     ANONYMOUS_PRINCIPAL,
     as_service_account,
     call_subject,
+    current_call_context,
+    service_account,
+    use_call_context,
+    user,
     vouched_by_first_party,
 )
 from naas_abi_core.services.iam.guard import PLACEMENT_WRITER, ServiceGuard
+from naas_abi_core.services.iam.IAMPorts import (
+    IAMNotFoundError,
+    PermissionDeniedError,
+    ResourceNotFoundError,
+)
 from naas_abi_core.services.iam.listing import ResourceLister, named_lister
 from naas_abi_core.services.ServiceBase import ServiceBase
 from naas_abi_core.services.source_control.iam_catalog import CATALOG
@@ -46,11 +56,17 @@ from naas_abi_core.services.source_control.ontologies.modules.SourceControlEvent
     RepoTokenRevoked,
     ReviewSubmitted,
 )
+from naas_abi_core.services.source_control.opener import (
+    opened_for,
+    person_name,
+    with_opener,
+)
 from naas_abi_core.services.source_control.SourceControlPorts import (
     PROPOSAL_CLOSED,
     PROPOSAL_OPEN,
     REPO_TOKEN_READ,
     REPO_TOKEN_WRITE,
+    AccessDeniedError,
     Branch,
     BranchNotFoundError,
     Check,
@@ -71,9 +87,12 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     RepoNotFoundError,
     RepoToken,
     Review,
+    SourceControlError,
     ValidationError,
     WorkflowRun,
 )
+
+T = TypeVar("T")
 
 
 def _invalid(what: str, value: object) -> ValidationError:
@@ -174,6 +193,24 @@ def _nested_owners(adapter: object) -> bool:
     """``ISourceControlAdapter.nested_owners``, False for an adapter that does
     not say."""
     return getattr(adapter, "nested_owners", False) is True
+
+
+def _acts_as_users(adapter: object) -> bool:
+    """``ISourceControlAdapter.acts_as_users``, False for an adapter that does
+    not say."""
+    return getattr(adapter, "acts_as_users", False) is True
+
+
+def _refused(exc: SourceControlError) -> bool:
+    """Whether the forge answered and said no, rather than failed to answer (no
+    status, a 5xx, a timeout, too many requests) or refused the adapter's own
+    login (401)."""
+    status = exc.status
+    return (
+        status is not None
+        and 400 <= status < 500
+        and status not in (401, 408, 425, 429)
+    )
 
 
 def _branch(repo_id: str, name: str) -> list[str]:
@@ -483,6 +520,124 @@ class SourceControlService(ServiceBase):
             )
         _check_username(username)
         return principal, username
+
+    # -- the call's person on the forge ------------------------------------------------
+
+    def _person(self) -> str | None:
+        """The person the call acts for: its verified user, never a request field.
+        None for an account that acts for no one, and on a service that checks
+        nothing (a facade: the owner it calls knows the person)."""
+        if self._forwarding or not self._guard.enforcing:
+            return None
+        person = current_call_context().user
+        return person.id if person is not None else None
+
+    def _as_person(
+        self,
+        adapter: ISourceControlAdapter,
+        repo_id: str,
+        act: Callable[[str], T],
+        by_the_bot: Callable[[], T],
+    ) -> T:
+        """``act`` as the forge user of the call's person, once IAM allowed the
+        operation; else ``by_the_bot``, as the forge's own account.
+
+        The account of the forge acts only on an answer that says so: the forge has
+        no users, the person has none there, IAM or the forge does not let them write
+        to the repository. An error that is no answer (IAM or the forge does not
+        answer) is raised: it never changes who acts."""
+        username = self._writer(adapter, repo_id)
+        if username is None:
+            return by_the_bot()
+        try:
+            return act(username)
+        except AccessDeniedError as refused:
+            if refused.status == 401:
+                raise
+            logger.info(
+                f"source_control: the forge did not let {username} act on {repo_id} "
+                f"({refused}): its own account does"
+            )
+        return by_the_bot()
+
+    def _writer(self, adapter: ISourceControlAdapter, repo_id: str) -> str | None:
+        """The forge user bound to the call's person now, with the write access to
+        the repository that IAM lets them have; None when the forge's own account
+        acts. Forge users are on the default forge only."""
+        person = self._person()
+        if (
+            person is None
+            or adapter is not self._adapter
+            or not _acts_as_users(adapter)
+        ):
+            return None
+        try:
+            # By the person's id. No action of its own: it is how the operation that
+            # IAM allowed is done, also for an account that acts for the person.
+            username = adapter.find_user(external_id=person)
+        except AccessDeniedError as refused:
+            if refused.status != 403:
+                raise
+            # The adapter's token is not an administrator's: it acts as no user.
+            logger.warning(
+                "source_control: the forge's token may not read its users "
+                f"({refused}): proposals are its own account's"
+            )
+            return None
+        if username is None:
+            return None
+        _check_username(username)
+        return username if self._may_write(person, username, repo_id) else None
+
+    def _may_write(self, person: str, username: str, repo_id: str) -> bool:
+        """Give the person's forge user the write access IAM lets the person have
+        (``repo_access``: their own rights, never those of an account that acts for
+        them, which could lower it). False when IAM lets them not write."""
+        from naas_abi_core.services.source_control.repo_access import (
+            WRITE,
+            RepositoryAccessRefused,
+            grant_repository_access,
+        )
+
+        iam = self._guard.iam
+        assert iam is not None  # `_person` found one on a service that checks
+        themself = replace(
+            current_call_context(),
+            principal=service_account("engine"),
+            on_behalf_of=user(person),
+            audience=None,
+            token_id=None,
+            token_issued_at=None,
+            scope=None,
+            delegated_token=None,
+        )
+        try:
+            with use_call_context(themself):
+                grant_repository_access(self, iam, repo_id, username, need=WRITE)
+        except RepositoryAccessRefused:
+            return False
+        except (PermissionDeniedError, ResourceNotFoundError, RepoNotFoundError) as no:
+            # Not granted by us: the forge says whether they have the access.
+            logger.info(f"source_control: no grant on {repo_id} for {username}: {no}")
+        except SourceControlError as exc:
+            if not _refused(exc):
+                raise
+            logger.info(f"source_control: no grant on {repo_id} for {username}: {exc}")
+        return True
+
+    def _opener_line(self) -> str | None:
+        """The line that names the call's person in what the forge's own account
+        opens; None for no person, or one with no name to show."""
+        person, iam = self._person(), self._guard.iam
+        if person is None or iam is None:
+            return None
+        with as_service_account("engine"):
+            try:
+                record = iam.resolve_user(person) or iam.get_principal(person)
+            except IAMNotFoundError:
+                return None
+        name = person_name(record.display_name, record.email)
+        return opened_for(name) if name else None
 
     # -- repositories ----------------------------------------------------------------
 
@@ -846,19 +1001,33 @@ class SourceControlService(ServiceBase):
         target_branch: str,
         reviewers: list[str] | None = None,
     ) -> Proposal:
+        """Open a proposal, as the forge user of the call's person where the forge
+        can (``_as_person``). Else the forge's own account opens it, and the text
+        ends with a line that names the person (``opener.py``)."""
         _check_ref(source_branch, "source branch")
         _check_ref(target_branch, "target branch")
         for reviewer in reviewers or []:
             _check_username(reviewer)
         # Inside an existing repository: it takes the repository's placement.
         adapter, local = self._on_proposal("CreateProposal", repo_id, "-")
-        proposal = adapter.create_proposal(
+
+        def by_the_bot() -> Proposal:
+            # The name is read before anything opens: a read that fails opens nothing.
+            return opened(body=with_opener(body, self._opener_line()))
+
+        opened = partial(
+            adapter.create_proposal,
             repo_id=local,
             title=title,
-            body=body,
             source_branch=source_branch,
             target_branch=target_branch,
             reviewers=reviewers,
+        )
+        proposal = self._as_person(
+            adapter,
+            repo_id,
+            lambda username: opened(body=body, as_user=username),
+            by_the_bot,
         )
         self.__publish_event(
             ProposalOpened(
@@ -1046,15 +1215,25 @@ class SourceControlService(ServiceBase):
 
         ``head_sha`` is a full commit id (40 or 64 hexadecimal digits, as
         ``Proposal.head_sha`` gives it): a short one could never match. The
-        adapter gets it in lowercase."""
+        adapter gets it in lowercase.
+
+        It merges as the forge user of the call's person where the forge can,
+        else as the forge's own account (``_as_person``)."""
         if head_sha is not None:
             if not full_commit_ok(head_sha):
                 raise _invalid("head_sha (a full commit id)", head_sha)
             head_sha = head_sha.lower()
         adapter, local = self._on_proposal("Merge", repo_id, number)
         try:
-            result = adapter.merge(
-                repo_id=local, number=number, method=method, head_sha=head_sha
+            merged = partial(
+                adapter.merge,
+                repo_id=local,
+                number=number,
+                method=method,
+                head_sha=head_sha,
+            )
+            result = self._as_person(
+                adapter, repo_id, lambda username: merged(as_user=username), merged
             )
         except (MergeBlockedError, ProposalHeadChangedError) as exc:
             self.__publish_event(

@@ -68,6 +68,8 @@ class InMemoryAdapter(ISourceControlAdapter):
     tokens are random fakes, recorded until revoked.
     """
 
+    acts_as_users = True
+
     def __init__(self) -> None:
         self._users: dict[str, str] = {}  # username -> user id
         self._owners: dict[str, str] = {}  # username -> external id
@@ -415,6 +417,15 @@ class InMemoryAdapter(ISourceControlAdapter):
     ) -> None:
         self._repo(repo_id).setdefault("collaborators", {})[username] = permission
 
+    def _require_writer(self, repo_id: str, as_user: str | None) -> None:
+        """A user who opens or merges a proposal writes to the repository, as its
+        owner or a collaborator; None is the forge's own account."""
+        repo = self._repo(repo_id)
+        if as_user is None or as_user == repo["owner"]:
+            return
+        if repo.get("collaborators", {}).get(as_user) not in ("write", "admin"):
+            raise AccessDeniedError(f"{as_user} may not write to {repo_id}", status=404)
+
     @staticmethod
     def _to_repo(record: dict) -> Repo:
         repo_id = f"{record['owner']}/{record['name']}"
@@ -476,8 +487,10 @@ class InMemoryAdapter(ISourceControlAdapter):
         source_branch: str,
         target_branch: str,
         reviewers: list[str] | None = None,
+        as_user: str | None = None,
     ) -> Proposal:
         repo = self._repo(repo_id)
+        self._require_writer(repo_id, as_user)
         number = len(repo["proposals"]) + 1
         record = {
             "id": self._next_id("pr"),
@@ -487,7 +500,7 @@ class InMemoryAdapter(ISourceControlAdapter):
             "state": PROPOSAL_OPEN,
             "source_branch": source_branch,
             "target_branch": target_branch,
-            "author": "in-memory",
+            "author": as_user or "in-memory",
             "comments": [],
             "reviews": [],
             "merge_sha": None,
@@ -720,8 +733,10 @@ class InMemoryAdapter(ISourceControlAdapter):
         number: int,
         method: str = "merge",
         head_sha: str | None = None,
+        as_user: str | None = None,
     ) -> MergeResult:
         repo = self._repo(repo_id)
+        self._require_writer(repo_id, as_user)
         record = self._proposal(repo_id, number)
         if record["state"] != PROPOSAL_OPEN:
             # As a forge does: a merged or closed proposal merges no more.
@@ -748,7 +763,7 @@ class InMemoryAdapter(ISourceControlAdapter):
                 parents=tuple(sha for sha in (base, head) if sha),
                 changes={},
                 message=f"Merge #{number}",
-                author="in-memory",
+                author=as_user or "in-memory",
             )
             repo["branches"][target]["commit_sha"] = merged.sha
             repo.setdefault("commits", []).insert(0, {"ref": target, "commit": merged})
