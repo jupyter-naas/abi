@@ -1,10 +1,7 @@
 """Read-only Nexus source tools for feature office agents.
 
 Feature agents must explain how their feature is built from the code, not from
-training data. The default ``read_file`` / ``list_dir`` tools reach the user's
-Coder workspace through a sidecar, which is only bound on Slides and Code. On
-Apps, Ontology, Graph, ... there is no sidecar, so these tools read the
-installed packages directly.
+training data. These tools read the installed packages directly.
 
 Scope is two package roots and nothing else: ``naas_abi`` (Nexus API + web,
 agents, ontologies) and ``naas_abi_core`` (engine ports and adapters: triple

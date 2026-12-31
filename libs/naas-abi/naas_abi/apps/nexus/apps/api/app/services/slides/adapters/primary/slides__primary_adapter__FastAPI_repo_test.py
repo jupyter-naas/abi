@@ -20,10 +20,10 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
 from naas_abi.apps.nexus.apps.api.app.models import WorkspaceModel
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.primary import (
-    coding_environment__primary_adapter__FastAPI as ce_api,
+    coding_environment__primary_adapter__guard as guard_api,
 )
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.primary import (
-    coding_environment__primary_adapter__guard as guard_api,
+    coding_environment__primary_adapter__repositories as ce_api,
 )
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.testing import (
     AsUser,

@@ -4,8 +4,9 @@ The engine revokes each git token of its own that nothing uses
 (``source_control/forge_access.py``). Its own sandboxes name theirs; Nexus names here:
 
 * the token in the clone of a coding environment, in use while the environment exists.
-  Its name is saved before the environment is made (``reserved``): a clone never holds a
-  token that the engine calls unused;
+  Code makes none any more; the runtimes of Documents and Sheets do, and save its name
+  before the environment is made (``reserve``): a clone never holds a token that the
+  engine calls unused;
 * the token that a person took from the Code page for their own computer, in use for
   ``PERSONAL_TOKEN_DAYS``.
 
@@ -106,20 +107,6 @@ async def release(
         logger.warning(f"Git token {token_name} is still recorded: {type(exc).__name__}")
 
 
-@asynccontextmanager
-async def reserved(
-    db: AsyncSession, sc: SourceControlService | None, token_name: str | None, *, user_id: str
-) -> AsyncIterator[None]:
-    """Around what makes an environment with the token: saved before, ended when it fails.
-    ``remember_for_environment`` then ties it to the environment."""
-    await reserve(db, sc, token_name, user_id=user_id)
-    try:
-        yield
-    except Exception:
-        await release(db, sc, token_name)
-        raise
-
-
 async def remember_for_environment(
     db: AsyncSession, token_name: str | None, *, user_id: str, environment_id: str
 ) -> None:
@@ -158,16 +145,23 @@ async def remember_for_person(
 
 
 @asynccontextmanager
-async def ending(
-    db: AsyncSession,
-    sc: SourceControlService | None,
-    environment_id: str,
-    *,
-    gone: Callable[[], bool],
+async def ending(environment_id: str, service: CodingEnvironmentService) -> AsyncIterator[None]:
+    """Around the deletion of an environment by an administrator (the System page), on a
+    session of its own: see ``_ending``."""
+    from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
+
+    async with AsyncSessionLocal() as db:
+        async with _ending(db, environment_id, gone=lambda: is_gone(service, environment_id)):
+            yield
+
+
+@asynccontextmanager
+async def _ending(
+    db: AsyncSession, environment_id: str, *, gone: Callable[[], bool]
 ) -> AsyncIterator[None]:
-    """Around the deletion of an environment: its row, its git tokens and its agent's key
-    (unless another environment of the person has the same one) end with it. The tokens are revoked as the caller; without ``sc``, or when the caller
-    is not their owner, the engine's sweep does it, as nothing uses them now.
+    """The environment's row, its git tokens and its agent's key (unless another
+    environment of the person has the same one) end with it. An administrator cannot
+    revoke the owner's git tokens: the engine's sweep does, as nothing uses them now.
 
     No transaction is open while the backend works. So the tokens first get an end date
     (``RESERVED_DAYS``), which a deletion that fails takes back: whatever stops in the
@@ -180,7 +174,6 @@ async def ending(
     row = await db.get(CodingEnvironmentModel, environment_id)
     agent = (str(row.user_id), row.sidecar_base) if row is not None else None
     of_it = CodingGitTokenModel.environment_id == environment_id
-    names = list((await db.scalars(select(CodingGitTokenModel.name).where(of_it))).all())
 
     async def until(end: datetime | None) -> None:
         await db.execute(update(CodingGitTokenModel).where(of_it).values(expires_at=end))
@@ -204,7 +197,6 @@ async def ending(
             delete(CodingEnvironmentModel).where(CodingEnvironmentModel.id == environment_id)
         )
         await db.commit()
-        await revoke_now(sc, names)
         if agent is not None and not shared:
             await agent_credentials.arevoke_agent_keys(*agent)
 
@@ -250,19 +242,6 @@ def is_gone(service: CodingEnvironmentService, environment_id: str) -> bool:
     except WorkspaceNotFoundError:
         return True
     return False
-
-
-@asynccontextmanager
-async def ending_for_anyone(
-    environment_id: str, service: CodingEnvironmentService
-) -> AsyncIterator[None]:
-    """``ending`` for an administrator, who cannot revoke the owner's git tokens:
-    nothing uses them now, so the engine's sweep does."""
-    from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
-
-    async with AsyncSessionLocal() as db:
-        async with ending(db, None, environment_id, gone=lambda: is_gone(service, environment_id)):
-            yield
 
 
 async def revoke_now(sc: SourceControlService | None, names: Iterable[str]) -> None:

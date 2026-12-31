@@ -303,7 +303,7 @@ def _ending_environment(environment_id: str, services: Any) -> Any:
     """Nexus's own record of a coding environment, dropped with it."""
     from naas_abi.apps.nexus.apps.api.app.services.coding_environment import git_tokens
 
-    return git_tokens.ending_for_anyone(environment_id, services.coding_environment)
+    return git_tokens.ending(environment_id, services.coding_environment)
 
 
 def _email_resources(email: Any) -> Any:

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 import { mount } from '@/lib/testing/mount';
+import { useCodeStore } from '@/stores/code';
 import { useSlidesStore } from '@/stores/slides';
 
 const nav = vi.hoisted(() => ({ pathname: '/' }));
@@ -21,22 +22,19 @@ async function footer(pathname: string): Promise<string> {
 }
 
 describe('PlatformStatusFooter', () => {
-  it("shows an open deck's repository and branch, and no Code workspace (#2207)", async () => {
+  it("shows an open deck's repository and branch (#2207)", async () => {
     useSlidesStore.setState({ deckRepo: { repoId: 'abi/team', branch: 'slides/pitch' }, selectedSlug: 'pitch' });
     const text = await footer('/workspace/ws-1/slides/pitch');
     expect(text).toContain('abi/team');
     expect(text).toContain('slides/pitch');
-    expect(text).not.toContain('Code workspace');
     expect(text).not.toContain('abi/monorepo');
   });
 
-  it('shows no Code workspace on documents and workbooks (#2351)', async () => {
-    expect(await footer('/workspace/ws-1/documents/notes')).not.toContain('Code workspace');
-    expect(await footer('/workspace/ws-1/sheets/budget')).not.toContain('Code workspace');
-  });
-
-  it('keeps the Code workspace segment on the other surfaces', async () => {
-    expect(await footer('/workspace/ws-1/chat')).toContain('Code workspace');
-    expect(await footer('/workspace/ws-1/code/r/abi/team')).toContain('Code workspace');
+  it('names the open repository and its branch, and no runtime, in Code', async () => {
+    useCodeStore.setState({ selectedRepoId: 'abi/team', activeBranch: 'feat/x' });
+    const text = await footer('/workspace/ws-1/code/r/abi/team');
+    expect(text).toContain('abi/team');
+    expect(text).toContain('feat/x');
+    expect(text).not.toContain('workspace');
   });
 });

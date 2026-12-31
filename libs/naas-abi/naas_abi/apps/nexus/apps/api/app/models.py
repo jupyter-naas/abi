@@ -332,7 +332,7 @@ class WorkspaceModel(Base):
     # JSON catalog chosen at workspace create (agents, apps, ontologies, …).
     catalog_seed = Column(Text, nullable=True)
 
-    # Default git repo (owner/name) cloned for new coding workspaces here.
+    # Default git repo (owner/name) of Code in this workspace.
     coding_default_repo_id = Column(String, nullable=True)
     # The GitHub repository (owner/name) and folder its module is published to by pull
     # request (#2210, ``services/github_link``); null: not linked. The token is a secret.
@@ -371,29 +371,27 @@ class WorkspaceModel(Base):
 
 
 # ============================================
-# Coding Environments (per-repo binding for Coder workspaces)
+# Coding Environments (per-repo binding of an environment)
 # ============================================
 
 
 class CodingEnvironmentModel(Base):
-    """Binds a Coder workspace to the repo it was cloned from.
+    """Which repository (or office item) an environment was cloned from, and whose it is.
 
-    Coder owns the workspace lifecycle; this row records which repo a workspace
-    belongs to so the workspaces list can be scoped per-repo. The sidecar
-    credentials let the Nexus Abi pane bind workspace filesystem tools
-    (Continue-parity). Decks, documents and workbooks have no runtime (#2209,
-    #2351): rows labelled ``slides/...``, ``documents/...`` or ``sheets/...`` are
-    no longer read.
+    Code writes no row any more: the ones of older versions keep the environment in
+    its workspace until an administrator deletes it (the System page). For a Documents
+    or Sheets item, ``label`` names it and the sidecar credentials let the chat reach
+    its files. Rows labelled ``slides/...`` are no longer read (#2209).
     """
 
     __tablename__ = "coding_environments"
 
-    id = Column(String, primary_key=True)  # Coder workspace UUID
+    id = Column(String, primary_key=True)  # the backend's id
     workspace_id = Column(String, nullable=False, index=True)  # Nexus workspace id
     user_id = Column(String, nullable=False, index=True)  # Nexus user id (provisioner)
     repo_id = Column(String, nullable=True)  # "owner/name" of the cloned repo
-    label = Column(String, nullable=True)  # e.g. code/<ws>/<repo>/<branch>
-    sidecar_base = Column(String, nullable=True)  # http://coder-<user>-<name>:8378
+    label = Column(String, nullable=True)  # e.g. documents/<ws>/<slug> for office runtimes
+    sidecar_base = Column(String, nullable=True)  # the address of its exec sidecar
     sidecar_secret = Column(String, nullable=True)  # bearer for abi_sidecar
     created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
 

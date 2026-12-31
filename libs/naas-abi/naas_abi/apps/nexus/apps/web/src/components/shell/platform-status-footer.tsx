@@ -4,7 +4,7 @@ import { type ReactNode } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useText } from '@/i18n/message';
-import { ExternalLink, GitBranch, RefreshCw } from 'lucide-react';
+import { GitBranch, RefreshCw } from 'lucide-react';
 import { ApiStatusIndicator } from '@/components/shell/api-status-indicator';
 import { useCodeStore } from '@/stores/code';
 import { useFilesStore } from '@/stores/files';
@@ -18,28 +18,6 @@ import { FOOTER_HEIGHT } from '@/lib/shell-columns';
 
 /** Empty field glyph when a slot does not apply to the current surface. */
 const NA = '\u2014';
-
-type FooterT = ReturnType<typeof useTranslations<'shell.statusFooter'>>;
-
-/** The runtime's own phase when it names one (as received), else the status in words. */
-function statusLabel(status: string, phase: string | null, t: FooterT): string {
-  if (status === 'ready') return phase || t('runtime.ready');
-  if (status === 'degraded') return phase || t('runtime.degraded');
-  if (status === 'error') return phase || t('runtime.unavailable');
-  if (status === 'ensuring') return t('runtime.starting');
-  if (status === 'running') return phase || t('runtime.running');
-  if (phase) return phase;
-  return status || t('runtime.idle');
-}
-
-function statusDotClass(status: string): string {
-  if (status === 'ready' || status === 'running') return 'bg-green-500';
-  if (status === 'degraded' || status === 'ensuring' || status === 'starting') {
-    return 'bg-amber-500 animate-pulse';
-  }
-  if (status === 'error' || status === 'failed') return 'bg-red-500';
-  return 'bg-muted-foreground/40';
-}
 
 function parseCodeRepoFromPath(pathname: string): string | null {
   const match = pathname.match(/\/code\/r\/([^/]+)\/([^/]+)/);
@@ -87,7 +65,7 @@ function Slot({
  * Global platform status footer, mounted once by WorkspaceLayout spanning
  * the full app width (same glass chrome as TopNav) instead of once per
  * main column.
- * Left: Repo / Branch / Code workspace [/ dirty]
+ * Left: Repo / Branch [/ dirty]
  * Right: Refresh + API health
  */
 export function PlatformStatusFooter() {
@@ -103,20 +81,13 @@ export function PlatformStatusFooter() {
   const refreshing = usePlatformStatusStore((s) => s.refreshing);
   const repoOverride = usePlatformStatusStore((s) => s.repoOverride);
   const branchOverride = usePlatformStatusStore((s) => s.branchOverride);
-  const coderWorkspaceOverride = usePlatformStatusStore((s) => s.coderWorkspaceOverride);
-  const coderPhaseOverride = usePlatformStatusStore((s) => s.coderPhaseOverride);
-  const coderStatusOverride = usePlatformStatusStore((s) => s.coderStatusOverride);
-  const coderUiUrlOverride = usePlatformStatusStore((s) => s.coderUiUrlOverride);
   const dirtyOverride = usePlatformStatusStore((s) => s.dirtyOverride);
 
   const selectedRepoId = useCodeStore((s) => s.selectedRepoId);
   const codeBranch = useCodeStore((s) => s.activeBranch);
-  const codeCoder = useCodeStore((s) => s.coderWorkspace);
-  const codePhase = useCodeStore((s) => s.coderPhase);
-  const codeCoderUiUrl = useCodeStore((s) => s.coderUiUrl);
   const unsavedChanges = useFilesStore((s) => s.unsavedChanges);
 
-  // An open deck's repository and branch, as the API names them (#2209); no Coder runtime.
+  // An open deck's repository and branch, as the API names them (#2209).
   const deckRepo = useSlidesStore((s) => s.deckRepo);
   const selectedSlug = useSlidesStore((s) => s.selectedSlug);
   const deckDirty = useSlidesStore((s) => s.deckDirty);
@@ -138,30 +109,6 @@ export function PlatformStatusFooter() {
     if (branchOverride) return branchOverride;
     if (isSlides) return deckRepo?.branch ?? null;
     if (isCode) return codeBranch;
-    return null;
-  })();
-
-  const coderName = (() => {
-    if (coderWorkspaceOverride) return coderWorkspaceOverride;
-    if (isCode) return codeCoder;
-    return null;
-  })();
-
-  const coderStatus = (() => {
-    if (coderStatusOverride) return coderStatusOverride;
-    if (isCode && codePhase) return codePhase;
-    return null;
-  })();
-
-  const coderPhaseLabel = (() => {
-    if (coderPhaseOverride) return coderPhaseOverride;
-    if (isCode) return codePhase;
-    return null;
-  })();
-
-  const coderUiUrl = (() => {
-    if (coderUiUrlOverride) return coderUiUrlOverride;
-    if (isCode) return codeCoderUiUrl;
     return null;
   })();
 
@@ -188,10 +135,6 @@ export function PlatformStatusFooter() {
     void fetchWorkspaces();
     router.refresh();
   };
-
-  const codeWorkspaceValue = coderName
-    ? `${coderName} ${statusLabel(coderStatus || 'idle', coderPhaseLabel, t)}`
-    : NA;
 
   const dirtyTitle = (() => {
     if (dirtyState === null) return undefined;
@@ -227,59 +170,6 @@ export function PlatformStatusFooter() {
             branch ? <GitBranch size={11} className="shrink-0 opacity-70" /> : undefined
           }
         />
-        {/* Office items have no Coder workspace (#2209, #2351): git is the one copy. */}
-        {!isOffice ? (
-          <>
-            <span className="text-border/80" aria-hidden>
-              /
-            </span>
-            <span
-              className="inline-flex min-w-0 max-w-[18rem] items-center gap-1.5"
-              title={
-                coderUiUrl
-                  ? t('codeWorkspaceOpen', { url: coderUiUrl })
-                  : t('codeWorkspaceTitle')
-              }
-            >
-              {coderName ? (
-                <span
-                  className={cn(
-                    'inline-block h-1.5 w-1.5 shrink-0 rounded-sm',
-                    statusDotClass(coderStatus || 'idle'),
-                  )}
-                  aria-hidden
-                />
-              ) : null}
-              <span className="shrink-0 text-muted-foreground/70">{t('codeWorkspace')}</span>
-              {coderName && coderUiUrl ? (
-                <a
-                  href={coderUiUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className={cn(
-                    'inline-flex min-w-0 max-w-[14rem] items-center gap-1 truncate',
-                    'font-mono font-medium text-foreground/90 underline-offset-2',
-                    'hover:text-foreground hover:underline',
-                  )}
-                  title={t('openInCoder', { url: coderUiUrl })}
-                >
-                  <span className="truncate" dir="ltr">{codeWorkspaceValue}</span>
-                  <ExternalLink size={10} className="shrink-0 opacity-70" aria-hidden />
-                </a>
-              ) : (
-                <span
-                  dir="ltr"
-                  className={cn(
-                    'truncate font-mono',
-                    coderName ? 'font-medium text-foreground/90' : 'text-muted-foreground/60',
-                  )}
-                >
-                  {codeWorkspaceValue}
-                </span>
-              )}
-            </span>
-          </>
-        ) : null}
         {dirtyState !== null ? (
           <>
             <span className="text-border/80" aria-hidden>

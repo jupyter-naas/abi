@@ -97,15 +97,13 @@ describe('the navigation registry', () => {
       const feature = desktopOnlyFeatureAt(path, 'ws-1');
       return feature ? t(navLabelKey(feature.id)) : null;
     };
-    // The browser's editor stays on a computer; the repositories open on a phone (below).
-    expect(at('/workspace/ws-1/code/workspaces')).toBe('Code');
     expect(at('/workspace/ws-1/graph/explorer')).toBe('Knowledge Graph');
     expect(at('/workspace/ws-1/graph/composer')).toBe('Knowledge Graph');
     expect(at('/workspace/ws-1/ontology/import')).toBe('Ontology');
     expect(at('/workspace/ws-1/datasets/sales/orders')).toBe('Datasets');
     expect(at('/workspace/ws-1/vectors/support')).toBe('Vectors');
     expect(at('/workspace/ws-1/verticals')).toBe('Verticals');
-    expect(desktopOnlyFeatureAt('/workspace/ws-1/code/workspaces', 'ws-1')?.icon).toBe(navFeature('code')!.icon);
+    expect(desktopOnlyFeatureAt('/workspace/ws-1/ontology/import', 'ws-1')?.icon).toBe(navFeature('ontology')!.icon);
   });
 
   it('lets a phone open every other page, and leaves the settings to their layouts', () => {

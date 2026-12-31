@@ -121,7 +121,7 @@ describe('getFeatureForWorkspacePath', () => {
 
   it('maps code, ide, and retired lab paths to the code feature', () => {
     expect(getFeatureForWorkspacePath('/workspace/ws1/code')).toBe('code');
-    expect(getFeatureForWorkspacePath('/workspace/ws1/code/workspaces')).toBe('code');
+    expect(getFeatureForWorkspacePath('/workspace/ws1/code/pulls')).toBe('code');
     expect(getFeatureForWorkspacePath('/workspace/ws1/ide')).toBe('code');
     expect(getFeatureForWorkspacePath('/workspace/ws1/lab')).toBe('code');
   });

@@ -29,10 +29,10 @@ KNOWN_FEATURE_KEYS: tuple[str, ...] = (
     "graph",
     "datasets",
     "settings",
-    # In-app coding workspaces (IDE + git/review). Opt-in: off unless a
+    # Code: repositories, reviews and agent sessions. Opt-in: off unless a
     # deployment adds "code" to enabled_features in nexus_config.feature_flags.
     "code",
-    # Business slides (Forgejo decks + Monaco); never shows Coder chrome.
+    # Business slides (Forgejo decks + Monaco).
     "slides",
     # Business documents (Forgejo HTML + Monaco).
     "documents",

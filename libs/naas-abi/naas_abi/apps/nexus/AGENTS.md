@@ -517,22 +517,22 @@ delegations Nexus makes over NATS for the signed-in user are in
 `apps/api/app/services/oidc/AGENTS.md` ("Credentials: which kind goes where"). Personal API keys:
 `services/api_keys/` (`/api/iam/api-keys`, session-only; the page is `app/account/api-keys`).
 
-### Business workspace vs Code workspace
+### Business workspace vs agent session
 
-These are distinct mental models. Do not conflate them in UI copy.
+"Workspace" is the business workspace only. Nexus has no Code workspace: do not call a sandbox a workspace in UI copy.
 
-| | **Business workspace** | **Code workspace** |
+| | **Business workspace** | **Agent session** |
 |---|---|---|
-| Audience | Analysts, managers, operators | Engineers |
-| Role | Collaboration, reporting, assets, workflows | SCM, multi-repo, env, debugging |
-| Lifetime | Long-lived | Often ephemeral |
-| Auth / access | Org RBAC | Repo tokens / SSH; tied to branches, folders, containers |
+| Audience | Analysts, managers, operators, engineers | A person who gives a change to an agent |
+| Role | Collaboration, reporting, assets, workflows | A change on a branch of a repository, then a pull request |
+| Lifetime | Long-lived | Ephemeral |
+| What it is | The Nexus tenant, with org RBAC | One agent in a sandbox of its own, with a clone of the branch |
 
-Footer labels must say **Business workspace** and **Code workspace**. Canonical UX note: parent-app `docs/ux/business-vs-code-workspace.md` (or equivalent).
+Opening a repository, a branch or a file in Code starts nothing. To edit by hand, use the terminal of an agent session, or your own computer with a git token (Clone, on the repository's page). Canonical UX note: parent-app `docs/ux/business-vs-code-workspace.md` (or equivalent).
 
 ### Platform status footer
 
-`WorkspaceLayout` mounts `apps/web/src/components/shell/platform-status-footer.tsx` in the desktop shell only: **User / Business workspace / Repo / Branch / Code workspace** (+ **Saved** / **Unsaved changes** when relevant) on the left; **Refresh + API** on the right. Code workspace label links to the Coder dashboard URL from runtime binding (`https://coder…/@owner/name`) when available. Navbar must not show a fake branch selector or duplicate API chip. Slides registers Refresh via `SlidesStatusBar` (null render; no second footer) and publishes `deckDirty` and the deck's branch through `stores/slides.ts`; decks, documents and workbooks have no Code workspace (#2209, #2351). Code syncs repo/branch/Coder through `stores/code.ts` and `stores/platform-status.ts`.
+`WorkspaceLayout` mounts `apps/web/src/components/shell/platform-status-footer.tsx` in the desktop shell only: **Repo / Branch** (+ **Saved** / **Unsaved changes** when relevant) on the left; **Refresh + API** on the right. Navbar must not show a fake branch selector or duplicate API chip. Slides registers Refresh via `SlidesStatusBar` (null render; no second footer) and publishes `deckDirty` and the deck's branch through `stores/slides.ts`. Code publishes its repository and branch through `stores/code.ts`; its Refresh reads the open file or folder again (the `nexus-code-refresh` event).
 
 Decision (#2095): a phone (the mobile shell: below 768 px, or a phone in landscape) has no footer. Its slots are Code and Slides editing context, desktop-only or read-only on a phone; Saved / Unsaved only shows there; and a phone that loses the API learns it from the page that failed. Nothing of it moved to the phone's top bar.
 
@@ -1786,7 +1786,7 @@ One registry, `components/shell/nav-registry.ts` (`NAV_FEATURES`), builds the de
 
 - **Bottom bar:** Chat, Apps, Files, then More (D2). A workspace that turns its Apps feature off has no Apps tab (Chat, Files, More): the entry's `phoneFlag` is read from the workspace's own flags (`usePhoneNavEntries`), so a member whose role lacks `apps` keeps the tab. The desktop dock is unchanged: it shows Apps in every case, as the Apps page lists the apps the API lets each caller open (#2115).
 - **More sheet:** every other feature that is not desktop-only, Settings last. Ontology, Knowledge Graph, Datasets and Vectors stay off the phone.
-- **Desktop-only gate (#2100):** a desktop-only feature opened on a phone (a link, a shared URL, a phone held sideways) shows one screen in the shell, at every one of its URLs: the feature's icon, "Open Nexus on a larger screen to use <feature>" and a Copy link button (`components/shell/desktop-only-gate.tsx`, on the kit's `EmptyState` and `Button`; the top bar names the feature). Its page never mounts. The workspace's layout (`app/workspace/[workspaceId]/layout.tsx`) asks `desktopOnlyFeatureAt(pathname, workspaceId)` (`nav-registry.ts`): the registry's desktop-only entries, and the pages outside the dock (`DESKTOP_ONLY_PAGES`: Verticals, and Code's coding workspaces, whose editor needs a computer; the rest of Code opens on a phone; IDE and Lab redirect to Code). The settings levels gate in their own layouts (see "Settings", Phone). The "Feature not available" page (`not-available/`) stays the answer to a feature the workspace or the role turns off.
+- **Desktop-only gate (#2100):** a desktop-only feature opened on a phone (a link, a shared URL, a phone held sideways) shows one screen in the shell, at every one of its URLs: the feature's icon, "Open Nexus on a larger screen to use <feature>" and a Copy link button (`components/shell/desktop-only-gate.tsx`, on the kit's `EmptyState` and `Button`; the top bar names the feature). Its page never mounts. The workspace's layout (`app/workspace/[workspaceId]/layout.tsx`) asks `desktopOnlyFeatureAt(pathname, workspaceId)` (`nav-registry.ts`): the registry's desktop-only entries, and the pages outside the dock (`DESKTOP_ONLY_PAGES`: Verticals; Code opens on a phone). The settings levels gate in their own layouts (see "Settings", Phone). The "Feature not available" page (`not-available/`) stays the answer to a feature the workspace or the role turns off.
 - **Settings on a phone** is Account only (D3): More › Settings opens the last Account page of the tab, else `/account`; the avatar menu has no Settings row there.
 - **Installable** (D4): `app/manifest.ts` (`display: standalone`, the tenant's name, else Nexus), and the root layout's `viewport` (`viewportFit: 'cover'`, `themeColor`). With `cover`, the shell pads the safe-area insets: the top bar the top, the bottom bar (or, on a detail view, `main`) the home indicator, the shell's sides the notch of a phone in landscape. The settings root (`SettingsLayoutRoot`: Account and every settings level) pads its sides and its bottom the same way, with the same constants (`components/shell/mobile/safe-area.ts`); its header pads the top.
 

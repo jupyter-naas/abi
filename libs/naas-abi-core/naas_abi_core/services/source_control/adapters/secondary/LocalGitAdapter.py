@@ -386,7 +386,7 @@ class LocalGitAdapter(ISourceControlAdapter):
                 continue
             mode = parts[0]
             size = int(parts[3]) if parts[3].isdigit() else 0
-            entry_type = "dir" if mode.startswith("04") else "file"
+            entry_type = {"040000": "dir", "160000": "submodule"}.get(mode, "file")
             name = entry_path.rsplit("/", 1)[-1]
             entries.append(
                 ContentEntry(name=name, path=entry_path, type=entry_type, size=size)

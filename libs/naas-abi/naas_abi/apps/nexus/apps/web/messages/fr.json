@@ -408,7 +408,7 @@
         }
       },
       "code": {
-        "description": "Dépôts, espaces de développement et revues",
+        "description": "Dépôts, sessions d’agents et revues",
         "allRepositories": "Tous les dépôts",
         "newRepository": "Nouveau dépôt",
         "search": "Rechercher des dépôts…",
@@ -1134,7 +1134,7 @@
         },
         "code": {
           "label": "Code",
-          "description": "Éditeur de code et dépôts"
+          "description": "Dépôts, revues et sessions d’agents"
         },
         "settings": {
           "label": "Paramètres",
@@ -1209,14 +1209,6 @@
       }
     },
     "statusFooter": {
-      "runtime": {
-        "ready": "prêt",
-        "degraded": "dégradé",
-        "unavailable": "indisponible",
-        "starting": "démarrage",
-        "running": "en cours",
-        "idle": "inactif"
-      },
       "dirty": {
         "slidesBuffer": "Le tampon local diffère du dernier enregistrement",
         "openFiles": "Des fichiers ouverts ont des modifications non enregistrées",
@@ -1226,10 +1218,6 @@
       "repoTitle": "Forgejo / dépôt git",
       "branch": "Branche",
       "branchTitle": "Branche git du code ou des présentations en cours",
-      "codeWorkspaceOpen": "Ouvrir l’espace Code dans Coder : {url}",
-      "codeWorkspaceTitle": "Espace Code (environnement Coder / ingénierie)",
-      "codeWorkspace": "Espace Code",
-      "openInCoder": "Ouvrir dans Coder : {url}",
       "unsavedChanges": "Modifications non enregistrées"
     },
     "quickOpen": {
@@ -3292,7 +3280,7 @@
     },
     "select": "Choisissez une verticale.",
     "module": "Module : <code>{module}</code>",
-    "openEditor": "Ouvrir l’éditeur",
+    "agentSessions": "Sessions d’agents",
     "review": "Relire les modifications",
     "about": "Cette vue est volontairement minimale : une verticale compose les mêmes briques que l’IDE complet, limitées à un module, pour qu’un utilisateur non technique ne voie que ce dont il a besoin. Le panneau de l’agent, à droite, parle à l’agent de cette verticale par la passerelle compatible OpenAI.",
     "agent": {
@@ -6497,38 +6485,6 @@
         "noChanges": "Aucun fichier modifié.",
         "noInlineDiff": "Fichier binaire ou aucun diff en ligne disponible."
       }
-    },
-    "workspaces": {
-      "phase": "{phase, select, pending {en attente} starting {démarrage} running {en cours} stopping {arrêt} stopped {en pause} failed {en échec} error {erreur} deleting {suppression} other {{phase}}}",
-      "private": "Environnements de code",
-      "back": "Espaces de code",
-      "resume": "Reprendre",
-      "pause": "Mettre en pause",
-      "previewHint": "Ouvrir votre serveur de développement dans un nouvel onglet",
-      "editor": "Éditeur de l’espace de code",
-      "sandboxReady": "Le bac à sable local est prêt",
-      "sandboxHint": "Il n’y a pas de VS Code intégré en développement local. Parcourez et modifiez les fichiers dans <strong>Code → Dépôts</strong>, ou lancez une session d’agent sur le dépôt.",
-      "openRepository": "Ouvrir le dépôt",
-      "goToRepositories": "Aller aux dépôts",
-      "failed": "L’espace de code n’a pas pu démarrer. Supprimez-le puis recréez-le.",
-      "paused": "Espace de code en pause. Reprenez-le pour commencer à modifier.",
-      "preparing": "Préparation de votre espace de code… cela peut prendre une minute au premier démarrage.",
-      "waitingLogs": "En attente des journaux…",
-      "yours": "Vos espaces de code",
-      "empty": "Aucun espace de code pour l’instant. Créez le premier ci-dessous.",
-      "delete": "Supprimer {name}",
-      "new": {
-        "title": "Nouvel espace de code",
-        "description": "Lancez un IDE isolé dans le navigateur sur une branche du monorepo. Vous pourrez le mettre en pause et le reprendre plus tard.",
-        "randomName": "Proposer un nom aléatoire",
-        "template": "Modèle",
-        "noTemplates": "Aucun modèle disponible",
-        "sourceBranch": "Branche source",
-        "newBranch": "Nouvelle branche (facultatif)",
-        "branchOff": "dériver de {branch}",
-        "branchHint": "Laissez vide pour travailler directement sur <code>{branch}</code>.",
-        "create": "Créer l’espace de code"
-      }
     }
   },
   "settings": {
@@ -6613,7 +6569,7 @@
           "agents": "Les agents avec lesquels on discute et que l’on construit ici.",
           "apps": "Les applications ouvertes dans l’espace de travail (pages et outils intégrés).",
           "chat": "Les conversations avec les agents.",
-          "code": "L’espace de code.",
+          "code": "Les dépôts, les revues et les sessions d’agents.",
           "datasets": "Les jeux de données lus et interrogés ici.",
           "documents": "Les documents rédigés et modifiés ici.",
           "files": "Les fichiers propres à l’espace de travail (Fichiers de l’espace de travail), et Mes fichiers.",
@@ -7366,7 +7322,6 @@
           "redis-commander": "Navigateur clé-valeur Redis",
           "streamlit": "Application Streamlit ABI",
           "forgejo": "Dépôts Git",
-          "coder": "Espaces de développement dans le cloud",
           "yasgui": "Éditeur de requêtes SPARQL"
         },
         "platformServices": {
@@ -13145,7 +13100,8 @@
       "loginRequired": "Ce profil utilise votre propre connexion, et vous n’en avez aucune qui fonctionne. Ajoutez-en une, ou remplacez son jeton, puis démarrez la session.",
       "loginMissing": "Vous n’avez pas de connexion personnelle qui fonctionne pour ce profil. Si la clé de l’organisation ne vous est pas ouverte, ajoutez-en une d’abord.",
       "addLogin": "Ajouter une connexion (Compte › Connexions)",
-      "yourSessions": "Voir vos sessions"
+      "yourSessions": "Voir vos sessions",
+      "noBranch": "Ce dépôt n’a pas encore de branche : poussez un premier commit, puis démarrez une session."
     },
     "terminal": {
       "title": "Terminal",
@@ -13269,7 +13225,9 @@
       "again": "L’agent redémarre dans le bac à sable de cette session.",
       "elapsed": "{seconds, plural, one {# seconde} other {# secondes}} jusqu’ici.",
       "usual": "Cela prend en général moins d’une minute.",
-      "slow": "C’est plus long que d’habitude. Vous pouvez quitter cette page : le démarrage continue."
+      "slow": "C’est plus long que d’habitude. Vous pouvez quitter cette page : le démarrage continue.",
+      "agentDirect": "L’agent démarre sur votre machine, puis prend votre premier message.",
+      "againDirect": "L’agent redémarre sur votre machine."
     },
     "branch": {
       "open": "Ouvrir la branche dans Code",

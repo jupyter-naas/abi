@@ -62,7 +62,6 @@ const PLATFORM_SERVICES: Record<PlatformServiceId, PlatformServiceInfo> = {
   },
   coding_environment: {
     icon: TerminalSquare,
-    webUi: { coder: 'coder' },
   },
   document: { icon: FileText },
   dataset: { icon: Table2 },

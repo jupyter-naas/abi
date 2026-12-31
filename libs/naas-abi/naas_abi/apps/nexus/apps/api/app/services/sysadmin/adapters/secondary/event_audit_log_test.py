@@ -325,7 +325,7 @@ _SOURCES = {
         "secrets/adapters/primary/secrets__primary_adapter__FastAPI.py",
         "workspaces/adapters/primary/workspaces__primary_adapter__FastAPI.py",
         "providers/adapters/primary/providers__primary_adapter__FastAPI.py",
-        "coding_environment/adapters/primary/coding_environment__primary_adapter__FastAPI.py",
+        "coding_environment/adapters/primary/coding_environment__primary_adapter__repositories.py",
         "tenant/adapters/primary/tenant__primary_adapter__FastAPI.py",
         "languages/adapters/primary/languages__primary_adapter__FastAPI.py",
     ),

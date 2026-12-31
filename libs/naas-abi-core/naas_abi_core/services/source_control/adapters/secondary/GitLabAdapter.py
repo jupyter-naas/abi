@@ -653,7 +653,9 @@ class GitLabAdapter(ISourceControlAdapter):
             ContentEntry(
                 name=str(e.get("name", "")),
                 path=str(e.get("path", "")),
-                type="dir" if e.get("type") == "tree" else "file",
+                type={"tree": "dir", "commit": "submodule"}.get(
+                    str(e.get("type")), "file"
+                ),
                 size=0,
             )
             for e in self._pages(tree)
