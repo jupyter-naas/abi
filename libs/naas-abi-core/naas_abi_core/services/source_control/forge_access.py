@@ -201,7 +201,7 @@ class ForgeAccess:
         self._unused_since: dict[str, float] = {}
         # Repositories to take, of which a call raised: the id -> what to take. The
         # forge may have changed the owner already, and not closed the rest.
-        self._taking: dict[str, tuple[Repo, Change, ForgeUser]] = {}
+        self._taking: dict[str, tuple[Repo, Change]] = {}
         # Removals that raised: (account, repository) -> what was to be done. The
         # forge may have made one all the same: the next pass sees it, and records it.
         self._unsure: dict[tuple[str, str], Change] = {}
@@ -425,27 +425,24 @@ class ForgeAccess:
                 before=OWNER,
             )
 
-            if self._take(repo, change, person.user, groups, report):
+            if self._take(repo, change, report, person.user, groups):
                 done.add(repo_id)
-        self._finish_takes(listed, groups, report)
+        self._finish_takes(listed, report)
         return done
 
-    def _finish_takes(
-        self, listed: list[Repo], groups: frozenset[str], report: Report
-    ) -> None:
+    def _finish_takes(self, listed: list[Repo], report: Report) -> None:
         """What a call that raised began: the repository has its new owner, and the rest
-        of its ways in are not closed. While it is the person's, or the list of the
-        forge does not have it, IAM decides."""
+        of its ways in are not closed. While it is the person's, ``_end_ownership``
+        decides."""
         owner_of = {repo.id: repo.owner_id for repo in listed}
         tried = set(self._taking)
         if not report.dry_run:
-            for number, (repo, change, user) in list(self._taking.items()):
+            for number, (repo, change) in list(self._taking.items()):
                 owner = owner_of.get(number)
-                if owner is None and self._not_to_take(user, change, groups, report):
-                    del self._taking[number]
-                elif owner != repo.owner_id:
-                    begun = owner is not None
-                    self._take(repo, change, user, groups, report, begun=begun)
+                if owner is None:
+                    owner = self._owner_now(repo, report)
+                if owner not in (None, repo.owner_id):
+                    self._take(repo, change, report)
         try:
             # Those of an engine that stopped: it knew the person, this one does not.
             left = self.adapter.half_taken(repos=listed)
@@ -457,22 +454,25 @@ class ForgeAccess:
         for repo in left:
             if repo.id not in tried:
                 change = Change(TAKE, repo.owner, "", NO_RIGHT, full_repo_id(repo))
-                user = ForgeUser(repo.owner, id=repo.owner_id)
-                self._take(repo, change, user, groups, report, begun=True)
+                self._take(repo, change, report)
                 self._taking.pop(repo.id, None)  # its name on the forge says it
 
-    def _not_to_take(
-        self, owner: ForgeUser, change: Change, groups: frozenset[str], report: Report
-    ) -> bool:
-        """Of a repository that the forge does not list any more: whether IAM gives its
-        name to the owner, or places it. It was deleted then, or a pass finds it again."""
+    def _owner_now(self, repo: Repo, report: Report) -> str | None:
+        """The owner of a repository that the list of the forge does not have. None when
+        it was not read, and when it is deleted: nothing is left to take then."""
         try:
-            return not self._nobodys(owner, change.repo_id, groups)
+            now = self.adapter.find_repo(repo=repo)
         except Exception as exc:  # noqa: BLE001 - the next pass asks again
             report.failures.append(
-                f"the rights on {change.repo_id} were not read ({type(exc).__name__})"
+                f"{full_repo_id(repo)} was not read ({type(exc).__name__})"
             )
-            return False
+            return None
+        if now is None:
+            del self._taking[repo.id]
+            return None
+        if now.owner_id == repo.owner_id:
+            report.failures.append(f"the forge did not list {full_repo_id(repo)}")
+        return now.owner_id
 
     def _nobodys(self, owner: ForgeUser, repo_id: str, groups: frozenset[str]) -> bool:
         """Whether IAM gives the owner on the forge no right to the repository, and
@@ -484,19 +484,18 @@ class ForgeAccess:
         self,
         repo: Repo,
         change: Change,
-        owner: ForgeUser,
-        groups: frozenset[str],
         report: Report,
-        *,
-        begun: bool = False,
+        owner: ForgeUser | None = None,
+        groups: frozenset[str] = frozenset(),
     ) -> bool:
-        """``begun``: the forge's own account has it already, and IAM is not asked."""
+        """With no ``owner`` the forge's own account has it already, and IAM is not
+        asked."""
 
         def still() -> bool:
-            return begun or self._nobodys(owner, change.repo_id, groups)
+            return owner is None or self._nobodys(owner, change.repo_id, groups)
 
         def act() -> bool:
-            self._taking[repo.id] = (repo, change, owner)
+            self._taking[repo.id] = (repo, change)
             try:
                 self._service.take_repository(
                     repo=repo,
@@ -507,10 +506,11 @@ class ForgeAccess:
             except RepoNotFoundError:
                 # Deleted, or somebody else's now. Not when the forge still shows it as
                 # it was, or taken and not closed: then the pass must say so.
-                now = [r for r in self.adapter.list_repos() if r.id == repo.id]
-                if any(
-                    r.owner_id == repo.owner_id for r in now
-                ) or self.adapter.half_taken(repos=now):
+                now = self.adapter.find_repo(repo=repo)
+                if now is not None and (
+                    now.owner_id == repo.owner_id
+                    or self.adapter.half_taken(repos=[now])
+                ):
                     raise
                 del self._taking[repo.id]
                 return False

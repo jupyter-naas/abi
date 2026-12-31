@@ -364,14 +364,19 @@ class ForgejoAdapter(ISourceControlAdapter):
 
     @staticmethod
     def _raise_for_status(status: int, detail: str, path: str) -> None:
+        # What the call is about, never the names of the owner and the repository, which
+        # a person chooses: ``/repos/{owner}/{name}`` is not part of it.
+        route = path.partition("?")[0].split("/")
+        about = route[4:] if route[1] == "repos" else []
+        of = about[0] if about else ""
         if status in (401, 403):
             raise AccessDeniedError(detail or "access denied", status=status)
         if status == 404:
-            if "/pulls/" in path or path.endswith("/pulls"):
+            if of == "pulls" and (len(about) > 1 or "?" not in path):
                 raise ProposalNotFoundError(
                     detail or "proposal not found", status=status
                 )
-            if "/branches" in path:
+            if of == "branches":
                 raise BranchNotFoundError(detail or "branch not found", status=status)
             raise RepoNotFoundError(detail or "repo not found", status=status)
         if status == 405:
@@ -383,7 +388,7 @@ class ForgejoAdapter(ISourceControlAdapter):
             # is not the pinned commit (``head_commit_id``: Forgejo answers
             # "head out of date"); elsewhere (branch creation) it is a
             # branch-name conflict.
-            if path.endswith("/merge"):
+            if of == "pulls" and about[-1] == "merge":
                 if "head out of date" in detail.lower():
                     raise ProposalHeadChangedError(
                         detail or "head out of date", status=status
@@ -698,6 +703,12 @@ class ForgejoAdapter(ISourceControlAdapter):
                 f"Forgejo did not transfer {repo.owner}/{repo.name}"
             )
 
+    def find_repo(self, *, repo: Repo) -> Repo | None:
+        try:
+            return self._to_repo(self._request("GET", f"/repositories/{int(repo.id)}"))
+        except RepoNotFoundError:
+            return None
+
     def half_taken(self, *, repos: Sequence[Repo]) -> list[Repo]:
         own = self._own_login() if repos else ""
         return [
@@ -784,15 +795,15 @@ class ForgejoAdapter(ISourceControlAdapter):
         in for new content: an open proposal from the repository that this one was
         forked from goes on receiving its commits, and a mirror fetches its source. No
         Actions run starts after this; Forgejo has no call to remove a runner. What the
-        forge refuses does not keep the rest open: it is the error at the end. Whether
-        there was something to end."""
-        repo = self._request("GET", self._repo(repo_id))
+        forge refuses, a list too, does not keep the rest open: it is the error at the
+        end. Whether there was something to end."""
         refused: list[SourceControlError] = []
         found = False
 
-        def end(method: str, tail: str, **sent: Any) -> None:
+        @contextlib.contextmanager
+        def going_on() -> Iterator[None]:
             try:
-                self._unless_gone(method, self._repo(repo_id, tail), **sent)
+                yield
             except SourceControlError as exc:
                 refused.append(exc)
 
@@ -804,18 +815,26 @@ class ForgejoAdapter(ISourceControlAdapter):
             ("/actions/secrets", "name"),
             ("/actions/variables", "name"),
         ):
-            for item in self._opened(repo_id, tail):
-                found = True
-                end("DELETE", f"{tail}/{_seg(item.get(key))}")
+            with going_on():
+                for item in self._opened(repo_id, tail):
+                    found = True
+                    with going_on():
+                        path = self._repo(repo_id, f"{tail}/{_seg(item.get(key))}")
+                        self._unless_gone("DELETE", path)
         # With the proposals turned off, Forgejo does not list them, and an open one
-        # still receives the commits.
-        settings: dict[str, Any] = {"has_actions": False, "has_pull_requests": True}
-        if repo.get("mirror"):
-            settings["mirror_interval"] = "0"
-        self._request("PATCH", self._repo(repo_id), json=settings)
-        for number in self._open_proposals(repo_id):
-            found = True
-            end("PATCH", f"/pulls/{number}", json={"state": "closed"})
+        # still receives the commits. The interval means nothing for what is no mirror.
+        for settings in (
+            {"has_actions": False, "has_pull_requests": True},
+            {"mirror_interval": "0"},
+        ):
+            with going_on():
+                self._request("PATCH", self._repo(repo_id), json=settings)
+        with going_on():
+            for number in self._open_proposals(repo_id):
+                found = True
+                with going_on():
+                    path = self._repo(repo_id, f"/pulls/{number}")
+                    self._unless_gone("PATCH", path, json={"state": "closed"})
         if refused:
             raise refused[0]
         return found

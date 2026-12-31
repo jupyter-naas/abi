@@ -497,6 +497,11 @@ class ISourceControlAdapter(ABC):
         process only."""
         raise NotImplementedError("take_repo is not supported: no user owns one")
 
+    def find_repo(self, *, repo: Repo) -> Repo | None:
+        """``repo`` as it is now, by its id: another owner and name, perhaps. None when
+        it is not there any more. In process only."""
+        raise NotImplementedError("find_repo is not supported: no user owns one")
+
     def half_taken(self, *, repos: Sequence[Repo]) -> list[Repo]:
         """Those of ``repos`` that the forge's own account owns, and that a
         ``take_repo`` which was cut off did not close: call it again for each. In

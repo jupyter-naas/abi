@@ -577,7 +577,10 @@ its token itself, and keeps it.
 **Limits.** Forgejo 9 and 11 have no call to remove a runner. One that the owner
 registered on a repository that was taken stays, with nothing new to run: a job that
 waited at that moment can still run, and sees what the repository had then. Do not turn
-the Actions of such a repository on again. The last member of the forge's own team of owners stays in it. The sweep does
+the Actions of such a repository on again. The owner can take the mark `-taking` off
+until the repository moves, and the next call puts it on again: when the engine stops
+between the two, no pass finishes that take. The last member of the forge's own team of
+owners stays in it. The sweep does
 not know who made a deploy key, a webhook or a mirror of a repository that it does not
 take: a person whom somebody made its administrator by hand can leave one. Look at them
 on the forge when such a person leaves. A repository that somebody renames or moves on

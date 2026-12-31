@@ -1322,6 +1322,7 @@ class FakeOwnedForge:
         self.missing: dict[str, int] = {}  # a list that the server does not have
         self.why = "none"  # what it says then
         self.kept: set[int] = set()  # proposals that the forge does not close
+        self.refuses: Callable[[str, Any], bool] = lambda call, sent: False
         self.fails: list[str] = []  # the ends of paths whose next call fails
         self.after_transfer: list[dict] = []  # keys that alice adds meanwhile
         self.names_taken: set[str] = set()  # other repositories of alice
@@ -1337,6 +1338,8 @@ class FakeOwnedForge:
             if route.endswith(end):
                 self.fails.remove(end)
                 return FakeResponse(500, {"message": "error"}, "error")
+        if self.refuses(f"{method} {route}", json):
+            return FakeResponse(500, {"message": "error"}, "error")
         ok, gone = FakeResponse(204), FakeResponse(404, {"message": "gone"}, "gone")
         if route == "/user":
             return FakeResponse(200, {"login": "root"})
@@ -1514,6 +1517,113 @@ def test_a_list_that_is_not_there_after_the_transfer_is_not_a_repository_gone() 
 
 def _leaves(forge: FakeOwnedForge) -> None:
     forge.owner = ""
+
+
+@pytest.mark.parametrize("name", ["branches", "branches-app", "pulls", "merge"])
+@pytest.mark.parametrize("empty", [True, False])
+def test_the_name_that_the_owner_chose_does_not_stop_the_take(
+    name: str, empty: bool
+) -> None:
+    """The names of parts of the API: renamed a moment before the mark and before the
+    transfer, and with another repository that has the first mark."""
+    forge = FakeOwnedForge()
+    forge.name, forge.kind["empty"] = name, empty
+    if empty:
+        forge.proposals = {}
+    forge.names_taken = {f"{name}-7-taking"}
+
+    def renames() -> None:
+        forge.name = name
+
+    forge.before = {
+        f"PATCH /repos/alice/{name}": lambda: setattr(forge, "name", "other"),
+        "-taking/transfer": renames,
+    }
+    taken = _adapter(forge).take_repo(repo=replace(_OWNED, name=name))  # type: ignore[arg-type]
+    assert (forge.owner, f"root/{forge.name}") == ("root", taken)
+    assert forge.closed and taken.endswith("-7")
+
+
+@pytest.mark.parametrize("name", ["branches", "pulls", "merge", "app"])
+@pytest.mark.parametrize(
+    "status, tail, error",
+    [
+        (404, "", RepoNotFoundError),
+        (404, "/transfer", RepoNotFoundError),
+        (404, "/pulls?state=open&page=1", RepoNotFoundError),
+        (404, "/contents/branches/pulls/1", RepoNotFoundError),
+        (404, "/pulls", ProposalNotFoundError),
+        (404, "/pulls/1", ProposalNotFoundError),
+        (404, "/pulls/1/reviews?page=1", ProposalNotFoundError),
+        (404, "/branches/main", BranchNotFoundError),
+        (404, "/branches?page=1", BranchNotFoundError),
+        (409, "", BranchNameConflictError),
+        (409, "/branches", BranchNameConflictError),
+        (409, "/pulls/1/merge", MergeConflictError),
+    ],
+)
+def test_an_error_says_what_the_call_was_about_and_not_the_names(
+    name: str, status: int, tail: str, error: type[SourceControlError]
+) -> None:
+    with pytest.raises(error) as raised:
+        ForgejoAdapter._raise_for_status(status, "", f"/repos/{name}/{name}{tail}")
+    assert type(raised.value) is error
+
+
+def test_an_account_with_the_name_of_a_part_of_the_api_is_no_branch() -> None:
+    with pytest.raises(RepoNotFoundError):
+        ForgejoAdapter._raise_for_status(404, "", "/users/branches/tokens")
+
+
+@pytest.mark.parametrize(
+    "refused, stays",
+    [
+        ("GET keys", {"keys"}),
+        ("GET hooks", {"hooks"}),
+        ("GET actions/secrets", {"actions/secrets"}),
+        ("PATCH has_actions", {"Actions"}),
+        ("PATCH mirror_interval", {"mirror"}),
+        ("GET pulls", {"proposals"}),
+    ],
+)
+def test_what_the_forge_refuses_does_not_keep_the_rest_open(
+    refused: str, stays: set[str]
+) -> None:
+    """A list and a setting too. The next call closes what is left."""
+    forge = FakeOwnedForge()
+    method, _, what = refused.partition(" ")
+    forge.refuses = lambda call, sent: (
+        call.startswith(f"{method} /repos/root/")
+        and (call.endswith(f"/{what}") or what in (sent or {}))
+    )
+    adapter = _adapter(forge)  # type: ignore[arg-type]
+    with pytest.raises(SourceControlError):
+        adapter.take_repo(repo=_OWNED)
+    opened = {kind for kind, held in forge.lists.items() if held}
+    opened |= {"Actions"} if forge.units["has_actions"] else set()
+    opened |= {"mirror"} if forge.mirror_interval != "0" else set()
+    opened |= {"proposals"} if "open" in forge.proposals.values() else set()
+    assert opened == stays and forge.name == "app-7-taking"
+
+    forge.refuses = lambda call, sent: False
+    assert adapter.take_repo(repo=_OWNED) == "root/app-7" and forge.closed
+
+
+def test_a_repository_is_found_by_its_number() -> None:
+    forge = FakeOwnedForge()
+    adapter = _adapter(forge)  # type: ignore[arg-type]
+    forge.owner, forge.name = "bob", "other"
+    now = adapter.find_repo(repo=_OWNED)
+    assert now is not None and (now.owner, now.owner_id, now.name) == (
+        "bob",
+        "5",
+        "other",
+    )
+    forge.fails = ["/repositories/7"]
+    with pytest.raises(SourceControlError):
+        adapter.find_repo(repo=_OWNED)
+    forge.owner = ""
+    assert adapter.find_repo(repo=_OWNED) is None
 
 
 def test_a_proposal_that_stays_open_does_not_keep_the_others_open() -> None:

@@ -926,6 +926,39 @@ def test_a_take_of_what_was_deleted_ends_when_iam_gives_its_name(w: World) -> No
     assert not w.access._taking
 
 
+def test_a_take_that_moved_is_not_forgotten_when_the_list_misses_it(
+    w: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """IAM gives the old name to the person meanwhile. The forge is asked by the id, and
+    the record still names the person."""
+    alice = w.person("alice")
+    fork = _fork(w)
+
+    def moved(*, repo: Repo) -> str:
+        InMemoryAdapter.take_repo(w.forge, repo=repo)
+        raise ConnectionError("cut off")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(w.forge, "take_repo", moved)
+        assert not w.access.sweep().complete
+    w.may(alice, WRITES, fork)
+    every = InMemoryAdapter.list_repos(w.forge)
+    (taken,) = [r for r in every if r.owner == "in-memory" and "app" in r.name]
+    short = [r for r in every if r.id != taken.id]
+
+    def fails(*, repo: Repo) -> Repo:
+        raise ConnectionError("no answer")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(w.forge, "list_repos", lambda: short)
+        patch.setattr(w.forge, "find_repo", fails)
+        assert not w.access.sweep().complete
+        patch.setattr(w.forge, "find_repo", lambda *, repo: taken)
+        patch.setattr(w.forge, "take_repo", lambda *, repo: "in-memory/app")
+        (change,) = w.access.sweep().changes
+    assert (change.kind, change.person) == (TAKE, w.iam.user_name(alice))
+
+
 def test_a_take_is_not_repeated_without_iam_when_the_list_misses_it(
     w: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -937,10 +970,12 @@ def test_a_take_is_not_repeated_without_iam_when_the_list_misses_it(
     w.forge.broken = set()
     w.forge.calls.clear()
     w.may(alice, WRITES, fork)
-    short = [r for r in InMemoryAdapter.list_repos(w.forge) if r.owner != "alice"]
+    every = InMemoryAdapter.list_repos(w.forge)
+    (hers,) = [r for r in every if r.owner == "alice"]
     with monkeypatch.context() as patch:
-        patch.setattr(w.forge, "list_repos", lambda: short)
-        w.access.sweep()
+        patch.setattr(w.forge, "list_repos", lambda: [r for r in every if r != hers])
+        patch.setattr(w.forge, "find_repo", lambda *, repo: hers)
+        assert not w.access.sweep().complete
     w.access.sweep()
     assert "take_repo" not in w.forge.calls
     assert fork in [f"{r.owner}/{r.name}" for r in w.forge.list_repos()]

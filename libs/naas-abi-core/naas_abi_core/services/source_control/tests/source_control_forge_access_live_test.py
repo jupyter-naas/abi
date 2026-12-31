@@ -667,30 +667,32 @@ def test_a_fork_does_not_bring_the_commits_after_the_right_ended(
 
 def test_an_empty_repository_and_a_mirror_are_taken(live: Live) -> None:
     """A person has them from a time when they could make them. Forgejo has no list of
-    proposals for these (404)."""
+    proposals for these (404). Some have the names of parts of its API."""
     access = live.by_request()
     alice = Person(live, "alice")
     alice.may(READS, live.docs)
     alice.starts(live.docs)
     own = alice.username
-    made = live.api("POST", f"/admin/users/{own}/repos", json={"name": "empty"})
-    assert made.status_code == 201, made.text
+    names: dict[str, int] = {}
+    for name in ("empty", "branches", "pulls", "merge"):
+        made = live.api("POST", f"/admin/users/{own}/repos", json={"name": name})
+        assert made.status_code == 201, made.text
+        names[f"{own}/{name}"] = made.json()["id"]
     source = {
         "clone_addr": f"{_SEEN_BY_ITSELF}/{live.docs}.git",
         "auth_token": live.session.headers["Authorization"].split()[1],
         "service": "git",
         "repo_owner": own,
-        "repo_name": "mirror",
+        "repo_name": "branches-mirror",
         "mirror": True,
         "private": True,
     }
-    names = {f"{own}/empty": made.json()["id"]}
     mirror = live.api("POST", "/repos/migrate", json=source)
     if mirror.status_code == 422 and "disallowed" in mirror.text:
         source = {}  # a forge without FORGEJO__migrations__ALLOW_LOCALNETWORKS
     else:
         assert mirror.status_code == 201, mirror.text
-        names[f"{own}/mirror"] = mirror.json()["id"]
+        names[f"{own}/branches-mirror"] = mirror.json()["id"]
     try:
         report = access.sweep()
 
@@ -730,7 +732,8 @@ def test_a_fork_that_its_owner_changes_all_the_time_is_taken(
         while not done.is_set():
             found = fork.ask("GET", f"/repositories/{fork.number}")
             if found.ok:
-                new = {"name": f"n{turns[1]}"}
+                part = ("n", "branches", "pulls")[turns[1] % 3]
+                new = {"name": f"{part}{turns[1]}"}
                 fork.ask("PATCH", f"/repos/{found.json()['full_name']}", json=new)
                 turns[1] += 1
 

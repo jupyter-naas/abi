@@ -429,6 +429,9 @@ class InMemoryAdapter(ISourceControlAdapter):
             for name in sorted(held)
         ]
 
+    def find_repo(self, *, repo: Repo) -> Repo | None:
+        return next((now for now in self.list_repos() if now.id == repo.id), None)
+
     def take_repo(self, *, repo: Repo) -> str:
         name = f"{repo.name}-{repo.id}"
         record = self._repos.pop(f"{repo.owner}/{repo.name}")
