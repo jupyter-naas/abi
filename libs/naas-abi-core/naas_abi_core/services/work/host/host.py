@@ -1155,9 +1155,7 @@ class WorkHost:
         # does not work may wait on a person.
         seen = self._run_seen.get(session_id)
         if self._waits is not None:
-            self._waits.changed(
-                soon=seen is not None and not works(seen[0])
-            )
+            self._waits.changed(soon=seen is not None and not works(seen[0]))
         work = self._workspaces.get(workspace)
         if work is None:
             return

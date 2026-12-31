@@ -124,8 +124,10 @@ class Waits:
         self._worked_people: dict[tuple[int, str], datetime] = {}
         self._started: datetime | None = None
         self._hurry = False  # someone waits for the reads (`settled`): they don't rest
-        self._soon: float | None = None  # when a read was asked for soon, on the loop's clock
-        self._woken = asyncio.Event()  # one of the two changed: a rest looks at them again
+        # When a read was asked for soon, on the loop's clock.
+        self._soon: float | None = None
+        # One of the two changed: a rest looks at them again.
+        self._woken = asyncio.Event()
         self._stopped = False
         self._last_alive: datetime | None = None  # of the run before this one
         # What the history holds open, by wait id, and the tasks it holds working: None until read from it.
