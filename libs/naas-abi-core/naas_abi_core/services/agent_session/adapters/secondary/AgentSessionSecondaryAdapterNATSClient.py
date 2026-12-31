@@ -425,6 +425,8 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
     def _filter(
         workspace_id: str | None,
         state: SessionState | None,
+        repository: str | None,
+        branch: str | None,
         cursor: str | None,
         limit: int,
     ) -> pb.SessionFilter:
@@ -433,6 +435,10 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
             message.workspace_id = workspace_id
         if state is not None:
             message.state = SessionState(state).value
+        if repository is not None:
+            message.repository = repository
+        if branch is not None:
+            message.branch = branch
         if cursor is not None:
             message.cursor = cursor
         return message
@@ -449,11 +455,13 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
         *,
         workspace_id: str | None = None,
         state: SessionState | None = None,
+        repository: str | None = None,
+        branch: str | None = None,
         cursor: str | None = None,
         limit: int = 50,
     ) -> SessionPage:
         request = pb.ListRequest(
-            filter=self._filter(workspace_id, state, cursor, limit)
+            filter=self._filter(workspace_id, state, repository, branch, cursor, limit)
         )
         return self._page(self._rpc.call("list", request, pb.ListResponse, None))
 
@@ -462,11 +470,13 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
         *,
         workspace_id: str | None = None,
         state: SessionState | None = None,
+        repository: str | None = None,
+        branch: str | None = None,
         cursor: str | None = None,
         limit: int = 50,
     ) -> SessionPage:
         request = pb.ListAllRequest(
-            filter=self._filter(workspace_id, state, cursor, limit)
+            filter=self._filter(workspace_id, state, repository, branch, cursor, limit)
         )
         response = self._rpc.call("list_all", request, pb.ListAllResponse, None)
         return self._page(response)

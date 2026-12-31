@@ -1144,9 +1144,14 @@ class AgentSessions(ABC):
         *,
         workspace_id: str | None = None,
         state: SessionState | None = None,
+        repository: str | None = None,
+        branch: str | None = None,
         cursor: str | None = None,
         limit: int = 50,
-    ) -> SessionPage: ...
+    ) -> SessionPage:
+        """The caller's own sessions, newest first: of one workspace, in one
+        state, of one ``repository`` (the id its start named) and on one
+        ``branch``, when given."""
 
     @abstractmethod
     def list_all(
@@ -1154,6 +1159,8 @@ class AgentSessions(ABC):
         *,
         workspace_id: str | None = None,
         state: SessionState | None = None,
+        repository: str | None = None,
+        branch: str | None = None,
         cursor: str | None = None,
         limit: int = 50,
     ) -> SessionPage: ...
@@ -1298,6 +1305,9 @@ class SessionStore(ABC):
       1 for the first, else ``n + 1`` where event ``n`` is stored. Anything else
       raises ``StoreConflict``. So a session's events are 1..n with no gap.
     * Lists are newest first (``created_at``), paged by an opaque cursor.
+      ``repository`` and ``branch`` are the session's own, letter for letter. The
+      list of one owner's sessions of one repository in one workspace reads an
+      index of its own.
     """
 
     @abstractmethod
@@ -1316,6 +1326,8 @@ class SessionStore(ABC):
         owner: str | None = None,
         workspace_id: str | None = None,
         state: SessionState | None = None,
+        repository: str | None = None,
+        branch: str | None = None,
         cursor: str | None = None,
         limit: int = 50,
     ) -> SessionPage: ...
