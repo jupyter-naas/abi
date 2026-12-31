@@ -1802,7 +1802,8 @@ def test_a_server_without_proposals_hides_the_open_ones(opened: bool) -> None:
 
 
 def test_the_second_lost_connection_ends_the_close() -> None:
-    """Each one can take the whole time limit of a call."""
+    """Each one can take the whole time limit of a call. One more is for the proposals:
+    ``take_repo`` closes them when anything failed."""
     forge = FakeOwnedForge()
     lost = []
 
@@ -1814,7 +1815,7 @@ def test_the_second_lost_connection_ends_the_close() -> None:
     adapter = _adapter(forge)  # type: ignore[arg-type]
     with pytest.raises(requests.ConnectionError):
         adapter.take_repo(repo=_OWNED)
-    assert len([call for call in lost if "/repos/root/" in call]) == 2
+    assert len([call for call in lost if "/repos/root/" in call]) == 3
 
 
 RECIPIENTS: dict[str, Callable[[FakeOwnedForge], Any]] = {
@@ -1931,13 +1932,25 @@ def test_an_error_that_can_pass_deletes_no_proposal(where: str, error: str) -> N
     assert forge.closed and len(forge.proposals) == 3 and len(forge.reviews) == 2
 
 
+def test_a_transfer_whose_answer_is_lost_leaves_nothing_that_brings_commits() -> None:
+    """The forge moved the repository. The next pass closes the rest."""
+    forge = FakeOwnedForge()
+    forge.loses = lambda call: call.endswith("/transfer")
+    adapter = _adapter(forge)  # type: ignore[arg-type]
+    with pytest.raises(requests.ConnectionError):
+        adapter.take_repo(repo=_OWNED)
+    assert forge.owner == "root" and forge.proposals[1] == "closed"
+    assert adapter.take_repo(repo=_OWNED) == "root/app-7" and forge.closed
+
+
 def test_a_close_that_the_forge_refuses_once_deletes_nothing() -> None:
     forge = FakeOwnedForge()
     forge.fails = ["/pulls/1"]
     adapter = _adapter(forge)  # type: ignore[arg-type]
     with pytest.raises(SourceControlError):
         adapter.take_repo(repo=_OWNED)
-    assert forge.proposals[1] == "open" and len(forge.reviews) == 2
+    assert forge.owner == "root" and forge.name == "app-7-taking"
+    assert len(forge.reviews) == 2
     assert adapter.take_repo(repo=_OWNED) == "root/app-7"
     assert forge.closed and len(forge.reviews) == 2
 

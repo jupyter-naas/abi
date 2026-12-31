@@ -753,14 +753,14 @@ class ForgejoAdapter(ISourceControlAdapter):
         return SourceControlError(f"{owner}/{name} changed each time it was taken")
 
     def _end_flow(self, number: int, repo: Repo, stuck: bool) -> None:
-        """For a repository that stays with its owner now: nothing new comes to it from
+        """For a repository that is not taken and closed now: nothing new comes to it from
         the one that it was forked from. The proposals that bring it are closed: the
         owner can open them again, and the next pass takes the repository or closes them
         again. ``stuck``: no pass can take it. They are deleted then, for ever: the
         owner cannot make them again without the right to read their source."""
         owner, owner_id, name = self._owner_and_name(number)
-        if owner_id != repo.owner_id or _same(owner, self._own_login()):
-            return  # taken: the next pass closes the rest
+        if owner_id != repo.owner_id and not _same(owner, self._own_login()):
+            return  # another person's now, by a transfer that they accepted
         repo_id = f"{owner}/{name}"
         self._request("PATCH", self._repo(repo_id), json={"has_pull_requests": True})
         refused: SourceControlError | None = None
