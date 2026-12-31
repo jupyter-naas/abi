@@ -402,6 +402,56 @@ async def test_a_look_finds_each_kind_of_work(box, work):
     assert found[:78] == says[:78]
 
 
+@pytest.mark.parametrize(
+    ("name", "shown"),
+    [
+        ("in\u2028ner", "in?ner"),
+        ("in\x0cner", "in?ner"),
+        ("in\x85ner", "in?ner"),
+        ("a\\nb", "a\\nb"),
+        ("a\\cb", "a\\cb"),
+        ("-n", "-n"),
+        ("a b", "a b"),
+    ],
+)
+async def test_no_name_of_a_folder_stops_a_look(box, name, shown):
+    inner = box.clone / name
+    inner.mkdir()
+    git(inner, "init", "-q")
+    git(inner, "commit", "-q", "--allow-empty", "-m", "mine")
+    look = await box.sandboxes.look("s1")
+    assert f"1 commit not pushed in `{shown}`" in look.work
+
+
+async def test_a_folder_with_a_line_break_in_its_name_is_work(box):
+    inner = box.clone / "a\nb"
+    inner.mkdir()
+    git(inner, "init", "-q")
+    git(inner, "commit", "-q", "--allow-empty", "-m", "mine")
+    assert (await box.sandboxes.look("s1")).work
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        b"",
+        b"end",
+        b"files 1 /x\0",
+        b"files 1 /x\nend\0",
+        b"files 1\0end\0",
+        b"thing 1 /x\0end\0",
+        b"\0end\0",
+    ],
+)
+async def test_an_answer_of_a_look_that_can_t_be_read_says_so(box, monkeypatch, answer):
+    async def run(*_: Any, **__: Any) -> tuple[int, bytes, str, bool]:
+        return 0, answer, "", False
+
+    monkeypatch.setattr(box.sandboxes, "_run", run)
+    with pytest.raises(SandboxUnread):
+        await box.sandboxes.look("s1")
+
+
 def submodule(box: Any) -> Path:
     """A repository in the clone, which the clone's last commit names, all of it pushed."""
     inner = box.clone / "lib"
