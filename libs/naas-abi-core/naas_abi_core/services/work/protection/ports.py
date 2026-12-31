@@ -27,8 +27,9 @@ class LandingBranchRepository(Protocol):
 
 @runtime_checkable
 class BranchProtection(Protocol):
-    """The forge's protection of a branch. Each step raises `ProtectionFailed`; `protect` raises `BranchNotThere` when
-    the forge protects only a branch that exists, and this one does not."""
+    """The forge's protection of a branch. Each step raises `ProtectionFailed`; `default_branch` raises `NoBranchNamed`
+    when the forge answers that there is none, and `protect` raises `BranchNotThere` when the forge protects only a
+    branch that exists, and this one does not."""
 
     async def default_branch(self, repository: str) -> str: ...
 
@@ -47,5 +48,6 @@ class ProjectPlaces(Protocol):
         ...
 
     async def chosen_branches(self) -> Mapping[int, Sequence[str]]:
-        """By project, the branches its open tasks chose to land on, those they make themselves left out."""
+        """By project, the branches its open tasks chose to land on, or recorded when they were built. Those that tasks
+        make themselves are left out."""
         ...

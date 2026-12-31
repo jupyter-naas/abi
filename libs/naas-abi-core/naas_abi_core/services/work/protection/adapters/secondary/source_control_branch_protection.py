@@ -5,17 +5,19 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.services.iam.IAMPorts import IAMError
 from naas_abi_core.services.source_control.names import full_repo_id, split_repo_id
 from naas_abi_core.services.source_control.SourceControlPorts import (
     BranchNotFoundError,
+    Repo,
     SourceControlError,
 )
 from naas_abi_core.services.work.protection.domain.models import (
     BranchNotThere,
+    NoBranchNamed,
     ProtectionFailed,
 )
 
@@ -24,25 +26,29 @@ T = TypeVar("T")
 ACCOUNT = "api"
 MAX_REASON = 300
 NOT_HERE = "this forge can't protect a branch."
+EMPTY = "it has no branch yet."
 
 
 class SourceControlBranchProtection:
     def __init__(self, source_control: Any) -> None:
         self._source_control = source_control
 
-    async def default_branch(self, repository: str) -> str:
+    async def default_branch(self, repository: str, there: bool = False) -> str:
+        """`there`: a repository with no branch yet has none (its forge can name the one its first push makes)."""
         forge, _ = split_repo_id(repository) or ("", "")
 
-        def read() -> str:
+        def read() -> Repo | None:
             for repo in self._source_control.list_repos(forge=forge or None):
                 if full_repo_id(repo).lower() == repository.lower():
-                    return str(repo.default_branch or "")
-            return ""
+                    return cast(Repo, repo)
+            return None
 
-        name = await self._call(read)
-        if not name:
-            raise ProtectionFailed("the forge names no default branch for it.")
-        return name
+        repo = await self._call(read)
+        if there and repo is not None and repo.empty:
+            raise NoBranchNamed(EMPTY)
+        if repo is None or not repo.default_branch:
+            raise NoBranchNamed("the forge names no default branch for it.")
+        return repo.default_branch
 
     async def protect(self, repository: str, branch: str) -> None:
         await self._call(

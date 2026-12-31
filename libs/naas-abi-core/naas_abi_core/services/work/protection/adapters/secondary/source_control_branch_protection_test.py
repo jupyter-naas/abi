@@ -101,3 +101,14 @@ async def test_a_repository_the_forge_does_not_list_has_no_default_branch(world)
         await SourceControlBranchProtection(world.source_control).default_branch(
             "acme/web"
         )
+
+
+async def test_a_repository_with_no_branch_yet_has_no_default_one_that_is_there(world):
+    world.repository("acme/web")
+    double, path = world.double("acme/web")
+    double._repo(path)["empty"] = True  # its forge names what the first push makes
+    forge = SourceControlBranchProtection(world.source_control)
+
+    assert await forge.default_branch("acme/web") == "main"
+    with pytest.raises(ProtectionFailed, match="it has no branch yet"):
+        await forge.default_branch("acme/web", there=True)

@@ -16,7 +16,8 @@ A pass begins when a place may be free (`poke`), and every `every` seconds for a
 - it first ends the waits that are over (`Waiter.end_if_over`: the task left the column, is held, ...);
 - it tries the first start, then the next one, until one finds no place;
 - a start that found a place and failed leaves the queue, and the next one is tried;
-- one that the engine could not check (a read failed, also the one of its workspace's offer) keeps its position, and
+- one that the engine could not check (a read failed, also the one of its workspace's offer, or of the forge's
+  default branch) keeps its position, and
   the pass goes on to the next one;
 - a service that does not answer ends the pass: each start keeps its position.
 """

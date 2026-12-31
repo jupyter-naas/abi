@@ -264,6 +264,8 @@ describe('TaskPanel: the Changes tab', () => {
     const without = $$('work-diff-without').map((p) => p.textContent);
     expect(without).toEqual([expect.stringMatching(/binary file/), expect.stringMatching(/too large/)]);
     expect($('work-changes-head')?.textContent).toBe(HEAD.slice(0, 7));
+    // Where the work lands is text on the page, not only a tooltip.
+    expect($('work-changes-base')?.textContent).toBe('Base: main');
   });
 
   it('takes a line comment and a range comment, and sends the task back with them in one round', async () => {

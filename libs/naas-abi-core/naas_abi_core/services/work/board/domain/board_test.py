@@ -2702,6 +2702,29 @@ async def test_subtasks_land_where_their_parent_does_and_choose_no_branch_of_the
     assert await family_board.cut_from(b.id) == "develop"
 
 
+async def test_who_follows_the_bases_hears_each_task_that_records_one_once(
+    family_board,
+):
+    heard = []
+    family_board.on_base(lambda task: heard.append((task.id, task.base)))
+    alone = await family_board.create(1, "Alone")
+    parent = await family_board.create(1, "Big job")
+    _, (a, b, _) = await split(family_board, parent)
+    family = await family_board.fix_family_branch(a.id)
+
+    await family_board.record_base(alone.id, "main")
+    await family_board.record_base(alone.id, "develop")  # the first one stands
+    await family_board.record_base(a.id, family, family_base="main")
+    await family_board.record_base(b.id, family, family_base="main")
+
+    assert heard == [
+        (alone.id, "main"),
+        (parent.id, "main"),
+        (a.id, family),
+        (b.id, family),
+    ]
+
+
 async def test_the_first_subtask_to_cut_its_worktree_fixes_its_family_s_branch(
     family_board,
 ):

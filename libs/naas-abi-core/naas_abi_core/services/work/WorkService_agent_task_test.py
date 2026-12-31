@@ -843,6 +843,8 @@ def test_a_session_of_no_run_is_refused_at_once(h, work, people, board, monkeypa
     def never(_seconds):
         raise AssertionError("it waited")
 
+    # The task of `board` starts a build: while that one may be starting, a session waits for its link.
+    work.host.run_settled()
     monkeypatch.setattr(work_service.time, "sleep", never)
     with h.as_(people["member"]), pytest.raises(WorkNotFound, match=NO_LINKED_TASK):
         call(work, board, "show", session="ses_nobody")

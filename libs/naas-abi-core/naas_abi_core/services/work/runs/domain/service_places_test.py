@@ -32,8 +32,10 @@ from naas_abi_core.services.work.runs.domain.service import (
 )
 from naas_abi_core.services.work.runs.domain.service_test import (
     BRANCH,
+    ON_THE_FORGE,
     T0,
     WEB,
+    Defaults,
     all_sessions,
     at_rest,
     brief_of,
@@ -243,6 +245,79 @@ async def test_a_waiting_build_holds_no_branch_and_is_made_from_the_task_as_it_i
     assert (now.status, now.branch, now.base) == (RunStatus.RUNNING, BRANCH, "release")
     assert "Users land on /start." in brief_of(w, now)
     assert "Keep the old route." in brief_of(w, now)
+
+
+async def test_a_build_that_waited_is_cut_from_the_forge_s_default_as_it_is_then():
+    defaults = Defaults()
+    w = await full(task(stage="ready"), project=ON_THE_FORGE, defaults=defaults)
+    run = await started(w, "build")
+    await rest(w)
+    assert (await session(w, run.id)).status is RunStatus.WAITING
+    defaults.name = "next"
+
+    await frees(w, w.holder)
+
+    now = await session(w, run.id)
+    assert (now.status, now.base) == (RunStatus.RUNNING, "next")
+    assert w.tasks.by_id[12].base == "next"
+
+
+async def test_a_build_that_waited_for_a_repository_with_no_default_branch_fails_once():
+    defaults = Defaults()
+    w = await full(task(stage="ready"), project=ON_THE_FORGE, defaults=defaults)
+    run = await started(w, "build")
+    await rest(w)
+    defaults.name = None
+
+    await frees(w, w.holder)
+
+    [failed] = await all_sessions(w)
+    assert (failed.id, failed.status) == (run.id, RunStatus.FAILED)
+    assert "it has no branch yet. Start the build again" in failed.error
+    assert (w.tasks.by_id[12].base, w.queue.size) == (None, 0)
+
+
+@pytest.mark.parametrize("free", [False, True], ids=["no free place", "a free place"])
+async def test_builds_that_wait_keep_their_positions_while_the_forge_does_not_answer(
+    free,
+):
+    defaults = Defaults()
+    builds = (task(stage="ready"), task(id=13, stage="ready"))
+    w = await full(*builds, project=ON_THE_FORGE, defaults=defaults)
+    runs = [await started(w, "build", number) for number in (12, 13)]
+    await rest(w)
+    defaults.down, defaults.asked = True, []
+
+    if free:
+        await frees(w, w.holder)
+    else:
+        w.queue.poke()
+        await rest(w)
+
+    assert defaults.asked  # a pass took place
+    for ahead, (number, run) in enumerate(zip((12, 13), runs, strict=True)):
+        [waits] = await all_sessions(w, number)
+        assert (waits.id, waits.error) == (run.id, None)
+        assert await shown(w, number) == ("waiting", ahead)
+        assert (waits.branch, waits.base, waits.wait.since) == (
+            None,
+            None,
+            run.wait.since,
+        )
+        assert w.tasks.by_id[number].base is None
+
+    # The forge answers: the first one takes the place, then the next one.
+    defaults.down = False
+    if free:
+        w.queue.poke()
+        await rest(w)
+    else:
+        await frees(w, w.holder)
+    first = await session(w, runs[0].id)
+    assert (first.status, first.base) == (RunStatus.RUNNING, "trunk")
+    assert await shown(w, 13) == ("waiting", 0)
+    await frees(w, first)
+    assert (await session(w, runs[1].id)).status is RunStatus.RUNNING
 
 
 async def reviewed_once(**settings):

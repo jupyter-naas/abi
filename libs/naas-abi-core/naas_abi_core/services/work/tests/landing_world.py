@@ -21,6 +21,7 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
+from urllib.parse import quote
 
 import pytest
 
@@ -170,6 +171,12 @@ class Forge(Protocol):
     def own_account(self, repository: str) -> str:
         """The account of the adapter on the repository's forge."""
 
+    def another_default(
+        self, repository: str, branch: str
+    ) -> contextlib.AbstractContextManager[None]:
+        """Someone makes `branch`, a new one, the default branch of the repository on the forge itself. At the end `main`
+        is it again."""
+
     def clean(self, repository: str, branch: str) -> None:
         """No open pull request from `branch`, and no `branch` (what an earlier run left)."""
 
@@ -202,6 +209,14 @@ class InMemoryForge:
 
     def own_account(self, repository: str) -> str:
         return "in-memory"
+
+    @contextlib.contextmanager
+    def another_default(self, repository: str, branch: str) -> Iterator[None]:
+        double, repo = self.world.double(repository)
+        double.create_branch(repo_id=repo, name=branch, from_ref=MAIN)
+        double._repo(repo)["default_branch"] = branch
+        yield
+        double._repo(repo)["default_branch"] = MAIN
 
     def clean(self, repository: str, branch: str) -> None:
         return None
@@ -258,6 +273,25 @@ class LiveForge:
         adapter, _ = self._on(repository)
         assert isinstance(adapter, ForgejoAdapter), "only read on Forgejo"
         return adapter._own_login()
+
+    @contextlib.contextmanager
+    def another_default(self, repository: str, branch: str) -> Iterator[None]:
+        adapter, repo = self._on(repository)
+        assert isinstance(adapter, ForgejoAdapter), "only changed on Forgejo"
+        adapter.create_branch(repo_id=repo, name=branch, from_ref=MAIN)
+        try:
+            adapter._request("PATCH", f"/repos/{repo}", json={"default_branch": branch})
+            yield
+        finally:
+            adapter._request("PATCH", f"/repos/{repo}", json={"default_branch": MAIN})
+            # The work service protected it (the name of a rule can hold one letter in brackets): the forge deletes no
+            # protected branch.
+            rules = f"/repos/{repo}/branch_protections"
+            for rule in adapter._request("GET", rules):
+                name = rule["rule_name"]
+                if re.sub(r"[\[\]]", "", name) == branch:
+                    adapter._request("DELETE", f"{rules}/{quote(name, safe='')}")
+            adapter.delete_branch(repo_id=repo, name=branch)
 
     def clean(self, repository: str, branch: str) -> None:
         adapter, repo = self._on(repository)
@@ -420,6 +454,8 @@ class World:
     times: Times
     title: str  # the task's title: its branch's name follows it
     path: str  # the file the build writes
+    # Whether its projects name `main`; else they are on the default branch of the repository, which is `main` too.
+    names_branch: bool = True
 
     def wait(self, check: Callable[[], Any], what: str) -> Any:
         return wait_for(check, self.times.wait, what)
@@ -559,13 +595,17 @@ class World:
             return self.work.agent_task(session_id, session.container, op, args)
 
     def lands_on_a_new_branch(self, task_id: int) -> str:
-        """Ada chooses that the task lands on a new branch, made from `main` and named after the task: its name. (The
-        board's choice: the service has no operation for it yet.)"""
+        """Ada chooses that the task lands on a new branch, made from `main` and named after the task: its name. In a
+        project that names no branch, she does not say from which one. (The board's choice: the service has no operation
+        for it yet.)"""
 
         async def choose() -> Any:
             work = await self.host.workspace(WS)
             return await work.board.choose_target(
-                task_id, None, new_branch=True, new_from=MAIN
+                task_id,
+                None,
+                new_branch=True,
+                new_from=MAIN if self.names_branch else None,
             )
 
         with self.as_ada():
@@ -575,13 +615,20 @@ class World:
 
     def target(self, task_id: int) -> str | None:
         """The branch the task lands on, as its board has it."""
+        return self._on_board(task_id).target
+
+    def base(self, task_id: int) -> str | None:
+        """The branch the task was built from, as its board has it."""
+        return self._on_board(task_id).base
+
+    def _on_board(self, task_id: int) -> Any:
 
         async def read() -> Any:
             work = await self.host.workspace(WS)
             return await work.board.view(task_id)
 
         with self.as_ada():
-            return self.host.run(read).target
+            return self.host.run(read)
 
     def move(self, task_id: int, *stages: str) -> None:
         with self.as_ada():
@@ -785,16 +832,23 @@ def _for_the_fake_agent(work: WorkService) -> None:
 
 
 def project_on(world: World, repository: str) -> int:
-    """A project on `repository`, placed in the workspace by a platform admin."""
+    """A project on `repository`, placed in the workspace by a platform admin. It names `main`, or no branch
+    (`World.names_branch`)."""
     world.forge.prepare(repository)
     canonical = world.sc._guard.canonical_id("repo", repo_key(repository))
     for name in (canonical, f"{canonical}/*"):
         world.h.admin("put_placement", "source_control", name, world.h.register(WS))
     with world.as_ada():
         project = world.work.create_project(
-            WS, NewProject("web", repository=repository, default_branch=MAIN)
+            WS,
+            NewProject(
+                "web",
+                repository=repository,
+                default_branch=MAIN if world.names_branch else None,
+            ),
         )
     assert project.repository == repository
+    assert project.default_branch == (MAIN if world.names_branch else None)
     _for_the_fake_agent(world.work)
     return project.id
 
@@ -1023,6 +1077,41 @@ def lands_after_a_review_round(world: World, repository: str) -> None:
             "the branch's delete",
         )
         assert world.stage(task_id) == "done"
+    finally:
+        world.forge.clean(repository, branch)
+
+
+def lands_where_it_was_built_after_the_default_changes(
+    world: World, repository: str
+) -> None:
+    """In a project that names no branch, someone makes another branch the default one after the build: the pull
+    request and the landing stay on the branch the task was built on, and that one stays protected beside the new
+    default."""
+    world.names_branch = False
+    project_id = project_on(world, repository)
+    task_id, branch, _ = built(world, project_id, repository)
+    other = f"release-{uuid.uuid4().hex[:10]}"
+
+    async def checks_again() -> None:
+        branches = (await world.host.workspace(WS)).branches
+        assert branches is not None
+        branches.start()
+        await branches.settled()
+
+    try:
+        with world.forge.another_default(repository, other):
+            world.host.run(checks_again)
+            for lands in (MAIN, other):
+                assert world.work.tasks_land_on(repository, lands)
+
+            shows(world, task_id, MAIN, world.path)
+            number = in_qa(world, task_id)
+            assert world.forge.proposal(repository, number).target_branch == MAIN
+            world.move(task_id, "done")
+            landing = ended(world, task_id, "landed")
+            assert (landing.base, landing.pull_number) == (MAIN, number)
+            assert world.forge.file(repository, MAIN, world.path) == FIRST
+            assert world.forge.file(repository, other, world.path) is None
     finally:
         world.forge.clean(repository, branch)
 

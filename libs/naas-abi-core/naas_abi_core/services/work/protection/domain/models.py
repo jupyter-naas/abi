@@ -44,5 +44,9 @@ class ProtectionFailed(Exception):
     """The forge did not take the protection, or did not answer: its words say why."""
 
 
+class NoBranchNamed(ProtectionFailed):
+    """The forge answered, and the repository has no default branch."""
+
+
 class BranchNotThere(ProtectionFailed):
     """The repository has no branch of that name (yet), so the forge has nothing to protect."""

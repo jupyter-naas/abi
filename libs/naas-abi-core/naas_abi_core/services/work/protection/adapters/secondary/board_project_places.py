@@ -10,10 +10,12 @@ ORIGIN = "origin/"
 
 
 def branch_chosen(task: Task) -> str | None:
-    """The branch that exists, other than its project's default one, where the task lands; None: none. A subtask lands
-    where its parent does; a new branch is the task's own, made by its build."""
+    """The branch that exists where the task lands, when it says it: the one its build recorded (`base`), whatever its
+    project's default branch became since, else the one it chose. None: none. A subtask lands where its parent does; a
+    new branch is the task's own, made by its build."""
+    branch = task.base or task.target
     if (
-        task.target is None
+        branch is None
         or task.new_branch
         or task.parent_id is not None
         or not task.lands
@@ -21,7 +23,7 @@ def branch_chosen(task: Task) -> str | None:
         or task.archived
     ):
         return None
-    return task.target.removeprefix(ORIGIN)
+    return branch.removeprefix(ORIGIN)
 
 
 class BoardProjectPlaces:

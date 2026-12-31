@@ -5,7 +5,8 @@ such a branch or merges into it on the forge. `LandingBranches` keeps the branch
 gives each one that protection:
 
 - when a project gets a repository or another default branch (`projects_changed`), with the branches its open tasks chose;
-  and when a task chooses another branch that exists, or comes back from the archive (`lands_on`);
+  and when a task chooses another branch that exists, records the one its build was cut from, or comes back from the
+  archive (`lands_on`);
 - when the workspace is adopted, for each project, so also for those from before the protection (`start`);
 - again at a sweep (`retry`), when the forge refused it or did not answer, or when it was last given `CHECK_EVERY` ago: a
   protection somebody changed on the forge comes back.
@@ -16,8 +17,9 @@ asks the forge for each branch of those projects, until each answer is stored. A
 too, whatever was missed.
 
 The record is written before the forge is asked: `source_control` reads it to refuse a write on such a branch
-(`DocumentLandingBranches.lands_on`), whatever the forge says. A record stays while its project names the repository. The
-protection on the forge stays after that: an administrator of the forge removes it there.
+(`DocumentLandingBranches.lands_on`), whatever the forge says. A record stays while its project names the repository, but
+for one: a branch that is not on the forge any more (deleted, or renamed), once no open task and no project default
+names it. The protection on the forge stays after that: an administrator of the forge removes it there.
 
 The branch of a split task's family, and a branch a task makes itself, are not landing branches: agents push there.
 """
@@ -94,7 +96,7 @@ class LandingBranches:
         self._spawn(self._follow_now())
 
     def lands_on(self, project_id: int, branch: str) -> None:
-        """A task of the project chose to land on `branch`, which exists."""
+        """A task of the project lands on `branch`, which exists: it chose it, or its build was cut from it."""
         self._spawn(self._chosen(project_id, branch), project_id)
 
     def sweep(self) -> None:
@@ -129,7 +131,8 @@ class LandingBranches:
                 protected=not said
                 and any(r.chosen == default for r in own)
                 and all(r.protected_at is not None for r in own),
-                problem=" ".join(said) or None,
+                # A default branch that a task also names has two records, and one reason.
+                problem=" ".join(dict.fromkeys(said)) or None,
             )
         return found
 
@@ -251,7 +254,8 @@ class LandingBranches:
 
     async def _protect(self, record: LandingBranch) -> None:
         """Asks the forge, then stores what it said. The name of the default branch is stored first: from then on a
-        write there needs the right to merge."""
+        write there needs the right to merge. A branch that is not there and that nothing names any more loses its
+        record."""
         where = record.chosen or "the default branch"
         try:
             name = record.chosen or await self._forge.default_branch(record.repository)
@@ -263,6 +267,9 @@ class LandingBranches:
             await self._forge.protect(record.repository, name)
             error = ""
         except BranchNotThere:
+            if not await self._named(record):
+                await self._records.delete(record)
+                return
             error = NOT_THERE.format(branch=where, repository=record.repository)
         except ProtectionFailed as failed:
             error = self._failed(where, record, str(failed))
@@ -282,6 +289,14 @@ class LandingBranches:
                 error=error,
             )
         )
+
+    async def _named(self, record: LandingBranch) -> bool:
+        """Whether its project, or an open task of it, names the branch now."""
+        _, default = (await self._places.projects()).get(
+            record.project_id, (None, None)
+        )
+        chosen = await self._places.chosen_branches()
+        return record.chosen in (default, *chosen.get(record.project_id, ()))
 
     @staticmethod
     def _failed(where: str, record: LandingBranch, why: str = "") -> str:
