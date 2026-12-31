@@ -1040,6 +1040,7 @@ does it, and `fate` there is the one rule (`closing_test.py` has a test for each
 |---|---|
 | Archived or deleted | Goes |
 | Landed, or discarded | Goes |
+| Landed, by another build than the run's own, in another sandbox | Goes once a look finds nothing in it that is not on the forge |
 | Nothing to land, in a project with a repository | Goes once a look finds nothing in it that is not on the forge |
 | Nothing to land, as the project has no repository (`no_repository`) | Stays: it is the only copy |
 | Landing failed, in conflict, turned off, or in progress | Stays |
@@ -1057,13 +1058,17 @@ does it, and `fate` there is the one rule (`closing_test.py` has a test for each
   for a discard: its project named no repository when it ran. An agent that works on no branch (Scoping) has no clone in
   any project: the record alone decides. A run that ended before its sandbox came has none to keep, and closes. A build
   stored before `Run.cloned`, with no base, is looked into, whatever landed since.
+- **An older build in a sandbox of its own.** A task can go on in a new session (another person moved it, or the old
+  session was lost): that one starts from what was pushed. When its work lands, the landing says nothing of what the
+  older build did not push, so its sandbox is looked into. A build in the session that landed goes with it.
 - **What counts as work** (`EngineRunSandboxes.look`): commits on no branch of the forge (of the branches, and of the
   head of each work tree), files that are not committed (also one that git ignores, once it was added with `-f`),
   stashes, and a nested repository that can't be read. Not work: files that git ignores, tags, and files outside the
   clone. With no clone, every file of the home but the agent's own (`AGENTS_OWN`). The look runs in the sandbox as the
   engine, with a git that starts no program of the clone or of a repository nested in it: no hook, filter, monitor or
   helper, and no remote. A sandbox that holds work is looked into again after its agent ran, or after 6 hours. One that
-  could not be read is looked into again after a minute, then twice as long each time, an hour at most.
+  could not be read is looked into again after a minute, then twice as long each time, an hour at most. The answer is
+  records that each end with a NUL: a name of a folder can hold any other byte. One with no clear answer is not read.
 - **Limits of the look.** A branch that was pushed, then deleted at the forge, still counts as on the forge: the clone
   has its remote reference. What was only staged (its file is gone since, or is another now) is not seen. In a sparse
   checkout, the files left out look deleted: the sandbox stays, and a take-over would commit their deletion.
@@ -1100,6 +1105,8 @@ never the session, its chat or its logins:
   is no file.
 - With no clone: the work folder goes in the task's files as `task-<id>-work.tar.gz`, without the agent's own hidden
   folders. Over 25 MB it is refused, and the sandbox stays.
+- The commit and the note name the administrator as the commits of their own agents do (`git_identity`): no email in the
+  name.
 - The task is then the administrator's, a note says who took it over and where it is, and the next run is a new session
   that starts from the branch. What could not be saved is named, and keeps the old sandbox.
 - While it runs, nothing else touches the sandboxes of the task (`Closing._taking`): no check of the people takes the
