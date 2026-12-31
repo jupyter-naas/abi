@@ -594,7 +594,11 @@ def test_list_contents_maps_the_tree_and_reads_every_page() -> None:
                 "GET",
                 "/repository/tree?path=docs&ref=main&per_page=100&page=2",
                 FakeResponse(
-                    200, [{"name": "img", "path": "docs/img", "type": "tree"}]
+                    200,
+                    [
+                        {"name": "img", "path": "docs/img", "type": "tree"},
+                        {"name": "lib", "path": "docs/lib", "type": "commit"},
+                    ],
                 ),
             ),
         ]
@@ -605,6 +609,7 @@ def test_list_contents_maps_the_tree_and_reads_every_page() -> None:
     assert [(e.path, e.type) for e in entries] == [
         ("docs/img", "dir"),
         ("docs/a.md", "file"),
+        ("docs/lib", "submodule"),
     ]
 
 

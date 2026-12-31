@@ -150,7 +150,7 @@ class GitProjectRepository(ProjectFilesPort[K]):
         return self._read_tree(key.root, key.branch, missing=key.slug)
 
     def _read_tree(self, root: str, ref: str, *, missing: str | None) -> dict[str, bytes]:
-        """Every file under ``root`` on ``ref``, by path relative to ``root``;
+        """Every file under ``root`` on ``ref`` (no submodule), by path relative to ``root``;
         ``missing`` names the project when a missing root is an error."""
         files: dict[str, bytes] = {}
         prefix = f"{root}/"
@@ -173,6 +173,8 @@ class GitProjectRepository(ProjectFilesPort[K]):
                     continue
                 if entry.type == "dir":
                     pending.append(entry.path)
+                    continue
+                if entry.type == "submodule":  # no file: its content is another repository's
                     continue
                 content = self.sc.get_file(repo_id=self.repo_id, path=entry.path, ref=ref)
                 files[entry.path[len(prefix) :]] = _bytes(content)

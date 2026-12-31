@@ -162,6 +162,13 @@ def test_get_file_decodes_base64() -> None:
     assert f.data == b"# Hello\n"
 
 
+def test_a_folder_is_refused_as_a_file() -> None:
+    answer = [{"name": "app.py", "path": "src/app.py", "type": "file", "size": 2}]
+    session = FakeSession([("GET", "/repos/abi/monorepo/contents/src", FakeResponse(200, answer))])
+    with pytest.raises(ValidationError, match="src is a directory"):
+        _adapter(session).get_file(repo_id="abi/monorepo", path="src")
+
+
 def test_a_submodule_is_no_empty_file() -> None:
     answer = {"name": "vendor", "path": "vendor", "type": "submodule", "size": 0}
     session = FakeSession(

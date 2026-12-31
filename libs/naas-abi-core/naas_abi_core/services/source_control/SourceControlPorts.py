@@ -56,7 +56,7 @@ class ContentEntry:
 
     name: str
     path: str
-    type: str  # "file" | "dir"
+    type: str  # "file" | "dir" | "submodule" (no file: get_file refuses it)
     size: int = 0
 
 
