@@ -17,6 +17,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
 )
 from naas_abi_core.services.work.protection.domain.models import (
     BranchNotThere,
+    NoBranchNamed,
     ProtectionFailed,
 )
 
@@ -44,9 +45,9 @@ class SourceControlBranchProtection:
 
         repo = await self._call(read)
         if there and repo is not None and repo.empty:
-            raise ProtectionFailed(EMPTY)
+            raise NoBranchNamed(EMPTY)
         if repo is None or not repo.default_branch:
-            raise ProtectionFailed("the forge names no default branch for it.")
+            raise NoBranchNamed("the forge names no default branch for it.")
         return repo.default_branch
 
     async def protect(self, repository: str, branch: str) -> None:

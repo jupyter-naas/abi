@@ -17,8 +17,9 @@ asks the forge for each branch of those projects, until each answer is stored. A
 too, whatever was missed.
 
 The record is written before the forge is asked: `source_control` reads it to refuse a write on such a branch
-(`DocumentLandingBranches.lands_on`), whatever the forge says. A record stays while its project names the repository. The
-protection on the forge stays after that: an administrator of the forge removes it there.
+(`DocumentLandingBranches.lands_on`), whatever the forge says. A record stays while its project names the repository, but
+for one: a branch that is not on the forge any more (deleted, or renamed), once no open task and no project default
+names it. The protection on the forge stays after that: an administrator of the forge removes it there.
 
 The branch of a split task's family, and a branch a task makes itself, are not landing branches: agents push there.
 """
@@ -253,7 +254,8 @@ class LandingBranches:
 
     async def _protect(self, record: LandingBranch) -> None:
         """Asks the forge, then stores what it said. The name of the default branch is stored first: from then on a
-        write there needs the right to merge."""
+        write there needs the right to merge. A branch that is not there and that nothing names any more loses its
+        record."""
         where = record.chosen or "the default branch"
         try:
             name = record.chosen or await self._forge.default_branch(record.repository)
@@ -265,6 +267,9 @@ class LandingBranches:
             await self._forge.protect(record.repository, name)
             error = ""
         except BranchNotThere:
+            if not await self._named(record):
+                await self._records.delete(record)
+                return
             error = NOT_THERE.format(branch=where, repository=record.repository)
         except ProtectionFailed as failed:
             error = self._failed(where, record, str(failed))
@@ -284,6 +289,14 @@ class LandingBranches:
                 error=error,
             )
         )
+
+    async def _named(self, record: LandingBranch) -> bool:
+        """Whether its project, or an open task of it, names the branch now."""
+        _, default = (await self._places.projects()).get(
+            record.project_id, (None, None)
+        )
+        chosen = await self._places.chosen_branches()
+        return record.chosen in (default, *chosen.get(record.project_id, ()))
 
     @staticmethod
     def _failed(where: str, record: LandingBranch, why: str = "") -> str:

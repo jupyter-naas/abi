@@ -27,8 +27,9 @@ class LandingBranchRepository(Protocol):
 
 @runtime_checkable
 class BranchProtection(Protocol):
-    """The forge's protection of a branch. Each step raises `ProtectionFailed`; `protect` raises `BranchNotThere` when
-    the forge protects only a branch that exists, and this one does not."""
+    """The forge's protection of a branch. Each step raises `ProtectionFailed`; `default_branch` raises `NoBranchNamed`
+    when the forge answers that there is none, and `protect` raises `BranchNotThere` when the forge protects only a
+    branch that exists, and this one does not."""
 
     async def default_branch(self, repository: str) -> str: ...
 

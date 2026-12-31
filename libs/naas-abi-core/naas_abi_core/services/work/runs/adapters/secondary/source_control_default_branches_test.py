@@ -13,7 +13,10 @@ from naas_abi_core.services.work.runs.adapters.secondary.source_control_default_
     UNREADABLE,
     SourceControlDefaultBranches,
 )
-from naas_abi_core.services.work.runs.domain.models import DefaultBranchUnknown
+from naas_abi_core.services.work.runs.domain.models import (
+    DefaultBranchUnknown,
+    NoDefaultBranch,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -23,12 +26,23 @@ def world():
     return SourceControlWorld()
 
 
-async def why(world, repository="acme/web", **settings) -> str:
+async def why(world, **settings) -> str:
+    """What the forge says when it gives no answer that decides."""
     with pytest.raises(DefaultBranchUnknown) as unknown:
         await SourceControlDefaultBranches(
             world.source_control, **settings
-        ).default_branch(repository)
+        ).default_branch("acme/web")
+    assert not isinstance(unknown.value, NoDefaultBranch)
     return str(unknown.value)
+
+
+async def none(world) -> str:
+    """What the forge says when it answers that there is none."""
+    with pytest.raises(NoDefaultBranch) as said:
+        await SourceControlDefaultBranches(world.source_control).default_branch(
+            "acme/web"
+        )
+    return str(said.value)
 
 
 @pytest.mark.parametrize("repository", ["acme/web", "github:acme/web"])
@@ -57,15 +71,15 @@ async def test_it_asks_as_the_platform_s_account(world, monkeypatch):
 
 
 async def test_a_forge_that_names_none_or_has_no_branch_yet_says_which(world):
-    assert await why(world) == "the forge names no default branch for it."
+    assert await none(world) == "the forge names no default branch for it."
 
     world.repository("acme/web")
     double, path = world.double("acme/web")
     double._repo(path)["default_branch"] = ""
-    assert await why(world) == "the forge names no default branch for it."
+    assert await none(world) == "the forge names no default branch for it."
 
     double._repo(path).update(default_branch="main", empty=True)
-    assert await why(world) == "it has no branch yet."
+    assert await none(world) == "it has no branch yet."
 
 
 @pytest.mark.parametrize(

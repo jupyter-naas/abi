@@ -1535,8 +1535,12 @@ class RunRefused(RunError, ValueError):
 
 
 class DefaultBranchUnknown(RunError):
-    """The forge did not say which branch of a repository is the default one, or that branch is not there: its words
-    say why."""
+    """The forge did not say which branch of a repository is the default one: its words say why. That decides nothing:
+    it can say it later."""
+
+
+class NoDefaultBranch(DefaultBranchUnknown):
+    """The forge answered: it names no default branch for the repository, or the repository has no branch yet."""
 
 
 class TaskChanged(RunRefused):

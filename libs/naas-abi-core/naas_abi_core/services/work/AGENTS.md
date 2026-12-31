@@ -562,10 +562,11 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   the remote has (the `family` branch, then `new_from` when `new_branch`, else `base`); none of them fails the start.
   A build always names that branch (`RunService._cut_from`): the one the task recorded, else the one it chose, else the
   project's, else the default branch of the repository, which the start then asks the forge for (`runs.DefaultBranches`,
-  only in that last case, ten seconds at most, as it holds the task). The board records it, so the pull request, the
+  only in that last case, five seconds at most, as it holds the task). The board records it, so the pull request, the
   landing and the changes stay on that branch when the forge's default becomes another one. A forge that does not
   answer, or names none, or a repository with no branch yet: the build fails, once, with the reason and what to do, and
-  nothing is recorded as the base; a new start asks again.
+  nothing is recorded as the base; a new start asks again. A build that waits for a place fails only when the forge
+  answers that there is none (`NoDefaultBranch`): with no answer, or a refused read, it keeps its position in the queue.
   It reports the base it asked for (`SessionStarted.base` and `made_from`), as `InMemoryRuns` does (both pass
   `StartContract`). A subtask's base is its family branch, where it lands, also while the forge has none;
   `family_base` is where that branch is cut from, and the board records it on the parent. `cloned` says that a
@@ -978,6 +979,9 @@ administrator of the repository neither: people merge in the Code app or in Work
   not on the forge yet gets no protection there (Forgejo, GitHub): the project says so, and it gets it at the first sweep
   after it comes. A branch that has its protection is checked again each hour (`CHECK_EVERY`), with a full read of the projects
   and the tasks, so what somebody took off comes back.
+- A branch that is not on the forge any more (deleted, or renamed as the default one was) loses its record at the first
+  check that finds no open task and no project default with its name. While one names it, the project says that it is
+  not there. A branch that is there keeps its record.
 - A project that leaves its repository, or is deleted, gives up its records. The protection on the forge stays: a
   forge administrator removes it there.
 

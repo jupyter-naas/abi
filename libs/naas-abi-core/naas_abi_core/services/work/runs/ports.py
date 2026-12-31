@@ -502,8 +502,8 @@ class DefaultBranches(Protocol):
     """Which branch of a repository is the default one, as its forge says it now."""
 
     async def default_branch(self, repository: str) -> str:
-        """Its name; the repository has that branch. Raises `DefaultBranchUnknown`, also when the forge takes too long
-        to answer."""
+        """Its name; the repository has that branch. Raises `NoDefaultBranch` when the forge answers that there is
+        none, `DefaultBranchUnknown` when it gives no answer that decides (none in time, or a refusal)."""
         ...
 
 

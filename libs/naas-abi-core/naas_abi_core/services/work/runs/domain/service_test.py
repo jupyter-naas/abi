@@ -37,6 +37,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     InstructionLevel,
     LandingStatus,
     NoChanges,
+    NoDefaultBranch,
     NoteInfo,
     Origin,
     Phase,
@@ -403,16 +404,19 @@ async def setup(
 
 
 class Defaults:
-    """`DefaultBranches`: every repository's default branch is `name`, else nobody says it, for the reason `why`."""
+    """`DefaultBranches`: every repository's default branch is `name`; with None, the forge answers that there is none,
+    or gives no answer while `down`."""
 
-    def __init__(self, name="trunk", why="the forge does not answer."):
-        self.name, self.why = name, why
+    def __init__(self, name="trunk", down=False):
+        self.name, self.down = name, down
         self.asked = []
 
     async def default_branch(self, repository):
         self.asked.append(repository)
+        if self.down:
+            raise DefaultBranchUnknown("the forge does not answer.")
         if self.name is None:
-            raise DefaultBranchUnknown(self.why)
+            raise NoDefaultBranch("it has no branch yet.")
         return self.name
 
 
@@ -1454,17 +1458,23 @@ async def test_a_first_subtask_s_family_branch_is_cut_from_the_forge_s_default()
 @pytest.mark.parametrize(
     "fields", [{}, {"target": "login", "new_branch": True}], ids=["alone", "new branch"]
 )
+@pytest.mark.parametrize(
+    ("down", "why"),
+    [(False, "it has no branch yet."), (True, "the forge does not answer.")],
+    ids=["none", "no answer"],
+)
 async def test_a_build_whose_default_branch_nobody_says_fails_once_and_says_what_to_do(
-    by_hand, fields
+    by_hand, fields, down, why
 ):
+    defaults = Defaults(None, down)
     w = await setup(
         task(stage="ready", **fields),
         project=ON_THE_FORGE,
-        defaults=Defaults(None, "it has no branch yet."),
+        defaults=defaults,
     )
 
     if by_hand:
-        with pytest.raises(RunRefused, match="it has no branch yet"):
+        with pytest.raises(RunRefused, match=why):
             await w.service.start(12, "build")
         await w.service.settled()
     else:
@@ -1473,14 +1483,14 @@ async def test_a_build_whose_default_branch_nobody_says_fails_once_and_says_what
     [failed] = await all_sessions(w)
     assert (failed.status, failed.base) == (RunStatus.FAILED, None)
     assert failed.error == (
-        "The project names no branch, and the default branch of acme/web is not known: it has no branch yet. Start the "
-        "build again, or choose a branch in the project's settings."
+        "The project names no branch, and the default branch of acme/web is not known: "
+        f"{why} Start the build again, or choose a branch in the project's settings."
     )
     assert (w.sessions.started, w.tasks.bases) == ([], [])
     assert w.tasks.by_id[12].base is None
 
     # The forge says it: a new start works.
-    w.service._defaults.name = "trunk"
+    defaults.name, defaults.down = "trunk", False
     assert (await started(w)).status is RunStatus.RUNNING
     assert w.tasks.by_id[12].base == fields.get("target", "trunk")
 

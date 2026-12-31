@@ -95,6 +95,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     FileInfo,
     Kept,
     LandingStatus,
+    NoDefaultBranch,
     NoPlace,
     NotAsked,
     NoteInfo,
@@ -204,6 +205,10 @@ class _NotNow(RunRefused):
 class _LeftColumn(RunRefused):
     """An agent the work service was about to start as its task entered its column: the task moved on before its start
     ran, and leaving the column stopped what was there. Nothing starts, and no failed session says so."""
+
+
+class _ForgeNotRead(RunRefused):
+    """The forge gave no answer that decides where a build starts: one that waits for a place goes on waiting."""
 
 
 class _AlreadySaid(RunRefused):
@@ -596,16 +601,18 @@ class RunService:
 
     async def _forge_default(self, project: ProjectInfo) -> str | None:
         """The default branch of the project's repository, as the forge says it now: the build records it, so the task
-        lands there whatever the default becomes. None: no repository, or no forge to ask. Raises RunRefused."""
+        lands there whatever the default becomes. None: no repository, or no forge to ask. Raises RunRefused,
+        `_ForgeNotRead` when the forge may say it later."""
         if self._defaults is None or project.forge is None:
             return None
         repository = project.forge.repository
         try:
             return await self._defaults.default_branch(repository)
         except DefaultBranchUnknown as unknown:
-            raise RunRefused(
-                NO_DEFAULT_BRANCH.format(repository=repository, why=unknown)
-            ) from unknown
+            why = NO_DEFAULT_BRANCH.format(repository=repository, why=unknown)
+            if isinstance(unknown, NoDefaultBranch):
+                raise RunRefused(why) from unknown
+            raise _ForgeNotRead(why) from unknown
 
     async def _begin(
         self,
@@ -1536,6 +1543,10 @@ class RunService:
                 )
                 if spec.branch and starting.role is Role.BUILDS:
                     spec = await self._cut_from(starting, c.project, spec)
+            except _ForgeNotRead as unread:
+                log.warning("did not start %s yet: %s", run.id, unread)
+                await self._wait(run, wait)
+                return Tried.UNREAD
             except RunRefused as refusal:
                 await self._fail(run.id, str(refusal), asked)
                 return Tried.FAILED
