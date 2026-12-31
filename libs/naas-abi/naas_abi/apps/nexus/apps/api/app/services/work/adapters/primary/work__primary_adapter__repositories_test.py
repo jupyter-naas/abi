@@ -11,10 +11,14 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import ExitStack
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from naas_abi.apps.nexus.apps.api.app.core import config as nexus_config
+from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__primary_adapter__repositories import (  # noqa: E501
+    get_source_control,
+)
 from naas_abi.apps.nexus.apps.api.app.services.work.testing import (
     WITHOUT_FEATURE,
     Clients,
@@ -271,3 +275,26 @@ def test_an_empty_default_branch_goes_back_to_the_repository_s(world):
     assert cleared.json()["default_branch"] is None
     assert ada.get(path).json()["default_branch"] is None
     assert ada.get(path).json()["repository"] == "acme/web"
+
+
+def test_the_service_comes_from_the_engine_of_the_platform_module(monkeypatch):
+    from naas_abi import ABIModule
+    from naas_abi_core.engine.EngineProxy import EngineProxy
+    from naas_abi_core.engine.IEngine import IEngine
+    from naas_abi_core.module.Module import ModuleDependencies
+
+    def found(services: IEngine.Services) -> Any:
+        engine: Any = SimpleNamespace(services=services, modules={})
+        proxy = EngineProxy(
+            engine, "naas_abi", ModuleDependencies(modules=[], services=[]), unlocked=True
+        )
+        monkeypatch.setitem(ABIModule._instances, ABIModule, SimpleNamespace(engine=proxy))
+        request: Any = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+        return get_source_control(request)
+
+    forge = SourceControlWorld().source_control
+    assert found(IEngine.Services(source_control=forge)) is forge
+    assert found(IEngine.Services()) is None
+    monkeypatch.delitem(ABIModule._instances, ABIModule)
+    request: Any = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    assert get_source_control(request) is None

@@ -99,16 +99,17 @@ def get_source_control(request: Request) -> SourceControlService | None:
     service = getattr(request.app.state, "source_control", None)
     if service is not None:
         return service
-    try:
-        from naas_abi import ABIModule  # noqa: PLC0415
+    from naas_abi import ABIModule  # noqa: PLC0415
 
+    try:
         services = ABIModule.get_instance().engine.services
-        service = services.source_control if services.source_control_available() else None
-    except Exception:  # noqa: BLE001 - no engine here: nothing to list
+    except ValueError:  # no engine here: nothing to list
         return None
-    if service is not None:
-        request.app.state.source_control = service
-    return service
+    # Out of the ``try``: an error here must not read as "no source control".
+    if not services.source_control_available():
+        return None
+    request.app.state.source_control = services.source_control
+    return services.source_control
 
 
 # -- placements ----------------------------------------------------------------------
