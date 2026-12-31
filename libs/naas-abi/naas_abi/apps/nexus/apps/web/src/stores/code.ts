@@ -119,7 +119,8 @@ export function useEnsureSelectedRepo(workspaceId: string): string {
         );
         if (!res.ok) return;
         const data = (await res.json()) as { repo_id?: string };
-        if (data?.repo_id) setSelectedRepoId(data.repo_id);
+        // Only while nothing is selected: the person can open a repository before this answer.
+        if (data?.repo_id && !useCodeStore.getState().selectedRepoId) setSelectedRepoId(data.repo_id);
       } catch {
         // ignore: pages fall back to the server default repo
       } finally {

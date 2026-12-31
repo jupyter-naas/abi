@@ -140,6 +140,7 @@ export default function RepoCodePage() {
     async (dirPath: string, atRef: string) => {
       setLoading(true);
       setFile(null);
+      setError(null);
       try {
         const res = await authFetch(
           `/api/coding-environments/repo-contents?${q}&path=${encodeURIComponent(dirPath)}&ref=${encodeURIComponent(atRef)}`,
@@ -188,11 +189,18 @@ export default function RepoCodePage() {
 
   const openFile = async (entry: Pick<Entry, 'path'>) => {
     setLoading(true);
+    setError(null);
     try {
       const res = await authFetch(
         `/api/coding-environments/repo-file?${q}&path=${encodeURIComponent(entry.path)}&ref=${encodeURIComponent(ref)}`,
       );
-      if (res.ok) setFile((await res.json()) as FileContent);
+      if (!res.ok) {
+        // A submodule, for example: the API says why there is no file to show.
+        const body = (await res.json().catch(() => ({}))) as { detail?: string };
+        if (body?.detail) throw new Error(body.detail);
+        throw new UserError(msg('code.errors.failed', { status: res.status }));
+      }
+      setFile((await res.json()) as FileContent);
     } catch (e) {
       setError(failureText(e));
     } finally {
