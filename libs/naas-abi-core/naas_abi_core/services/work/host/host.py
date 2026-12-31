@@ -142,9 +142,10 @@ FOLLOW_SECONDS = 1.5
 # A request whose wait the host took: the host reads its session again until it sees it wait, at most TAKEN_READS
 # times, TAKEN_READ_SECONDS apart (5 s), not only through the bus's report of it, which can be lost or late.
 TAKEN_READS = 20
-# The waits are read this many seconds after a change: the change's caller has its answer first.
-WAITS_READ_AFTER = 0.5
 TAKEN_READ_SECONDS = 0.25
+# The waits are read this many seconds after a change: it is a read of whole boards, and the change's caller and the
+# boards that people have open come first.
+WAITS_READ_AFTER = 3.0
 CALL_SECONDS = 120.0  # an operation that takes longer is given up on
 CANCEL_SECONDS = (
     5.0  # at stop, how long cancelled work has to end before the lease goes

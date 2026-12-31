@@ -1550,11 +1550,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
 
         async def read(
             work: WorkspaceWork,
-        ) -> tuple[
-            list[board_models.Task],
-            dict[int, project_models.Project],
-            dict[int, TaskState],
-        ]:
+        ) -> list[tuple[str, Task, TaskState]]:
             with one_view():
                 if named:
                     # Only these tasks (their families), never the rest of their projects: a card read again after a
@@ -1577,11 +1573,19 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 states = (
                     await read_states(work, tasks) if tasks and not archived else {}
                 )
-            return tasks, {p.id: p for p in projects}, states
+            by_id = {p.id: p for p in projects}
+            return [
+                (
+                    self._task_name(t.id, t.project_id, workspace_id),
+                    _task(t, workspace_id, _says_it_lands(t, by_id)),
+                    states.get(t.id) or TaskState(t.id),
+                )
+                for t in tasks
+            ]
 
         # Every open board reads the same after one change, at the same moment: they share the read. What each caller
         # sees of it is decided after.
-        tasks, projects, states = self._in(
+        cards = self._in(
             workspace_id,
             lambda work: work.shared.get(
                 (project_id, archived, tuple(sorted(named))), lambda: read(work)
@@ -1589,13 +1593,10 @@ class WorkService(CoordinatorOperations, ServiceBase):
         )
         seen = self._filter(
             "ListTasks",
-            [t for t in tasks if stage is None or t.stage == stage],
-            lambda t: self._task_name(t.id, t.project_id, workspace_id),
+            [c for c in cards if stage is None or c[1].stage == stage],
+            lambda c: c[0],
         )
-        return Board(
-            tuple(_task(t, workspace_id, _says_it_lands(t, projects)) for t in seen),
-            tuple(states.get(t.id) or TaskState(t.id) for t in seen),
-        )
+        return Board(tuple(task for _, task, _ in seen), tuple(s for *_, s in seen))
 
     def get_task(self, task_id: int, card_only: bool = False) -> TaskDetail:
         card, workspace = self._task_place(task_id)
