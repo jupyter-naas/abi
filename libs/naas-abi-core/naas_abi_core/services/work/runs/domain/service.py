@@ -343,6 +343,20 @@ class RunService:
         """Every session of the project's tasks, by task, newest first: for showing only."""
         return (await self._project_runs(project_id))[1]
 
+    async def sessions_of(
+        self, project_ids: Iterable[int], stage_ops: Mapping[int, Iterable[str]]
+    ) -> dict[int, list[Run]]:
+        """`project_sessions` of several projects, for a caller that has read their tasks: `stage_ops` has each task's,
+        by task. The tasks are not read again."""
+        read = await asyncio.gather(
+            *(self._runs.of_project(project_id) for project_id in project_ids)
+        )
+        grouped: dict[int, list[Run]] = {}
+        for run in (run for runs in read for run in runs):
+            if is_real_run(run, stage_ops.get(run.task_id, ())):
+                grouped.setdefault(run.task_id, []).append(run)
+        return grouped
+
     async def _project_runs(
         self, project_id: int
     ) -> tuple[dict[int, TaskInfo], dict[int, list[Run]]]:

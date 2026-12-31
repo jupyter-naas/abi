@@ -25,6 +25,7 @@ working (`last_worked`), and so is each project with the people whose tasks work
 coordinator to suggest their next task."""
 
 import asyncio
+import contextlib
 import dataclasses
 import logging
 from collections.abc import Callable
@@ -58,6 +59,10 @@ from naas_abi_core.services.work.waits.ports import (
 
 log = logging.getLogger(__name__)
 
+# After a read of the facts, the next one waits this many times as long as it took, REST_AT_MOST seconds at most.
+REST = 4
+REST_AT_MOST = 30.0
+
 
 def on_you(wait: Wait) -> Route:
     """Whom a wait is on without coordinators: you."""
@@ -87,6 +92,7 @@ class Waits:
         on: Callable[[Wait], Route] = on_you,
         settle: float = 45.0,
         alive_every: float = 60.0,
+        after: float = 0.0,
     ) -> None:
         self._facts = facts
         self._history = history
@@ -95,6 +101,7 @@ class Waits:
         self._on = on
         self._settle = settle
         self._alive_every = alive_every
+        self._after = after
         self._listeners: list[Callable[[], None]] = []
         self._work_listeners: list[Callable[[], None]] = []
         self._open: tuple[Wait, ...] = ()
@@ -110,6 +117,7 @@ class Waits:
         self._told_people: frozenset[tuple[int, str]] = frozenset()
         self._worked_people: dict[tuple[int, str], datetime] = {}
         self._started: datetime | None = None
+        self._hurry = asyncio.Event()
         self._stopped = False
         self._last_alive: datetime | None = None  # of the run before this one
         # What the history holds open, by wait id, and the tasks it holds working: None until read from it.
@@ -220,14 +228,35 @@ class Waits:
                 self._dirty = False  # no loop: nothing runs
 
     async def settled(self) -> None:
-        """Waits for the reads `changed` asked for."""
-        while self._worker is not None and not self._worker.done():
-            await asyncio.shield(self._worker)
+        """Waits for the reads `changed` asked for, which don't rest then."""
+        self._hurry.set()
+        try:
+            while self._worker is not None and not self._worker.done():
+                await asyncio.shield(self._worker)
+        finally:
+            if not self._stopped:
+                self._hurry.clear()
 
     async def _work(self) -> None:
+        # The facts are the whole board of each workspace. They are read a moment after a change, when its caller has the
+        # answer, and a part of the time only while changes keep coming: the people's own calls have the rest.
+        loop = asyncio.get_running_loop()
+        rest = self._after
         while self._dirty and not self._stopped:
+            await self._rest(rest)
+            if self._stopped:
+                return
             self._dirty = False
+            began = loop.time()
             await self._refresh_logged()
+            took = loop.time() - began
+            rest = max(self._after, min(REST * took, REST_AT_MOST))
+
+    async def _rest(self, seconds: float) -> None:
+        """Waits that long, or until someone waits for the reads (`settled`)."""
+        if seconds > 0:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._hurry.wait(), seconds)
 
     async def _refresh_logged(self) -> None:
         try:

@@ -1,5 +1,6 @@
 """How the board reads builds and landings, from the runs domain, to decide whether a task's branch may still change."""
 
+import asyncio
 from collections.abc import Callable, Iterable
 
 from naas_abi_core.services.work.board.adapters.secondary.target_refusals import (
@@ -71,13 +72,22 @@ class RunsTargetRules:
         cutting = any(_cutting(run) for run in runs)
         return BUILD_CUTTING if cutting else None
 
-    async def refusals(self, task_ids: Iterable[int]) -> dict[int, str]:
-        """In one read for every task, as the board asks on each build and each command."""
-        return {
-            run.task_id: BUILD_CUTTING
-            for run in await self._real(await self._runs.of_tasks(task_ids))
-            if _cutting(run)
-        }
+    async def refusals(
+        self, task_ids: Iterable[int], project_ids: Iterable[int]
+    ) -> dict[int, str]:
+        """The live runs of the projects, which are few: a start in progress is one. A read by the ids of a whole
+        board's tasks costs the store far more, for the same runs."""
+        wanted = set(task_ids)
+        live = await asyncio.gather(
+            *(self._runs.live_of_project(project_id) for project_id in set(project_ids))
+        )
+        cutting = [
+            run
+            for runs in live
+            for run in runs
+            if run.task_id in wanted and _cutting(run)
+        ]
+        return {run.task_id: BUILD_CUTTING for run in await self._real(cutting)}
 
     async def landed(self, task_id: int) -> bool:
         latest = (

@@ -442,9 +442,11 @@ class WorkSecondaryAdapterNATSClient(Work, WorkSchedules, WorkCoordinators):
             tuple(from_pb(s) for s in response.states),
         )
 
-    def get_task(self, task_id: int) -> TaskDetail:
+    def get_task(self, task_id: int, card_only: bool = False) -> TaskDetail:
         response = self._call(
-            "get_task", pb.GetTaskRequest(task_id=task_id), pb.GetTaskResponse
+            "get_task",
+            pb.GetTaskRequest(task_id=task_id, card_only=card_only),
+            pb.GetTaskResponse,
         )
         return from_pb(response.detail)
 

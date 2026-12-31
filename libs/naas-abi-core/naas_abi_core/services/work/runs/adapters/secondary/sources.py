@@ -39,6 +39,7 @@ from naas_abi_core.services.work.runs.domain.models import (
 )
 from naas_abi_core.services.work.runs.domain.providers import AgentPreset
 from naas_abi_core.services.work.runs.ports import InFlight, WorkflowSource
+from naas_abi_core.services.work.store.documents import one_view
 
 
 class BoardTasks:
@@ -55,6 +56,10 @@ class BoardTasks:
         self._order = order
 
     async def task(self, task_id: int) -> TaskInfo:
+        with one_view():
+            return await self._read(task_id)
+
+    async def _read(self, task_id: int) -> TaskInfo:
         task = await self._board.view(task_id)
         [(followed, workflow)] = (await self._workflows_of([task])).values()
         info = _info(task, hold_reason(task, followed), workflow, task.subtask_ids)
@@ -96,22 +101,10 @@ class BoardTasks:
         await self._board.take_over(task_id)
 
     async def tasks_in(self, project_id: int) -> list[TaskInfo]:
-        return await self._infos(
-            [
-                task
-                for task in await self._board.tasks()
-                if task.project_id == project_id
-            ]
-        )
+        return await self._infos(await self._board.tasks(project_id))
 
     async def archived_in(self, project_id: int) -> list[TaskInfo]:
-        return await self._infos(
-            [
-                task
-                for task in await self._board.archived()
-                if task.project_id == project_id
-            ]
-        )
+        return await self._infos(await self._board.archived(project_id))
 
     async def _infos(self, tasks: list[Task]) -> list[TaskInfo]:
         """Held as their workflows say now: whether the work service starts agents on a task follows them."""

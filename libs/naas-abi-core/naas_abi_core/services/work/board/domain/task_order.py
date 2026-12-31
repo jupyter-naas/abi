@@ -135,13 +135,16 @@ class TaskOrder:
 
     async def _links_of(self, project_ids: Iterable[int]) -> list[TaskLink]:
         """The links of the projects' tasks either way, each once: their own, and those of any task to them."""
-        found: dict[tuple[int, int], TaskLink] = {}
-        for project_id in sorted(set(project_ids)):
-            for link in [
-                *await self._links.of_project(project_id),
-                *await self._links.to_project(project_id),
-            ]:
-                found[(link.task_id, link.other_id)] = link
+        read = await asyncio.gather(
+            *(
+                links_of(project_id)
+                for project_id in sorted(set(project_ids))
+                for links_of in (self._links.of_project, self._links.to_project)
+            )
+        )
+        found = {
+            (link.task_id, link.other_id): link for links in read for link in links
+        }
         return [found[key] for key in sorted(found)]
 
     async def _graph(self, task_id: int, other_id: int) -> list[TaskLink]:

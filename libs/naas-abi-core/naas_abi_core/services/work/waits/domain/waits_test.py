@@ -296,6 +296,40 @@ async def test_a_burst_of_changes_reads_the_facts_once_more_and_a_listener_readi
     await waits.stop()
 
 
+async def test_while_changes_keep_coming_the_facts_are_read_a_part_of_the_time_only():
+    waits, source, _ = waits_of(building())
+    await waits.start()
+
+    async def slow():
+        source.reads += 1
+        waits.changed()  # one more change during each read
+        await asyncio.sleep(0.02)
+        return building()
+
+    source.facts = slow
+    before = source.reads
+    waits.changed()
+    await asyncio.sleep(0.25)
+
+    # A read of 20 ms, then a rest of 80 ms: at most 3 in 250 ms, where 12 would fit.
+    assert 1 <= source.reads - before <= 3
+    await asyncio.wait_for(waits.stop(), 1)  # the rest ends with the stop
+
+
+async def test_the_facts_are_read_a_moment_after_a_change_and_at_once_for_who_waits_for_them():
+    waits, source, _ = waits_of(building(), after=30)
+    await waits.start()
+    before = source.reads
+
+    waits.changed()
+    await asyncio.sleep(0.02)
+    assert source.reads == before
+
+    await asyncio.wait_for(waits.settled(), 1)
+    assert source.reads == before + 1
+    await waits.stop()
+
+
 async def test_changes_before_the_start_read_nothing():
     waits, source, _ = waits_of(building())
     waits.changed()

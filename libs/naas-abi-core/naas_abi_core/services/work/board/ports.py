@@ -107,6 +107,13 @@ class TaskRepository(Protocol):
         """Every task of the project, archived ones included."""
         ...
 
+    async def last_rank(
+        self, project_id: int, stage: str, but: Sequence[int] = ()
+    ) -> float | None:
+        """The highest rank among the project's tasks on the board in that column, whatever their workflow, without
+        the tasks `but`; None for no such task. Archived ones don't count."""
+        ...
+
     async def of_family(self, task_id: int) -> list[Task]:
         """The task and its subtasks, archived ones included, without reading the rest of its project; [] for a task
         that does not exist."""
@@ -345,8 +352,11 @@ class TargetRules(Protocol):
         """Why the task's branch can't change right now (its build is cutting its checkout from it), or None."""
         ...
 
-    async def refusals(self, task_ids: Iterable[int]) -> dict[int, str]:
-        """`refusal` for each of these tasks, by id, in one read: only the tasks refused are in it."""
+    async def refusals(
+        self, task_ids: Iterable[int], project_ids: Iterable[int]
+    ) -> dict[int, str]:
+        """`refusal` for each of these tasks, by id, in one read of each of `project_ids`, their projects: only the
+        tasks refused are in it."""
         ...
 
     async def landing(self, task_id: int) -> str | None:

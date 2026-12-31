@@ -617,7 +617,7 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
         )
 
     def _get_task(self, req: pb.GetTaskRequest) -> pb.GetTaskResponse:
-        detail = self._work.get_task(req.task_id)
+        detail = self._work.get_task(req.task_id, req.card_only)
         return pb.GetTaskResponse(detail=to_pb(detail, pb.TaskDetail))
 
     def _create_task(self, req: pb.CreateTaskRequest) -> pb.CreateTaskResponse:

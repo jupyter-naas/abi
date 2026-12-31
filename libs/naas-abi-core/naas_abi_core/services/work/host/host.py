@@ -142,6 +142,8 @@ FOLLOW_SECONDS = 1.5
 # A request whose wait the host took: the host reads its session again until it sees it wait, at most TAKEN_READS
 # times, TAKEN_READ_SECONDS apart (5 s), not only through the bus's report of it, which can be lost or late.
 TAKEN_READS = 20
+# The waits are read this many seconds after a change: the change's caller has its answer first.
+WAITS_READ_AFTER = 0.5
 TAKEN_READ_SECONDS = 0.25
 CALL_SECONDS = 120.0  # an operation that takes longer is given up on
 CANCEL_SECONDS = (
@@ -639,6 +641,7 @@ class WorkHost:
             ),
             clock=self._clock,
             on=self._route_wait,
+            after=WAITS_READ_AFTER,
         )
         waits.on_change(self._waits_heard)
         waits.on_work(self._work_heard)

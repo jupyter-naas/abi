@@ -625,12 +625,14 @@ class BoardResponse(_message.Message):
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., tasks: _Optional[_Iterable[_Union[Task, _Mapping]]] = ..., states: _Optional[_Iterable[_Union[TaskState, _Mapping]]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
 
 class GetTaskRequest(_message.Message):
-    __slots__ = ("context", "task_id")
+    __slots__ = ("context", "task_id", "card_only")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]
     TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    CARD_ONLY_FIELD_NUMBER: _ClassVar[int]
     context: _common_pb2.CallContext
     task_id: int
-    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., task_id: _Optional[int] = ...) -> None: ...
+    card_only: bool
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., task_id: _Optional[int] = ..., card_only: bool = ...) -> None: ...
 
 class GetTaskResponse(_message.Message):
     __slots__ = ("error", "detail", "conflict_detail")

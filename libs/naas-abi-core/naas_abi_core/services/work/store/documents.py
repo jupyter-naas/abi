@@ -23,6 +23,8 @@ Only the secondary adapters of the work service use this module: domain code nev
   documents, and of an organisation's documents of one person, puts one event in its batch (a write of one document is
   a batch of one): in the document outbox, in the transaction of the writes. A collection whose documents are each one
   person's (a coordinator's, a Master's) names that person (`Collection.person`), so that only they hear it.
+- **One view** (`one_view`): an operation that only reads asks for each document once, however many of its parts need
+  it, and its parts may run side by side.
 """
 
 from __future__ import annotations
@@ -30,10 +32,12 @@ from __future__ import annotations
 import asyncio
 import re
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 
 from naas_abi_core.services.document.DocumentPort import (
     MAX_BATCH_BYTES,
@@ -66,6 +70,41 @@ COUNTERS = "counters"
 # The projects' collection (`DocumentProjectRepository`): a change event of a project's documents names its workspace.
 PROJECTS = "projects"
 MAX_ATTEMPTS = 20  # CAS attempts of a counter before it gives up
+
+
+T = TypeVar("T")
+
+
+class _View:
+    """The reads of one operation, by what they ask, done or in progress."""
+
+    def __init__(self) -> None:
+        self.open = True
+        self.reads: dict[Any, asyncio.Future[Any]] = {}
+
+
+_VIEW: ContextVar[_View | None] = ContextVar("work_store_view", default=None)
+
+
+@contextmanager
+def one_view() -> Iterator[None]:
+    """While entered, a read (`WorkStore.get`, `all`) that this operation made already is not made again: every part of
+    a page asks for the task it shows, and each read is a round trip. Reads asked for side by side share one too.
+
+    For an operation that only reads, and for its time only: work that it started and that goes on after it reads the
+    store again. A write forgets the reads, and so does `WorkStore.look_again`."""
+    if (outer := _VIEW.get()) is not None and outer.open:
+        yield  # a part of a larger one
+        return
+    view = _View()
+    token = _VIEW.set(view)
+    try:
+        yield
+    finally:
+        view.open = False
+        view.reads.clear()
+        _VIEW.reset(token)
+
 
 PartitionKind = Literal["project", "workspace", "organisation", "platform"]
 _KEY_TYPES: dict[str, Literal["int", "string"]] = {
@@ -309,7 +348,39 @@ class WorkStore:
         await asyncio.to_thread(self._ensure, collections)
 
     async def get(self, collection: Collection, document_id: str) -> Stored | None:
-        return await asyncio.to_thread(self._get, collection, document_id)
+        return await self._once(
+            (collection.name, document_id),
+            lambda: asyncio.to_thread(self._get, collection, document_id),
+        )
+
+    @staticmethod
+    def look_again() -> None:
+        """Forgets what this operation read (`one_view`): for a reader that saw two reads disagree."""
+        if (view := _VIEW.get()) is not None:
+            view.reads.clear()
+
+    async def _change(self, write: Callable[..., T], *args: Any) -> T:
+        """A write, in a thread. What this operation read before it, or while it ran, is not kept (`one_view`)."""
+        try:
+            return await asyncio.to_thread(write, *args)
+        finally:
+            self.look_again()
+
+    async def _once(self, asked: Any, read: Callable[[], Awaitable[T]]) -> T:
+        """The read, or this operation's own of the same thing (`one_view`). A read that failed is not kept."""
+        view = _VIEW.get()
+        if view is None or not view.open:
+            return await read()
+        key = (id(self), asked)
+        shared = view.reads.get(key)
+        if shared is None:
+            shared = view.reads[key] = asyncio.ensure_future(read())
+        try:
+            return await shared
+        except BaseException:
+            if view.reads.get(key) is shared:
+                del view.reads[key]
+            raise
 
     async def put(
         self,
@@ -322,7 +393,7 @@ class WorkStore:
     ) -> int:
         """The new version. Raises `VersionConflict` when `if_version` does not match, `UniqueViolation` when a unique
         field is taken."""
-        return await asyncio.to_thread(
+        return await self._change(
             self._put, Put(collection, document_id, partition, data, if_version)
         )
 
@@ -330,7 +401,7 @@ class WorkStore:
         self, collection: Collection, document_id: str, *, if_version: int | None = None
     ) -> None:
         """Without a version, deleting a document that is gone does nothing."""
-        await asyncio.to_thread(self._delete, collection, document_id, if_version)
+        await self._change(self._delete, collection, document_id, if_version)
 
     # Many documents
 
@@ -356,7 +427,11 @@ class WorkStore:
         order_by: OrderBy = None,
     ) -> list[Stored]:
         """Every matching document, read page by page."""
-        return await asyncio.to_thread(self._all, collection, tuple(where), order_by)
+        found = await self._once(
+            (collection.name, repr((tuple(where), order_by))),
+            lambda: asyncio.to_thread(self._all, collection, tuple(where), order_by),
+        )
+        return list(found)
 
     def read_all(
         self, collection: Collection, where: Sequence[Predicate] = ()
@@ -396,7 +471,7 @@ class WorkStore:
         Returns the new version of each put, and None for each delete, in order.
         """
         writes, events = tuple(writes), tuple(events)
-        return await asyncio.to_thread(self._batch, partition, writes, events)
+        return await self._change(self._batch, partition, writes, events)
 
     async def write(self, writes: Sequence[Write]) -> list[int | None]:
         """The multi-document write: every write of more than one document in the work service goes through here.
@@ -421,7 +496,7 @@ class WorkStore:
 
         Returns the new version of each put, and None for each delete, in order.
         """
-        return await asyncio.to_thread(self._write, tuple(writes))
+        return await self._change(self._write, tuple(writes))
 
     # Counters
 
@@ -432,13 +507,13 @@ class WorkStore:
 
     async def next_number(self, partition: Partition, name: str) -> int:
         """The counter's next value, from 1: each call gets its own, across processes."""
-        return await asyncio.to_thread(
+        return await self._change(
             self._move_counter, partition, name, lambda value: value + 1
         )
 
     async def raise_number(self, partition: Partition, name: str, at_least: int) -> int:
         """Moves the counter to `at_least` when it is lower (never down): the value it has then."""
-        return await asyncio.to_thread(
+        return await self._change(
             self._move_counter, partition, name, lambda value: max(value, at_least)
         )
 

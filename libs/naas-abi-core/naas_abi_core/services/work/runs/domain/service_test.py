@@ -622,6 +622,10 @@ async def test_the_sessions_of_a_project_by_task_newest_first():
         12: [scoping.id],
         13: [other.id],
     }
+    # The same for a caller that read the tasks: they are not read again.
+    w.service._tasks = None
+    stage_ops = {12: (), 13: ()}
+    assert await w.service.sessions_of([10, 11], stage_ops) == sessions
 
 
 async def test_starting_an_agent_by_hand_refuses_one_the_task_s_workflow_doesn_t_have():

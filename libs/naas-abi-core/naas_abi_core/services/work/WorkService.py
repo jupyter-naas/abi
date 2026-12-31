@@ -148,6 +148,7 @@ from naas_abi_core.services.work.schedules.adapters.secondary.iam_owner_access i
     IAMOwnerAccess,
 )
 from naas_abi_core.services.work.schedules.domain import models as schedule_models
+from naas_abi_core.services.work.store.documents import one_view
 from naas_abi_core.services.work.WorkCoordinatorsService import (
     CoordinatorOperations,
     person_record,
@@ -1326,8 +1327,16 @@ class WorkService(CoordinatorOperations, ServiceBase):
 
     def list_projects(self, workspace_id: str) -> list[Project]:
         self._workspace_name(workspace_id)
-        found = self._run(lambda: self._projects_of(workspace_id))
-        unprotected = self._run(lambda: self._unprotected(workspace_id))
+
+        async def read() -> tuple[list[project_models.Project], dict[int, str]]:
+            return await asyncio.gather(
+                self._projects_of(workspace_id), self._unprotected(workspace_id)
+            )
+
+        # Each read of a board asks for them too: those of the same moment share it, as in `board`.
+        found, unprotected = self._in(
+            workspace_id, lambda work: work.shared.get("projects", read)
+        )
         return [
             _project(p, unprotected.get(p.id))
             for p in self._filter(
@@ -1514,85 +1523,111 @@ class WorkService(CoordinatorOperations, ServiceBase):
         ):
             raise WorkNotFound(f"No project {project_id} in workspace {workspace_id}")
 
+        async def read_states(
+            work: WorkspaceWork, tasks: Sequence[board_models.Task]
+        ) -> dict[int, TaskState]:
+            sessions: dict[int, list[run_models.Run]] = {}
+            holds = await work.board.holds(tasks)
+            if named:
+                # Each task's own links and runs: not its projects'.
+                after = {t.id: await work.order.state(t) for t in tasks}
+                for t in tasks:
+                    sessions[t.id] = await work.runs.sessions(t.id)
+            else:
+                after, sessions = await asyncio.gather(
+                    work.order.states(tasks),
+                    work.runs.sessions_of(
+                        sorted({t.project_id for t in tasks}),
+                        {t.id: t.stage_ops for t in tasks},
+                    ),
+                )
+            return {
+                t.id: _state(
+                    t, holds.get(t.id), after.get(t.id), sessions.get(t.id, ())
+                )
+                for t in tasks
+            }
+
         async def read(
             work: WorkspaceWork,
-        ) -> tuple[list[board_models.Task], dict[int, project_models.Project]]:
-            if named:
-                # Only these tasks (their families), never the rest of their projects: a card read again after a
-                # change. Only the tasks of this workspace's projects: `views` leaves the others out.
-                tasks = [
-                    t for t in await work.board.views(named) if t.archived == archived
-                ]
-            else:
-                tasks = await (
-                    work.board.archived() if archived else work.board.tasks()
+        ) -> tuple[
+            list[board_models.Task],
+            dict[int, project_models.Project],
+            dict[int, TaskState],
+        ]:
+            with one_view():
+                if named:
+                    # Only these tasks (their families), never the rest of their projects: a card read again after a
+                    # change. Only the tasks of this workspace's projects: `views` leaves the others out.
+                    views = await work.board.views(named)
+                    tasks = [
+                        t
+                        for t in views
+                        if t.archived == archived
+                        and (project_id is None or t.project_id == project_id)
+                    ]
+                else:
+                    tasks = await (
+                        work.board.archived(project_id)
+                        if archived
+                        else work.board.tasks(project_id)
+                    )
+                projects = await work.projects.projects()
+                # An archived task is held by nothing and runs nothing: its card shows the task alone.
+                states = (
+                    await read_states(work, tasks) if tasks and not archived else {}
                 )
-            wanted = [
-                t
-                for t in tasks
-                if (project_id is None or t.project_id == project_id)
-                and (stage is None or t.stage == stage)
-            ]
-            return wanted, {p.id: p for p in await work.projects.projects()}
+            return tasks, {p.id: p for p in projects}, states
 
-        tasks, projects = self._in(workspace_id, read)
+        # Every open board reads the same after one change, at the same moment: they share the read. What each caller
+        # sees of it is decided after.
+        tasks, projects, states = self._in(
+            workspace_id,
+            lambda work: work.shared.get(
+                (project_id, archived, tuple(sorted(named))), lambda: read(work)
+            ),
+        )
         seen = self._filter(
             "ListTasks",
-            tasks,
+            [t for t in tasks if stage is None or t.stage == stage],
             lambda t: self._task_name(t.id, t.project_id, workspace_id),
         )
-        if archived or not seen:
-            # An archived task is held by nothing and runs nothing: its card shows the task alone.
-            states = tuple(TaskState(t.id) for t in seen)
-        else:
-
-            async def read_states(work: WorkspaceWork) -> tuple[TaskState, ...]:
-                holds = await work.board.holds(seen)
-                sessions: dict[int, list[run_models.Run]] = {}
-                if named:
-                    # Each task's own links and runs: not its projects'.
-                    after = {t.id: await work.order.state(t) for t in seen}
-                    for t in seen:
-                        sessions[t.id] = await work.runs.sessions(t.id)
-                else:
-                    after = await work.order.states(seen)
-                    for project in sorted({t.project_id for t in seen}):
-                        sessions |= await work.runs.project_sessions(project)
-                return tuple(
-                    _state(t, holds.get(t.id), after.get(t.id), sessions.get(t.id, ()))
-                    for t in seen
-                )
-
-            states = self._in(workspace_id, read_states)
         return Board(
             tuple(_task(t, workspace_id, _says_it_lands(t, projects)) for t in seen),
-            states,
+            tuple(states.get(t.id) or TaskState(t.id) for t in seen),
         )
 
-    def get_task(self, task_id: int) -> TaskDetail:
+    def get_task(self, task_id: int, card_only: bool = False) -> TaskDetail:
         card, workspace = self._task_place(task_id)
         self._require_task("GetTask", card, workspace)
+        if card_only:
+            return TaskDetail(_task(card, workspace, None))
+
+        async def nothing_kept() -> list[Any]:
+            return []
 
         async def read(work: WorkspaceWork) -> tuple[Any, ...]:
-            view = await work.board.view(task_id)
-            links = await work.order.links(task_id)
-            places = {
-                link.project_id: await self.host.project_workspace(link.project_id)
-                for link in links
-                if link.project_id is not None
-            }
-            return (
-                view,
-                await work.board.notes(task_id),
-                await work.board.files(task_id),
-                links,
-                places,
-                await work.board.history(task_id),
-                await work.runs.sessions(task_id),
-                await work.closing.kept(task_id) if work.closing is not None else [],
-            )
+            # Each part asks for the task it shows: one read of it serves all of them.
+            with one_view():
+                parts = await asyncio.gather(
+                    work.board.view(task_id),
+                    work.order.links(task_id),
+                    work.board.notes(task_id),
+                    work.board.files(task_id),
+                    work.board.history(task_id),
+                    work.runs.sessions(task_id),
+                    work.closing.kept(task_id)
+                    if work.closing is not None
+                    else nothing_kept(),
+                )
+                places = {
+                    link.project_id: await self.host.project_workspace(link.project_id)
+                    for link in parts[1]
+                    if link.project_id is not None
+                }
+            return *parts, places
 
-        view, notes, files, links, places, history, sessions, kept = self._in(
+        view, links, notes, files, history, sessions, kept, places = self._in(
             workspace, read
         )
         return TaskDetail(
@@ -2020,8 +2055,10 @@ class WorkService(CoordinatorOperations, ServiceBase):
         async def read(work: WorkspaceWork) -> TaskLanding:
             if work.landing is None or work.pulls is None:
                 return TaskLanding(task_id, lands=card.lands)
-            landing = await work.landing.landing(task_id)
-            record = await work.pulls.pull_request(task_id)
+            with one_view():
+                landing, record = await asyncio.gather(
+                    work.landing.landing(task_id), work.pulls.pull_request(task_id)
+                )
             return TaskLanding(
                 task_id,
                 _landing(landing) if landing is not None else None,

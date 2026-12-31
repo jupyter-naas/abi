@@ -80,6 +80,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     Run,
 )
 from naas_abi_core.services.work.runs.ports import Runs
+from naas_abi_core.services.work.store.documents import one_view
 from naas_abi_core.services.work.waits.adapters.secondary.board_wait_facts import (
     BoardWaitFacts,
 )
@@ -857,7 +858,8 @@ class HostWaitFacts:
         composed = self._workspaces()
         for work in composed:
             try:
-                facts = await wait_facts(work).facts()
+                with one_view():
+                    facts = await wait_facts(work).facts()
                 self._last[work.workspace] = facts
             except Exception:
                 log.exception(
