@@ -3,8 +3,8 @@
 This is not a sandbox. The child runs on the host, as the host's user, with its
 filesystem and network. It gets none of the parent's environment (secrets live
 there), a temporary working directory of its own and isolated mode (``-I``), but
-nothing more. No module agent carries this workflow: served agents run code in
-the caller's coding workspace.
+nothing more. No module agent carries this workflow: code runs in
+the sandbox of an agent session.
 """
 
 import os

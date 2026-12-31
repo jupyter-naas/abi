@@ -416,15 +416,14 @@ Decision:
 
 - Coding workspaces join the `coding` network (`CODING_WORKSPACE_DOCKER_NETWORK`,
   `<project>_coding`, `${ABI_STACK_NAME}-coding` on Dokploy): coderd, Forgejo and the
-  API, which calls each workspace's exec sidecar by container name. No data service is
+  API. No data service is
   on it. CI job containers run on the `ci` network (Forgejo only) with
   `docker_host: "-"`, so no job gets the Docker socket.
 - The workspace template (`.deploy/docker/coder_prototype/*/main.tf`) starts
   code-server on `127.0.0.1` (the Coder agent proxies it behind Coder's sign-in), keeps
   the system's trust store as the image ships it, maps no host address, and fixes
-  `docker_network` at creation (`mutable = false`). Nexus sets it from its
-  configuration: `POST /api/coding-environments` takes only the template parameters
-  in `CLIENT_TEMPLATE_PARAMS` (`dev_port`) from the client and refuses any other.
+  `docker_network` at creation (`mutable = false`), from Nexus's configuration.
+  Code of Nexus starts no such workspace any more (its routes are gone).
 - Coder's owner exists before coderd serves anyone: the `coder-owner` one-shot runs
   coderd on its own loopback, creates the owner from `CODER_ADMIN_*`, and exits;
   `coder` starts once it succeeded. coderd runs as its own user and provisions
@@ -437,8 +436,7 @@ Consequences:
   `<project>_abi-network`; workspaces made before keep their network until rebuilt.
 - coderd can still create containers through `coder-docker`: that is its job. The proxy
   keeps the rest of the Docker API from it.
-- Tests: `deploy/coding_stack_test.py`; the route's in
-  `coding_environment__primary_adapter__FastAPI_test.py`.
+- Tests: `deploy/coding_stack_test.py`.
 
 ## Decision: the platform administrator and the tailnet
 

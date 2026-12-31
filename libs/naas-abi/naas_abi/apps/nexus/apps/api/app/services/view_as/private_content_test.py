@@ -1,5 +1,5 @@
 """What is private to the person stays private in a view: their conversations, My Files,
-coding environments, workflow runs, the workspace's secrets and their personal API keys
+workflow runs, the workspace's secrets and their personal API keys
 answer empty (or "not found" for one item) in a view, and answer as usual outside one.
 
 The real routes of the application over the test world of ``view_as_http_test``.
@@ -7,14 +7,9 @@ The real routes of the application over the test world of ``view_as_http_test``.
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import pytest
 import pytest_asyncio
 from naas_abi.apps.nexus.apps.api.app.core.feature_flags import KNOWN_FEATURE_KEYS
-from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.primary import (
-    coding_environment__primary_adapter__FastAPI as coding_api,
-)
 from naas_abi.apps.nexus.apps.api.app.services.files import placement
 from naas_abi.apps.nexus.apps.api.app.services.view_as.full_app_testing import (
     bind_database,
@@ -36,29 +31,6 @@ from naas_abi_core.services.object_storage.adapters.secondary.ObjectStorageSecon
     ObjectStorageSecondaryAdapterFS,
 )
 from naas_abi_core.services.object_storage.ObjectStorageService import ObjectStorageService
-
-
-class FakeCoding:
-    """The coding environment service: who it ensured, and one environment per owner."""
-
-    def __init__(self) -> None:
-        self.ensured: list[str] = []
-
-    def ensure_user(self, *, external_id, email, username) -> str:
-        self.ensured.append(external_id)
-        return f"coder-{external_id}"
-
-    def list_environments(self, *, user_id):
-        return [SimpleNamespace(id="env-1", name="dave-env", phase="running", agent_ready=True)]
-
-    def get_status(self, *, workspace_id):
-        return SimpleNamespace(id=workspace_id, name="dave-env", phase="running", agent_ready=True)
-
-    def get_workspace_ui_url(self, *, workspace_id):
-        return None
-
-    def get_logs(self, *, workspace_id):
-        return ["secret line"]
 
 
 class FakeWorkflows:
@@ -84,14 +56,13 @@ async def full(world, tmp_path, monkeypatch):
     storage.put_object("naas_abi/my-drive/carol", "diary.md", b"# Carol's diary")
     storage.put_object("users/carol", "profile.json", b"{}")
     app.state.object_storage = storage
-    coding, workflows = FakeCoding(), FakeWorkflows()
-    app.dependency_overrides[coding_api._get_coding_environment_service] = lambda: coding
+    workflows = FakeWorkflows()
     monkeypatch.setattr(workflows_factory, "_service", workflows)
     app.dependency_overrides[workflows_api.get_workflows_service] = lambda: workflows
     placement._PLACED.clear()
 
     world.app = app
-    world.coding, world.workflows = coding, workflows
+    world.workflows = workflows
     everything = list(KNOWN_FEATURE_KEYS)
     world.nexus.flags.enabled_features = everything  # the deployment offers every feature
     for person in ("dave", "carol", "bob"):
@@ -156,24 +127,6 @@ async def test_a_persons_my_drive_is_private_to_them(full) -> None:
     shared = await root.get(f"/api/files/?workspace_id={ALPHA}")
     assert shared.status_code == 200
     assert "shared.md" in [f["name"] for f in shared.json()["files"]]
-
-
-@pytest.mark.asyncio
-async def test_a_persons_coding_environments_are_private_to_them(full) -> None:
-    dave = await full.sign_in("dave")
-    mine = await dave.get(f"/api/coding-environments?workspace_id={ALPHA}")
-    assert mine.status_code == 200, mine.text
-    assert [e["id"] for e in mine.json()] == ["env-1"]
-    assert full.coding.ensured == ["dave"]
-    full.coding.ensured.clear()
-
-    root = await _as_viewer_of(full, "dave")
-
-    assert (await root.get(f"/api/coding-environments?workspace_id={ALPHA}")).json() == []
-    for tail in ("env-1", "env-1/logs", "env-1/access"):
-        route = f"/api/coding-environments/{tail}?workspace_id={ALPHA}"
-        assert (await root.get(route)).status_code == 404, tail
-    assert full.coding.ensured == []  # no Coder user is made by a page load in a view
 
 
 @pytest.mark.asyncio

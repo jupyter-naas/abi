@@ -1,16 +1,20 @@
-"""The git tokens that Nexus gives out stay known to the engine by name, through the real
-router on a real database with the real migration."""
+"""The git tokens that Nexus gives out stay known to the engine by name, on a real database
+with the real migration.
+
+Code makes no environment any more. The ones that exist (``World.environment`` makes one as
+the runtimes do) keep their token until an administrator deletes them (the System page).
+"""
 
 from __future__ import annotations
 
 import asyncio
-import secrets
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from naas_abi.apps.nexus.apps.api.app.core import database
 from naas_abi.apps.nexus.apps.api.app.core.database import (
     get_db,
     split_statements,
@@ -20,21 +24,29 @@ from naas_abi.apps.nexus.apps.api.app.models import (
     CodingGitTokenModel,
 )
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment import git_tokens
-from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.primary.coding_environment__primary_adapter__FastAPI_test import (  # noqa: E501
+from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.primary.coding_environment__primary_adapter__repositories_test import (  # noqa: E501
     MONOREPO,
     WS,
     Client,
 )
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.testing import code_iam
 from naas_abi.apps.nexus.apps.api.app.services.iam import container_names, policy_tree
-from naas_abi_core import logger
+from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+    CodingEnvironmentError,
+    WorkspaceNotFoundError,
+)
+from naas_abi_core.services.coding_environment.CodingEnvironmentService import (
+    CodingEnvironmentService,
+)
 from sqlalchemy import select, text, update
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
+from starlette.concurrency import run_in_threadpool
 
 pytestmark = pytest.mark.usefixtures("engine_iam")
 
+ADDRESS = "http://runtime-member-dev:8378"
 MIGRATION = Path(git_tokens.__file__).parents[3] / "migrations" / "0093_coding_git_tokens.sql"
 
 
@@ -51,6 +63,9 @@ class World:
 
         client.http.app.dependency_overrides[get_db] = db  # type: ignore[attr-defined]
 
+    def sessions(self) -> async_sessionmaker:
+        return async_sessionmaker(self.engine, expire_on_commit=False)
+
     def run(self, work):
         async def go():
             async with AsyncSession(self.engine, expire_on_commit=False) as db:
@@ -66,13 +81,46 @@ class World:
 
         return self.run(read)
 
+    def environment(self, *, user_id: str = "member", address: str | None = ADDRESS) -> str:
+        """An environment of ``user_id`` with a clone, and its git token: its id."""
+        repos = self.client.source_control
+        repos.adapter.ensure_user(external_id=user_id, email="m@example.com", username=user_id)
+        minted = repos.adapter.mint_revocable_git_token(user_id=user_id)
+        made = self.client.environments.adapter.provision(
+            user_id=user_id, template_id="tmpl-default", name="dev", params=None
+        )
+
+        async def record(db) -> None:
+            await git_tokens.reserve(db, repos, minted.name, user_id=user_id)
+            db.add(
+                CodingEnvironmentModel(
+                    id=made.id, workspace_id=WS, user_id=user_id, sidecar_base=address
+                )
+            )
+            await git_tokens.remember_for_environment(
+                db, minted.name, user_id=user_id, environment_id=made.id
+            )
+
+        self.run(record)
+        return made.id
+
+    def delete(self, environment_id: str) -> None:
+        """The deletion of the System page, without its confirmation and its audit."""
+        service = CodingEnvironmentService(self.client.environments.adapter)
+
+        async def work() -> None:
+            async with git_tokens.ending(environment_id, service):
+                await run_in_threadpool(service.delete, workspace_id=environment_id)
+
+        asyncio.run(work())
+
     def forge_tokens(self) -> set[str]:
         adapter = self.client.source_control.adapter
         return {name for names in adapter._git_tokens.values() for name in names}  # type: ignore[attr-defined]
 
 
 @pytest.fixture
-def w(tmp_path: Path) -> Iterator[World]:
+def w(tmp_path: Path, monkeypatch) -> Iterator[World]:
     url = f"sqlite+aiosqlite:///{tmp_path / 'nexus.db'}"
 
     async def tables() -> None:
@@ -86,7 +134,9 @@ def w(tmp_path: Path) -> Iterator[World]:
 
     asyncio.run(tables())
     with code_iam() as nexus:
-        yield World(Client(nexus), url)
+        world = World(Client(nexus), url)
+        monkeypatch.setattr(database, "AsyncSessionLocal", world.sessions())
+        yield world
 
 
 def test_the_table_is_the_models(w: World) -> None:
@@ -103,213 +153,61 @@ def test_the_table_is_the_models(w: World) -> None:
 
 
 def test_the_token_of_a_clone_is_in_use_until_its_environment_ends(w: World) -> None:
-    environment = w.client.provision(repo_id=MONOREPO)
+    environment = w.environment()
 
     (row,) = w.rows()
-    assert (row.user_id, row.environment_id, row.expires_at) == (
-        "member",
-        environment["id"],
-        None,
-    )
+    assert (row.user_id, row.environment_id, row.expires_at) == ("member", environment, None)
     assert w.forge_tokens() == {row.name} == w.uses.held_git_tokens()
 
-    gone = w.client.delete(f"/{environment['id']}", params={"workspace_id": WS})
-    assert gone.status_code == 200, gone.text
-    assert w.rows() == [] and w.forge_tokens() == set()
-    assert w.uses.held_git_tokens() == set()
+    w.delete(environment)
 
-
-def test_an_environment_ends_also_when_the_forge_does_not_answer(w: World, monkeypatch) -> None:
-    environment = w.client.provision(repo_id=MONOREPO)
-
-    def fails(**_kwargs):
-        raise ConnectionError("no answer")
-
-    monkeypatch.setattr(w.client.source_control.adapter, "revoke_git_token", fails)
-    gone = w.client.delete(f"/{environment['id']}", params={"workspace_id": WS})
-    assert gone.status_code == 200, gone.text
-    # Nothing uses it now: the engine's sweep revokes it.
-    assert w.uses.held_git_tokens() == set() and len(w.forge_tokens()) == 1
+    assert w.rows() == [] and w.uses.held_git_tokens() == set()
+    # An administrator cannot revoke it: the engine's sweep does, as nothing uses it.
+    assert w.forge_tokens() == {row.name}
 
 
 class _Breaks:
-    """The database stops at the commit number ``at`` of a request."""
+    """The database stops at the commit number ``at`` of a session."""
 
-    def __init__(self, w: World, at: int) -> None:
-        async def db():
-            async with AsyncSession(w.engine, expire_on_commit=False) as session:
-                commit, done = session.commit, 0
+    def __init__(self, w: World, at: int, monkeypatch) -> None:
+        class Session(AsyncSession):
+            done = 0
 
-                async def counted() -> None:
-                    nonlocal done
-                    done += 1
-                    if done >= at:
-                        raise OperationalError("COMMIT", {}, Exception("no answer"))
-                    await commit()
+            async def commit(self) -> None:
+                self.done += 1
+                if self.done >= at:
+                    raise OperationalError("COMMIT", {}, Exception("no answer"))
+                await super().commit()
 
-                session.commit = counted  # type: ignore[method-assign]
-                yield session
-
-        w.client.http.app.dependency_overrides[get_db] = db  # type: ignore[attr-defined]
-
-
-def _provision(w: World):
-    return w.client.post(
-        "",
-        json={
-            "workspace_id": WS,
-            "name": "dev",
-            "template_id": "tmpl-default",
-            "repo_id": MONOREPO,
-        },
-    )
-
-
-def _sandbox(w: World):
-    return w.client.post(
-        "/sandbox/runtime", params={"workspace_id": WS, "repo_id": MONOREPO, "branch": "main"}
-    )
+        self.sessions = async_sessionmaker(w.engine, class_=Session, expire_on_commit=False)
+        monkeypatch.setattr(database, "AsyncSessionLocal", self.sessions)
 
 
 def _environments(w: World) -> list:
     return w.client.environments.adapter.list_all_environments()
 
 
-def test_a_token_that_cannot_be_recorded_starts_nothing(w: World) -> None:
-    _Breaks(w, at=1)
+def test_a_token_that_cannot_be_recorded_is_revoked(w: World, monkeypatch) -> None:
+    broken = _Breaks(w, 1, monkeypatch).sessions
+    repos = w.client.source_control
+    repos.adapter.ensure_user(external_id="member", email="m@e.com", username="member")
+    minted = repos.adapter.mint_revocable_git_token(user_id="member")
+    ended: list[str] = []
+    monkeypatch.setattr(repos, "revoke_git_token", lambda *, name: ended.append(name))
 
-    answer = _provision(w)
-    assert (answer.status_code, "recorded" in answer.text) == (503, True), answer.text
-    runtime = _sandbox(w).json()
-    assert (runtime["ensured"], "recorded" in runtime["detail"]) == (False, True)
+    async def reserve() -> None:
+        async with broken() as db:
+            await git_tokens.reserve(db, repos, minted.name, user_id="member")
 
-    assert _environments(w) == []
-    assert w.rows() == [] and w.forge_tokens() == set()
-
-
-@pytest.mark.parametrize("start", [_provision, _sandbox])
-def test_a_clone_keeps_its_token_when_its_environment_is_not_recorded(w: World, start) -> None:
-    _Breaks(w, at=2)  # the name is saved, then the environment's row is not
-
-    assert start(w).status_code == 200
-
-    assert len(_environments(w)) == 1
-    (row,) = w.rows()
-    assert row.environment_id is None
-    assert w.uses.held_git_tokens() == {row.name} == w.forge_tokens()
-
-
-@pytest.mark.parametrize("start", [_provision, _sandbox])
-def test_the_log_has_no_secret_when_an_environment_is_not_recorded(
-    w: World, start, monkeypatch
-) -> None:
-    made: list[str] = []
-    token_hex = secrets.token_hex
-
-    def noted(size: int | None = None) -> str:
-        made.append(token_hex(size))
-        return made[-1]
-
-    monkeypatch.setattr(secrets, "token_hex", noted)
-
-    async def refuse(db) -> None:
-        await db.execute(
-            text(
-                "CREATE TRIGGER refuse BEFORE INSERT ON coding_environments "
-                "BEGIN SELECT RAISE(ABORT, 'disk full'); END"
-            )
-        )
-
-    w.run(refuse)
-    lines: list[str] = []
-    sink = logger.add(lambda line: lines.append(str(line)), level="DEBUG", diagnose=False)
-    try:
-        assert start(w).status_code == 200
-    finally:
-        logger.remove(sink)
-
-    log = "\n".join(lines)
-    assert "was made, but not recorded: IntegrityError" in log
-    assert made and not any(secret in log for secret in made)
-
-
-@pytest.mark.parametrize("start", [_provision, _sandbox])
-def test_an_environment_that_does_not_start_ends_its_token(w: World, start, monkeypatch) -> None:
-    from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
-        ProvisionFailedError,
-    )
-
-    seen: list[set[str]] = []
-
-    def fails(**_kwargs):
-        seen.append(w.uses.held_git_tokens())  # in use before anything clones
-        raise ProvisionFailedError("no place")
-
-    monkeypatch.setattr(w.client.environments.adapter, "provision", fails)
-    start(w)
-
-    assert len(seen) == 1 and len(seen[0]) == 1
-    assert w.rows() == [] and w.forge_tokens() == set()
-
-
-def test_the_name_is_tied_to_the_sandbox_runtime(w: World) -> None:
-    runtime = _sandbox(w).json()
-    (row,) = w.rows()
-    assert (row.environment_id, row.expires_at) == (runtime["environment_id"], None)
-
-
-@pytest.mark.parametrize("start", [_provision, _sandbox])
-def test_an_environment_opened_again_keeps_its_one_token(w: World, start) -> None:
-    first = start(w)
-    names = w.forge_tokens()
-
-    for _again in range(3):
-        assert start(w).status_code == first.status_code == 200
-
-    assert len(_environments(w)) == 1
-    assert w.forge_tokens() == names == w.uses.held_git_tokens()
-    (row,) = w.rows()
-    assert (row.name, row.expires_at) == (*names, None)
-
-
-def test_an_environment_without_a_row_gets_one_when_it_is_opened_again(w: World) -> None:
-    _Breaks(w, at=2)
-    _sandbox(w)
-    (kept,) = w.forge_tokens()
-    World.__init__(w, w.client, w.url)  # the database answers again
-
-    runtime = _sandbox(w).json()
-
-    async def environments(db):
-        return list((await db.scalars(select(CodingEnvironmentModel.id))).all())
-
-    assert w.run(environments) == [runtime["environment_id"]]
-    # The first token is in the clone, and Nexus does not know that: it keeps its end.
-    assert w.forge_tokens() == {kept} == w.uses.held_git_tokens()
-
-
-@pytest.mark.parametrize("start", [_provision, _sandbox])
-def test_a_backend_that_clones_no_url_gets_no_token(w: World, start, monkeypatch) -> None:
-    given: list[dict] = []
-    real = w.client.environments.adapter.provision
-
-    def provision(**kwargs):
-        given.append(kwargs["params"])
-        return real(**kwargs)
-
-    monkeypatch.setattr(w.client.environments.adapter, "provision", provision)
-    monkeypatch.setattr(w.client.environments, "clones_from_params", lambda: False)
-
-    assert start(w).status_code == 200
-
-    assert len(given) == 1 and "repo_url" not in given[0]
-    assert w.rows() == [] and w.forge_tokens() == set()
+    with pytest.raises(git_tokens.TokenNotRecorded):
+        asyncio.run(reserve())
+    assert w.rows() == [] and ended == [minted.name]
 
 
 def test_no_transaction_is_open_while_the_backend_deletes(w: World, monkeypatch) -> None:
     """Another connection writes at that time, and the tokens have an end by then:
     what stops here leaves none in use for ever."""
-    environment = w.client.provision(repo_id=MONOREPO)
+    environment = w.environment()
     adapter = w.client.environments.adapter
     real, seen = adapter.delete, []
 
@@ -324,29 +222,25 @@ def test_no_transaction_is_open_while_the_backend_deletes(w: World, monkeypatch)
         real(**kwargs)
 
     monkeypatch.setattr(adapter, "delete", delete)
-    gone = w.client.delete(f"/{environment['id']}", params={"workspace_id": WS})
+    w.delete(environment)
 
-    assert gone.status_code == 200, gone.text
     assert seen == [True]
-    assert w.rows() == [] and w.forge_tokens() == set()
+    assert w.rows() == []
 
 
-def test_a_deletion_that_the_database_does_not_finish_leaves_an_end(w: World) -> None:
-    environment = w.client.provision(repo_id=MONOREPO)
-    _Breaks(w, at=2)
+def test_a_deletion_that_the_database_does_not_finish_leaves_an_end(w: World, monkeypatch) -> None:
+    environment = w.environment()
+    _Breaks(w, 2, monkeypatch)
 
     with pytest.raises(OperationalError):
-        w.client.delete(f"/{environment['id']}", params={"workspace_id": WS})
+        w.delete(environment)
 
     assert _environments(w) == []
     (row,) = w.rows()
     assert row.expires_at is not None
 
 
-@pytest.mark.parametrize("gone_before", [False, True])
-def test_the_key_of_the_agent_ends_with_the_environment(
-    w: World, monkeypatch, gone_before: bool
-) -> None:
+def _ended_keys(monkeypatch) -> list[tuple[str, str | None]]:
     ended: list[tuple[str, str | None]] = []
 
     async def revoke(user_id: str, sidecar_base: str | None) -> int:
@@ -354,21 +248,27 @@ def test_the_key_of_the_agent_ends_with_the_environment(
         return 1
 
     monkeypatch.setattr(git_tokens.agent_credentials, "arevoke_agent_keys", revoke)
-    environment = w.client.provision(repo_id=MONOREPO)
+    return ended
 
-    async def base(db):
-        return await db.scalar(select(CodingEnvironmentModel.sidecar_base))
 
-    sidecar = w.run(base)
+@pytest.mark.parametrize("gone_before", [False, True])
+def test_the_key_of_the_agent_ends_with_the_environment(
+    w: World, monkeypatch, gone_before: bool
+) -> None:
+    ended = _ended_keys(monkeypatch)
+    environment = w.environment()
+
     if gone_before:
-        w.client.environments.adapter.delete(workspace_id=environment["id"])
+        w.client.environments.adapter.delete(workspace_id=environment)
+        with pytest.raises(WorkspaceNotFoundError):
+            w.delete(environment)
+    else:
+        w.delete(environment)
 
-    w.client.delete(f"/{environment['id']}", params={"workspace_id": WS})
-
-    assert sidecar and ended == [("member", sidecar)]
+    assert w.rows() == [] and ended == [("member", ADDRESS)]
 
 
-@pytest.mark.parametrize("address", ["http://coder-member-dev:8378", None])
+@pytest.mark.parametrize("address", [ADDRESS, None])
 @pytest.mark.parametrize(
     ("other_of", "ends"), [("member", False), ("other", True)], ids=["same person", "another"]
 )
@@ -376,17 +276,10 @@ def test_a_key_that_another_environment_has_too_stays(
     w: World, monkeypatch, address: str | None, other_of: str, ends: bool
 ) -> None:
     """The environment was made again with the same name: the same address, the same key."""
-    ended: list[str | None] = []
-
-    async def revoke(_user_id: str, sidecar_base: str | None) -> int:
-        ended.append(sidecar_base)
-        return 1
-
-    monkeypatch.setattr(git_tokens.agent_credentials, "arevoke_agent_keys", revoke)
-    environment = w.client.provision(repo_id=MONOREPO)
+    ended = _ended_keys(monkeypatch)
+    environment = w.environment(address=address)
 
     async def made_again(db) -> None:
-        await db.execute(update(CodingEnvironmentModel).values(sidecar_base=address))
         db.add(
             CodingEnvironmentModel(
                 id="again", workspace_id=WS, user_id=other_of, sidecar_base=address
@@ -394,64 +287,21 @@ def test_a_key_that_another_environment_has_too_stays(
         )
 
     w.run(made_again)
-    w.client.environments.adapter.delete(workspace_id=environment["id"])
-    w.client.delete(f"/{environment['id']}", params={"workspace_id": WS})
+    w.delete(environment)
 
-    assert w.rows() == [] and ended == ([address] if ends else [])
-
-
-@pytest.mark.parametrize("start", [_provision, _sandbox])
-def test_no_token_is_minted_when_the_environments_are_not_listed(
-    w: World, start, monkeypatch
-) -> None:
-    from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
-        CodingEnvironmentError,
-    )
-
-    def fails(**_kwargs):
-        raise CodingEnvironmentError("no answer")
-
-    monkeypatch.setattr(w.client.environments.adapter, "list_environments", fails)
-    answer = start(w)
-    assert answer.status_code == 502 or not answer.json()["ensured"], answer.text
-    assert w.rows() == [] and w.forge_tokens() == set()
+    assert w.rows() == [] and ended == ([("member", address)] if ends else [])
 
 
 def test_a_deletion_that_fails_keeps_the_token_in_use(w: World, monkeypatch) -> None:
-    from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
-        CodingEnvironmentError,
-    )
-
-    environment = w.client.provision(repo_id=MONOREPO)
+    environment = w.environment()
 
     def fails(**_kwargs):
         raise CodingEnvironmentError("no answer")
 
     monkeypatch.setattr(w.client.environments.adapter, "delete", fails)
-    answer = w.client.delete(f"/{environment['id']}", params={"workspace_id": WS})
-    assert answer.status_code == 502, answer.text
+    with pytest.raises(CodingEnvironmentError):
+        w.delete(environment)
     assert w.uses.held_git_tokens() == w.forge_tokens() and len(w.forge_tokens()) == 1
-    assert [row.expires_at for row in w.rows()] == [None]
-
-
-def test_an_environment_that_is_gone_already_is_forgotten(w: World) -> None:
-    environment = w.client.provision(repo_id=MONOREPO)
-    w.client.environments.adapter.delete(workspace_id=environment["id"])
-
-    answer = w.client.delete(f"/{environment['id']}", params={"workspace_id": WS})
-
-    assert answer.status_code == 404, answer.text
-    assert w.rows() == [] and w.forge_tokens() == set()
-
-
-def test_the_environment_of_someone_else_is_not_forgotten(w: World) -> None:
-    environment = w.client.provision(repo_id=MONOREPO)
-    names = w.forge_tokens()
-
-    answer = w.client.as_user("other").delete(f"/{environment['id']}", params={"workspace_id": WS})
-
-    assert answer.status_code in (403, 404), answer.text
-    assert w.uses.held_git_tokens() == names == w.forge_tokens()
     assert [row.expires_at for row in w.rows()] == [None]
 
 
@@ -461,7 +311,6 @@ def test_the_deletion_by_an_administrator_ends_the_use(
 ) -> None:
     """The System page: the administrator cannot revoke the owner's token, and the
     engine's sweep does, as nothing uses it."""
-    from naas_abi.apps.nexus.apps.api.app.core import database
     from naas_abi.apps.nexus.apps.api.app.services.sysadmin import factory
     from naas_abi.apps.nexus.apps.api.app.services.sysadmin.adapters.secondary.coding_environment_resources import (  # noqa: E501
         CodingEnvironmentResources,
@@ -474,18 +323,9 @@ def test_the_deletion_by_an_administrator_ends_the_use(
     from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources_service import (
         ResourceAdminService,
     )
-    from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
-        CodingEnvironmentError,
-        WorkspaceNotFoundError,
-    )
-    from naas_abi_core.services.coding_environment.CodingEnvironmentService import (
-        CodingEnvironmentService,
-    )
-    from sqlalchemy.ext.asyncio import async_sessionmaker
 
-    environment = w.client.provision(repo_id=MONOREPO)
+    environment = w.environment()
     names = w.forge_tokens()
-    monkeypatch.setattr(database, "AsyncSessionLocal", async_sessionmaker(w.engine))
     adapter = w.client.environments.adapter
     service = CodingEnvironmentService(adapter)
     services = SimpleNamespace(coding_environment=service)
@@ -500,7 +340,7 @@ def test_the_deletion_by_an_administrator_ends_the_use(
             audited.append((record.phase, record.error))
 
     admin = ResourceAdminService({"coding_environment": resources}, Audit())  # type: ignore[arg-type]
-    name = f"environments/{environment['id']}"
+    name = f"environments/{environment}"
 
     def delete(confirm: str = name) -> None:
         asyncio.run(admin.delete("admin", "coding_environment", name, confirm=confirm))
@@ -533,7 +373,7 @@ def test_the_deletion_by_an_administrator_ends_the_use(
         assert len(_environments(w)) == 1
 
     if gone_before:
-        adapter.delete(workspace_id=environment["id"])
+        adapter.delete(workspace_id=environment)
     with pytest.raises(ConfirmationRequired):
         delete(confirm="environments/other")
     assert w.uses.held_git_tokens() == names

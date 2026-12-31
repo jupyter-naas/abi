@@ -2,7 +2,9 @@
 
 ## Purpose
 
-Provision and manage coding workspaces through interchangeable providers.
+Provision and manage environments through interchangeable providers: the sandboxes of
+the agent sessions (OpenShell), and the runtimes of Documents and Sheets. Code of Nexus
+starts none: its pages read the forge (`source_control`).
 
 ## Files
 
@@ -44,7 +46,7 @@ reaches it only through its owner, as `environment/${principal.id}/*`.
 | Level | Action: resource (NATS subject: the operation under `abi.svc.coding_environment.v1.`) |
 |---|---|
 | list | `ListTemplates`: each `template`; `ListEnvironments`: each `environment` of the user |
-| read | `GetStatus`, `GetLogs`: `environment` |
+| read | `GetStatus`, `GetLogs` (deprecated: nothing calls it): `environment` |
 | write | `GetAccess` (returns a credential), `Start`, `Stop`, `Delete`: `environment`; `Provision`: `environment/<the call's user>/-` (creates); `Exec` (`open_process`, `credential_placeholder`, `set_git_identity`), `GrantSecret` (`grant_secret`, with `secret:Use` on the key; `grant_credential`, `grant_login` (to a sandbox of the login's owner only), `rotate_credential`, `revoke_credential`, `credential_grants`): `environment`, in process only (no NATS subject) |
 | admin | `ListAllEnvironments`: each `environment`; `EnsureUser`: `coder_user/<principal id>` |
 

@@ -223,9 +223,9 @@ deployment.
 
 Decision:
 
-- **No agent runs code or commands on the engine host.** Code runs in the caller's
-  coding workspace, through the default workspace tools (`write_file`, `run_terminal`),
-  which act only on the workspace bound to the request (Bodo). An agent whose tools
+- **No agent runs code or commands on the engine host.** Code runs in the
+  sandbox of an agent session, or on the user's computer: an agent of the chat gives
+  the script (Bodo). An agent whose tools
   act on the engine's own working directory (the git module's `GitAgent` and
   `PullRequestDescriptionAgent`) names a module flag in `enabled_by`
   (`single_user_development`): it is a module agent, and carries those tools, only

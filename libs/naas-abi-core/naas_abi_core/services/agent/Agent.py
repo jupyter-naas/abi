@@ -69,7 +69,6 @@ from naas_abi_core.services.agent.context import (
     agent_chat_id,
     agent_container,
     agent_user_id,
-    coder_workspace_base,
     documents_step_limit_message,
     documents_turn_active,
     slides_step_limit_message,
@@ -99,7 +98,6 @@ from sse_starlette.sse import EventSourceResponse
 
 from .tools.default_tools import default_tools
 from .tools.utils import can_bind_tools
-from .tools.workspace_tools import REQUIRES_WORKSPACE_KEY
 
 cache = CacheFactory.CacheFS_find_storage(subpath="agent")
 
@@ -202,14 +200,12 @@ def _friendly_model_invoke_error(exc: BaseException) -> str:
         if slides_turn_active():
             return (
                 "This deck is too large to load in one read. "
-                "Use read_deck for its outline and read_slide for one slide; "
-                "do not read_file its files."
+                "Use read_deck for its outline and read_slide for one slide."
             )
         if documents_turn_active():
             return (
                 "This document is too large to load in one read. "
-                "Use list_document_sections and write_document_sections; "
-                "do not read_file the whole document.html."
+                "Use list_document_sections and write_document_sections."
             )
         return (
             "This request exceeded the model's context window. "
@@ -220,13 +216,10 @@ def _friendly_model_invoke_error(exc: BaseException) -> str:
             return (
                 "The model timed out on this step. Use apply_documents_template "
                 "for a theme or template, or apply_document_commands to fill "
-                "the open template. Do not read_file document.html."
+                "the open template."
             )
         if slides_turn_active():
-            return (
-                "The model timed out on this step. Write a few slides, then stop. "
-                "Do not read_file the whole deck.html."
-            )
+            return "The model timed out on this step. Write a few slides, then stop."
         return "The model timed out. Try a smaller request."
     if (
         "error code:" in lowered
@@ -733,12 +726,6 @@ class Agent(Expose):
         | Sequence[BaseMessage | list[str] | tuple[str, str] | str | dict[str, Any]],
         BaseMessage,
     ]
-    _chat_model_without_workspace_tools: Runnable[
-        Any
-        | str
-        | Sequence[BaseMessage | list[str] | tuple[str, str] | str | dict[str, Any]],
-        BaseMessage,
-    ]
     _tools: list[Tool | BaseTool | Agent]
     _original_tools: list[Tool | BaseTool | Agent]
     _tools_by_name: dict[str, Tool | BaseTool]
@@ -1051,14 +1038,6 @@ class Agent(Expose):
         return tool
 
     @staticmethod
-    def _requires_workspace(tool: Tool | BaseTool | dict) -> bool:
-        """A tool is workspace-gated when its metadata declares it. Such tools
-        are only exposed to the model when a coding workspace is bound to the
-        current request."""
-        metadata = getattr(tool, "metadata", None)
-        return bool(metadata and metadata.get(REQUIRES_WORKSPACE_KEY))
-
-    @staticmethod
     def validate_agent_name(agent: Agent) -> Agent:
         agent._name = Agent.validate_name(agent.name)
         return agent
@@ -1116,14 +1095,8 @@ class Agent(Expose):
 
     def _bind_chat_models(self) -> None:
         """Bind the chat model to this agent's tools (its structured tools, its
-        sub-agents' handoffs, its native tools), with and without the tools a
-        coding workspace gates."""
+        sub-agents' handoffs, its native tools)."""
         self._chat_model_with_tools = self._chat_model
-        # Variant bound WITHOUT context-gated tools (e.g. coding-workspace tools),
-        # used when the current request is not tied to a workspace so the model
-        # never sees tools it cannot use. Falls back to the full model when there
-        # are no gated tools to strip.
-        self._chat_model_without_workspace_tools = self._chat_model
         if self._tools or self._native_tools:
             tools_to_bind: list[Tool | BaseTool | dict] = []
             tools_to_bind.extend(self._structured_tools)
@@ -1132,19 +1105,12 @@ class Agent(Expose):
             # Test if the chat model can bind tools by trying with a default tool first
             if can_bind_tools(self._chat_model):
                 self._chat_model_with_tools = self._chat_model.bind_tools(tools_to_bind)
-                gated = [t for t in tools_to_bind if not Agent._requires_workspace(t)]
-                self._chat_model_without_workspace_tools = (
-                    self._chat_model.bind_tools(gated)
-                    if len(gated) != len(tools_to_bind)
-                    else self._chat_model_with_tools
-                )
             else:
                 logger.warning(
                     f"Chat model {type(self._chat_model).__name__} does not support tool calling. Tools will not be available for agent '{self._name}'."
                 )
                 # Keep the original model without tools
                 self._chat_model_with_tools = self._chat_model
-                self._chat_model_without_workspace_tools = self._chat_model
 
     def build_graph(self, patcher: Callable | None = None):
         graph = StateGraph(ABIAgentState)
@@ -2143,14 +2109,7 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
         messages = compact_old_tool_messages(messages)
         logger.debug(f"Messages before calling model: {messages}")
 
-        # Calling model. Only expose workspace-gated tools when a coding
-        # workspace is bound to this request; otherwise the model never sees
-        # tools it cannot use.
-        chat_model = (
-            self._chat_model_with_tools
-            if coder_workspace_base.get()
-            else self._chat_model_without_workspace_tools
-        )
+        chat_model = self._chat_model_with_tools
         try:
             if documents_turn_active() or slides_turn_active():
                 response = _invoke_office_chat_model(chat_model, messages)
@@ -3130,9 +3089,6 @@ Reformat the input into clean, readable Markdown. Preserve all meaning and detai
 
         clone._chat_model = self._chat_model
         clone._chat_model_with_tools = self._chat_model_with_tools
-        clone._chat_model_without_workspace_tools = (
-            self._chat_model_without_workspace_tools
-        )
         clone._chat_model_output_version = getattr(
             self, "_chat_model_output_version", None
         )

@@ -563,28 +563,6 @@ async def stream_chat_response(
                         coding_active_repo.set(repo_id)
                         if branch:
                             coding_active_branch.set(branch)
-                        if request.workspace_id:
-                            try:
-                                from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.primary.coding_environment__primary_adapter__FastAPI import (
-                                    lookup_code_bindings,
-                                )
-
-                                ws_base, ws_secret, _env_id = await lookup_code_bindings(
-                                    db,
-                                    workspace_id=str(request.workspace_id),
-                                    user_id=str(current_user.id),
-                                    repo_id=repo_id,
-                                    branch=branch or "main",
-                                )
-                                if ws_base and ws_secret:
-                                    coder_workspace_base.set(ws_base)
-                                    coder_workspace_secret.set(ws_secret)
-                            except Exception:
-                                logger.warning(
-                                    "Failed to bind coding runtime for %s",
-                                    repo_id,
-                                    exc_info=True,
-                                )
 
                 provider_messages = await build_provider_messages_with_agents(
                     request=request,

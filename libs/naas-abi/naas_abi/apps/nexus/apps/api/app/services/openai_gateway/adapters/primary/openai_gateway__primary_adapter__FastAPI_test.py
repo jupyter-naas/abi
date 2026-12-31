@@ -43,8 +43,6 @@ def _client(monkeypatch: pytest.MonkeyPatch, user_id: str = "admin") -> TestClie
         model: str,
         messages: object,
         thread_id: str,
-        ws_base: str | None = None,
-        ws_secret: str | None = None,
         user_context_preamble: str | None = None,
         allowed: frozenset[str] | None = None,
         processes: frozenset[tuple[str, str, str]] | None = None,

@@ -1,9 +1,8 @@
 """The agent's prompt and its actual tool surface must agree.
 
-``Agent`` injects five default tools (get_time_date, write_file, read_file,
-list_dir, run_terminal) unless told not to, and declaring ``tools = []`` does
-not stop it. This agent's prompt claims no tools and no network access, and
-``run_terminal`` made that claim wrong outright in a coding workspace.
+``Agent`` injects its default tools (get_time_date) unless told not to, and
+declaring ``tools = []`` does not stop it. This agent's prompt claims no tools
+and no network access.
 
 Builds the agent for real rather than inspecting its source, so the assertion
 is about behaviour and survives a refactor of how the flag is passed.
@@ -52,22 +51,12 @@ def _loaded_module():
 
 
 def test_agent_binds_no_tools_at_runtime() -> None:
-    """`tools = []` is not enough — the framework injects five by default."""
+    """`tools = []` is not enough — the framework injects its default tools."""
     _loaded_module()
     agent = OllamaAgent.New()
 
     bound = [getattr(tool, "name", str(tool)) for tool in agent._tools]
     assert bound == [], f"prompt claims no tools, but these are bound: {bound}"
-
-
-def test_run_terminal_is_not_among_them() -> None:
-    """The one that makes the privacy claim actively wrong."""
-    _loaded_module()
-    agent = OllamaAgent.New()
-
-    assert not any(
-        getattr(tool, "name", "") == "run_terminal" for tool in agent._tools
-    )
 
 
 def test_prompt_claims_no_tools() -> None:
