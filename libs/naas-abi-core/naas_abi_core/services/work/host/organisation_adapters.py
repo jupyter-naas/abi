@@ -64,6 +64,9 @@ from naas_abi_core.services.work.coordinators.domain.proposal_models import (
 from naas_abi_core.services.work.coordinators.domain.quiet_models import QuietTask
 from naas_abi_core.services.work.coordinators.domain.request_models import (
     RequestTask,
+    Step,
+    StepKind,
+    step_rights,
 )
 from naas_abi_core.services.work.coordinators.ports import ActionRights
 from naas_abi_core.services.work.host.composition import WorkspaceWork
@@ -361,7 +364,8 @@ class CheckedTaskAgents(OrganisationTaskAgents):
         *,
         audit: Callable[[str, dict[str, Any]], None] | None = None,
     ) -> None:
-        """`audit(operation, ids)`: the audit event of each write once done (`coordinator_<write>`)."""
+        """`audit(operation, ids)`: the audit event of each write once done (`coordinator_<write>`). Not of a start or a
+        resume: the run service records those once the agent runs (`RunService._audited`)."""
         super().__init__(scope, sessions)
         self._rights = rights
         self._audit_event = audit
@@ -402,12 +406,10 @@ class CheckedTaskAgents(OrganisationTaskAgents):
     async def restart(self, task_id: int, agent: str) -> None:
         await self._check("StartRun", f"start an agent on #{task_id}", task_id=task_id)
         await super().restart(task_id, agent)
-        await self._audit("restart", task=task_id)
 
     async def resume(self, task_id: int, run_id: str) -> None:
         await self._check("StartRun", f"resume an agent of #{task_id}", task_id=task_id)
         await super().resume(task_id, run_id)
-        await self._audit("resume", task=task_id, run=run_id)
 
     async def note(self, task_id: int, author: str, body: str) -> None:
         await self._check("AddNote", f"add a note to #{task_id}", task_id=task_id)
@@ -503,9 +505,13 @@ class OrganisationRequestTasks:
         self,
         scope: Scope,
         merge_rights: Callable[[str | None, int | None], str | None] | None = None,
+        *,
+        audit: Audit | None = None,
     ) -> None:
+        """`audit(operation, ids)`: the audit event of each step once done (`request_<step>`), in its approver's call."""
         self._scope = scope
         self._merge_rights = merge_rights
+        self._audit = audit
 
     async def _of(self, task_id: int) -> BoardRequestTasks:
         work = await self._scope.of_task(task_id)
@@ -537,6 +543,7 @@ class OrganisationRequestTasks:
         by: Actor | None = None,
     ) -> None:
         await (await self._of(task_id)).land(task_id, expect, unchanged_since, by)
+        await _audited(self._audit, "request_land", {"task": task_id})
 
     async def move(
         self,
@@ -546,8 +553,20 @@ class OrganisationRequestTasks:
         unchanged_since: datetime | None,
         by: Actor | None = None,
     ) -> None:
-        await (await self._of(task_id)).move(
-            task_id, column, expect, unchanged_since, by
+        tasks = await self._of(task_id)
+        # Read before the move, which only takes place from `expect`.
+        before = await tasks.task(task_id)
+        await tasks.move(task_id, column, expect, unchanged_since, by)
+        await _audited(
+            self._audit,
+            "request_move",
+            {
+                "task": task_id,
+                "source": expect,
+                "target": column,
+                "approves": approve_right(column)
+                in step_rights(Step(StepKind.MOVE, column), expect, before),
+            },
         )
 
     async def lift_hold(
@@ -558,6 +577,7 @@ class OrganisationRequestTasks:
         by: Actor | None = None,
     ) -> None:
         await (await self._of(task_id)).lift_hold(task_id, expect, unchanged_since, by)
+        await _audited(self._audit, "request_lift_hold", {"task": task_id})
 
     async def choose_landing(
         self,
@@ -570,6 +590,7 @@ class OrganisationRequestTasks:
         await (await self._of(task_id)).choose_landing(
             task_id, lands, expect, unchanged_since, by
         )
+        await _audited(self._audit, "request_choose_landing", {"task": task_id})
 
     async def note(self, task_id: int, body: str) -> None:
         await (await self._of(task_id)).note(task_id, body)

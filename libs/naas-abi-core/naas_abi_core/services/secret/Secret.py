@@ -181,8 +181,9 @@ class Secret(ServiceBase, ISecretService):
         order given: those the first-party account and the user it acts for
         may ``Use``, and that hold a value. No value leaves the service: the
         caller learns only which keys it may hand on (``agent_session`` records
-        them before a sandbox gets them). Any other actor, or a call for no
-        user, gets none."""
+        them before a sandbox gets them). It asks, and uses nothing: IAM logs
+        neither a use nor a refusal (``use`` does, for the key it is asked
+        for). Any other actor, or a call for no user, gets none."""
         wanted = tuple(dict.fromkeys(_strings(keys, "keys")))
         if self.__use_in is not None:
             return self.__use_in.usable(wanted)
@@ -193,9 +194,7 @@ class Secret(ServiceBase, ISecretService):
         for key in wanted:
             if not SECRET_KEY_PATTERN.fullmatch(key):
                 continue
-            try:
-                self._guard.require("Use", SECRET, key, not_found=_Invisible)
-            except (_Invisible, PermissionDeniedError):
+            if not self._guard.allowed("Use", SECRET, key):
                 continue
             if any(adapter.get(key, None) is not None for adapter in self.__adapters):
                 usable.append(key)

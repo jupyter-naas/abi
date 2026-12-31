@@ -132,6 +132,15 @@ def test_a_member_s_move_over_the_gate_goes_to_the_admins_and_runs_as_the_approv
         settled = world.work.approve_coordinator_request(WS, request)
     assert (settled.state, settled.settled_by) == ("approved", world.people["ada"].id)
     assert _stage(world, task) == "done"
+    # The move and its approval are recorded with the approval of the request, as Ada's.
+    assert [
+        (type(e).__name__, e.operation, e.user, e.source, e.target)
+        for e in world.audit
+        if e.task_id == str(task.id) and e.operation == "request_move"
+    ] == [
+        ("WorkTaskMoved", "request_move", world.people["ada"].id, "qa", "done"),
+        ("WorkStageApproved", "request_move", world.people["ada"].id, "qa", "done"),
+    ]
     for who in ("mia", "ada"):
         _closed(world, who, keyed)
 

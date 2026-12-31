@@ -2330,8 +2330,11 @@ class AcpRunner:
                 )
             return {}
         # First what its owner may use (no value read), then the record, then the
-        # delivery: a restart in the middle never loses a key that was sent.
-        usable = await asyncio.to_thread(self.credentials.usable, live.session, profile)
+        # delivery: a restart in the middle never loses a key that was sent. On a
+        # login, nothing asks for the organisation's key that it replaces.
+        usable = await asyncio.to_thread(
+            self.credentials.usable, live.session, self._asked_of(live, profile)
+        )
         if credential is None or not credential.is_login:
             # Before the call: a launch that fails after a grant is revoked too.
             live.credentials_given = True
@@ -2358,6 +2361,23 @@ class AcpRunner:
             del grant  # the token: no reference stays in this frame
         await asyncio.to_thread(chooser.used, credential, session)
         return env
+
+    @staticmethod
+    def _asked_of(live: _Live, profile: Profile) -> Profile:
+        """``profile`` with the slots whose keys this start may give: on a
+        login, without the one the login replaces. A session stored before its
+        keys were recorded may have got that key at an earlier start: all."""
+        login = live.credential.login if live.credential is not None else None
+        if login is None or live.session.keys_given is None:
+            return profile
+        replaced = {
+            replaces
+            for kind, _env, _provider, replaces in profile.logins
+            if kind == login.kind
+        }
+        return replace(
+            profile, secrets=tuple(s for s in profile.secrets if s[0] not in replaced)
+        )
 
     def _no_key(
         self, session: Session, profile: Profile, key: str

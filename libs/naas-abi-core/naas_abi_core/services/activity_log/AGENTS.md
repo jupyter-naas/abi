@@ -159,6 +159,12 @@ Levels: `ListActors` list; `Query`, `QueryStream` read; `Record` write;
   call's user, else the calling service account's name (`call_actor()`). The
   recorded event's `actor_id` is overwritten with it. An anonymous call records
   nothing.
+- **What the engine does for a person is recorded by the engine's own right**
+  (`engine` with `on_behalf_of`), in the person's log: the call goes as the
+  engine alone, as a `record_many` of one event. So the log also says what
+  happened to a person who left, is suspended or is deleted, whose own actor is
+  not found to them, and for whom IAM gives no key to another process. Tests:
+  `ActivityLogService_removed_person_test.py`.
 - **For `record_many`, each event keeps its `actor_id`**, and the caller needs
   `Record` on each actor the batch names (checked once per actor per batch). A
   user (or `api` acting for one) holds it only on their own actor through

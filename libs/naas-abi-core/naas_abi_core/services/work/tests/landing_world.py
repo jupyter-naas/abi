@@ -616,12 +616,14 @@ def landing_world(
         idle_check_seconds=0, idle_stop_seconds=600, max_live_agents=16
     ),
     logins: bool = False,
+    events: Any = None,
 ) -> Iterator[World]:
     """The world on `sc` (its forges unbound to IAM yet), with `forge` beside it. `given`: the secrets (name to value)
     that the agents' profile names, in a secret service on the same IAM: each agent gets those its person may `Use`,
     and the landing scans as `WorkService.landing_binding` binds it. None: no secret, and a scan that finds none.
-    `settings`: the agents' runner's, with how many may be live. `logins`: the agents run on the organisation's key, or on
-    a login of their person's own."""
+    `settings`: the agents' runner's, with how many may be live. `logins`: the agents run on the organisation's key
+    (`own_logins.ORG_KEY`, which `given` may hold), or on a login of their person's own. `events`: the event service that
+    the audit events go to."""
     iam = IAMService(IAMStoreMemory())
     iam.bootstrap()
     for catalog in (
@@ -640,11 +642,13 @@ def landing_world(
     sc.set_services(IEngine.Services(iam=iam))
 
     profile, services = FAKE, {}
+    if events is not None:
+        services["events"] = events
     credentials = None
     if given is not None:
         values = MemorySecrets()
         values.values.update(given)
-        services = {"secret": wire(Secret([values]), iam)}
+        services["secret"] = wire(Secret([values]), iam)
         credentials = Delivery(services["secret"])
         profile = dataclasses.replace(
             FAKE,
@@ -658,7 +662,9 @@ def landing_world(
     clock = FakeClock(datetime.now(UTC))
     runs_on: dict[str, Any] = {"profiles": (profile,), "credentials": credentials}
     if logins:
-        runs_on = {"profiles": login_catalog(profile), **login_services(clock.now)}
+        runs_on = {"profiles": login_catalog(FAKE), **login_services(clock.now)}
+        if credentials is not None:
+            runs_on["credentials"] = credentials
     agent = build(
         tmp_path,
         sandboxes=sandboxes,

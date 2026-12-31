@@ -653,9 +653,13 @@ detaches and deletes the MCP provider and the secrets' grants.
 
 **The grants are read from the sandbox** (`coding_environment.credential_grants`:
 its providers of kind `grant`), never kept in memory: `rotate` finds the MCP
-provider there, and `revoke` takes each grant there: for the session's owner
-first, then, when the owner lost the right (denied, or a sandbox that they do
-not see any more), as the engine alone, as for the delete of a sandbox. So an
+provider there, and `revoke` takes each grant there: for the session's owner,
+or, when the owner lost the right (denied, a sandbox that they do not see any
+more, or a person for whom IAM gives no key: suspended or deleted), as the
+engine alone, as for the delete of a sandbox. Whether the owner may is asked
+first (`coding_environment.may`), never tried: the action log has no refusal of
+a person who did nothing. A sandbox that is gone holds nothing: that is no
+failed revocation, and a provider that it left at the gateway goes too. So an
 idle stop leaves no key and no login in the sandbox of a person who lost the
 right, and they have ABI's tools again at their first answer with the right
 back. The engine that takes the lease after a crash revokes the grants of each
