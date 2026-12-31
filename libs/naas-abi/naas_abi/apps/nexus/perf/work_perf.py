@@ -1405,6 +1405,9 @@ def main(argv: list[str] | None = None) -> int:
     except PerfError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    except httpx.TransportError as exc:
+        print(f"error: the API does not answer: {type(exc).__name__}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

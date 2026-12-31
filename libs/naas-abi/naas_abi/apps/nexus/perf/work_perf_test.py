@@ -367,3 +367,13 @@ def test_the_pace_of_the_people_is_an_option():
     assert work.seconds_between("30") == [30, 30]
     with pytest.raises(SystemExit):
         work.parser().parse_args(["load", "--think", "9-3"])
+
+
+def test_an_api_that_does_not_answer_is_one_line_not_a_trace(monkeypatch, capsys):
+    async def away(args):
+        raise httpx.ConnectError("All connection attempts failed")
+
+    monkeypatch.setattr(work, "command", away)
+
+    assert work.main(["load"]) == 2
+    assert capsys.readouterr().err == "error: the API does not answer: ConnectError\n"
