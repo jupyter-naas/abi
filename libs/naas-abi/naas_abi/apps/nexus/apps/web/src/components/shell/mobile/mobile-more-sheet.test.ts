@@ -105,7 +105,8 @@ describe('the phone More sheet', () => {
   it('leaves out the features that are desktop-only on a phone (D1)', async () => {
     inWorkspace({ code: true });
     await show();
-    for (const label of ['Code', 'Ontology', 'Knowledge Graph', 'Datasets', 'Vectors']) {
+    expect(labels()).toContain('Code');
+    for (const label of ['Ontology', 'Knowledge Graph', 'Datasets', 'Vectors']) {
       expect(labels()).not.toContain(label);
     }
   });

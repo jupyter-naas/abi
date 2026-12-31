@@ -3963,7 +3963,16 @@ const MessageBubble = React.memo(function MessageBubble({
         ...props
       }: React.AnchorHTMLAttributes<HTMLAnchorElement> & { children?: React.ReactNode }) => {
         if (!href || !/^https?:\/\//i.test(href)) {
-          return <a href={href} {...props}>{children}</a>;
+          // A page of this app, or an address in the text: it must look like a link.
+          return (
+            <a
+              href={href}
+              {...props}
+              className="text-workspace-accent hover:text-workspace-accent/90 underline underline-offset-2 [overflow-wrap:anywhere]"
+            >
+              {children}
+            </a>
+          );
         }
         // A link whose text is its URL wraps at the URL's separators.
         const text = Array.isArray(children) && children.length === 1 ? children[0] : children;

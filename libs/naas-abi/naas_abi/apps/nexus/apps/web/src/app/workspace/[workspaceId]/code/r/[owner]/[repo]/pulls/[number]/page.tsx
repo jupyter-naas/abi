@@ -18,6 +18,7 @@ import {
   Send,
   XCircle,
 } from 'lucide-react';
+import { StartSessionLink } from '@/components/agent-session/start-session-link';
 import { authFetch } from '@/stores/auth';
 import { cn } from '@/lib/utils';
 import { msg, useText, type Text } from '@/i18n/message';
@@ -318,6 +319,14 @@ export default function PrDetailPage() {
           <BranchChip name={pr.target_branch} />
           <span>{t('from')}</span>
           <BranchChip name={pr.source_branch} />
+          {pr.state === 'open' && (
+            <StartSessionLink
+              workspaceId={workspaceId}
+              repoId={repoId}
+              branch={pr.source_branch}
+              className="ms-auto flex items-center gap-1.5 border border-border px-3 py-1 text-xs font-medium text-foreground hover:bg-workspace-accent-10"
+            />
+          )}
         </div>
       </div>
 

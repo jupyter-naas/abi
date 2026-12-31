@@ -7,10 +7,14 @@
  * branch to clone into the session's sandbox on ABI, what the agent runs on there ("Runs on":
  * the person's order, one of their own logins by name, or the organisation key, when the
  * profile takes a login and the platform offers own logins), an optional title and the first
- * prompt.
+ * prompt. With a repository, the agent works on the branch itself or on a new one cut from it
+ * (`work-branch.ts`). `initial` fills the form in: a page of the repository in Code gives its
+ * repository, which then is fixed, and its branch; a link of the chat gives a first prompt too.
+ * The person reads the form and presses Start: nothing starts by itself.
  * Start opens the session page at once: it shows `starting` until the agent is ready.
  */
 import { useEffect, useId, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { Play } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
@@ -20,7 +24,8 @@ import { Input, Select, Textarea } from '@/components/ui/input';
 import { Notice } from '@/components/ui/notice';
 import { Loading, Spinner } from '@/components/ui/spinner';
 import { isApiError, type AgentSessionsApi } from '@/lib/agent-sessions/api';
-import { BY_ORDER, credentialChoices, credentialToSend } from '@/lib/agent-sessions/credential';
+import { BY_ORDER, credentialChoices, credentialToSend, loginToAdd } from '@/lib/agent-sessions/credential';
+import { branchToSend, defaultBranchMode, newBranchName, type BranchMode } from '@/lib/agent-sessions/work-branch';
 import { listLogins, type LoginList } from '@/lib/agent-logins';
 import { useLoginsOffered } from '@/hooks/use-logins-offered';
 import { ON_ABI, directOffered, directUnavailableReason, runOnChoices } from '@/lib/agent-sessions/run-on';
@@ -29,16 +34,22 @@ import type { Machine } from '@/lib/machines';
 import './agent-session.css';
 
 /** The fields the form shows: a 422 for another field shows above the form. */
-const FORM_FIELDS = new Set(['profile_id', 'machine_id', 'direct', 'repository', 'branch', 'credential', 'title', 'prompt']);
+const FORM_FIELDS = new Set(['profile_id', 'machine_id', 'direct', 'repository', 'branch', 'cut_from', 'credential', 'title', 'prompt']);
 
 export function StartSessionForm({
   workspaceId,
   api,
   onStarted,
+  initial,
+  listHref,
 }: {
   workspaceId: string;
   api: AgentSessionsApi;
   onStarted: (session: AgentSession) => void;
+  /** What the form starts with; its repository is fixed. */
+  initial?: { repository: string; branch?: string; prompt?: string };
+  /** The person's sessions here: where to close one when every place is in use. */
+  listHref?: string;
 }) {
   const t = useTranslations('agentSessions.start');
   const tCommon = useTranslations('common');
@@ -47,6 +58,8 @@ export function StartSessionForm({
     runOn: useId(),
     repo: useId(),
     branch: useId(),
+    workOn: useId(),
+    newBranch: useId(),
     credential: useId(),
     title: useId(),
     prompt: useId(),
@@ -61,16 +74,19 @@ export function StartSessionForm({
   const [orgAllowsDirect, setOrgAllowsDirect] = useState(false);
   const [machineId, setMachineId] = useState(ON_ABI);
   const [direct, setDirect] = useState(false);
-  const [repoId, setRepoId] = useState('');
+  const [repoId, setRepoId] = useState(initial?.repository ?? '');
   const [branch, setBranch] = useState('');
+  // Work on the branch, or on a new one from it: the form's proposal until the person picks.
+  const [pickedMode, setPickedMode] = useState<BranchMode | null>(null);
+  const [newBranch, setNewBranch] = useState(() => newBranchName());
   // The person's own logins (Account › Logins), when the platform offers them.
   const loginsOffered = useLoginsOffered();
   const [logins, setLogins] = useState<LoginList | null>(null);
   const [credential, setCredential] = useState(BY_ORDER);
   const [title, setTitle] = useState('');
-  const [prompt, setPrompt] = useState('');
+  const [prompt, setPrompt] = useState(initial?.prompt ?? '');
   const [starting, setStarting] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<{ text: string; full: boolean } | null>(null);
   const [fieldError, setFieldError] = useState<{ field: string; message: string } | null>(null);
 
   useEffect(() => {
@@ -125,9 +141,12 @@ export function StartSessionForm({
     };
   }, [loginsOffered]);
 
+  const initialRepository = initial?.repository;
+  const initialBranch = initial?.branch;
   useEffect(() => {
     setBranches(null);
     setBranch('');
+    setPickedMode(null);
     if (!repoId) return;
     const controller = new AbortController();
     api.branches(workspaceId, repoId, controller.signal).then(
@@ -135,15 +154,19 @@ export function StartSessionForm({
         if (controller.signal.aborted) return;
         setBranches(items);
         const preferred = repos.find((r) => r.repo_id === repoId)?.default_branch;
-        const pick = items.find((b) => b.name === preferred) ?? items[0];
+        const asked = repoId === initialRepository ? items.find((b) => b.name === initialBranch) : undefined;
+        const pick = asked ?? items.find((b) => b.name === preferred) ?? items[0];
         setBranch(pick?.name ?? preferred ?? '');
       },
       () => {
-        if (!controller.signal.aborted) setBranches([]);
+        if (controller.signal.aborted) return;
+        // Not readable: the branch of the page that asked, and the start checks it.
+        setBranches([]);
+        if (repoId === initialRepository) setBranch(initialBranch ?? '');
       },
     );
     return () => controller.abort();
-  }, [api, repoId, repos, workspaceId]);
+  }, [api, repoId, repos, workspaceId, initialRepository, initialBranch]);
 
   const usableProfiles = useMemo(() => (profiles ?? []).filter((p) => p.usable), [profiles]);
   const selected = usableProfiles.find((p) => p.id === profileId);
@@ -152,6 +175,21 @@ export function StartSessionForm({
   const canDirect = directOffered(machine, orgAllowsDirect);
   const directReason = directUnavailableReason(machine, orgAllowsDirect);
   const credentials = useMemo(() => credentialChoices(selected, logins, machineId === ON_ABI), [selected, logins, machineId]);
+  const addLogin = loginsOffered ? loginToAdd(selected, logins, machineId === ON_ABI) : null;
+  const defaultBranch = repos.find((r) => r.repo_id === repoId)?.default_branch;
+  const mode = pickedMode ?? defaultBranchMode(branch, defaultBranch, branches ?? []);
+  const onNewBranch = Boolean(repoId && branch && mode === 'new');
+  const branchTaken = onNewBranch && (branches ?? []).some((b) => b.name === newBranch.trim());
+  // A branch asked for that is not there any more: said, and the default one is picked.
+  const branchGone = Boolean(
+    initialBranch && repoId === initialRepository && branches?.length && !branches.some((b) => b.name === initialBranch),
+  );
+  const ready =
+    Boolean(profileId) &&
+    addLogin !== 'required' &&
+    // The clone needs its branch: not before it is read.
+    (!repoId || branches !== null) &&
+    (!onNewBranch || (Boolean(newBranch.trim()) && !branchTaken));
   const pickRunOn = (value: string) => {
     setMachineId(value);
     setDirect(false);
@@ -160,7 +198,7 @@ export function StartSessionForm({
   };
 
   const start = async () => {
-    if (!profileId || starting) return;
+    if (!ready || starting) return;
     setStarting(true);
     setFormError(null);
     setFieldError(null);
@@ -171,7 +209,7 @@ export function StartSessionForm({
         title: title.trim() || undefined,
         prompt: prompt.trim() || undefined,
         repository: repoId || undefined,
-        branch: repoId && branch ? branch : undefined,
+        ...(repoId ? branchToSend(mode, branch, newBranch) : {}),
         machine_id: machineId || undefined,
         direct: machineId && canDirect && direct ? true : undefined,
         credential: credentialToSend(credential, credentials),
@@ -179,8 +217,8 @@ export function StartSessionForm({
       onStarted(session);
     } catch (err) {
       if (isApiError(err) && err.field && FORM_FIELDS.has(err.field)) setFieldError({ field: err.field, message: err.message });
-      else if (isApiError(err) && err.field) setFormError(`${err.field}: ${err.message}`);
-      else setFormError(isApiError(err) ? err.message : t('notStarted'));
+      else if (isApiError(err) && err.field) setFormError({ text: `${err.field}: ${err.message}`, full: false });
+      else setFormError({ text: isApiError(err) ? err.message : t('notStarted'), full: isApiError(err, 'capacity') });
       setStarting(false);
     }
   };
@@ -216,7 +254,17 @@ export function StartSessionForm({
           ))}
         </Select>
       </Field>
-      {runOn.length > 1 && (
+      {addLogin && (
+        <Notice tone={addLogin === 'required' ? 'warning' : 'info'}>
+          <span data-testid="agent-session-add-login" data-required={addLogin === 'required' ? '' : undefined}>
+            {addLogin === 'required' ? t('loginRequired') : t('loginMissing')}{' '}
+            <Link href="/account/logins" className="agent-session-link">
+              {t('addLogin')}
+            </Link>
+          </span>
+        </Notice>
+      )}
+      {runOn.length > 1 && !initial && (
         <Field
           label={t('runOn')}
           htmlFor={ids.runOn}
@@ -240,11 +288,23 @@ export function StartSessionForm({
           data-testid="agent-session-direct"
         />
       )}
-      {repos.length > 0 && machineId === ON_ABI && (
+      {(repos.length > 0 || initial) && machineId === ON_ABI && (
         <div className="agent-session-start-row">
-          <Field label={t('repository')} htmlFor={ids.repo} error={errorOf('repository')} hint={t('repositoryHint')}>
-            <Select id={ids.repo} value={repoId} onChange={(e) => setRepoId(e.target.value)}>
-              <option value="">{tCommon('none')}</option>
+          <Field
+            label={initial ? t('fixedRepository') : t('repository')}
+            htmlFor={ids.repo}
+            error={errorOf('repository')}
+            hint={t('repositoryHint')}
+          >
+            <Select
+              id={ids.repo}
+              value={repoId}
+              onChange={(e) => setRepoId(e.target.value)}
+              disabled={Boolean(initial)}
+              data-testid="agent-session-repository"
+            >
+              {!initial && <option value="">{tCommon('none')}</option>}
+              {initial && !repos.some((r) => r.repo_id === repoId) && <option value={repoId}>{repoId}</option>}
               {repos.map((r) => (
                 <option key={r.repo_id} value={r.repo_id}>
                   {r.repo_id}
@@ -253,15 +313,61 @@ export function StartSessionForm({
             </Select>
           </Field>
           {repoId && (
-            <Field label={t('branch')} htmlFor={ids.branch} error={errorOf('branch')}>
-              <Select id={ids.branch} value={branch} onChange={(e) => setBranch(e.target.value)} disabled={branches === null}>
+            <Field
+              label={t('branch')}
+              htmlFor={ids.branch}
+              error={onNewBranch ? undefined : errorOf('branch')}
+              hint={branchGone ? t('branchGone', { branch: initialBranch ?? '' }) : undefined}
+            >
+              <Select
+                id={ids.branch}
+                value={branch}
+                onChange={(e) => {
+                  setBranch(e.target.value);
+                  setPickedMode(null);
+                }}
+                disabled={branches === null}
+                data-testid="agent-session-branch-from"
+              >
                 {branches === null && <option value="">{tCommon('loading')}</option>}
+                {branches?.length === 0 && branch && <option value={branch}>{branch}</option>}
                 {(branches ?? []).map((b) => (
                   <option key={b.name} value={b.name}>
                     {b.name}
                   </option>
                 ))}
               </Select>
+            </Field>
+          )}
+          {repoId && branch && (
+            <Field label={t('workOn')} htmlFor={ids.workOn} hint={mode === 'new' ? t('newBranchHint') : t('sameBranchHint')}>
+              <Select
+                id={ids.workOn}
+                value={mode}
+                onChange={(e) => setPickedMode(e.target.value as BranchMode)}
+                data-testid="agent-session-work-on"
+              >
+                <option value="new">{t('workOnNew', { branch })}</option>
+                <option value="same">{t('workOnSame', { branch })}</option>
+              </Select>
+            </Field>
+          )}
+          {onNewBranch && (
+            <Field
+              label={t('newBranch')}
+              htmlFor={ids.newBranch}
+              error={branchTaken ? t('branchTaken') : errorOf('branch') ?? errorOf('cut_from')}
+            >
+              <Input
+                id={ids.newBranch}
+                value={newBranch}
+                maxLength={200}
+                dir="ltr"
+                spellCheck={false}
+                autoCapitalize="none"
+                onChange={(e) => setNewBranch(e.target.value)}
+                data-testid="agent-session-new-branch"
+              />
             </Field>
           )}
         </div>
@@ -305,9 +411,21 @@ export function StartSessionForm({
           data-testid="agent-session-first-prompt"
         />
       </Field>
-      {formError && <Notice tone="error">{formError}</Notice>}
+      {formError && (
+        <Notice tone="error">
+          {formError.text}
+          {formError.full && listHref && (
+            <>
+              {' '}
+              <Link href={listHref} className="agent-session-link">
+                {t('yourSessions')}
+              </Link>
+            </>
+          )}
+        </Notice>
+      )}
       <div className="agent-session-start-actions">
-        <Button type="submit" disabled={!profileId || starting} data-testid="agent-session-start">
+        <Button type="submit" disabled={!ready || starting} data-testid="agent-session-start">
           {starting ? <Spinner size={14} /> : <Play size={14} aria-hidden="true" />}
           {t('start')}
         </Button>

@@ -30,6 +30,7 @@ import { parseWorkRoute, workBack } from '@/app/workspace/[workspaceId]/work/lib
 import { parseOfficeRoute } from '@/lib/office-route';
 import { parseOrchestrationsRoute } from '@/lib/orchestrations-route';
 import { useIsMobile } from '@/hooks/use-is-mobile';
+import { repoSessionsBack } from '@/lib/code-routes';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { PresenceIndicator } from '@/components/presence-indicator';
 import { OntologyVersionsFollower } from '@/components/ontology/ontology-versions-follower';
@@ -316,6 +317,8 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
   const showMobileFilesList = isMobile && isFilesRoute && !isFilesBrowse;
   const showMobileMapsList = isMobile && isMapsRoute && !isMapsDataset;
   const { isAgentSessionsRoute, isDetail: isAgentSessionDetail } = parseAgentSessionsRoute(pathname);
+  // A session of a repository, in Code: back to the repository's sessions.
+  const repoSessionsHref = repoSessionsBack(pathname);
   const showMobileAgentSessionsList = isMobile && isAgentSessionsRoute && !isAgentSessionDetail;
   // Work: `/work` with no board query is the section list; each other Work URL is a detail.
   const workRoute = parseWorkRoute(pathname, searchKey);
@@ -347,9 +350,11 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
             ? { href: getWorkspacePath(currentWorkspaceId, '/agent-sessions'), label: t('backToAgentSessions') }
             : workRoute.isWorkRoute && workRoute.isDetail && workBackLink
               ? workBackLink
-              : orchestrationsRoute.backHref
-                ? { href: orchestrationsRoute.backHref, label: t('backToOrchestrations') }
-                : null;
+              : repoSessionsHref
+                ? { href: repoSessionsHref, label: t('backToAgentSessions') }
+                : orchestrationsRoute.backHref
+                  ? { href: orchestrationsRoute.backHref, label: t('backToOrchestrations') }
+                  : null;
   const showMobileDetail = showMobileChatThread || mobileDetailBack !== null;
 
   useEffect(() => {

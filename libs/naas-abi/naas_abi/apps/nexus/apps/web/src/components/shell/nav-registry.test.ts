@@ -33,7 +33,7 @@ describe('the navigation registry', () => {
 
   it('offers every other feature a phone opens in More, Settings last', () => {
     expect(ids(navEntries('phone-more', OWNER))).toEqual([
-      'home', 'search', 'documents', 'slides', 'sheets', 'maps', 'work', 'agent-sessions', 'orchestrations', 'marketplace', 'settings',
+      'home', 'search', 'documents', 'slides', 'sheets', 'maps', 'work', 'agent-sessions', 'orchestrations', 'marketplace', 'code', 'settings',
     ]);
   });
 
@@ -43,9 +43,9 @@ describe('the navigation registry', () => {
       chat: 'full', files: 'full', search: 'full', settings: 'full',
       apps: 'read', home: 'read', documents: 'read', slides: 'read', sheets: 'read', maps: 'read',
       work: 'read', 'agent-sessions': 'read', orchestrations: 'read', marketplace: 'read',
-      code: 'desktop-only', ontology: 'desktop-only', graph: 'desktop-only', datasets: 'desktop-only', vectors: 'desktop-only',
+      code: 'read', ontology: 'desktop-only', graph: 'desktop-only', datasets: 'desktop-only', vectors: 'desktop-only',
     });
-    expect(mobileLevelOf('code')).toBe('desktop-only');
+    expect(mobileLevelOf('graph')).toBe('desktop-only');
     expect(mobileLevelOf('chat')).toBe('full');
   });
 
@@ -97,20 +97,21 @@ describe('the navigation registry', () => {
       const feature = desktopOnlyFeatureAt(path, 'ws-1');
       return feature ? t(navLabelKey(feature.id)) : null;
     };
-    expect(at('/workspace/ws-1/code')).toBe('Code');
-    expect(at('/workspace/ws-1/code/r/acme/api/pulls/3')).toBe('Code');
+    // The browser's editor stays on a computer; the repositories open on a phone (below).
+    expect(at('/workspace/ws-1/code/workspaces')).toBe('Code');
     expect(at('/workspace/ws-1/graph/explorer')).toBe('Knowledge Graph');
     expect(at('/workspace/ws-1/graph/composer')).toBe('Knowledge Graph');
     expect(at('/workspace/ws-1/ontology/import')).toBe('Ontology');
     expect(at('/workspace/ws-1/datasets/sales/orders')).toBe('Datasets');
     expect(at('/workspace/ws-1/vectors/support')).toBe('Vectors');
     expect(at('/workspace/ws-1/verticals')).toBe('Verticals');
-    expect(desktopOnlyFeatureAt('/workspace/ws-1/code', 'ws-1')?.icon).toBe(navFeature('code')!.icon);
+    expect(desktopOnlyFeatureAt('/workspace/ws-1/code/workspaces', 'ws-1')?.icon).toBe(navFeature('code')!.icon);
   });
 
   it('lets a phone open every other page, and leaves the settings to their layouts', () => {
     const at = (path: string) => desktopOnlyFeatureAt(path, 'ws-1');
     for (const path of ['/workspace/ws-1/chat', '/workspace/ws-1/documents/q3', '/workspace/ws-1/orchestrations',
+      '/workspace/ws-1/code', '/workspace/ws-1/code/r/acme/api/pulls/3', '/workspace/ws-1/code/r/acme/api/sessions/new',
       '/workspace/ws-1/settings/general', '/workspace/ws-1/codes', '/workspace/ws-2/code']) {
       expect(at(path), path).toBeNull();
     }
