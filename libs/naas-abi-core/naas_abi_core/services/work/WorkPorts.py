@@ -122,8 +122,12 @@ class Project:
     # on a named forge); None: it names none, and nothing of it lands.
     repository: str | None = None
     # Why a branch its tasks land on is not protected on the forge: who may write to the repository there may push to
-    # it. The work service tries again. None: each one is protected, or it names no repository.
+    # it. The work service tries again. None: each one is protected (`protected`), the forge did not answer for each one
+    # yet, or it names no repository.
     unprotected: str | None = None
+    # The forge protects each branch its tasks land on, by its last answer. False with no `unprotected`: not known yet,
+    # as in the answer of each write.
+    protected: bool = False
 
 
 @dataclass(frozen=True)

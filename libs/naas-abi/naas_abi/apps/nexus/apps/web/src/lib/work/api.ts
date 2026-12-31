@@ -27,6 +27,8 @@ import type {
   Project,
   ProjectChanges,
   ProjectList,
+  RepositoryBranches,
+  RepositoryList,
   Round,
   Run,
   Schedule,
@@ -264,6 +266,12 @@ export function createWorkApi(fetchFn: FetchFn) {
     project: (projectId: number, signal?: AbortSignal) => c.get<Project>(`/projects/${seg(projectId)}`, signal),
     updateProject: (projectId: number, changes: ProjectChanges) => c.patch<Project>(`/projects/${seg(projectId)}`, changes),
     deleteProject: (projectId: number) => c.del(`/projects/${seg(projectId)}`),
+    /** The repositories a project of the workspace may name, the workspace's own first. */
+    repositories: (workspaceId: string, signal?: AbortSignal) =>
+      c.get<RepositoryList>(`${ws(workspaceId)}/repositories`, signal),
+    /** A repository's branches; `not_found`: the caller may not read it, or it is gone. */
+    repositoryBranches: (workspaceId: string, repository: string, signal?: AbortSignal) =>
+      c.get<RepositoryBranches>(`${ws(workspaceId)}/repositories/branches${query({ repository })}`, signal),
     createTask: (projectId: number, input: NewTaskInput) => c.post<Task>(`/projects/${seg(projectId)}/tasks`, input),
     // the board
     board: (

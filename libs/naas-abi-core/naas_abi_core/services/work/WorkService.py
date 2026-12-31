@@ -146,6 +146,7 @@ from naas_abi_core.services.work.ontologies.modules.WorkEventOntology import (
 )
 from naas_abi_core.services.work.projects.domain import models as project_models
 from naas_abi_core.services.work.projects.domain.models import repository_ok
+from naas_abi_core.services.work.protection.domain.models import ProjectProtection
 from naas_abi_core.services.work.runs.domain import models as run_models
 from naas_abi_core.services.work.runs.domain.agent_tools import NAME as TOOL_NAME
 from naas_abi_core.services.work.runs.domain.closing import Closing
@@ -1334,9 +1335,9 @@ class WorkService(CoordinatorOperations, ServiceBase):
     def list_projects(self, workspace_id: str) -> list[Project]:
         self._workspace_name(workspace_id)
         found = self._run(lambda: self._projects_of(workspace_id))
-        unprotected = self._run(lambda: self._unprotected(workspace_id))
+        protection = self._run(lambda: self._protection(workspace_id))
         return [
-            _project(p, unprotected.get(p.id))
+            _project(p, protection.get(p.id))
             for p in self._filter(
                 "ListProjects", found, lambda p: self._project_name(p.id, workspace_id)
             )
@@ -1351,7 +1352,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
         )
         return _project(
             self._in(workspace, lambda work: work.projects.project(project_id)),
-            self._run(lambda: self._unprotected(workspace)).get(project_id),
+            self._run(lambda: self._protection(workspace)).get(project_id),
         )
 
     def create_project(self, workspace_id: str, new: NewProject) -> Project:
@@ -3357,10 +3358,10 @@ class WorkService(CoordinatorOperations, ServiceBase):
     async def _projects_of(self, workspace: str) -> list[project_models.Project]:
         return await (await self.host.workspace(workspace)).projects.projects()
 
-    async def _unprotected(self, workspace: str) -> dict[int, str]:
-        """By project of the workspace, why a branch its tasks land on is not protected on the forge."""
+    async def _protection(self, workspace: str) -> dict[int, ProjectProtection]:
+        """By project of the workspace that names a repository, whether the forge protects the branches it lands on."""
         branches = (await self.host.workspace(workspace)).branches
-        return await branches.problems() if branches is not None else {}
+        return await branches.states() if branches is not None else {}
 
     def _project_workspace(self, project_id: int) -> str:
         workspace = self._run(lambda: self.host.project_workspace(project_id))
@@ -3785,8 +3786,10 @@ def _column_of(workflow: board_models.Workflow, agent: str) -> str | None:
 
 
 def _project(
-    project: project_models.Project, unprotected: str | None = None
+    project: project_models.Project, protection: ProjectProtection | None = None
 ) -> Project:
+    """`protection`: None after a write: the forge is asked in the background, so nothing is known of it yet."""
+    protection = protection or ProjectProtection()
     return Project(
         project.id,
         project.workspace,
@@ -3801,7 +3804,8 @@ def _project(
         project.default_branch,
         project.version,
         project.repository,
-        unprotected,
+        protection.problem,
+        protection.protected,
     )
 
 

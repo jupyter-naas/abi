@@ -572,17 +572,22 @@ async def update_project(
 
 
 def _project_summary(body: ProjectChangesRequest) -> str:
-    """What a project change did, as its activity's summary: a rename first, then its
-    repository and its pull requests, which change how its tasks land."""
-    if body.name is not None or (body.repository is None and body.pull_requests is None):
-        return settings_summary(title=body.name)
+    """What a project change did, as its activity's summary: a rename, and each field that
+    decides where and how its tasks land."""
+    said = [settings_summary(title=body.name)] if body.name is not None else []
     if body.repository is not None:
-        return (
-            f"Set its repository to {body.repository.strip()}"
-            if body.repository.strip()
-            else "Cleared its repository"
+        repository = body.repository.strip()
+        said.append(
+            f"Set its repository to {repository}" if repository else "Cleared its repository"
         )
-    return "Turned pull requests on" if body.pull_requests else "Turned pull requests off"
+    if body.default_branch is not None:
+        branch = body.default_branch.strip()
+        said.append(
+            f"Set its default branch to {branch}" if branch else "Cleared its default branch"
+        )
+    if body.pull_requests is not None:
+        said.append(f"Turned pull requests {'on' if body.pull_requests else 'off'}")
+    return "; ".join(said) or settings_summary()
 
 
 @router.delete(

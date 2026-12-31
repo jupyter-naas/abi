@@ -953,6 +953,9 @@ administrator of the repository neither: people merge in the Code app or in Work
 - *When*: a project gets its repository or another branch (with the branches its open tasks chose), a task chooses a
   branch or comes back from the archive, and each adoption of the workspace, so a project from before gets its
   protection at the first start. The record is stored before the forge is asked, in the background: no move waits for it.
+- *When it is there*, the project says it (`Project.protected`): the forge took it for the project's present default
+  branch, and for each other branch kept for its repository. With neither `protected` nor `unprotected`, the first
+  answer is not there yet: a reader must not say that the branch is protected. The answer of a write says neither.
 - *When it fails*, the project says it (`Project.unprotected`, the Projects page), and each sweep tries again. A failure
   before the record, or the forge's answer, is stored (the document service is away) is one too: the project says that its
   branches could not be checked, and the next sweeps read the projects and their tasks again and ask the forge for each

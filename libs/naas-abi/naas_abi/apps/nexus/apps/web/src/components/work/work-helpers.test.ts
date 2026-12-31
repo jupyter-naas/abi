@@ -29,6 +29,7 @@ function project(id: number, name: string): Project {
     pull_requests: false,
     issues: false,
     default_branch: null,
+    repository: null,
     version: 1,
     allowed: [],
   };
@@ -60,7 +61,7 @@ describe('ProjectRow', () => {
     const shared = { workspaceId: 'ws' } as WorkspaceWork;
     const project = { id: 1, name: 'web', workflow_id: null, allowed: ['GetProject'] } as unknown as Project;
     const row = (unprotected: string | null) =>
-      mount(ProjectRow, { shared, project: { ...project, unprotected }, workflows: [], onRename: () => {} });
+      mount(ProjectRow, { shared, project: { ...project, unprotected }, workflows: [] });
     const refused = await row('main in acme/web is not protected: Upgrade to GitHub Pro.');
     expect(document.querySelector('[role="status"]')?.textContent).toMatch(/Upgrade to GitHub Pro\..*tries again/);
     await refused.unmount();
