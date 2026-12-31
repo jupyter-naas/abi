@@ -1,16 +1,17 @@
 # Nexus performance: page loads and concurrent users
 
-Two measurements of a running Nexus stack, repeatable and committed with the code:
+Three measurements of a running Nexus stack, repeatable and committed with the code:
 
 | Tool | What it measures | Runs with |
 |---|---|---|
 | `page-loads.spec.ts` | Each feature's default page and one detail page: time to first content and to data shown, cold and warm, number and bytes of API requests | Playwright (Chromium), from `apps/nexus` |
 | `nexus_perf.py load` | N virtual users signed in, navigating features (list and detail calls, some searches): RPS, p50/p95/p99, error rate, and the stack's load (API, Postgres, NATS, Qdrant, triple store) | `uv run` (Python 3.11+, `httpx` only) |
+| `work_perf.py` | Work: 20 people with a board open, 1,000 tasks, 4 live agents, and the saves of access. **It writes** ("The Work scenario", below) | `uv run` |
 
-Both read the same `scenario.json`: per feature, its web page, the API calls that page
+The first two read the same `scenario.json`: per feature, its web page, the API calls that page
 makes, where the list's ids are, its detail page and calls, and its search.
 
-**The load is read-only.** A scenario may only `GET`, or `POST` a call marked
+**The load of `nexus_perf.py` is read-only.** A scenario may only `GET`, or `POST` a call marked
 `"read_only": true` (the graph explorer's SPARQL queries, a vector keyword search): the
 loader refuses anything else. Signing in is the one write: it creates a session per
 user, once (the sessions are cached). **Page loads are not**: the browser opens the pages
@@ -186,6 +187,65 @@ from the list) and runs a search (`search_ratio`, a term from `search_terms`), w
 think time between pages. Edit `scenario.json` to change the mix; the page-load
 report's JSON lists the API calls each page really made, to keep it true.
 
+## The Work scenario
+
+`work_perf.py` measures Work: people with a board open, a large board, live agents, and the
+saves of a feature offer and of an access policy. It is a tool of its own because **it
+writes**: it makes a workspace (`perf-work`), its people, projects and tasks, then it moves
+and notes tasks there. It refuses a host that is not this machine, unless
+`NEXUS_PERF_ALLOW_WRITES=1`. Never run it on a stack that people use.
+
+```bash
+export NEXUS_API_URL=http://localhost:9879 NEXUS_PERF_ADMIN=admin@example.com
+export NEXUS_PERF_CODE_SOURCE=dir:/path/to/project/storage/email NEXUS_PERF_ALLOW_LOAD=1
+
+uv run work_perf.py all                    # sign in, seed, load, saves, report
+uv run work_perf.py all --saves-every 10   # and one more part: an admin saves during the load
+uv run work_perf.py load --seconds 60      # the people and the agents again (or: seed, saves)
+uv run work_perf.py load --agents 0        # with no agent
+uv run work_perf.py clean                  # close the agents' sessions
+```
+
+A second run finds what the first one made. The exit status is 0 when each target is met, 1
+when one is not, 2 when the run could not be made.
+
+**What it does** (`scenario.work.json` has the numbers):
+
+- **Each person** opens the board as the page does: the stream of its changes, the projects
+  and the workflows, then the whole board. After each change that the stream tells, it reads
+  the tasks named within 250 ms again (`GET /board?task_id=`). Every 5 to 15 s the person
+  opens a task, moves one, writes a note or opens the board again.
+- **Each live agent** calls the tools of its task over MCP (`task_show`, `task_note`,
+  `task_family`, `task_files`), turn after turn. It is the test agent of `agent_session`, so
+  no model is called. It says the time of each call (`FAKE_ACP_TIMES=1`).
+- **Each round of saves** takes a feature back and offers it again at the workspace, the
+  organization and the platform, changes the policy "Member access" and puts it back, then
+  makes a small policy and gives it to a person.
+
+**What the stack needs:**
+
+- The `work` and `agent_session` services on NATS, PostgreSQL for the document, IAM and Nexus
+  stores, and a platform admin (`NEXUS_PERF_ADMIN`).
+- `services.work.profiles` with a profile whose program is the test agent
+  (`naas_abi_core/services/agent_session/testing/fake_acp_agent.py`), with
+  `FAKE_ACP_WORDS=call` and `FAKE_ACP_TIMES=1` in its `env`, and `mcp_url` and `mcp_keys: iam`
+  in `services.agent_session`. With `--agents 0`, none of this.
+- `rate_limit_enabled: false` in the `nexus_config` of the module `naas_abi`: one person may
+  send 5 invitations in 5 minutes, and the seed makes 20 people. With the limit on, the seed
+  waits.
+- A fresh store gives Members the feature `work` only when the level policies name it
+  (`feature_flags.level_features`), and after a second start of the API.
+
+| Variable | Meaning |
+|---|---|
+| `NEXUS_PERF_ADMIN` | The address of a platform admin of the test stack |
+| `NEXUS_PERF_USERS` | The people (default: `perf-001@example.org`...) |
+| `NEXUS_PERF_PIDS` | Processes to sample with their children, by role: `api=123,nats=456` (a stack of `abi dev up`) |
+| `NEXUS_PERF_CONTAINERS` | Containers to sample, by role; none is read when it is unset |
+
+The report (`results/work-<stamp>.md` and `.json`) says each target, then each call of each
+part. Results of 2026-12-31: [`docs/perf/work-load.md`](../../../../../../docs/perf/work-load.md).
+
 ## Server-side load
 
 Sampled every 5 s during the run, all read-only:
@@ -231,5 +291,5 @@ the browser's Back (`back`, for detail pages).
 ## Tests
 
 ```bash
-uv run pytest -q libs/naas-abi/naas_abi/apps/nexus/perf/nexus_perf_test.py   # from the repo root
+uv run pytest -q libs/naas-abi/naas_abi/apps/nexus/perf   # from the repo root
 ```

@@ -1,0 +1,43 @@
+{
+  "description": "People with a board of Work open, a large board, and live agents that call their task's tools over MCP. The people write (moves, notes): the tool makes its own workspace, and acts in it alone. The agents are the test agent of agent_session: no model is called.",
+  "workspace": { "name": "Perf Work", "slug": "perf-work" },
+  "people": 20,
+  "agents": 4,
+  "projects": 5,
+  "tasks": 1000,
+  "description_characters": [200, 4000],
+  "stages": {
+    "incoming": 15,
+    "scoping": 5,
+    "ready": 10,
+    "in_progress": 5,
+    "review": 3,
+    "security": 2,
+    "qa": 5,
+    "done": 55
+  },
+  "store": { "containers": 24, "policies": 76, "attachments": 150 },
+  "seconds": 60,
+  "ramp_up": 5,
+  "think": [5, 15],
+  "actions": { "open_task": 40, "move": 30, "note": 20, "open_board": 10 },
+  "move_between": ["ready", "in_progress", "review"],
+  "agent_pause": [5, 10],
+  "agent_calls": [
+    ["task_show", {}],
+    ["task_note", { "text": "Load test: one step is done." }],
+    ["task_family", {}],
+    ["task_files", {}]
+  ],
+  "saves": 8,
+  "save_feature": "search",
+  "save_policy": "Member access",
+  "targets": {
+    "board": { "calls": ["board.read", "board.tasks"], "p95_ms": 500 },
+    "move": { "calls": ["task.move"], "p95_ms": 300 },
+    "save": {
+      "calls": ["save.offer_platform", "save.offer_organization", "save.offer_workspace", "save.policy", "save.new_policy", "save.attachment"],
+      "p95_ms": 10000
+    }
+  }
+}
