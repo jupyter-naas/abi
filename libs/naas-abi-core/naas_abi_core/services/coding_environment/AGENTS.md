@@ -296,7 +296,8 @@ coding_environment_adapter:
     ABI writes `/**` for an allowed entry that names no binary, and a
     document that names binaries narrows the rule to them.
 - **Provider profiles.** `naas_abi_sdk/openshell/profiles/*.yaml`, imported
-  into each workspace (updated when they exist): `abi-claude-code`,
+  into each workspace, and updated when the gateway holds another one (see
+  "Profiles that changed"): `abi-claude-code`,
   `abi-claude-code-subscription` (a person's own Claude subscription login,
   `CLAUDE_CODE_OAUTH_TOKEN` as a bearer `authorization` header,
   api.anthropic.com only, from `/usr/local/bin/claude`), `abi-codex`
@@ -309,6 +310,24 @@ coding_environment_adapter:
   MCP URL; imported once `use_mcp_endpoint` sets it). A profile names binaries by their real path: OpenShell
   checks the kernel path of the process, not a link, so the image puts the real
   `claude`, `codex` and `opencode` binaries at `/usr/local/bin`.
+- **Profiles that changed.** A host name of the forge or of ABI's API, or a
+  rule, can change after a workspace has its profiles. `OpenShellClient.
+  import_profiles` reads the profile that the gateway holds, and writes ABI's
+  when it is another one, with the version that it read
+  (`expected_resource_version`: OpenShell answers `updated: false` to an update
+  without one, and changes nothing). A profile that changes meanwhile
+  (`ABORTED`) is read and written again, five times. A refusal is logged with
+  the workspace, the profile and the reason, the other profiles are written,
+  and the caller gets `PROFILE_REFUSED`. It runs at a new sandbox (a refusal
+  fails it), at a start (which goes on with a warning), and at the policy
+  reconcile run (`refresh_backend`, for each of ABI's workspaces), so a sandbox
+  that runs gets the new host with no step by hand; the gateway gives it to the
+  sandbox in about 10 seconds. A grant puts right only the profile that it asks
+  for: a refusal of another one does not stop it. **Nothing is remembered as
+  done**: each of these reads the gateway, since another process with an old
+  configuration, or a gateway restored from a backup, can bring back an old
+  profile. While two processes with different hosts run on one gateway, each
+  reconcile run writes its own; the one that stays corrects the last write.
 - **Grants (`grant_secret`).** The service checks `GrantSecret` on the
   environment and `secret:Use` on the key, reads the value
   (`Secret.use`, never `Get`) and hands it to the adapter, which sends it only
@@ -471,7 +490,10 @@ coding_environment_adapter:
   path against a real gateway and a real Forgejo when `OPENSHELL_LIVE_TEST=1`
   (its docstring lists the settings): a private clone, the leak checks (from
   the host, so no value enters the sandbox), egress, a granted key, processes
-  and delete with the token revoked. The Kubernetes variant is described
+  and delete with the token revoked. `OpenShellAdapter_profiles_test.py`
+  holds the profiles that changed, and `OpenShellAdapter_profiles_live_test.py`
+  (`SANDBOX_POLICY_LIVE_TEST=1`) changes a profile's host on a real gateway:
+  the sandbox that runs then uses the new host. The Kubernetes variant is described
   under "Kubernetes".
 - **Networks.** With the Docker driver, the supervisor (the sandbox's proxy)
   uses the host network: `host.openshell.internal` is the host's loopback there.
