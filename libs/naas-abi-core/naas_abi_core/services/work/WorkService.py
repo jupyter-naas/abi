@@ -1615,10 +1615,11 @@ class WorkService(CoordinatorOperations, ServiceBase):
             return []
 
         async def read(work: WorkspaceWork) -> tuple[Any, ...]:
-            # Each part asks for the task it shows: one read of it serves all of them.
+            # Each part asks for the task it shows: one read of it serves all of them. The task first, alone: it waits
+            # for the change in progress, and a part that read before that change ended would keep the task of before it.
             with one_view():
+                view = await work.board.view(task_id)
                 parts: list[Any] = await asyncio.gather(
-                    work.board.view(task_id),
                     work.order.links(task_id),
                     work.board.notes(task_id),
                     work.board.files(task_id),
@@ -1630,10 +1631,10 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 )
                 places = {
                     link.project_id: await self.host.project_workspace(link.project_id)
-                    for link in parts[1]
+                    for link in parts[0]
                     if link.project_id is not None
                 }
-            return *parts, places
+            return view, *parts, places
 
         view, links, notes, files, history, sessions, kept, places = self._in(
             workspace, read

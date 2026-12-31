@@ -92,7 +92,10 @@ def one_view() -> Iterator[None]:
     a page asks for the task it shows, and each read is a round trip. Reads asked for side by side share one too.
 
     For an operation that only reads, and for its time only: work that it started and that goes on after it reads the
-    store again. A write forgets the reads, and so does `WorkStore.look_again`."""
+    store again. A write forgets the reads, and so does `WorkStore.look_again`.
+
+    An operation that waits for a lock (`TaskBoard.view`: for the change in progress) reads nothing before it holds it,
+    nor side by side with it: what it read then is from before that change, and the view would give it after."""
     if (outer := _VIEW.get()) is not None and outer.open:
         yield  # a part of a larger one
         return
