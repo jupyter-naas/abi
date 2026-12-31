@@ -321,7 +321,7 @@ def test_a_landing_records_what_its_action_promises(on_a_forge):
 
 
 @pytest.fixture
-def left(work_store, object_storage, tmp_path) -> Iterator[Any]:
+def left(work_store, object_storage, tmp_path):
     yield from closing.world.__wrapped__(work_store, object_storage, tmp_path)
 
 

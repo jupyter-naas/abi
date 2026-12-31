@@ -311,7 +311,8 @@ coordinator (`project:3`, `workspace:w1`, `organisation:o1`) or the thread.
   reach (`GetSession`, `ReadEvents`, `Prompt`, `Answer`, `Cancel`, `Resume`, `StartSession`,
   `CloseSession`: its own and its person's run sessions; the person id is written in the policy,
   so another person's are not) and the profiles there (`ListProfiles`, `GetProfile`,
-  `UseProfile`). Always a Deny of every approval (`work:ApproveStage`, `ApproveRequest`,
+  `UseProfile`), and `activity_log:Record` on its person's log alone (`PersonLog`: what it does is
+  recorded there). Always a Deny of every approval (`work:ApproveStage`, `ApproveRequest`,
   `LandTask`, `agent_session:ApproveAccess`), of a coordinator's switch
   (`work:ConfigureCoordinator`), of `iam:*` and of `secret:*`.
 - **Both decide.** It is not first party: a call it makes for its person is allowed only when its

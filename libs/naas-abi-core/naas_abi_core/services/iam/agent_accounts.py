@@ -66,6 +66,8 @@ WORK_ACTIONS = (
     "work:StartRun",
     "work:StopRun",
 )
+# What it does is in its person's log: `ActivityLogService.record` writes under the person, and asks for both.
+LOG_ACTIONS = ("activity_log:Record",)
 # The coordinators and the Master of its person, which it reads and talks to.
 CHAIN_ACTIONS = ("work:GetCoordinator", "work:TalkToCoordinator")
 # Its own agent sessions and its person's run sessions in its reach.
@@ -301,6 +303,7 @@ def policy(
       last write of the policy); its own Master and its person's agent sessions
       there. A Master writes nothing itself: its writes are requests, which run as
       their approver.
+    * Each records what it does in its person's activity log, and in no other.
     * Always a Deny of every approval (``ApproveStage``, ``ApproveRequest``,
       ``LandTask``, ``ApproveAccess``), of a coordinator's switch
       (``ConfigureCoordinator``), of IAM and of the secrets."""
@@ -361,6 +364,12 @@ def policy(
                 actions=PROFILE_ACTIONS,
                 resources=_mine(reach, "agent_session:profile/*"),
                 sid="SessionProfiles",
+            ),
+            Statement(
+                effect="Allow",
+                actions=LOG_ACTIONS,
+                resources=(f"abi:activity_log:actor/{person}",),
+                sid="PersonLog",
             ),
             Statement(
                 effect="Deny",

@@ -352,6 +352,27 @@ def test_outside_its_scope_it_is_refused(world):
     )
 
 
+def test_each_records_in_the_log_of_its_person_alone(world):
+    """`ActivityLogService.record` asks for it, for the account and its person: without it, what a coordinator does is
+    in no log."""
+    names = {
+        agent_accounts.coordinator_account_name(ORG, world.alice.id, "project:3"): (
+            world.p3
+        ),
+        agent_accounts.thread_account_name(ORG, world.alice.id, "o1:7"): world.p3,
+        agent_accounts.master_account_name(ORG, world.alice.id): world.organisation,
+    }
+    log = "abi:activity_log:actor/"
+    for name, reach in names.items():
+        with as_service_account(roles.WORK_ACCOUNT):
+            account = world.iam.create_agent_account(name, reach=[reach])
+        acting = world.acting(account, world.alice)
+        assert world.allowed(acting, "activity_log:Record", log + world.alice.id), name
+        assert not world.allowed(acting, "activity_log:Record", log + world.bob.id)
+        if not name.startswith("master/"):  # a Master reads what its person reads
+            assert not world.allowed(acting, "activity_log:Query", log + world.alice.id)
+
+
 def test_it_is_refused_where_its_person_lacks_the_right(world):
     """The account is not first party: the person's own rights decide too."""
     account = world.make(world.alice)

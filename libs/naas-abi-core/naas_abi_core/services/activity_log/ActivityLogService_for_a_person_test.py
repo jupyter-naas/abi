@@ -1,5 +1,6 @@
-"""The engine records what it does about a person, also when the person has no access any more: they left, they are
-suspended, or their account is deleted. The record is theirs."""
+"""What is done for a person is in the person's log, also when the call could not record it itself: the person has no
+access any more (they left, they are suspended, or their account is deleted), the key has a narrow scope, or a
+coordinator acts for them."""
 
 from __future__ import annotations
 
@@ -9,17 +10,21 @@ from typing import Any
 import pytest
 from naas_abi_core import logger
 from naas_abi_core.engine.call_context import (
+    CallContext,
+    Principal,
     as_service_account,
     current_call_context,
+    use_call_context,
 )
 from naas_abi_core.services.activity_log.ActivityLogPort import ActivityEvent
 from naas_abi_core.services.activity_log.ActivityLogService import ActivityLogService
 from naas_abi_core.services.activity_log.adapters.secondary.ActivityLogSqliteAdapter import (
     ActivityLogSqliteAdapter,
 )
+from naas_abi_core.services.iam.agent_accounts import coordinator_account_name
 from naas_abi_core.services.iam.IAMPorts import KeyRefusedError
 from naas_abi_core.services.iam.tests.authorization_contract import contract_iam, wire
-from naas_abi_core.services.iam.tests.iam_harness import IAMHarness
+from naas_abi_core.services.iam.tests.iam_harness import NEXUS, IAMHarness, statement
 
 
 @pytest.fixture
@@ -60,6 +65,20 @@ def test_the_engine_records_for_a_person_who_was_removed(h, log, lines, change):
     assert lines == []
 
 
+@pytest.mark.parametrize("account", ["api", "engine"])
+def test_what_a_key_with_a_narrow_scope_does_is_recorded(h, log, lines, account):
+    """The key of an agent's session names no log in its scope: the agent's move is in its person's log all the same."""
+    alice = h.user("alice")
+    scope = (statement("Allow", ["work:MoveTask"], ["*"]),)
+    event = ActivityEvent(actor_id="another", event_type="work.agent_move")
+    with h.as_(actor=account, on_behalf_of=alice, scope=scope):
+        own = f"abi:activity_log:actor/{alice.id}"
+        assert not h.iam.authorize("activity_log:Record", own).allowed
+        assert log.record_checked(event) is True
+    assert _types(h, log, alice.id) == ["work.agent_move"]
+    assert lines == []
+
+
 def test_a_facade_makes_no_call_for_the_person(h):
     """A log served by another process: the call goes as the engine alone, as no key is given for a person who is not
     active, with the person as the event's actor."""
@@ -91,3 +110,22 @@ def test_a_person_who_was_removed_records_nothing_themselves(h, log):
             is False
         )
     assert _types(h, log, alice.id) == []
+
+
+def test_what_a_coordinator_does_for_its_person_is_in_the_person_s_log(h, log, lines):
+    h.iam._register_catalog(NEXUS)
+    alice = h.user("alice")
+    workspace = h.register("ws-1", "org-1")
+    h.attach("builtin.member", alice.id, workspace)
+    name = coordinator_account_name("org-1", alice.id, "workspace:ws-1")
+    with as_service_account("work"):
+        account = h.iam.create_agent_account(name, reach=[workspace])
+    event = ActivityEvent(actor_id="another", event_type="agent_session.started")
+    context = CallContext(
+        principal=Principal(id=account.id, kind="service_account", name=name),
+        on_behalf_of=Principal(id=alice.id, kind="user"),
+    )
+    with use_call_context(context):
+        assert log.record_checked(event) is True
+    assert _types(h, log, alice.id) == ["agent_session.started"]
+    assert lines == []

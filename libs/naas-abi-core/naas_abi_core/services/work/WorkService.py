@@ -3043,12 +3043,15 @@ class WorkService(CoordinatorOperations, ServiceBase):
             lambda: self._schedule_in(workspace, project, schedule_id, change),
             lambda: self._schedule_version(workspace, schedule_id),
         )
+        left: dict[str, Any] = (
+            {"source": project} if updated.project_id != project else {}
+        )
         self._record(
             "update_schedule",
             workspace,
             project=updated.project_id,
             schedule=schedule_id,
-            **({"source": project} if updated.project_id != project else {}),
+            **left,
         )
         return updated
 
