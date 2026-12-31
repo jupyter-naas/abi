@@ -64,11 +64,11 @@ export default function VerticalsPage() {
                 </div>
                 <div className="flex items-center gap-2">
                   <Link
-                    href={`${wsBase}/code/workspaces`}
+                    href={`${wsBase}/agent-sessions`}
                     className="flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium hover:bg-workspace-accent-10"
                   >
                     <Code size={14} />
-                    {t('openEditor')}
+                    {t('agentSessions')}
                   </Link>
                   <Link
                     href={`${wsBase}/code/pulls`}

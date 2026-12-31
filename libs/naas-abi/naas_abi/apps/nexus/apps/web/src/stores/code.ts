@@ -6,8 +6,8 @@ import { filterCodeRepos, peekCodeRepos, readCodeRepos, type CodeRepo } from '@/
 import { onResourceSessionChange, ResourceSessionChanged, useResourceCache } from '@/lib/resource-cache';
 import { authFetch } from '@/stores/auth';
 
-/** Shared selection for the Code sub-app: which repository the Workspaces /
- * Branches / Pull-requests views operate on. Persisted so it survives reloads
+/** Shared selection for the Code sub-app: which repository the Branches /
+ * Pull-requests views operate on. Persisted so it survives reloads
  * and is shared between the section panel (selector) and the pages. */
 interface CodeState {
   selectedRepoId: string;
@@ -16,82 +16,20 @@ interface CodeState {
   defaultRepoCheckedFor: string;
   /** Active git ref when browsing a repo (real Forgejo branch, not navbar fake). */
   activeBranch: string | null;
-  /** Bound Coder workspace name when one is selected / running for the repo. */
-  coderWorkspace: string | null;
-  coderPhase: string | null;
-  /** Coder dashboard URL for the focused workspace (new tab). */
-  coderUiUrl: string | null;
-  /** Local sandbox runtime (Slides-parity). */
-  sandboxRuntimeStatus: 'idle' | 'ensuring' | 'ready' | 'degraded' | 'error';
-  refreshToken: number;
   setSelectedRepoId: (repoId: string) => void;
-  setRuntimeMeta: (meta: {
-    activeBranch?: string | null;
-    coderWorkspace?: string | null;
-    coderPhase?: string | null;
-    coderUiUrl?: string | null;
-    sandboxRuntimeStatus?: CodeState['sandboxRuntimeStatus'];
-  }) => void;
-  bumpRefreshToken: () => void;
-  clearRuntimeMeta: () => void;
-}
-
-export const CODE_FILE_UPDATED_EVENT = 'code-file-updated';
-
-export type CodeFileUpdatedDetail = {
-  repoId?: string;
-  path?: string;
-  source?: string;
-};
-
-export function dispatchCodeFileUpdated(detail: CodeFileUpdatedDetail = {}) {
-  if (typeof window === 'undefined') return;
-  window.dispatchEvent(
-    new CustomEvent<CodeFileUpdatedDetail>(CODE_FILE_UPDATED_EVENT, { detail }),
-  );
+  setActiveBranch: (branch: string | null) => void;
 }
 
 export const useCodeStore = create<CodeState>()(
   persist(
-    (set, get) => ({
+    (set) => ({
       selectedRepoId: '',
       defaultRepoCheckedFor: '',
       activeBranch: null,
-      coderWorkspace: null,
-      coderPhase: null,
-      coderUiUrl: null,
-      sandboxRuntimeStatus: 'idle',
-      refreshToken: 0,
       // Another repository: the branch that was open is not one of its own.
       setSelectedRepoId: (repoId) =>
         set((state) => (state.selectedRepoId === repoId ? {} : { selectedRepoId: repoId, activeBranch: null })),
-      setRuntimeMeta: (meta) =>
-        set({
-          activeBranch:
-            meta.activeBranch !== undefined ? meta.activeBranch : get().activeBranch,
-          coderWorkspace:
-            meta.coderWorkspace !== undefined
-              ? meta.coderWorkspace
-              : get().coderWorkspace,
-          coderPhase:
-            meta.coderPhase !== undefined ? meta.coderPhase : get().coderPhase,
-          coderUiUrl:
-            meta.coderUiUrl !== undefined ? meta.coderUiUrl : get().coderUiUrl,
-          sandboxRuntimeStatus:
-            meta.sandboxRuntimeStatus !== undefined
-              ? meta.sandboxRuntimeStatus
-              : get().sandboxRuntimeStatus,
-        }),
-      bumpRefreshToken: () =>
-        set((state) => ({ refreshToken: state.refreshToken + 1 })),
-      clearRuntimeMeta: () =>
-        set({
-          activeBranch: null,
-          coderWorkspace: null,
-          coderPhase: null,
-          coderUiUrl: null,
-          sandboxRuntimeStatus: 'idle',
-        }),
+      setActiveBranch: (branch) => set({ activeBranch: branch }),
     }),
     {
       name: 'nexus:code:selected-repo',

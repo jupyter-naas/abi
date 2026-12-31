@@ -23,7 +23,7 @@ import { StartSessionLink } from '@/components/agent-session/start-session-link'
 import { Dialog } from '@/components/ui/dialog';
 import { authFetch } from '@/stores/auth';
 import { readCodeRepos } from '@/lib/code-repos';
-import { CODE_FILE_UPDATED_EVENT, useCodeStore } from '@/stores/code';
+import { useCodeStore } from '@/stores/code';
 import { ltrText } from '@/i18n/bidi';
 import { msg, UserError, useText, type Text } from '@/i18n/message';
 import { fileSize } from '@/i18n/format';
@@ -133,39 +133,8 @@ export default function RepoCodePage() {
   useEffect(() => {
     if (!ref) return;
     useCodeStore.getState().setSelectedRepoId(repoId);
-    useCodeStore.getState().setRuntimeMeta({ activeBranch: ref });
+    useCodeStore.getState().setActiveBranch(ref);
   }, [ref, repoId]);
-
-  // Ensure local sandbox + sidecar for Abi coding tools (Slides-parity).
-  useEffect(() => {
-    if (!workspaceId || !repoId || !ref) return;
-    useCodeStore.getState().setRuntimeMeta({ sandboxRuntimeStatus: 'ensuring' });
-    void (async () => {
-      try {
-        const res = await authFetch(
-          `/api/coding-environments/sandbox/runtime?workspace_id=${encodeURIComponent(workspaceId)}&repo_id=${encodeURIComponent(repoId)}&branch=${encodeURIComponent(ref)}`,
-          { method: 'POST' },
-        );
-        const data = res.ok
-          ? ((await res.json()) as { sidecar_ready?: boolean; ensured?: boolean })
-          : null;
-        const ready = Boolean(data?.sidecar_ready);
-        useCodeStore.getState().setRuntimeMeta({
-          sandboxRuntimeStatus: ready ? 'ready' : data?.ensured ? 'degraded' : 'error',
-        });
-      } catch {
-        useCodeStore.getState().setRuntimeMeta({ sandboxRuntimeStatus: 'error' });
-      }
-    })();
-  }, [workspaceId, repoId, ref]);
-
-  useEffect(() => {
-    const onUpdated = () => {
-      useCodeStore.getState().bumpRefreshToken();
-    };
-    window.addEventListener(CODE_FILE_UPDATED_EVENT, onUpdated);
-    return () => window.removeEventListener(CODE_FILE_UPDATED_EVENT, onUpdated);
-  }, []);
 
   const loadDir = useCallback(
     async (dirPath: string, atRef: string) => {
@@ -200,12 +169,6 @@ export default function RepoCodePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ref, path]);
 
-  const refreshToken = useCodeStore((s) => s.refreshToken);
-  useEffect(() => {
-    if (!ref || refreshToken === 0) return;
-    void loadDir(path, ref);
-  }, [refreshToken, ref, path, loadDir]);
-
   // Latest commit on this branch — the GitHub-style header above the files.
   useEffect(() => {
     if (!ref) return;
@@ -223,7 +186,7 @@ export default function RepoCodePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ref]);
 
-  const openFile = async (entry: Entry) => {
+  const openFile = async (entry: Pick<Entry, 'path'>) => {
     setLoading(true);
     try {
       const res = await authFetch(
@@ -236,6 +199,16 @@ export default function RepoCodePage() {
       setLoading(false);
     }
   };
+
+  // Refresh in the footer reads what is open again: the file, else the folder.
+  useEffect(() => {
+    const onRefresh = () => {
+      if (file) void openFile(file);
+      else if (ref) void loadDir(path, ref);
+    };
+    window.addEventListener('nexus-code-refresh', onRefresh);
+    return () => window.removeEventListener('nexus-code-refresh', onRefresh);
+  });
 
   // Local Forgejo serves a self-signed cert, so a clone against a *.localhost
   // host needs TLS verification turned off for that one command. Match the host

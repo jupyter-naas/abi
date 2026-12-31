@@ -12,7 +12,7 @@ afterEach(() => useCodeStore.setState({ selectedRepoId: '', activeBranch: null }
 describe('what the chat says of the open repository', () => {
   it('has the branch that is open, on each tab of its repository', () => {
     useCodeStore.getState().setSelectedRepoId('acme/app');
-    useCodeStore.getState().setRuntimeMeta({ activeBranch: 'feat/x' });
+    useCodeStore.getState().setActiveBranch('feat/x');
     useCodeStore.getState().setSelectedRepoId('acme/app');
     expect(said('/workspace/w1/code/r/acme/app/sessions')).toEqual({ coding: { repo_id: 'acme/app', branch: 'feat/x', path: '.' } });
   });

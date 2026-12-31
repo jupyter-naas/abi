@@ -3,11 +3,13 @@ const createNextIntlPlugin = require('next-intl/plugin');
 // The language of a request and its catalog (#2138): no language in the URL, see src/i18n/README.md.
 const withNextIntl = createNextIntlPlugin('./src/i18n/request.ts');
 
-// A workspace page that was retired, and the one that replaced it. The IDE and code
-// review moved into Code; Lab is retired; the Knowledge Graph explorer replaced Network
-// (`class` opens the same class there).
+// A workspace page that was retired, and the one that replaced it. The IDE and the coding
+// workspaces gave way to the agent sessions; code review moved into Code; Lab is retired;
+// the Knowledge Graph explorer replaced Network (`class` opens the same class there).
 const RETIRED_WORKSPACE_PAGES = [
-  ['ide', 'code/workspaces'],
+  ['ide', 'agent-sessions'],
+  ['code/workspaces', 'agent-sessions'],
+  ['code/r/:owner/:repo/workspaces', 'code/r/:owner/:repo/sessions'],
   ['lab', 'code'],
   ['review', 'code/pulls'],
   ['graph/network', 'graph/explorer'],
