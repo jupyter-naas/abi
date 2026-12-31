@@ -430,7 +430,7 @@ def test_set_branch_protection_emits_repo_change_with_the_branch() -> None:
 
     (change,) = [e for e in events.published if isinstance(e, RepoChange)]
     assert (change.operation, change.branch) == ("set_branch_protection", "main")
-    assert change.required_approvals == 2
+    assert (change.required_approvals, change.service_only) == (2, False)
 
 
 def test_create_and_delete_branch_emit_branch_change() -> None:

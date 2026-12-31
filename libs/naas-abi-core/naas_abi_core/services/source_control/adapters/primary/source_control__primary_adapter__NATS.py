@@ -1313,8 +1313,9 @@ class SourceControlPrimaryAdapterNATS(ServicePrimary):
         self._adapter.set_branch_protection(
             repo_id=req.repo_id,
             branch=req.branch,
-            required_approvals=req.required_approvals,
-            required_checks=list(req.required_checks),
+            required_approvals=None if req.keep_approvals else req.required_approvals,
+            required_checks=None if req.keep_checks else list(req.required_checks),
+            service_only=req.service_only,
         )
         return source_control_pb2.SetBranchProtectionResponse()
 

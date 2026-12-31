@@ -22,6 +22,7 @@ from naas_abi_core.services.source_control.adapters.secondary.InMemoryAdapter im
     InMemoryAdapter,
 )
 from naas_abi_core.services.source_control.adapters.secondary.SourceControlSecondaryAdapterNATSClient import (
+    AS_PERSON_TIMEOUT_SECONDS,
     MERGE_TIMEOUT_SECONDS,
     SourceControlSecondaryAdapterNATSClient,
     _raise_for_error,
@@ -130,6 +131,32 @@ def test_merge_has_a_deadline_for_the_forge_waits(monkeypatch, default):
     assert MERGE_TIMEOUT_SECONDS > sum(MERGE_CHECKING_WAITS) + CONFLICT_READ_BUDGET
     assert seen[0][1:] == (deadline, int(deadline * 1000))
     assert seen[1][1:] == (None, int(default * 1000))
+
+
+@pytest.mark.parametrize("default", [10.0, 60.0])
+def test_what_reads_the_person_first_has_a_longer_deadline(monkeypatch, default):
+    # Opening a proposal, or a review, is several calls of the forge in the owning
+    # service: a caller that gives up after the first ones does not know the end.
+    client = SourceControlSecondaryAdapterNATSClient(
+        "nats://127.0.0.1:4222", TEST_TOKENS.source("api"), timeout_seconds=default
+    )
+    seen: list[tuple[float | None, int]] = []
+
+    def call(subject, request, response_cls, **kwargs):
+        seen.append((kwargs.get("timeout_seconds"), request.context.timeout_ms))
+        return response_cls()
+
+    monkeypatch.setattr(client, "_call", call)
+    client.create_proposal(
+        repo_id="alice/proj",
+        title="t",
+        body="b",
+        source_branch="feature",
+        target_branch="main",
+    )
+    client.submit_review(repo_id="alice/proj", number=1, event="approve")
+    deadline = max(default, AS_PERSON_TIMEOUT_SECONDS)
+    assert seen == [(deadline, int(deadline * 1000))] * 2
 
 
 def test_raise_for_error_maps_merge_conflict():

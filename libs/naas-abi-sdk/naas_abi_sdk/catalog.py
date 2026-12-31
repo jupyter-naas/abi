@@ -338,6 +338,8 @@ OPERATIONS = {
         "get_landing",
         "land_task",
         "discard_landing",
+        "check_sandboxes",
+        "take_over_work",
         "open_pull_request",
         "list_workflows",
         "get_workflow",

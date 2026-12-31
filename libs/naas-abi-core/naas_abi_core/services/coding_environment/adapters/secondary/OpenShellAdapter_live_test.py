@@ -15,7 +15,10 @@ by digest. Settings, by environment variable:
 - ``OPENSHELL_LIVE_DOTENV`` and ``OPENSHELL_LIVE_MODEL_KEY``: a dotenv file and
   the name of an Anthropic API key in it, granted to the sandbox.
 
-The test prints what it checked, never a value.
+``test_live_nothing_of_its_owner_runs_in_a_held_sandbox`` needs only the
+gateway, its client bundle and an image with ``python3``.
+
+The tests print what they checked, never a value.
 """
 
 from __future__ import annotations
@@ -484,3 +487,125 @@ def test_live_sandbox_clone_grant_egress_processes_and_delete() -> None:
     )
     adapter.delete(workspace_id=env_id)  # a second delete does no harm
     _say("second delete: no error")
+
+
+# A process of the sandbox's owner that a stop does not hold: a kernel timer sends SIGCONT to it. It writes the time.
+WAKES = r"""
+import ctypes, os, signal, time
+open("/sandbox/pid", "w").write(str(os.getpid()))
+libc = ctypes.CDLL("libc.so.6", use_errno=True)
+class Event(ctypes.Structure):
+    _fields_ = [("v", ctypes.c_void_p), ("signo", ctypes.c_int), ("notify", ctypes.c_int), ("pad", ctypes.c_int * 12)]
+class Spec(ctypes.Structure):
+    _fields_ = [("every_s", ctypes.c_long), ("every_n", ctypes.c_long), ("s", ctypes.c_long), ("n", ctypes.c_long)]
+timer, event = ctypes.c_void_p(), Event(None, signal.SIGCONT, 0)
+assert libc.timer_create(1, ctypes.byref(event), ctypes.byref(timer)) == 0
+assert libc.timer_settime(timer, 0, ctypes.byref(Spec(0, 200000000, 0, 200000000)), None) == 0
+while True:
+    open("/sandbox/beat", "w").write(str(time.time()))
+    time.sleep(0.02)
+"""
+PROFILES = (".profile", ".bash_profile", ".bash_login", ".bashrc")
+
+
+def test_live_nothing_of_its_owner_runs_in_a_held_sandbox() -> None:
+    """A stop alone does not hold the process, and the hold ends it. Nothing of the home runs at the start again."""
+    from naas_abi_core.engine.call_context import as_service_account, use_call_context
+    from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellAdapter import (
+        OpenShellAdapter,
+    )
+    from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+        ProvisionFailedError,
+    )
+    from naas_abi_core.services.coding_environment.CodingEnvironmentService import (
+        CodingEnvironmentService,
+    )
+    from naas_abi_core.services.iam.names import anywhere
+    from naas_abi_core.services.iam.tests.authorization_contract import (
+        contract_iam,
+        wire,
+    )
+    from naas_abi_core.services.iam.tests.iam_harness import IAMHarness, statement
+    from naas_abi_core.services.secret.Secret import Secret
+    from naas_abi_core.services.secret.Secret_authorization_test import MemorySecrets
+    from naas_abi_core.services.work.host.run_sandboxes import ALONE
+
+    env = os.environ
+    iam = contract_iam()
+    h = IAMHarness(iam)
+    tls = MemorySecrets()
+    for key, path in TLS_KEYS.items():
+        tls.values[key] = (Path(env["OPENSHELL_LIVE_TLS_DIR"]) / path).read_text()
+    ce = wire(
+        CodingEnvironmentService(
+            OpenShellAdapter(
+                gateway=env["OPENSHELL_LIVE_GATEWAY"],
+                ca_cert_secret="OPENSHELL_CA_CERT",
+                client_cert_secret="OPENSHELL_CLIENT_CERT",
+                client_key_secret="OPENSHELL_CLIENT_KEY",
+                server_name="127.0.0.1",
+                templates=[{"id": "agents", "image": env["OPENSHELL_LIVE_IMAGE"]}],
+            )
+        ),
+        iam,
+        secret=wire(Secret([tls]), iam),
+    )
+    alice = h.user("alice-hold")
+    h.grant(
+        alice.id,
+        statement(
+            "Allow",
+            ["coding_environment:*"],
+            anywhere(f"coding_environment:environment/{alice.id}/*"),
+        ),
+    )
+    as_alice = h.context(actor="api", on_behalf_of=alice)
+
+    def sh(script: str, *arguments: str) -> tuple[str, int | None]:
+        out, code = asyncio.run(
+            _run(ce, env_id, ["sh", "-c", script, "live", *arguments])
+        )
+        return out.decode().strip(), code
+
+    with use_call_context(as_alice):
+        ce.ensure_user(email="alice@example.com", username="alice")
+        env_id = ce.provision(
+            template_id="agents", name=f"hold-{str(int(time.time()))[-6:]}"
+        ).id
+    try:
+        with use_call_context(as_alice):
+            for name in PROFILES:
+                sh(
+                    f"echo 'date >> /sandbox/ran; (setsid sleep 7777 &)' > /sandbox/{name}"
+                )
+            # `env -i`: without the mark by which ABI ends the children of a command.
+            sh(
+                '(env -i /usr/bin/setsid /usr/bin/python3 -c "$1" >/dev/null 2>&1 &); until [ -s beat ]; do sleep 0.1; done',
+                WAKES,
+            )
+            beat, _ = sh(
+                "kill -STOP $(cat pid); a=$(cat beat); sleep 1; b=$(cat beat); "
+                '[ "$a" != "$b" ] && echo beats'
+            )
+            assert beat == "beats"
+            assert sh(ALONE, "0.05")[1] == 6
+        _say("a process that was stopped woke by itself")
+        with as_service_account("engine"):
+            began = time.monotonic()
+            ce.hold(workspace_id=env_id)
+            _say(f"held after {time.monotonic() - began:.1f} s")
+            assert sh(ALONE, "0.5") == ("", 0)
+            assert sh(
+                "cat ran; a=$(cat beat); sleep 1; [ $a = $(cat beat) ] && echo still"
+            )[0].endswith("still")
+            assert sh("test -e ran")[1] == 1
+        with use_call_context(as_alice), pytest.raises(ProvisionFailedError):
+            sh("true")
+        _say("no process of the owner is alive, no profile ran, the owner is out")
+        with as_service_account("engine"):
+            ce.release(workspace_id=env_id)
+        with use_call_context(as_alice):
+            assert sh("echo in")[0] == "in"
+    finally:
+        with as_service_account("engine"):
+            ce.delete(workspace_id=env_id)

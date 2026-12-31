@@ -51,7 +51,7 @@ const FEATURES: FeatureAccessState = {
   members_group: null,
   can: { create: true, attach: true, detach: true, widen: true },
   features: [
-    feature({ key: 'chat', label: 'Chat', choice: 'everyone' }),
+    feature({ key: 'chat', label: 'Chat', choice: 'everyone', levels: ['admin', 'member'] }),
     feature({ key: 'maps', label: 'Maps' }),
     feature({ key: 'graph', label: 'Graph', offered: false }),
   ],
@@ -112,7 +112,10 @@ const button = (text: string) =>
 describe('WorkspaceOfferEditor', () => {
   it('shows the features and each kind by module as toggles, not JSON', async () => {
     await render(setup());
-    expect(document.body.textContent).toContain('Everyone in Sales workspace reaches what is on here');
+    expect(document.body.textContent).toContain('What is on here is offered in Sales workspace.');
+    // Who gets a feature that is on: the levels that have it, by name.
+    expect(document.querySelector('[data-offer-feature="chat"] [data-offer-who]')?.textContent).toBe('Workspace admins, Members');
+    expect(document.querySelector('[data-offer-feature="maps"] [data-offer-who]')).toBeNull();
     expect(switchOf('[data-offer-feature="chat"]')?.getAttribute('aria-checked')).toBe('true');
     expect(switchOf('[data-offer-feature="maps"]')?.getAttribute('aria-checked')).toBe('false');
     // Not offered by the organization: cannot be turned on.
@@ -128,7 +131,7 @@ describe('WorkspaceOfferEditor', () => {
     let answer: (state: FeatureAccessState) => void = () => undefined;
     parts.featureApi.read = vi.fn(() => new Promise<FeatureAccessState>((resolve) => (answer = resolve)));
     await render(parts);
-    expect(document.body.textContent).toContain('Everyone in Sales workspace reaches what is on here');
+    expect(document.body.textContent).toContain('What is on here is offered in Sales workspace.');
     expect(document.querySelector('[data-offer-section="features"]')?.textContent).toContain('Loading the features');
     answer(FEATURES);
     await mounted!.flush();

@@ -93,6 +93,10 @@ _MERGE_STATUS_PENDING = {
 }
 MERGEABLE_READS = 3
 MERGEABLE_PAUSE_SECONDS = 1.0
+_NO_USERS = (
+    "The GitLab adapter has one login (the token's) and no user accounts: it cannot "
+    "act as a user"
+)
 
 # Job and pipeline states -> normalized check states.
 _CHECK_PASSING = {"success"}
@@ -102,6 +106,8 @@ _CHECK_FAILING = {"failed", "canceled", "canceling"}
 # Protected branch: who may push (Maintainers) and merge (Developers).
 _PUSH_LEVEL = 40
 _MERGE_LEVEL = 30
+# What a GitLab that can't change a protection's levels in place answers.
+_CANT_CHANGE = (400, 403, 404, 405, 422)
 
 # Port permission -> GitLab access level (members).
 _ACCESS_LEVELS = {"read": 20, "write": 30, "admin": 40}
@@ -878,7 +884,10 @@ class GitLabAdapter(ISourceControlAdapter):
         source_branch: str,
         target_branch: str,
         reviewers: list[str] | None = None,
+        as_user: str | None = None,
     ) -> Proposal:
+        if as_user is not None:
+            raise NotImplementedError(_NO_USERS)
         payload: dict[str, Any] = {
             "source_branch": source_branch,
             "target_branch": target_branch,
@@ -1218,10 +1227,11 @@ class GitLabAdapter(ISourceControlAdapter):
         *,
         repo_id: str,
         branch: str,
-        required_approvals: int,
-        required_checks: list[str],
+        required_approvals: int | None = None,
+        required_checks: list[str] | None = None,
+        service_only: bool = False,
     ) -> None:
-        rule = self._protect(repo_id, branch)
+        rule = self._protect(repo_id, branch, service_only)
         if required_checks:
             # GitLab cannot require named checks: a merge waits for the
             # pipeline to succeed, project-wide.
@@ -1230,57 +1240,162 @@ class GitLabAdapter(ISourceControlAdapter):
                 self._project(repo_id),
                 json={"only_allow_merge_if_pipeline_succeeds": True},
             )
-        self._set_approval_rule(
-            repo_id, branch, max(0, int(required_approvals)), rule.get("id")
-        )
+        if required_approvals is not None:
+            self._set_approval_rule(
+                repo_id, branch, max(0, int(required_approvals)), rule.get("id")
+            )
+        if service_only:
+            self._no_wider_rule(repo_id, branch)
 
-    def _protect(self, repo_id: str, branch: str) -> dict:
+    def _protect(self, repo_id: str, branch: str, service_only: bool = False) -> dict:
         """The branch protected with push 40 (Maintainers) and merge 30
-        (Developers). A protection that is already so stays as it is; another
-        one is replaced, and put back when GitLab refuses the new one."""
+        (Developers), or merge 40 with ``service_only``: ABI gives people and
+        repository tokens Developer at most, so only its own account and the
+        project's Maintainers pass (GitLab names one account only on Premium).
+        A level that is stricter stays, and so does a protection that lets in
+        nobody else.
+
+        The levels change in place: the approval rules and all else that names
+        the protection stay on it, and the branch is never open. A GitLab that
+        can't do that (an older one) gets the protection replaced, and put back
+        when it refuses the new one; never one with a part that would be lost."""
         protected = self._project(repo_id, "/protected_branches")
         one = f"{protected}/{_seg(branch)}"
+        merge = _PUSH_LEVEL if service_only else _MERGE_LEVEL
         try:
             old = self._request("GET", one, kind="branch")
         except BranchNotFoundError:
-            old = None
-        if isinstance(old, dict) and _is_wanted_protection(old):
+            payload: dict[str, Any] = {
+                "name": branch,
+                "push_access_level": _PUSH_LEVEL,
+                "merge_access_level": merge,
+            }
+            return self._request("POST", protected, json=payload)
+        if not self._opens(old, merge, service_only):
             return old
-        if old is not None:
-            self._request("DELETE", one, kind="branch")
         try:
-            return self._request(
-                "POST",
-                protected,
+            self._request(
+                "PATCH",
+                one,
                 json={
-                    "name": branch,
-                    "push_access_level": _PUSH_LEVEL,
-                    "merge_access_level": _MERGE_LEVEL,
+                    "allow_force_push": False,
+                    "allowed_to_push": self._changes(
+                        old.get("push_access_levels"), _PUSH_LEVEL, service_only
+                    ),
+                    "allowed_to_merge": self._changes(
+                        old.get("merge_access_levels"), merge, service_only
+                    ),
                 },
+                kind="branch",
             )
+            old = self._request("GET", one, kind="branch")
+            if not self._opens(old, merge, service_only):
+                return old
+            refusal = SourceControlError(
+                f"GitLab did not change who may push to {branch} or merge into it"
+            )
+        except SourceControlError as exc:
+            if exc.status not in _CANT_CHANGE:
+                raise
+            refusal = exc
+        if _of_premium(old) or self._has_approval_rules(repo_id, old.get("id")):
+            raise refusal
+        payload = {
+            "name": branch,
+            "push_access_level": _raised(old.get("push_access_levels"), _PUSH_LEVEL),
+            "merge_access_level": _raised(old.get("merge_access_levels"), merge),
+        }
+        self._request("DELETE", one, kind="branch")
+        try:
+            return self._request("POST", protected, json=payload)
         except (SourceControlError, OSError):
-            if isinstance(old, dict):
-                self._restore_protection(protected, branch, old)
+            self._restore_protection(repo_id, branch, old)
             raise
 
-    def _restore_protection(self, protected: str, branch: str, old: dict) -> None:
-        """One try to put back the protection that was there."""
-        payload: dict[str, Any] = {"name": branch}
-        for field, levels in (
-            ("push_access_level", old.get("push_access_levels")),
-            ("merge_access_level", old.get("merge_access_levels")),
-        ):
-            found = [
-                int(e["access_level"])
-                for e in levels or []
-                if isinstance(e, dict) and isinstance(e.get("access_level"), int)
-            ]
-            if found:
-                payload[field] = max(found)  # the strictest role it had
-        if "allow_force_push" in old:
-            payload["allow_force_push"] = bool(old.get("allow_force_push"))
+    def _open_entries(
+        self, entries: Any, floor: int, service_only: bool
+    ) -> list[dict[str, Any]]:
+        """The entries of an access list that let in a role below ``floor``,
+        or, with ``service_only``, a person, a group or a key by name: anybody
+        but this adapter's own account."""
+
+        def opens(entry: dict) -> bool:
+            if not _named(entry):
+                return _strictness(entry.get("access_level")) < _strictness(floor)
+            return service_only and not (
+                entry.get("user_id") is not None
+                and entry["user_id"] == self._bot_user().get("id")
+            )
+
+        return [e for e in entries or [] if isinstance(e, dict) and opens(e)]
+
+    def _opens(self, protection: dict, merge: int, service_only: bool) -> bool:
+        """Whether a protection lets in who must not push or merge."""
+        return bool(
+            protection.get("allow_force_push")
+            or self._open_entries(
+                protection.get("push_access_levels"), _PUSH_LEVEL, service_only
+            )
+            or self._open_entries(
+                protection.get("merge_access_levels"), merge, service_only
+            )
+        )
+
+    def _changes(self, entries: Any, floor: int, service_only: bool) -> list[dict]:
+        """What takes the entries that open the branch out of an access list.
+        A list that would be empty gets ``floor``, or this adapter's own
+        account when the list held names only: ``floor`` would let in more."""
+        out = self._open_entries(entries, floor, service_only)
+        changes: list[dict] = [{"id": e.get("id"), "_destroy": True} for e in out]
+        if out and len(out) == len(entries):
+            if all(_named(e) for e in out):
+                changes.append({"user_id": self._bot_user().get("id")})
+            else:
+                changes.append({"access_level": floor})
+        return changes
+
+    def _has_approval_rules(self, repo_id: str, protected_id: Any) -> bool:
+        """Whether an approval rule names this protection; never on a GitLab
+        without approval rules."""
         try:
-            self._request("POST", protected, json=payload)
+            rules = list(self._pages(self._project(repo_id, "/approval_rules")))
+        except (AccessDeniedError, RepoNotFoundError) as exc:
+            if not _license_refusal(exc):
+                raise
+            return False
+        return any(
+            protected_id in _ids(r.get("protected_branches"))
+            for r in rules
+            if isinstance(r, dict)
+        )
+
+    def _no_wider_rule(self, repo_id: str, branch: str) -> None:
+        """GitLab applies the most permissive of the rules that hold a branch:
+        a pattern (`release/*`), or a rule of the group, that lets others in
+        opens it beside its own protection. It is somebody's rule for other
+        branches too, so it is named, not changed."""
+        for rule in self._pages(self._project(repo_id, "/protected_branches")):
+            if not isinstance(rule, dict) or not _holds(rule.get("name"), branch):
+                continue
+            if self._opens(rule, _PUSH_LEVEL, True):
+                raise SourceControlError(
+                    f"GitLab's rule {rule.get('name')} holds {branch} too and lets "
+                    "others push or merge there, and GitLab applies the most "
+                    "permissive rule: change that rule on GitLab"
+                )
+
+    def _restore_protection(self, repo_id: str, branch: str, old: dict) -> None:
+        """One try to put back the protection that was there."""
+        payload = {
+            "name": branch,
+            "push_access_level": _raised(old.get("push_access_levels"), _MERGE_LEVEL),
+            "merge_access_level": _raised(old.get("merge_access_levels"), _MERGE_LEVEL),
+            "allow_force_push": bool(old.get("allow_force_push")),
+        }
+        try:
+            self._request(
+                "POST", self._project(repo_id, "/protected_branches"), json=payload
+            )
         except (SourceControlError, OSError):
             pass  # the first error is the one the caller gets
 
@@ -1333,7 +1448,10 @@ class GitLabAdapter(ISourceControlAdapter):
         number: int,
         method: str = "merge",
         head_sha: str | None = None,
+        as_user: str | None = None,
     ) -> MergeResult:
+        if as_user is not None:
+            raise NotImplementedError(_NO_USERS)
         if method not in ("merge", "squash", "rebase"):
             raise ValidationError(f"Unknown merge method: {method!r}")
         mr = self._request("GET", self._mr(repo_id, number), kind="proposal")
@@ -1624,24 +1742,49 @@ def _in_group(owner: str, group: str) -> bool:
     return owner == group or owner.startswith(f"{group}/")
 
 
-def _is_wanted_protection(protection: dict) -> bool:
-    """A protection that is push 40 and merge 30 for roles only, with no
-    force push: what ``set_branch_protection`` makes."""
+def _strictness(level: Any) -> int:
+    """The order of GitLab's roles by who passes: 0 is "No one"."""
+    if not isinstance(level, int):
+        return -1
+    return 100 if level == 0 else level
 
-    def levels(key: str) -> set:
-        return {
-            e.get("access_level")
-            for e in protection.get(key) or []
-            if isinstance(e, dict)
-            and e.get("user_id") is None
-            and e.get("group_id") is None
-        }
 
-    return (
-        levels("push_access_levels") == {_PUSH_LEVEL}
-        and levels("merge_access_levels") == {_MERGE_LEVEL}
-        and not protection.get("allow_force_push")
+def _named(entry: dict) -> bool:
+    """Whether an access entry names somebody, not a role."""
+    keys = ("user_id", "group_id", "deploy_key_id", "member_role_id")
+    return any(entry.get(key) is not None for key in keys)
+
+
+def _raised(entries: Any, floor: int) -> Any:
+    """The role an access list of roles asks for, never below ``floor``. The
+    most permissive entry counts; a list with none lets in no one."""
+    roles = [e.get("access_level") for e in entries or [] if isinstance(e, dict)]
+    return max(min(roles, key=_strictness, default=0), floor, key=_strictness)
+
+
+def _of_premium(protection: dict) -> bool:
+    """Whether a protection has a part that only GitLab Premium has, and that
+    a replacement would lose."""
+    lists = ("push_access_levels", "merge_access_levels", "unprotect_access_levels")
+    return bool(
+        protection.get("code_owner_approval_required")
+        or any(_named(e) for key in lists for e in protection.get(key) or [])
+        or any(
+            _strictness(e.get("access_level")) > _PUSH_LEVEL
+            for e in protection.get("unprotect_access_levels") or []
+        )
+        or any(len(protection.get(key) or []) > 1 for key in lists)
     )
+
+
+def _holds(name: Any, branch: str) -> bool:
+    """Whether a rule of this name holds the branch (`*`: any text)."""
+    pattern = ".*".join(re.escape(part) for part in str(name or "").split("*"))
+    return re.fullmatch(pattern, branch, re.DOTALL) is not None
+
+
+def _ids(items: Any) -> list[int]:
+    return [int(i["id"]) for i in items or [] if isinstance(i, dict) and i.get("id")]
 
 
 def _license_refusal(exc: SourceControlError) -> bool:

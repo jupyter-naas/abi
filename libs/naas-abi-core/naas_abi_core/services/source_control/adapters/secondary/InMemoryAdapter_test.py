@@ -9,6 +9,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     PROPOSAL_MERGED,
     PROPOSAL_OPEN,
     REVIEW_APPROVED,
+    AccessDeniedError,
     BranchNameConflictError,
     FileWrite,
     ForgeUser,
@@ -27,7 +28,9 @@ from naas_abi_core.services.source_control.tests.source_control__secondary_adapt
 )
 
 
-class TestInMemoryAdapter(GenericSourceControlSecondaryAdapterTest, ConditionalWriteContract):
+class TestInMemoryAdapter(
+    GenericSourceControlSecondaryAdapterTest, ConditionalWriteContract
+):
     @pytest.fixture
     def adapter_class(self):
         return InMemoryAdapter
@@ -163,9 +166,7 @@ def test_comments_round_trip() -> None:
         target_branch="main",
     )
     adapter.add_comment(repo_id=repo_id, number=1, body="looks good")
-    adapter.add_comment(
-        repo_id=repo_id, number=1, body="nit", path="main.py", line=10
-    )
+    adapter.add_comment(repo_id=repo_id, number=1, body="nit", path="main.py", line=10)
     comments = adapter.list_comments(repo_id=repo_id, number=1)
     assert len(comments) == 2
     assert comments[1].path == "main.py"
@@ -206,7 +207,11 @@ def test_list_reviews_returns_submitted_reviews() -> None:
     adapter = InMemoryAdapter()
     repo_id = _repo(adapter)
     adapter.create_proposal(
-        repo_id=repo_id, title="t", body="b", source_branch="feature", target_branch="main"
+        repo_id=repo_id,
+        title="t",
+        body="b",
+        source_branch="feature",
+        target_branch="main",
     )
     assert adapter.list_reviews(repo_id=repo_id, number=1) == []
     adapter.submit_review(repo_id=repo_id, number=1, event="APPROVED", body="lgtm")
@@ -220,7 +225,11 @@ def test_list_proposal_commits_returns_list() -> None:
     adapter = InMemoryAdapter()
     repo_id = _repo(adapter)
     adapter.create_proposal(
-        repo_id=repo_id, title="t", body="b", source_branch="feature", target_branch="main"
+        repo_id=repo_id,
+        title="t",
+        body="b",
+        source_branch="feature",
+        target_branch="main",
     )
     assert adapter.list_proposal_commits(repo_id=repo_id, number=1) == []
     with pytest.raises(ProposalNotFoundError):
@@ -265,9 +274,10 @@ def test_upsert_files_is_one_commit() -> None:
     after = adapter.list_commits(repo_id=repo_id, ref="slides/ws/demo", limit=20)
     assert commit.message == "Seed slides"
     assert len(after) == len(before) + 1
-    assert adapter.get_file(
-        repo_id=repo_id, path="slides/ws/demo/deck.html"
-    ).text == "<html></html>\n"
+    assert (
+        adapter.get_file(repo_id=repo_id, path="slides/ws/demo/deck.html").text
+        == "<html></html>\n"
+    )
     assert (
         adapter.get_file(repo_id=repo_id, path="slides/ws/demo/assets/hero.png").data
         == b"\x89PNG"
@@ -330,7 +340,11 @@ def test_a_merged_proposal_merges_no_more() -> None:
     repo_id = _repo(adapter)
     adapter.create_branch(repo_id=repo_id, name="feature", from_ref="main")
     adapter.create_proposal(
-        repo_id=repo_id, title="t", body="b", source_branch="feature", target_branch="main"
+        repo_id=repo_id,
+        title="t",
+        body="b",
+        source_branch="feature",
+        target_branch="main",
     )
     adapter.merge(repo_id=repo_id, number=1)
     with pytest.raises(MergeBlockedError):
@@ -443,3 +457,39 @@ def test_the_target_changes_only_on_an_open_proposal(closed, change) -> None:
             repo_id=repo_id, number=1, state=PROPOSAL_OPEN, target_branch="next"
         )
         assert (moved.state, moved.target_branch) == (PROPOSAL_OPEN, "next")
+
+
+def test_set_branch_protection_again_keeps_what_it_does_not_name() -> None:
+    adapter = InMemoryAdapter()
+    repo_id = _repo(adapter)
+
+    def rule() -> dict:
+        return adapter._repo(repo_id)["protection"]["main"]
+
+    adapter.set_branch_protection(
+        repo_id=repo_id, branch="main", required_approvals=2, required_checks=["ci"]
+    )
+    adapter.set_branch_protection(repo_id=repo_id, branch="main", service_only=True)
+    kept = {"required_approvals": 2, "required_checks": ["ci"], "service_only": True}
+    assert rule() == kept
+    adapter.set_branch_protection(repo_id=repo_id, branch="main", required_approvals=0)
+    assert rule() == {**kept, "required_approvals": 0}
+
+
+def test_only_the_own_account_merges_into_a_branch_of_the_service_only() -> None:
+    adapter = InMemoryAdapter()
+    repo_id = _repo(adapter)
+    owner = repo_id.split("/")[0]
+    adapter.create_branch(repo_id=repo_id, name="work", from_ref="main")
+    opened = adapter.create_proposal(
+        repo_id=repo_id,
+        title="Work",
+        body="",
+        source_branch="work",
+        target_branch="main",
+        as_user=owner,
+    )
+    adapter.set_branch_protection(repo_id=repo_id, branch="main", service_only=True)
+    with pytest.raises(AccessDeniedError):
+        adapter.merge(repo_id=repo_id, number=opened.number, as_user=owner)
+    assert adapter.merge(repo_id=repo_id, number=opened.number).merged

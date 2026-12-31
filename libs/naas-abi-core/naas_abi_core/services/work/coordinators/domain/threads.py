@@ -850,6 +850,25 @@ class Threads:
             except Exception:
                 log.exception("looking at thread %s's projects failed", thread.id)
 
+    async def unclosed_keys(self) -> set[CoordinatorKey]:
+        """The coordinators with a thread that is not closed."""
+        return {thread.key for thread in await self._store.unclosed()}
+
+    async def person_gone(self, key: CoordinatorKey) -> int:
+        """The coordinator's person has no role left, and its agents ended (`Coordinators.end`): each of its threads
+        closes, so that its record says so. How many."""
+        closed = 0
+        for thread in await self._store.of(key):
+            if thread.status is not ThreadStatus.CLOSED:
+                await self._close(
+                    thread,
+                    WORK,
+                    by_you=False,
+                    why=": its person has no role here any more",
+                )
+                closed += 1
+        return closed
+
     async def _prune(
         self, thread: CoordinatorThread, names: dict[int, ProjectName]
     ) -> None:

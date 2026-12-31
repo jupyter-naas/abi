@@ -38,6 +38,7 @@ from naas_abi_core.engine.nats_test_server import (
     native_nats_server,
     nats_server_binary,
 )
+from naas_abi_core.services.iam.IAMPorts import KeyRefusedError
 from naas_abi_core.services.iam.names import PLATFORM, encode_segment
 from naas_abi_core.services.iam.tests.iam_harness import IAMHarness, statement
 from naas_abi_core.services.source_control.adapters.secondary.SourceControlSecondaryAdapterNATSClient import (
@@ -183,9 +184,8 @@ class Live:
         self.engine.load()
         iam: Any = self.engine.services.iam
         self.h = IAMHarness(iam)
-        self.remote = SourceControlService(
-            SourceControlSecondaryAdapterNATSClient(broker, issuer_source(iam, "api"))
-        )
+        self.broker = broker
+        self.remote = self.over_nats()
         made = self.api(
             "POST", "/orgs", json={"username": self.org, "visibility": "private"}
         )
@@ -194,6 +194,13 @@ class Live:
             for repo in (self.app, self.docs):
                 owner, name = repo.split("/")
                 self.remote.ensure_repo(owner=owner, name=name)
+
+    def over_nats(self) -> SourceControlService:
+        """The client of another process, which holds no service token yet."""
+        source = issuer_source(self.engine.services.iam, "api")
+        return SourceControlService(
+            SourceControlSecondaryAdapterNATSClient(self.broker, source)
+        )
 
     @property
     def access(self) -> ForgeAccess:
@@ -295,6 +302,13 @@ def test_an_old_token_ends_with_the_right(live: Live) -> None:
     reader = people["reader"]
     reader.may(READS, live.app)
     reader.loses(policies["reader"])
+
+    # Over NATS nobody can act for them any more: IAM gives no service token for a
+    # person who is suspended or deleted. The engine needs none.
+    for name in ("suspended", "deleted"):
+        fresh = live.over_nats()
+        with people[name].on_nats(), pytest.raises(KeyRefusedError):
+            fresh.revoke_git_token(name=people[name].token_name)
 
     ended = ("removed", "suspended", "deleted")
     until(lambda: not any(people[name].clones(live.app) for name in ended))

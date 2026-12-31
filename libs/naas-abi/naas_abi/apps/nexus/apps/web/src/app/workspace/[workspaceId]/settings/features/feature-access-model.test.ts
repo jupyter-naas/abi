@@ -6,7 +6,9 @@ import {
   choicesOf,
   draftOf,
   featureCellValues,
+  featureColumns,
   featureDescription,
+  featureExportHeaders,
   featureExportRow,
   featurePage,
   featureSearchTexts,
@@ -16,6 +18,7 @@ import {
   rowNotes,
   shownLevel,
   sortedRows,
+  whoGets,
   type FeatureAccessState,
   type FeatureRow,
   type RowNote,
@@ -214,6 +217,24 @@ describe('the features table (as Settings › Users)', () => {
     expect(featureDescription('unknown')).toBeNull();
   });
 
+  it('names who gets a feature: the levels that have it, nobody for one taken out', () => {
+    const work = row({ key: 'work', label: 'Work', choice: 'everyone', levels: ['admin', 'member'] });
+    expect(whoGets(work, 'admin').map(text)).toEqual(['Workspace admins', 'Members']);
+    expect(whoGets(work, 'none').map(text)).toEqual(['Nobody']);
+    expect(whoGets({ ...work, choice: 'nobody' }, 'admin').map(text)).toEqual(['Nobody']);
+    expect(whoGets(chat, 'admin')).toEqual([]); // an older server does not say
+    const all = whoGets({ ...work, levels: ['admin', 'member', 'viewer', 'external_viewer'] }, null);
+    expect(all.map(text)).toEqual(['Workspace admins', 'Members', 'Viewers', 'External viewers']);
+
+    expect(featureCellValues(work, 'who', 'admin', text)).toEqual(['Workspace admins', 'Members']);
+    expect(featureColumns(text).map((column) => column.id)).toEqual(['feature', 'description', 'who', 'access']);
+    // Another policy gives it to whoever holds that policy.
+    expect(featureColumns(text, false).map((column) => column.id)).toEqual(['feature', 'description', 'access']);
+    expect(featureExportHeaders(text).at(-1)).toBe('Who gets it');
+    expect(featureExportRow(work, 'admin', text).at(-1)).toBe('Workspace admins, Members');
+    expect(featureExportHeaders(text, false)).toHaveLength(featureExportRow(work, 'admin', text, false).length);
+  });
+
   it('searches the name, the description and not offered', () => {
     expect(featureSearchTexts(maps, text).join(' ')).toContain('feeds');
     expect(featureSearchTexts(graph, text)).toContain('not offered');
@@ -221,7 +242,7 @@ describe('the features table (as Settings › Users)', () => {
   });
 
   it('exports a row as the table shows it, and opens each feature on its own page', () => {
-    expect(featureExportRow(maps, 'admin', text)).toEqual(['Maps', 'maps', 'Maps, their feeds and layers.', 'None', 'Yes']);
+    expect(featureExportRow(maps, 'admin', text)).toEqual(['Maps', 'maps', 'Maps, their feeds and layers.', 'None', 'Yes', 'Nobody']);
     expect(featureExportRow(chat, 'write', text)[3]).toBe('Write');
     expect(featureExportRow(graph, null, text)).toEqual([
       'Graph',
@@ -229,6 +250,7 @@ describe('the features table (as Settings › Users)', () => {
       'The knowledge graph: its views and graph explorer.',
       '',
       'No',
+      '',
     ]);
     expect(featurePage('ws1', 'agents')).toBe('/workspace/ws1/settings/agents');
     expect(featurePage('ws1', 'code')).toBeNull();

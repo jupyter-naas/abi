@@ -2,6 +2,7 @@
 
 import { shellBrandColors } from './shell-brand';
 import { useEffect, useState } from 'react';
+import { foregroundOn } from '@/lib/accent-contrast';
 import { rememberBrandColors } from '@/lib/brand-color-cache';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useTheme } from 'next-themes';
@@ -253,6 +254,9 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
       // Override Tailwind's --primary and --accent CSS variables
       root.style.setProperty('--primary', primaryHSL);
       root.style.setProperty('--accent', accentHSL);
+      // A light color chosen before the readable-accent rule: its buttons take dark text.
+      const onPrimary = foregroundOn(primaryColor);
+      root.style.setProperty('--primary-foreground', onPrimary);
       
       // Keep legacy workspace variables for compatibility
       root.style.setProperty('--workspace-primary', primaryColor);
@@ -263,6 +267,7 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
       rememberBrandColors(window.location.pathname, {
         '--primary': primaryHSL,
         '--accent': accentHSL,
+        '--primary-foreground': onPrimary,
         '--workspace-primary': primaryColor,
         '--workspace-accent': accentColor,
         '--workspace-primary-hsl': primaryHSL,

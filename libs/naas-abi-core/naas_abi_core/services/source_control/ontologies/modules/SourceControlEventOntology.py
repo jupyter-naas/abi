@@ -135,6 +135,7 @@ class RepoChange(_SourceControlEvent):
             "required_approvals": f"{_NS}requiredApprovals",
             "person": f"{_NS}person",
             "reason": f"{_NS}reason",
+            "service_only": f"{_NS}serviceOnly",
         }
     )
     _object_properties: ClassVar[set[str]] = set()
@@ -147,6 +148,7 @@ class RepoChange(_SourceControlEvent):
     required_approvals: Annotated[int, Field(description="Approvals required (set_branch_protection).")] | None = None
     person: Annotated[str, Field(description="Principal whose access changed, when its right did.")] | None = None
     reason: Annotated[str, Field(description="Why the access changed: no_right, read_only, suspended or removed.")] | None = None
+    service_only: Annotated[bool, Field(description="Only ABI's own account pushes and merges there (set_branch_protection).")] | None = None
 
 
 class BranchChange(_SourceControlEvent):

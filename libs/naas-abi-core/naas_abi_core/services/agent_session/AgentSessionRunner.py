@@ -822,6 +822,13 @@ class AcpRunner:
         self._idle_task: Future[None] | None = None
         # Agents that still open (``_open``): stop() closes them too.
         self._opening: set[asyncio.Future[AgentConnection]] = set()
+        # A sandbox that should be gone stays (a delete or a sweep failed): the
+        # checks sweep again, after ``_sweep_after`` more of them.
+        self._sweep_due = False
+        self._sweep_after = 0
+        self._sweep_wait = 1
+        # The stopped sessions whose credentials were not all taken away.
+        self._unrevoked: dict[str, Session] = {}
         # The deletes of sandboxes made after their start was cancelled: held
         # here until each ends (the loop keeps only a weak reference to a task).
         self._late_deletes: set[asyncio.Task[None]] = set()
@@ -2599,16 +2606,66 @@ class AcpRunner:
     async def _delete_sandbox(self, session: Session) -> None:
         """Delete the session's sandbox (close, a failed start): by its
         recorded id, or by its name when ``ensure`` did not return. Never
-        raised: a sandbox that stays goes at the next sweep."""
+        raised: a sandbox that stays goes at a next check (``_sweep_again``)."""
         if self.sandboxes is None or session.machine_id:
             return
         try:
             await asyncio.to_thread(self.sandboxes.delete, session)
         except Exception as exc:  # noqa: BLE001 - logged by type only
+            self._sweep_soon()
             logger.warning(
                 f"agent_session {session.id}: its sandbox was not deleted "
                 f"({type(exc).__name__}): the next sweep deletes it"
             )
+
+    def _sweep_soon(self) -> None:
+        self._sweep_due, self._sweep_after, self._sweep_wait = True, 0, 1
+
+    async def _sweep(self) -> bool:
+        """Delete the sandboxes whose session is final or gone. Never raises:
+        whether none stayed."""
+        assert self.sandboxes is not None
+        try:
+            await asyncio.to_thread(self.sandboxes.sweep, self._sandbox_kept)
+        except Exception as exc:  # noqa: BLE001 - tried again at a next check
+            logger.warning(
+                f"agent_session: the sandbox sweep failed ({type(exc).__name__}): "
+                "it is tried again"
+            )
+            return False
+        return True
+
+    async def _sweep_again(self) -> None:
+        """The checks' try again of a delete that failed: at the next check,
+        then after 2, 4... more, 32 at most."""
+        if not self._sweep_due or self.sandboxes is None:
+            return
+        if self._sweep_after > 0:
+            self._sweep_after -= 1
+            return
+        self._sweep_due = False  # a delete that fails meanwhile sets it again
+        if not await self._sweep():
+            self._sweep_due = True
+            self._sweep_after = self._sweep_wait
+            self._sweep_wait = min(self._sweep_wait * 2, 32)
+
+    async def _revoke_again(self) -> None:
+        """The checks' try again of the credentials that a stopped agent's
+        sandbox still holds. A session whose agent runs again holds new ones:
+        the end of that agent takes them away. Under the sandbox's lock: an
+        agent that starts meanwhile gets its sandbox, then its credentials,
+        after the revoke."""
+        for session_id, session in list(self._unrevoked.items()):
+            lock = self._sandbox_lock(session_id)
+            if lock.locked():
+                continue  # it starts now: the next check sees what came of it
+            async with lock:
+                with self._lock:
+                    live = self._lives.get(session_id)
+                if live is not None and not live.stopping:
+                    self._unrevoked.pop(session_id, None)
+                    continue
+                await asyncio.to_thread(self._revoke_credentials, session)
 
     def _sandbox_kept(self, session_id: str) -> bool:
         """For the sweep: a sandbox stays while its session is not final. One
@@ -3126,10 +3183,13 @@ class AcpRunner:
         assert self.credentials is not None
         try:
             self.credentials.revoke(session)
+            self._unrevoked.pop(session.id, None)
         except Exception as exc:  # noqa: BLE001 - logged by type only: no value
+            self._unrevoked[session.id] = session  # ``_revoke_again``
             logger.warning(
                 f"agent_session {session.id}: credential revocation failed "
-                f"({type(exc).__name__})"
+                f"({type(exc).__name__}): its grants stay in the sandbox until "
+                "a later check, the next start or the close"
             )
 
     def _forget(self, live: _Live) -> None:
@@ -3803,12 +3863,8 @@ class AcpRunner:
         if self.sandboxes is not None:
             # The sandboxes of sessions that are closed, failed or gone (a close
             # or a failed start whose delete did not happen).
-            try:
-                await asyncio.to_thread(self.sandboxes.sweep, self._sandbox_kept)
-            except Exception as exc:  # noqa: BLE001 - the start goes on
-                logger.warning(
-                    f"agent_session: the sandbox sweep failed ({type(exc).__name__})"
-                )
+            if not await self._sweep():
+                self._sweep_soon()
 
     async def _idle_loop(self) -> None:
         while True:
@@ -3824,6 +3880,14 @@ class AcpRunner:
             except Exception as exc:  # noqa: BLE001
                 logger.warning(
                     f"agent_session: key renewal failed ({type(exc).__name__})"
+                )
+            try:
+                with as_service_account("engine"):
+                    await self._sweep_again()
+                    await self._revoke_again()
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    f"agent_session: the clean-up failed ({type(exc).__name__})"
                 )
             try:
                 await self._renew_git_credentials()

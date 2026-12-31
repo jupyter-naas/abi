@@ -55,6 +55,7 @@ import {
   featurePage,
   featureDescription,
   type FeatureColumnId,
+  whoGets,
 } from './feature-access-model';
 import { usePolicyHref } from '@/components/settings/use-policy-href';
 import { FEATURE_OFFICE_AGENTS } from '@/lib/feature-office-agents';
@@ -74,7 +75,7 @@ const NAV_FEATURES: readonly string[] = [
 ] satisfies NavLabelId[];
 const isNavFeature = (key: string): key is NavLabelId => NAV_FEATURES.includes(key);
 
-/** A feature's name in the page's language: the dock's, ours for Agents and Skills, else the API's label. */
+/** A feature's name in the page's language: the dock's, ours for Agents, Skills and own logins, else the API's label. */
 export function useFeatureName(): (row: Pick<FeatureRow, 'key' | 'label'>) => string {
   const nav = useNavText();
   const t = useTranslations('settings.workspace.features.names');
@@ -82,7 +83,7 @@ export function useFeatureName(): (row: Pick<FeatureRow, 'key' | 'label'>) => st
     (row: Pick<FeatureRow, 'key' | 'label'>) => {
       if (isNavFeature(row.key)) return nav.label(row.key);
       if (row.key === 'agent_session') return nav.label('agent-sessions');
-      if (row.key === 'agents' || row.key === 'skills') return t(row.key);
+      if (row.key === 'agents' || row.key === 'skills' || row.key === 'agent_session_logins') return t(row.key);
       return row.label;
     },
     [nav, t]
@@ -105,7 +106,8 @@ export function useFeatureDescription(): (key: string) => string {
 /**
  * Settings › Features, laid out as Settings › Users (a header with its count and actions, a search,
  * a table whose columns sort and filter, pages, an export): one row per enabled feature but Files
- * (Settings › Files), whether the workspace offers it, Everyone or Nobody. A feature is part of the
+ * (Settings › Files), whether the workspace offers it, and who then gets it: the levels that have
+ * it (workspace admins, Members, Viewers), by name. A feature is part of the
  * workspace's offer, its access policy "<W> access" (the API writes it as the caller), edited with
  * its agents, apps, workflows and pipelines on that policy's page; a row is editable when IAM lets
  * the caller give the feature here. Other policies naming a feature are listed with it (a Deny
@@ -208,7 +210,7 @@ export function FeatureAccess({
     [state, org, featureName]
   );
   const offer = editsOffer(state);
-  const columns = useMemo(() => featureColumns(text), [text]);
+  const columns = useMemo(() => featureColumns(text, offer), [text, offer]);
   const table = useSettingsTable({
     rows,
     columns,
@@ -291,8 +293,8 @@ export function FeatureAccess({
   const exportShown = (format: UsersExportFormat) => {
     const date = new Date().toISOString().slice(0, 10);
     downloadTableExport(
-      featureExportHeaders(text),
-      shown.map((row) => featureExportRow(row, savedLevel(row.key), text)),
+      featureExportHeaders(text, offer),
+      shown.map((row) => featureExportRow(row, savedLevel(row.key), text, offer)),
       format,
       `features_${date}`,
       pages.item('features')
@@ -437,6 +439,15 @@ export function FeatureAccess({
                       <td data-field="description" className="text-muted-foreground">
                         {describe(row.key) || '—'}
                       </td>
+                      {offer && (
+                        <td data-field="who" className="text-muted-foreground">
+                          {whoGets(row, shownOf(row)).map((who) => (
+                            <span key={text(who)} className="block whitespace-nowrap">
+                              {text(who)}
+                            </span>
+                          ))}
+                        </td>
+                      )}
                       <td data-field="access">
                         {(() => {
                           const level = levelRow(row.key);

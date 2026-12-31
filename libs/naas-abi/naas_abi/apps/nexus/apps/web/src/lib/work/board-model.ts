@@ -7,7 +7,7 @@
  * brings never replaces the newer one. A write's answer has `allowed: null`: the merged task
  * keeps the `allowed` of the copy kept.
  */
-import { msg, translate } from '@/i18n/message';
+import { msg, translate, type Message } from '@/i18n/message';
 import type { Project, Run, Task, TaskState, Workflow, WorkflowColumn, WorkflowDefinition } from './types';
 
 // -- the query ---------------------------------------------------------------------
@@ -28,7 +28,23 @@ export interface BoardFilters {
   archived: boolean;
   /** Search: words of the title, or a task's number. */
   q: string;
+  /** What the bar's Filter menu adds: by stage, agent, owner, or a project that is not shown. */
+  more: readonly MoreFilter[];
 }
+
+/** The properties the Filter menu reads beyond the filters above, and what it can ask of them. */
+export const MORE_FILTER_PROPERTIES = ['project', 'stage', 'owner', 'agent'] as const;
+export type MoreFilterProperty = (typeof MORE_FILTER_PROPERTIES)[number];
+export interface MoreFilter {
+  property: MoreFilterProperty;
+  operator: 'is' | 'is_not';
+  /** A project's id, a column's key, an agent's label, or `me`. */
+  value: string;
+}
+/** The one owner the board can name: it reads the ids of the others, not their names. */
+export const OWNER_ME = 'me';
+/** At most this many in the address. */
+const MAX_MORE_FILTERS = 20;
 
 export interface BoardQuery extends BoardFilters {
   view: BoardView;
@@ -46,9 +62,22 @@ export const DEFAULT_BOARD_QUERY: BoardQuery = {
   hideDone: false,
   archived: false,
   q: '',
+  more: [],
   task: null,
   newTask: false,
 };
+
+/** `filter=stage.is_not.review`, or null for a text that is none. */
+function parseMoreFilter(text: string): MoreFilter | null {
+  const [, property, operator, value] = /^([a-z]+)\.(is|is_not)\.(.{1,200})$/.exec(text) ?? [];
+  if (!value || !(MORE_FILTER_PROPERTIES as readonly string[]).includes(property)) return null;
+  return { property: property as MoreFilterProperty, operator: operator as MoreFilter['operator'], value };
+}
+
+/** All the `filter`s of an address that are one, each once. */
+function parseMoreFilters(texts: readonly string[]): MoreFilter[] {
+  return [...new Set(texts)].slice(0, MAX_MORE_FILTERS).flatMap((text) => parseMoreFilter(text) ?? []);
+}
 
 function positiveInt(value: string | null): number | null {
   if (!value || !/^[1-9][0-9]{0,15}$/.test(value)) return null;
@@ -57,7 +86,7 @@ function positiveInt(value: string | null): number | null {
 
 /**
  * The board's query from the URL: `view`, `project`, `mine=1`, `needs=1`, `done=0`,
- * `archived=1`, `q`, `task`, `new=1`.
+ * `archived=1`, `q`, `filter=<property>.<is|is_not>.<value>` (one or more), `task`, `new=1`.
  */
 export function parseBoardQuery(search: URLSearchParams | string | null | undefined): BoardQuery {
   const params = typeof search === 'string' || !search ? new URLSearchParams(search ?? '') : search;
@@ -72,6 +101,7 @@ export function parseBoardQuery(search: URLSearchParams | string | null | undefi
     // The archived tasks show in the List view only.
     archived: parsedView === 'list' && params.get('archived') === '1',
     q: (params.get('q') ?? '').slice(0, 200),
+    more: parseMoreFilters(params.getAll('filter')),
     task: positiveInt(params.get('task')),
     newTask: params.get('new') === '1',
   };
@@ -88,13 +118,14 @@ export function boardQueryString(query: Partial<BoardQuery>): string {
   if (q.hideDone) params.set('done', '0');
   if (q.archived && q.view === 'list') params.set('archived', '1');
   if (q.q) params.set('q', q.q);
+  for (const filter of q.more) params.append('filter', `${filter.property}.${filter.operator}.${filter.value}`);
   if (q.task !== null) params.set('task', String(q.task));
   if (q.newTask) params.set('new', '1');
   return params.toString();
 }
 
 /** The URL's keys of the board's query. */
-export const BOARD_QUERY_KEYS: readonly string[] = ['view', 'project', 'mine', 'needs', 'done', 'archived', 'q', 'task', 'new'];
+export const BOARD_QUERY_KEYS: readonly string[] = ['view', 'project', 'mine', 'needs', 'done', 'archived', 'q', 'filter', 'task', 'new'];
 
 /** Whether the URL names any part of the board's query: on a phone, `/work` with none is the section list. */
 export function hasBoardQuery(search: URLSearchParams | string | null | undefined): boolean {
@@ -230,9 +261,15 @@ export function isFinalStage(definition: WorkflowDefinition | null | undefined, 
  * Whether a move from `source` to `target` approves a stage: it goes forward over an edge of
  * you whose source is at or after the workflow's first column that builds. An edge of you
  * before the build (Ready → In progress on Standard) starts the work: it approves nothing. The
- * route then needs `ApproveStage` too, as the work service decides it.
+ * route then needs `ApproveStage` too, as the work service decides it. `lands`: the move lands
+ * the task, and the right to merge stands for the approval of the column that lands.
  */
-export function crossesGate(definition: WorkflowDefinition | null | undefined, source: string, target: string): boolean {
+export function crossesGate(
+  definition: WorkflowDefinition | null | undefined,
+  source: string,
+  target: string,
+  lands = false,
+): boolean {
   if (!definition) return false;
   const index = (id: string) => definition.columns.findIndex((column) => column.id === id);
   const start = index(source);
@@ -241,11 +278,59 @@ export function crossesGate(definition: WorkflowDefinition | null | undefined, s
   const builds = definition.columns.findIndex((column) => column.agents.some((agent) => agent.role === 'builds'));
   const firstBuild = builds < 0 ? 0 : builds;
   return definition.edges.some((edge) => {
-    if (edge.by !== 'you') return false;
+    if (edge.by !== 'you' || (lands && columnOf(definition, edge.to)?.lands)) return false;
     const from = index(edge.from);
     const to = index(edge.to);
     return from >= 0 && to >= 0 && firstBuild <= from && start <= from && from < to && to <= end;
   });
+}
+
+/** Whether a move of the task to `target` lands it: it enters the column that lands, with its landing on. */
+export function landsOnMove(
+  definition: WorkflowDefinition | null | undefined,
+  task: Pick<Task, 'stage'> & Partial<Pick<Task, 'lands'>>,
+  target: string,
+): boolean {
+  return task.stage !== target && task.lands !== false && Boolean(columnOf(definition, target)?.lands);
+}
+
+/**
+ * What a move of the task to `target` needs beside `MoveTask`: `LandTask` for a move that lands it
+ * (`allowed` has it when the caller may merge into its repository), `ApproveStage` for a move
+ * over another gate.
+ */
+export function moveNeeds(
+  definition: WorkflowDefinition | null | undefined,
+  task: Pick<Task, 'stage'> & Partial<Pick<Task, 'lands'>>,
+  target: string,
+): ('LandTask' | 'ApproveStage')[] {
+  const lands = landsOnMove(definition, task, target);
+  return [...(lands ? (['LandTask'] as const) : []), ...(crossesGate(definition, task.stage, target, lands) ? (['ApproveStage'] as const) : [])];
+}
+
+/** The right that a move of the task to `target` needs and the caller lacks; null: none. */
+export function moveLacks(
+  allowed: readonly string[] | null | undefined,
+  definition: WorkflowDefinition | null | undefined,
+  task: Pick<Task, 'stage'> & Partial<Pick<Task, 'lands'>>,
+  target: string,
+): 'LandTask' | 'ApproveStage' | null {
+  return moveNeeds(definition, task, target).find((action) => !allowed?.includes(action)) ?? null;
+}
+
+/**
+ * Whether the caller may take the task to `target`, as the work service decides: a way that lands it needs
+ * `MoveTask` and `LandTask` (the right to merge into its repository), any other approval `ApproveStage`,
+ * and a way that approves nothing `MoveTask`.
+ */
+export function mayTake(
+  allowed: readonly string[] | null | undefined,
+  definition: WorkflowDefinition | null | undefined,
+  task: Pick<Task, 'stage'> & Partial<Pick<Task, 'lands'>>,
+  target: string,
+): boolean {
+  if (moveLacks(allowed, definition, task, target) !== null) return false;
+  return Boolean(allowed?.includes('MoveTask')) || (crossesGate(definition, task.stage, target) && !landsOnMove(definition, task, target));
 }
 
 // -- "Needs you" -----------------------------------------------------------------------
@@ -304,16 +389,17 @@ export function runsHere(task: Pick<Task, 'stage'>, state: Pick<TaskState, 'runs
  * - never for an archived task, in a final column, while an agent of its column works, or
  *   while the tasks it comes after hold its build (it starts by itself once they land);
  * - `by_hand`: each agent of its column starts by hand, and none is started;
- * - `approve`: an edge of you out of its column approves the stage, and the caller may approve;
+ * - `approve`: an edge of you out of its column approves the stage, and the caller may approve
+ *   (a move that lands the task: may land it);
  * - `gate`: the next move is a person's: an edge of you out of its column, or a column with no
  *   agent (Ready on Standard). Not in an incoming column (the backlog: it waits for whoever
  *   takes it next).
  *
- * A reason that the caller cannot act on (no `StartRun`, `ApproveStage` or `MoveTask`) is not
+ * A reason that the caller cannot act on (no `StartRun`, `ApproveStage`, `LandTask` or `MoveTask`) is not
  * one.
  */
 export function needsYou(
-  task: Pick<Task, 'stage' | 'archived_at'> & Partial<Pick<Task, 'agents'>>,
+  task: Pick<Task, 'stage' | 'archived_at'> & Partial<Pick<Task, 'agents' | 'lands'>>,
   definition: WorkflowDefinition | null | undefined,
   facts: NeedsYouFacts = {},
 ): NeedsYou | null {
@@ -336,7 +422,8 @@ export function needsYou(
   }
   if (column.incoming) return null;
   const gates = definition.edges.filter((edge) => edge.from === column.id && edge.by === 'you');
-  if (gates.some((edge) => crossesGate(definition, column.id, edge.to)) && mayDo(allowed, 'ApproveStage')) {
+  const mayApprove = (target: string) => allowed === undefined || mayTake(allowed, definition, task, target);
+  if (gates.some((edge) => crossesGate(definition, column.id, edge.to) && mayApprove(edge.to))) {
     return { kind: 'approve', text: translate(msg('work.needs.approve', { column: column.label })) };
   }
   const yours = gates.some((edge) => !crossesGate(definition, column.id, edge.to)) || column.agents.length === 0;
@@ -365,12 +452,35 @@ export function matchesSearch(task: Pick<Task, 'id' | 'title'>, q: string): bool
   return text.split(/\s+/).every((word) => title.includes(word));
 }
 
+/** Whether the task passes one filter of the Filter menu. */
+function passesMore(task: Task, filter: MoreFilter, context: FilterContext): boolean {
+  let holds: boolean;
+  switch (filter.property) {
+    case 'project':
+      holds = String(task.project_id) === filter.value;
+      break;
+    case 'stage':
+      holds = columnKeyOf(task, context.workflowOf(task)) === filter.value;
+      break;
+    case 'owner':
+      holds = context.me !== null && task.owner_id === context.me;
+      break;
+    case 'agent': {
+      const definition = context.workflowOf(task)?.definition;
+      holds = runsHere(task, context.factsOf?.(task).state).some((run) => agentLabel(definition, run.agent) === filter.value);
+      break;
+    }
+  }
+  return filter.operator === 'is' ? holds : !holds;
+}
+
 /** Whether the task shows with `filters`. */
 export function passesFilters(task: Task, filters: BoardFilters, context: FilterContext): boolean {
   if (filters.archived ? task.archived_at === null : task.archived_at !== null) return false;
   if (filters.project !== null && task.project_id !== filters.project) return false;
   if (filters.mine && (context.me === null || task.owner_id !== context.me)) return false;
   if (!matchesSearch(task, filters.q)) return false;
+  if (!filters.more.every((filter) => passesMore(task, filter, context))) return false;
   if (filters.hideDone || filters.needs) {
     const definition = context.workflowOf(task)?.definition;
     if (filters.hideDone && isFinalStage(definition, task.stage)) return false;
@@ -487,6 +597,14 @@ export function boardColumns(
   }
   for (const column of columns) columnOrder(column.tasks, column.final);
   return columns;
+}
+
+/**
+ * The board's groups by something else than the stage (a project, an owner): nothing is dropped in
+ * them, since a move changes a stage only.
+ */
+export function plainColumns(groups: readonly { key: string; label: string; records: readonly Task[] }[]): BoardColumn[] {
+  return groups.map((group) => ({ key: group.key, label: group.label, ids: new Map(), final: true, tasks: [...group.records] }));
 }
 
 /**
@@ -621,28 +739,19 @@ export function dropMove(task: Task, target: BoardColumn, overTask: number | nul
 
 // -- runs on a card ----------------------------------------------------------------------
 
-export type RunTone = 'info' | 'warning' | 'destructive' | 'neutral';
+const RUN_MARKS: Record<string, Message> = {
+  waiting: msg('work.runs.mark.waiting'),
+  starting: msg('work.runs.mark.starting'),
+  running: msg('work.runs.mark.running'),
+  needs_you: msg('work.runs.mark.needsYou'),
+  failed: msg('work.runs.mark.failed'),
+  stopped: msg('work.runs.mark.stopped'),
+  exited: msg('work.runs.mark.exited'),
+};
 
-/** How a card names a run's status, and its tone. */
-export function runMark(status: string): { label: string; tone: RunTone } {
-  switch (status) {
-    case 'waiting':
-      return { label: translate(msg('work.runs.mark.waiting')), tone: 'neutral' };
-    case 'starting':
-      return { label: translate(msg('work.runs.mark.starting')), tone: 'info' };
-    case 'running':
-      return { label: translate(msg('work.runs.mark.running')), tone: 'info' };
-    case 'needs_you':
-      return { label: translate(msg('work.runs.mark.needsYou')), tone: 'warning' };
-    case 'failed':
-      return { label: translate(msg('work.runs.mark.failed')), tone: 'destructive' };
-    case 'stopped':
-      return { label: translate(msg('work.runs.mark.stopped')), tone: 'neutral' };
-    case 'exited':
-      return { label: translate(msg('work.runs.mark.exited')), tone: 'neutral' };
-    default:
-      return { label: status, tone: 'neutral' };
-  }
+/** How a card names a run's status. */
+function runMark(status: string): string {
+  return translate(RUN_MARKS[status] ?? status);
 }
 
 /** What a run that waits for a free place says of its turn; null for any other run. */
@@ -660,10 +769,118 @@ export function agentLabel(definition: WorkflowDefinition | null | undefined, ag
   return agentId || translate(msg('work.author.agent'));
 }
 
+// -- the state of a task, in one sign and one line ---------------------------------------
+
+/** What the sign of a task says: it needs you, an agent works, it failed, it is done, or it waits. */
+export type TaskSign = 'need' | 'run' | 'fail' | 'done' | 'wait';
+export const TASK_SIGNS: readonly TaskSign[] = ['need', 'run', 'fail', 'wait', 'done'];
+
+export interface TaskLine {
+  sign: TaskSign;
+  /** What happens now, in a few words; null when the stage says it all. */
+  text: string | null;
+  /** The whole reason, for the tooltip. */
+  title: string | null;
+}
+
+const ROLE_WORK: Record<string, Message> = {
+  plans: msg('work.line.plans'),
+  builds: msg('work.line.builds'),
+  reviews: msg('work.line.reviews'),
+  helps: msg('work.line.helps'),
+  lands: msg('work.line.lands'),
+};
+
+function agentOf(definition: WorkflowDefinition | null | undefined, agentId: string) {
+  return definition?.columns.flatMap((column) => column.agents).find((agent) => agent.id === agentId) ?? null;
+}
+
+/**
+ * The one line of a card or a row. The first that applies: why it needs the caller (`needs`), a run
+ * that failed, an agent at work, a run that waits (for its owner's answer, for a free place), why it
+ * is held, the tasks it comes after, an agent that was stopped. The tasks it comes after show after
+ * any other text too.
+ */
+export function taskLine(
+  task: Pick<Task, 'stage'>,
+  definition: WorkflowDefinition | null | undefined,
+  state: TaskState | null,
+  needs: NeedsYou | null,
+): TaskLine {
+  const after = state?.after ?? [];
+  const tasks = after.map((id) => `#${id}`).join(', ');
+  const afterText = after.length > 0 ? translate(msg('work.card.after', { tasks })) : null;
+  const afterTitle =
+    after.length > 0
+      ? translate(state?.after_hold === 'lands' ? msg('work.card.landsAfter', { tasks }) : msg('work.card.comesAfter', { tasks }))
+      : null;
+  const line = (sign: TaskSign, text: string | null, title: string | null = null): TaskLine => ({
+    sign,
+    text: [text, afterText].filter(Boolean).join(' · ') || null,
+    title: [title ?? text, afterTitle].filter(Boolean).join('\n') || null,
+  });
+  if (needs) return line('need', needs.text, needs.kind === 'held' ? (state?.held ?? null) : null);
+  const runs = runsHere(task, state);
+  const named = (run: Run) => agentLabel(definition, run.agent);
+  const failed = runs.find((run) => run.status === 'failed');
+  if (failed) return line('fail', translate(msg('work.line.failed', { agent: named(failed) })), failed.error);
+  const working = runs.filter((run) => run.status === 'running' || run.status === 'starting');
+  if (working.length > 0) {
+    const words = working.map((run) => {
+      const role = ROLE_WORK[agentOf(definition, run.agent)?.role ?? ''];
+      return translate(role ?? msg('work.line.works', { agent: named(run) }));
+    });
+    return line('run', [...new Set(words)].join(', '), working.map((run) => `${named(run)}: ${runMark(run.status)}`).join('\n'));
+  }
+  const asks = runs.find((run) => run.status === 'needs_you');
+  if (asks) return line('wait', translate(msg('work.line.waitsForOwner', { agent: named(asks) })));
+  const queued = runs.find((run) => run.status === 'waiting');
+  if (queued) return line('wait', translate(msg('work.line.waitsForPlace')), placeWait(queued));
+  if (state?.held) return line('wait', translate(msg('work.line.held', { reason: firstSentence(state.held) })), state.held);
+  if (isFinalStage(definition, task.stage)) return line('done', null);
+  const stopped = after.length === 0 ? runs.find((run) => run.status === 'stopped') : undefined;
+  return line('wait', stopped ? translate(msg('work.line.stopped', { agent: named(stopped) })) : null);
+}
+
+/** Where the task is in its workflow: the place of its column (from 0) and how many there are; null when its workflow lost it. */
+export function stageAt(definition: WorkflowDefinition | null | undefined, stage: string): { at: number; total: number } | null {
+  const at = definition?.columns.findIndex((column) => column.id === stage) ?? -1;
+  return definition && at >= 0 ? { at, total: definition.columns.length } : null;
+}
+
+/**
+ * The stages of a task for the line of stages: those behind it are done, its own has `sign`, the
+ * others wait. The incoming column is the backlog, no step of the work: it shows only for a task in it.
+ */
+export function stageSteps(
+  definition: WorkflowDefinition | null | undefined,
+  stage: string,
+  sign: TaskSign,
+): { id: string; name: string; state: TaskSign }[] {
+  const place = stageAt(definition, stage);
+  if (!definition || !place) return [];
+  return definition.columns.flatMap((column, index) =>
+    column.incoming && index !== place.at
+      ? []
+      : [{ id: column.id, name: column.label, state: index < place.at ? 'done' : index === place.at ? sign : 'wait' }],
+  );
+}
+
+/**
+ * The subtasks that a task counts ("2 of 4 done"), of those in `tasks`: an archived one is off the
+ * board and counts no more, unless the task is archived with it.
+ */
+export function countedSubtasks(task: Pick<Task, 'subtask_ids' | 'archived_at'>, tasks: TaskMap | null): Task[] {
+  return task.subtask_ids.flatMap((id) => {
+    const subtask = tasks?.get(id);
+    return subtask && (subtask.archived_at === null || task.archived_at !== null) ? [subtask] : [];
+  });
+}
+
 // -- the List view -----------------------------------------------------------------------
 
 export type ListRow =
-  | { kind: 'group'; key: string; label: string; count: number }
+  | { kind: 'group'; key: string; label: string; count: number; folded: boolean }
   | {
       kind: 'task';
       task: Task;
@@ -680,9 +897,13 @@ export type ListRow =
  * The List view's rows: a header per column that has tasks, then its tasks in the column's
  * order. A subtask whose parent shows sits under it (wherever the parent's column is), by its
  * number; one whose parent does not show is a row of its own. A folded parent hides its
- * subtasks.
+ * subtasks, a folded group (`foldedGroups`, by key) its tasks.
  */
-export function listRows(columns: readonly BoardColumn[], folded: ReadonlySet<number>): ListRow[] {
+export function listRows(
+  columns: readonly BoardColumn[],
+  folded: ReadonlySet<number>,
+  foldedGroups: ReadonlySet<string> = new Set(),
+): ListRow[] {
   const shown = new Set(columns.flatMap((column) => column.tasks.map((task) => task.id)));
   const columnOfTask = new Map(columns.flatMap((column) => column.tasks.map((task) => [task.id, column.key] as const)));
   const families = new Map<number, Task[]>();
@@ -697,7 +918,9 @@ export function listRows(columns: readonly BoardColumn[], folded: ReadonlySet<nu
   for (const column of columns) {
     const top = column.tasks.filter((task) => task.parent_id === null || !shown.has(task.parent_id));
     if (top.length === 0) continue;
-    rows.push({ kind: 'group', key: column.key, label: column.label, count: top.length });
+    const groupFolded = foldedGroups.has(column.key);
+    rows.push({ kind: 'group', key: column.key, label: column.label, count: top.length, folded: groupFolded });
+    if (groupFolded) continue;
     for (const task of top) {
       const family = families.get(task.id) ?? [];
       const isFolded = folded.has(task.id);
@@ -735,7 +958,7 @@ export function rememberedKey(workspaceId: string): string {
 }
 
 /** The filters' URL keys: when the URL names none of them, the board opens with the ones remembered. */
-export const FILTER_QUERY_KEYS: readonly string[] = ['project', 'mine', 'needs', 'done', 'archived', 'q'];
+export const FILTER_QUERY_KEYS: readonly string[] = ['project', 'mine', 'needs', 'done', 'archived', 'q', 'filter'];
 
 /** What the board remembers of `query`: its view and its filters, never the task open or "New task". */
 export function queryToRemember(query: BoardQuery): string {

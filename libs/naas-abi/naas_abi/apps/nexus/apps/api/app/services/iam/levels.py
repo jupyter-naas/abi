@@ -173,6 +173,23 @@ def level_features(name: str) -> tuple[str, ...]:
     return _DEFAULT_FEATURES[name]
 
 
+# The levels a feature may reach, the highest first: a workspace admin's, then those a
+# deployment sets.
+ADMIN = "admin"
+_LEVEL_POLICIES: tuple[tuple[str, str], ...] = (
+    (ADMIN, WORKSPACE_ADMIN_ACCESS),
+    (MEMBER, MEMBER_ACCESS),
+    (VIEWER, VIEWER_ACCESS),
+    (EXTERNAL_VIEWER, EXTERNAL_VIEWER_ACCESS),
+)
+
+
+def levels_with(feature: str) -> list[str]:
+    """The levels whose policy gives ``feature``: who gets it in a workspace that offers
+    it. Another policy may give it to one person more, or deny it."""
+    return [level for level, policy in _LEVEL_POLICIES if feature in level_features(policy)]
+
+
 def description(name: str) -> str:
     """The description of the level policy ``name``, its features named."""
     before, after = _DESCRIBED[name]

@@ -379,8 +379,37 @@ coding_environment_adapter:
   changes nothing). A failed provision leaves no sandbox and no provider, and
   the service revokes its token. A repository of a named forge: see "Git on
   each forge".
-- **Limit: a delete by another principal** (an administrator) cannot revoke the
-  owner's tokens: `revoke_git_token` reaches the caller's own tokens only. The
+- **A person who left.** `revoke_git_credential` takes the git credential out of
+  a sandbox that stays, and revokes its token at the forge. The engine alone
+  may do it for another person: it revokes the token on behalf of the person
+  whose token it is. `git_credential_held` says if one is
+  left, so that a failed revoke is tried again.
+- **A loan for one push.** `lend_git_credential(workspace_id, repository, lender)`
+  gives a sandbox of another person a git credential of `lender`, for the
+  engine alone: a workspace administrator who takes work over. The caller
+  revokes it (`revoke_git_credential`) once the push ended. A credential of
+  another person goes only in a sandbox that is held.
+- **A hold before a loan.** `hold(workspace_id)` stops the sandbox and starts
+  it again, so no process of its owner is alive. A stop signal is not
+  sufficient: a timer of the kernel can wake a process that is stopped. Until
+  `release(workspace_id)` only the engine takes the sandbox, starts it, or
+  starts a process in it. A credential that could not be revoked keeps the
+  hold. An engine that stopped meanwhile does not know the hold: the owner is
+  refused as long as the sandbox has a git credential of another person, on
+  each forge: the credential's provider says whom it was made for.
+- **The main process is ABI's own.** The gateway starts a login shell when a
+  sandbox names no command, and that shell runs `~/.profile` at each start.
+  `MAIN_COMMAND` of the adapter reads no file of the owner. `starts_alone`
+  reads it in the gateway's record, which no process of the sandbox can
+  change. A sandbox made before has none: `hold` refuses it (`NotAloneError`).
+- **A short use by the engine.** `borrow(workspace_id)` has a sandbox run for a
+  look or a save, and `give_back(workspace_id, idle=...)` ends that. A sandbox
+  that a borrow started stops with the last borrower, but not when its owner
+  took it meanwhile (`provision`, `start`) or `idle()` says no. One lock for
+  each sandbox: a resume that comes during that stop waits, then starts the
+  sandbox again. In this process only, so `idle` asks the session's state too.
+- **Limit: a delete by another principal** (an administrator, not the engine)
+  cannot revoke the owner's tokens: `revoke_git_token` reaches the caller's own tokens only. The
   sandbox and its git provider are deleted, and the token names are only in a
   warning of the engine log. No sandbox holds them then, so the engine that
   serves revokes them after its time of grace (`source_control/AGENTS.md`,

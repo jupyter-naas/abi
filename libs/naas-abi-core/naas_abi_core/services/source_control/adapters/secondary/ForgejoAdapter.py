@@ -10,6 +10,7 @@ import secrets
 import threading
 import time
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
@@ -104,6 +105,9 @@ BINARY_PROBE = 8000
 # (``_still_refused``).
 MERGE_CHECKING_WAITS = (0.5, 1.0, 2.0, 4.0)
 _MERGE_CHECKING = "try again later"
+# The 405 of a merge that this user may not do (no write access, not in the
+# branch's merge whitelist), whoever else may: not a refusal of the merge itself.
+_MERGE_NOT_THEIRS = "user not allowed to merge"
 # A merge conflict's message names at most this many of its paths.
 _CONFLICT_PATHS_SHOWN = 5
 # The reads that tell a conflict (``_still_refused``) stop after this many
@@ -197,6 +201,57 @@ def _is_upsert_race(exc: BaseException) -> bool:
     )
 
 
+# What a protection rule says of itself, not of the branches it holds.
+_RULE_OWN = frozenset({"branch_name", "rule_name", "created_at", "updated_at"})
+
+
+OLDER_PATTERN = (
+    "an older rule of this repository, with a pattern, holds {branch} too, and wins "
+    "over the platform's. So who may write there can put another branch in its "
+    "place. An administrator of the forge deletes that rule and makes it again: "
+    "then the platform's rule is the older one"
+)
+# Forgejo reads a rule name with one of these as a pattern.
+_SPECIAL = frozenset("\\*?[]{},")
+
+
+def _exact(branch: str) -> str | None:
+    """The rule name that is the branch's own; None when Forgejo would read it as
+    a pattern, which holds other branches and not this one."""
+    return None if set(branch) & _SPECIAL else branch
+
+
+def _pattern(branch: str) -> str:
+    """The rule name that is a pattern and holds only the branch: `[m]ain`."""
+    at = next((i for i, c in enumerate(branch) if c.isascii() and c.isalnum()), None)
+    if at is None:
+        raise ValidationError(f"Forgejo can't protect a branch of this name: {branch}")
+
+    def plain(text: str) -> str:
+        return "".join(f"\\{c}" if c in _SPECIAL else c for c in text)
+
+    return f"{plain(branch[:at])}[{branch[at]}]{plain(branch[at + 1 :])}"
+
+
+def _may_hold(rule_name: str, branch: str) -> bool:
+    """Whether a pattern may hold the branch: by the plain text before its first
+    special character and after its last."""
+    at = [i for i, c in enumerate(rule_name) if c in _SPECIAL]
+    if not at:
+        return False
+    return branch.startswith(rule_name[: at[0]]) and branch.endswith(
+        rule_name[at[-1] + 1 :]
+    )
+
+
+def _since(created_at: Any) -> datetime:
+    """When a rule was made; the oldest there is when Forgejo does not say."""
+    try:
+        return datetime.fromisoformat(str(created_at))
+    except ValueError:
+        return datetime.min.replace(tzinfo=UTC)
+
+
 class ForgejoAdapter(ISourceControlAdapter):
     """Secondary adapter for Forgejo/Gitea over its REST API (v1).
 
@@ -204,7 +259,12 @@ class ForgejoAdapter(ISourceControlAdapter):
     behalf of users. The ``session`` is injectable (anything with a
     ``requests``-style ``.request()``), so the adapter is unit-testable without
     a network. ``repo_id`` is the ``"owner/name"`` string.
+
+    A proposal is opened and merged as a forge user (``as_user``) with the
+    ``Sudo`` header, which Forgejo takes from an administrator's token only.
     """
+
+    acts_as_users = True
 
     def __init__(
         self,
@@ -225,6 +285,7 @@ class ForgejoAdapter(ISourceControlAdapter):
         self._passwords: dict[str, str] = {}
         self._password_locks: dict[str, threading.Lock] = {}
         self._passwords_guard = threading.Lock()
+        self._login: str | None = None
 
     # -- HTTP plumbing ------------------------------------------------------
 
@@ -271,6 +332,28 @@ class ForgejoAdapter(ISourceControlAdapter):
         if not getattr(response, "content", b""):
             return {}
         return response.json()
+
+    def _request_as(
+        self, as_user: str | None, method: str, path: str, *, json: dict
+    ) -> Any:
+        """``_request`` as the forge user ``as_user`` (None: the token's own
+        account). What Forgejo refuses to that user is ``AccessDeniedError``:
+        403 (also for a token that is not an administrator's, which cannot act
+        as another user), 404 (a private repository they cannot reach, or a user
+        who is gone) and the merge's "User not allowed to merge PR". A 4xx did
+        nothing."""
+        if as_user is None:
+            return self._request(method, path, json=json)
+        try:
+            return self._request(
+                method, path, json=json, extra_headers={"Sudo": as_user}
+            )
+        except SourceControlError as exc:
+            if exc.status in (403, 404) or (
+                exc.status == 405 and _MERGE_NOT_THEIRS in str(exc).lower()
+            ):
+                raise AccessDeniedError(str(exc), status=exc.status) from exc
+            raise
 
     @staticmethod
     def _raise_for_status(status: int, detail: str, path: str) -> None:
@@ -409,16 +492,19 @@ class ForgejoAdapter(ISourceControlAdapter):
             json={"login_name": external_id, "source_id": 0, **fields},
         )
 
-    def find_user(self, *, external_id: str) -> str | None:
+    def _bound_users(self, external_id: str) -> list[dict]:
+        """The accounts bound to a principal (``login_name``)."""
         found = self._request(
             "GET",
             f"/admin/users?source_id=0&login_name={quote(external_id, safe='')}",
         )
-        users = [
-            u
-            for u in (found if isinstance(found, list) else [])
-            if str(u.get("login_name") or "") == external_id
-        ]
+        if not isinstance(found, list):
+            # Not Forgejo's answer: it does not say that there is no user.
+            raise SourceControlError("Forgejo did not answer with a list of users")
+        return [u for u in found if str(u.get("login_name") or "") == external_id]
+
+    def find_user(self, *, external_id: str) -> str | None:
+        users = self._bound_users(external_id)
         if not users:
             return None
         # Newest binding wins, should an older account still carry it.
@@ -633,6 +719,24 @@ class ForgejoAdapter(ISourceControlAdapter):
                 )
             )
         return users
+
+    def permission_of(self, *, repo_id: str, username: str) -> str | None:
+        try:
+            held = self._request(
+                "GET",
+                self._repo(repo_id, f"/collaborators/{_seg(username)}/permission"),
+            )
+        except RepoNotFoundError:  # 404: no such user, or no such repository
+            return None
+        permission = held.get("permission") if isinstance(held, dict) else None
+        if permission in ("owner", "admin"):
+            return "admin"
+        if permission in ("read", "write"):
+            return str(permission)
+        if permission == "none":
+            return None
+        # Not Forgejo's answer: it does not say that there is no access.
+        raise SourceControlError(f"Forgejo gave no permission of {username}")
 
     def list_contents(
         self, *, repo_id: str, path: str = "", ref: str | None = None
@@ -952,7 +1056,9 @@ class ForgejoAdapter(ISourceControlAdapter):
 
     def _branch_head(self, repo_id: str, branch: str) -> str | None:
         try:
-            found = self._request("GET", self._repo(repo_id, f"/branches/{_segs(branch)}"))
+            found = self._request(
+                "GET", self._repo(repo_id, f"/branches/{_segs(branch)}")
+            )
         except BranchNotFoundError:
             return None
         if not isinstance(found, dict):
@@ -984,11 +1090,15 @@ class ForgejoAdapter(ISourceControlAdapter):
         if head is None:
             raise BranchNotFoundError(f"{repo_id}@{branch}")
         if head != expected_head:
-            raise HeadMovedError(f"{branch} is at {head}, not {expected_head}", head=head)
+            raise HeadMovedError(
+                f"{branch} is at {head}, not {expected_head}", head=head
+            )
         ops = self._change_ops(repo_id, files, ref=expected_head)
         payload = self._change_payload(ops, message, branch, author_name, author_email)
         try:
-            result = self._request("POST", self._repo(repo_id, "/contents"), json=payload)
+            result = self._request(
+                "POST", self._repo(repo_id, "/contents"), json=payload
+            )
         except SourceControlError as exc:
             head = self._branch_head(repo_id, branch)
             if head != expected_head:
@@ -1310,6 +1420,7 @@ class ForgejoAdapter(ISourceControlAdapter):
         source_branch: str,
         target_branch: str,
         reviewers: list[str] | None = None,
+        as_user: str | None = None,
     ) -> Proposal:
         payload: dict[str, Any] = {
             "title": title,
@@ -1319,7 +1430,9 @@ class ForgejoAdapter(ISourceControlAdapter):
         }
         if reviewers:
             payload["assignees"] = reviewers
-        pull = self._request("POST", self._repo(repo_id, "/pulls"), json=payload)
+        pull = self._request_as(
+            as_user, "POST", self._repo(repo_id, "/pulls"), json=payload
+        )
         return self._to_proposal(repo_id, pull)
 
     def list_proposals(self, *, repo_id: str, state: str = "open") -> list[Proposal]:
@@ -1331,6 +1444,24 @@ class ForgejoAdapter(ISourceControlAdapter):
     def get_proposal(self, *, repo_id: str, number: int) -> Proposal:
         pull = self._request("GET", self._repo(repo_id, f"/pulls/{int(number)}"))
         return self._to_proposal(repo_id, pull, self._count_approvals(repo_id, number))
+
+    def opened_by(self, *, repo_id: str, number: int, external_id: str) -> bool:
+        # By the accounts' numeric ids: a rename changes the login only, also one
+        # between these two reads.
+        ids = {self._account_id(user) for user in self._bound_users(external_id)}
+        if not ids:
+            return False
+        pull = self._request("GET", self._repo(repo_id, f"/pulls/{int(number)}"))
+        author = pull.get("user") if isinstance(pull, dict) else None
+        return self._account_id(author) in ids
+
+    @staticmethod
+    def _account_id(user: object) -> int:
+        found = user.get("id") if isinstance(user, dict) else None
+        # -1 is Forgejo's "Ghost", for an account that was deleted.
+        if type(found) is not int or found == 0:
+            raise SourceControlError("Forgejo gave no id of a user")
+        return found
 
     def update_proposal(
         self,
@@ -1529,20 +1660,177 @@ class ForgejoAdapter(ISourceControlAdapter):
         *,
         repo_id: str,
         branch: str,
-        required_approvals: int,
-        required_checks: list[str],
+        required_approvals: int | None = None,
+        required_checks: list[str] | None = None,
+        service_only: bool = False,
     ) -> None:
-        self._request(
-            "POST",
-            self._repo(repo_id, "/branch_protections"),
-            json={
-                "branch_name": branch,
-                "enable_approvals_whitelist": False,
-                "required_approvals": required_approvals,
-                "enable_status_check": bool(required_checks),
-                "status_check_contexts": required_checks,
-            },
+        rule: dict[str, Any] = {}
+        if required_approvals is not None:
+            rule["enable_approvals_whitelist"] = False
+            rule["required_approvals"] = required_approvals
+        if required_checks is not None:
+            rule["enable_status_check"] = bool(required_checks)
+            rule["status_check_contexts"] = list(required_checks)
+        if service_only:
+            me = self._own_login()
+            rule.update(
+                {
+                    "enable_push": True,
+                    "enable_push_whitelist": True,
+                    "push_whitelist_usernames": [me],
+                    "push_whitelist_teams": [],
+                    "push_whitelist_deploy_keys": False,
+                    # A pattern here opens its files to every writer.
+                    "unprotected_file_patterns": "",
+                    "enable_merge_whitelist": True,
+                    "merge_whitelist_usernames": [me],
+                    "merge_whitelist_teams": [],
+                    "apply_to_admins": True,
+                }
+            )
+        if service_only:
+            self._guard(repo_id, branch, rule)
+            return
+        exact = _exact(branch)
+        names = [n for n in (exact, _pattern(branch)) if n is not None]
+        held = [n for n in names if self._rule(repo_id, n) is not None]
+        for name in held:
+            self._change_rule(repo_id, name, rule)
+        if not held:
+            # A rule of the branch's own name replaces the pattern rule that
+            # held it (`release/*`): it starts with all that rule asks for.
+            _, asks = self._in_force(repo_id, branch)
+            self._make_rule(repo_id, names[0], {**asks, **rule})
+
+    def _guard(self, repo_id: str, branch: str, rule: dict[str, Any]) -> None:
+        """One rule on the branch, named as a pattern that holds only it
+        (`[m]ain`). On Forgejo 11, who may write can rename a branch: a
+        rule of its exact name goes with it, and another branch can then take
+        the name with no protection. Forgejo refuses to rename a branch that a
+        pattern holds.
+
+        The exact name wins over each pattern, and an older pattern over a
+        younger one. So a rule of the exact name gives its settings to the
+        pattern and goes, and it stays, or is made, when an older pattern
+        (`release/*`) wins over ours: that is an error on a Forgejo that
+        renames."""
+        name, exact = _pattern(branch), _exact(branch)
+        own = self._rule(repo_id, name)
+        old = self._rule(repo_id, exact) if exact is not None else None
+        if own is None:
+            asks = old
+            if asks is None:
+                _, asks = self._in_force(repo_id, branch)
+            self._make_rule(repo_id, name, {**asks, **rule})
+        else:
+            self._change_rule(repo_id, name, {**(old or {}), **rule})
+        if exact is not None and old is not None:
+            if self._older_pattern(repo_id, branch):
+                self._change_rule(repo_id, exact, rule)
+                self._no_rename(repo_id, branch)
+                return
+            self._request("DELETE", self._rule_path(repo_id, exact))
+        try:
+            wins, asks = self._in_force(repo_id, branch)
+        except BranchNotFoundError:
+            return  # deleted: the rule waits for it
+        if wins == name:
+            return
+        if exact is None:
+            raise SourceControlError(OLDER_PATTERN.format(branch=branch))
+        self._make_rule(repo_id, exact, {**(old or asks), **rule})
+        self._no_rename(repo_id, branch)
+
+    def _no_rename(self, repo_id: str, branch: str) -> None:
+        """An error on a Forgejo that renames branches, for one that a rule of
+        its exact name protects. A Forgejo without the call answers 405."""
+        missing = f"abi-{secrets.token_hex(16)}"
+        try:
+            self._request(
+                "PATCH",
+                self._repo(repo_id, f"/branches/{missing}"),
+                json={"name": f"{missing}-2"},
+            )
+        except SourceControlError as exc:
+            if exc.status == 405:
+                return
+            if exc.status != 404:
+                raise
+        raise SourceControlError(OLDER_PATTERN.format(branch=branch))
+
+    def _older_pattern(self, repo_id: str, branch: str) -> bool:
+        """Whether a pattern rule at least as old as the platform's may hold the
+        branch, and so win over it."""
+        rules = self._request("GET", self._repo(repo_id, "/branch_protections"))
+        since = {
+            str(r.get("rule_name")): _since(r.get("created_at"))
+            for r in rules or []
+            if isinstance(r, dict)
+        }
+        own = since.pop(_pattern(branch), datetime.max.replace(tzinfo=UTC))
+        return any(
+            made <= own and _may_hold(name, branch) for name, made in since.items()
         )
+
+    def _rule_path(self, repo_id: str, name: str) -> str:
+        return self._repo(repo_id, f"/branch_protections/{_seg(name)}")
+
+    def _rule(self, repo_id: str, name: str) -> dict[str, Any] | None:
+        """The settings of the rule of this name; None without one."""
+        try:
+            rule = self._request("GET", self._rule_path(repo_id, name))
+        except (RepoNotFoundError, BranchNotFoundError):
+            return None
+        return {k: v for k, v in (rule or {}).items() if k not in _RULE_OWN}
+
+    def _change_rule(self, repo_id: str, name: str, rule: dict[str, Any]) -> None:
+        self._request("PATCH", self._rule_path(repo_id, name), json=rule)
+
+    def _make_rule(self, repo_id: str, name: str, rule: dict[str, Any]) -> None:
+        try:
+            self._request(
+                "POST",
+                self._repo(repo_id, "/branch_protections"),
+                json={**rule, "branch_name": name, "rule_name": name},
+            )
+        except AccessDeniedError:
+            # "Branch protection already exist": another writer made it.
+            if self._rule(repo_id, name) is None:
+                raise
+            self._change_rule(repo_id, name, rule)
+
+    def _in_force(self, repo_id: str, branch: str) -> tuple[str, dict[str, Any]]:
+        """The name and the settings of the rule in force on a branch; empty when
+        no rule holds it. Forgejo names that rule only for a branch that is
+        there: without the branch this is an error, since a rule made for it
+        would take it out of the pattern's rule when it comes."""
+        try:
+            found = self._request(
+                "GET", self._repo(repo_id, f"/branches/{_seg(branch)}")
+            )
+        except (RepoNotFoundError, BranchNotFoundError):
+            self._request("GET", self._repo(repo_id))  # or the repository is not
+            raise BranchNotFoundError(
+                f"Branch {branch} is not in {repo_id}", status=404
+            ) from None
+        name = str((found or {}).get("effective_branch_protection_name") or "")
+        if not name:
+            return "", {}
+        rule = self._rule(repo_id, name)
+        if rule is None:
+            # The branch would lose what the rule asks for.
+            raise SourceControlError(f"Forgejo does not give its rule {name}")
+        return name, rule
+
+    def _own_login(self) -> str:
+        """The name of the account whose token this adapter holds."""
+        if self._login is None:
+            me = self._request("GET", "/user")
+            login = str((me or {}).get("login") or "")
+            if not login:
+                raise SourceControlError("Forgejo did not name the adapter's account")
+            self._login = login
+        return self._login
 
     def merge(
         self,
@@ -1551,6 +1839,7 @@ class ForgejoAdapter(ISourceControlAdapter):
         number: int,
         method: str = "merge",
         head_sha: str | None = None,
+        as_user: str | None = None,
     ) -> MergeResult:
         payload: dict[str, Any] = {"Do": method}
         if head_sha is not None:
@@ -1560,7 +1849,7 @@ class ForgejoAdapter(ISourceControlAdapter):
         path = self._repo(repo_id, f"/pulls/{int(number)}/merge")
         for wait in (*MERGE_CHECKING_WAITS, None):
             try:
-                result = self._request("POST", path, json=payload)
+                result = self._request_as(as_user, "POST", path, json=payload)
                 break
             except MergeBlockedError as exc:
                 # Only the answer of a pull request that Forgejo still checks

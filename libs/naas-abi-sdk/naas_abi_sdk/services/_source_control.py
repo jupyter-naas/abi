@@ -272,15 +272,19 @@ class SourceControlService(ServiceProxy):
         *,
         repo_id: str,
         branch: str,
-        required_approvals: int,
-        required_checks: list[str],
+        required_approvals: int | None = None,
+        required_checks: list[str] | None = None,
+        service_only: bool = False,
     ) -> None:
         return await self._request(
             "set_branch_protection",
             repo_id=repo_id,
             branch=branch,
-            required_approvals=required_approvals,
-            required_checks=required_checks,
+            required_approvals=required_approvals or 0,
+            required_checks=required_checks or [],
+            service_only=service_only,
+            keep_approvals=required_approvals is None,
+            keep_checks=required_checks is None,
         )
 
     async def merge(

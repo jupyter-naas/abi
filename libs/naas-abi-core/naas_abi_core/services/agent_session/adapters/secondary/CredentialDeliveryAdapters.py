@@ -87,9 +87,7 @@ class CredentialDeliveryInMemoryAdapter(CredentialDelivery):
         self._refuse([key for _env, _provider, key in profile.secrets])
         with self._lock:
             self.launched.append((session.id, tuple(k for _, _, k in profile.secrets)))
-            held = self.held.setdefault(session.id, {})
-            for _kind, env, _provider, _replaces in profile.logins:
-                held.pop(env, None)  # a login the agent held goes first
+            held = self.held[session.id] = {}  # what it held goes first
             for env, _provider, key in profile.secrets:
                 held[env] = f"secret:{key}"
         return {
@@ -117,8 +115,7 @@ class CredentialDeliveryInMemoryAdapter(CredentialDelivery):
                 (session.id, login.login_id, login.env, login.provider, login.replaces)
             )
             self.login_tokens[session.id] = login.token
-            held = self.held.setdefault(session.id, {})
-            held.pop(login.replaces, None)  # the key it replaces goes first
+            held = self.held[session.id] = {}  # what it held goes first
             for name, _provider, key in profile.secrets:
                 if name != login.replaces:
                     held[name] = f"secret:{key}"

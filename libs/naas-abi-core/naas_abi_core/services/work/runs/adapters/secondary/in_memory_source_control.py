@@ -241,6 +241,7 @@ class ForgeDouble(InMemoryAdapter):
         number: int,
         method: str = "merge",
         head_sha: str | None = None,
+        as_user: str | None = None,
     ) -> MergeResult:
         record = self._proposal(repo_id, number)
         if record["state"] == PROPOSAL_OPEN:
@@ -258,7 +259,11 @@ class ForgeDouble(InMemoryAdapter):
         base = self._tree(repo_id, record["target_branch"])
         branch = self._tree(repo_id, record["source_branch"])
         result = super().merge(
-            repo_id=repo_id, number=number, method=method, head_sha=head_sha
+            repo_id=repo_id,
+            number=number,
+            method=method,
+            head_sha=head_sha,
+            as_user=as_user,
         )
         self._trees[(repo_id, result.sha or "")] = {**base, **branch}
         self.pins[(repo_id, number)] = head_sha

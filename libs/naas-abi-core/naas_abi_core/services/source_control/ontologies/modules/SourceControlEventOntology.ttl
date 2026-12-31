@@ -144,6 +144,8 @@ sc:expiresAt a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "expire
     skos:definition "End of a minted repository token, as an ISO 8601 date and time in UTC, when the forge gives it."@en .
 sc:requiredApprovals a owl:DatatypeProperty ; rdfs:range xsd:integer ; rdfs:label "required approvals"@en ;
     skos:definition "Number of approvals a protected branch requires before a proposal merges into it."@en .
+sc:serviceOnly a owl:DatatypeProperty ; rdfs:range xsd:boolean ; rdfs:label "service only"@en ;
+    skos:definition "Whether only the platform's own forge account may push to a protected branch and merge into it."@en .
 sc:fileCount a owl:DatatypeProperty ; rdfs:range xsd:integer ; rdfs:label "file count"@en ;
     skos:definition "Number of file paths written or removed by a commit of files."@en .
 sc:commentId a owl:DatatypeProperty ; rdfs:range xsd:string ; rdfs:label "comment id"@en ;

@@ -188,12 +188,19 @@ def test_a_create_past_a_gate_of_you_needs_approve_stage(h, work, people):
         assert work.board(WS).tasks == ()
         started = work.create_task(project.id, NewTask("Build it", stage="in_progress"))
         assert started.stage == "in_progress"
-        # The gate is the chosen workflow's: on Light, Done approves nothing.
+        # On Light no gate of a person leads to Done: a task made there went through nothing all the same.
+        with pytest.raises(PermissionDeniedError):
+            work.create_task(
+                project.id, NewTask("Ship it", stage="done", workflow_id=light.id)
+            )
+        in_qa = work.create_task(
+            project.id, NewTask("Check it", stage="qa", workflow_id=light.id)
+        )
+    with h.as_(people["admin"]):
         light_done = work.create_task(
             project.id, NewTask("Ship it", stage="done", workflow_id=light.id)
         )
         assert light_done.stage == "done"
-    with h.as_(people["admin"]):
         done = work.create_task(
             project.id, NewTask("Ship it", stage="done", idempotency_key="k1")
         )
@@ -205,7 +212,7 @@ def test_a_create_past_a_gate_of_you_needs_approve_stage(h, work, people):
                 project.id, NewTask("Ship it", stage="done", idempotency_key="k1")
             )
         assert sorted(t.id for t in work.board(WS).tasks) == sorted(
-            [started.id, light_done.id, done.id]
+            [started.id, in_qa.id, light_done.id, done.id]
         )
 
 

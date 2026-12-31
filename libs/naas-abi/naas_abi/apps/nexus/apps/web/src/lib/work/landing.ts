@@ -30,6 +30,26 @@ export function nothingToLand(landing: Pick<Landing, 'status' | 'nothing'> | nul
   return landing?.status === 'landed' && landing.nothing === 'no_repository';
 }
 
+/**
+ * The landing that failed, while that is what is wrong with the task now. The work service keeps the
+ * landing when the task goes back to be worked on, and when the task is in the column that lands again
+ * but waits for the tasks it comes after: then it is only what happened last. With no workflow to read,
+ * a failure still shows.
+ */
+export function failedLanding(
+  state: Pick<TaskLandingState, 'landing' | 'starting'> | null | undefined,
+  definition: WorkflowDefinition | null | undefined,
+  stage: string,
+  history: readonly Pick<TaskEvent, 'kind' | 'at' | 'source' | 'target'>[],
+): Landing | null {
+  const landing = state?.landing;
+  if (landing?.status !== 'failed' || state?.starting) return null;
+  if (definition && !columnOf(definition, stage)?.lands) return null;
+  // The history comes oldest first.
+  const entered = history.findLast((event) => event.kind === 'moved' && event.target === stage && event.source !== stage);
+  return entered && Date.parse(landing.ended_at ?? landing.started_at) < Date.parse(entered.at) ? null : landing;
+}
+
 export function landingWords(status: string, nothing: string | null = null): { label: string; tone: CardTone } {
   if (nothingToLand({ status, nothing })) return { label: translate(msg('work.landing.status.nothing')), tone: 'warning' };
   return said(LANDING_WORDS[status]) ?? { label: status.replace(/_/g, ' '), tone: 'neutral' };
@@ -150,7 +170,8 @@ const FINISHED = new Set(['landed', 'discarded']);
 const LANDABLE = new Set(['conflict', 'not_landed']);
 
 /**
- * The landing buttons the caller sees: each needs `LandTask` on the task (the archived task
+ * The landing buttons the caller sees: each needs `LandTask` on the task (`allowed` has it only
+ * when the caller may merge into the task's repository; the archived task
  * refuses it: `panelActions` takes it out), and the column and the landing's status that the
  * work service asks for. None shows while a landing or a discard goes on.
  */

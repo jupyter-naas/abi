@@ -148,6 +148,21 @@ class RunsContract(StartContract):
         assert resumed.session_id == started.session_id
         assert not (await runs.state(started.session_id)).ended
 
+    async def test_a_closed_session_never_resumes_and_a_second_close_does_nothing(
+        self, runs
+    ):
+        """For good, whether it runs or is stopped: its sandbox goes with it."""
+        for run_id, stopped in (("r1", False), ("r2", True)):
+            started = await runs.start(spec(run_id))
+            if stopped:
+                await runs.stop(started.session_id)
+            assert await runs.close(started.session_id)
+            assert not await runs.close(started.session_id)
+            with pytest.raises(SessionFailed):
+                await runs.resume(started.session_id, "Carry on.")
+        with pytest.raises(SessionFailed):  # not read: not known to be closed
+            await runs.close("nope")
+
     async def test_an_unknown_session_is_none_and_refuses_everything(self, runs):
         assert await runs.state("nope") is None
         for call in (

@@ -52,6 +52,15 @@ const config: Config = {
           DEFAULT: 'hsl(var(--card))',
           foreground: 'hsl(var(--card-foreground))',
         },
+        // The state of a piece of work (`ui/state-sign`)
+        state: {
+          need: 'var(--state-need)',
+          'need-surface': 'var(--state-need-surface)',
+          run: 'var(--state-run)',
+          fail: 'var(--state-fail)',
+          'fail-surface': 'var(--state-fail-surface)',
+          done: 'var(--state-done)',
+        },
         // naas.ai brand colors
         naas: {
           bg: '#19191C',

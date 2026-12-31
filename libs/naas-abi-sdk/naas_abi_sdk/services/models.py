@@ -585,6 +585,7 @@ class Project:
     default_branch: str | None = None
     version: int = 0
     repository: str | None = None
+    unprotected: str | None = None
 
 
 @dataclass
@@ -609,6 +610,7 @@ class Task:
     idempotency_key: str | None = None
     version: int = 0
     edits: dict[str, int] = field(default_factory=dict)
+    lands: bool | None = None
 
 
 @dataclass
@@ -686,6 +688,37 @@ class TaskRun:
 
 
 @dataclass
+class KeptSandbox:
+    """The sandbox of a run that stays once its task finished, or once its
+    person left the workspace. ``why``: ``only_copy``, ``unpushed``,
+    ``unread``, ``landing``, ``failed``, ``conflict``, ``not_landed`` or
+    ``in_work``. ``only_copy``: whether it holds work that is nowhere else;
+    only ``check_sandboxes`` says it, None is "not known"."""
+
+    run_id: str = ""
+    agent: str = ""
+    why: str | None = None
+    left: bool = False
+    taking: bool = False
+    refused: str | None = None
+    only_copy: bool | None = None
+
+
+@dataclass
+class TakeOver:
+    """What a take-over saved: ``commit`` on ``branch``, or ``file`` in the
+    task's files. ``left``: what stays only in the old sandbox. ``running``:
+    it goes on, and the task's ``kept`` follows it."""
+
+    task_id: int = 0
+    running: bool = False
+    branch: str | None = None
+    commit: str | None = None
+    file: str | None = None
+    left: list[str] = field(default_factory=list)
+
+
+@dataclass
 class TaskDetail:
     task: Task | None = None
     notes: list[TaskNote] = field(default_factory=list)
@@ -693,6 +726,7 @@ class TaskDetail:
     links: list[TaskLink] = field(default_factory=list)
     history: list[TaskEvent] = field(default_factory=list)
     runs: list[TaskRun] = field(default_factory=list)
+    kept: list[KeptSandbox] = field(default_factory=list)
 
 
 @dataclass
@@ -1186,6 +1220,8 @@ DTO_TYPES = {
     "abi.work.v1.TaskLink": TaskLink,
     "abi.work.v1.TaskEvent": TaskEvent,
     "abi.work.v1.TaskRun": TaskRun,
+    "abi.work.v1.KeptSandbox": KeptSandbox,
+    "abi.work.v1.TakeOver": TakeOver,
     "abi.work.v1.TaskDetail": TaskDetail,
     "abi.work.v1.Landing": Landing,
     "abi.work.v1.PullRequestCheck": PullRequestCheck,

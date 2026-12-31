@@ -1,7 +1,9 @@
 /** Fixtures for the Work tests: a task, a workflow like Standard, runs, notes, a schedule. */
 import type {
+  KeptSandbox,
   Landing,
   Note,
+  Project,
   Run,
   Schedule,
   Task,
@@ -37,6 +39,25 @@ export function fakeTask(id: number, extra: Partial<Task> = {}): Task {
     version: 1,
     edits: {},
     allowed: null,
+    ...extra,
+  };
+}
+
+export function fakeProject(id: number, extra: Partial<Project> = {}): Project {
+  return {
+    id,
+    workspace_id: 'ws',
+    name: `Project ${id}`,
+    instructions: '',
+    setup: '',
+    use_workspace: false,
+    use_organisation: false,
+    workflow_id: null,
+    pull_requests: false,
+    issues: false,
+    default_branch: null,
+    version: 1,
+    allowed: [],
     ...extra,
   };
 }
@@ -147,6 +168,10 @@ export function fakeEvent(id: string, extra: Partial<TaskEvent> = {}): TaskEvent
 
 export function fakeDetail(task: Task, extra: Partial<Omit<TaskDetail, 'task'>> = {}): TaskDetail {
   return { task, notes: [], files: [], links: [], history: [], runs: [], ...extra };
+}
+
+export function fakeKept(extra: Partial<KeptSandbox> = {}): KeptSandbox {
+  return { run_id: 'r1', agent: 'build', why: 'unpushed', left: false, taking: false, refused: null, only_copy: null, ...extra };
 }
 
 /** The schedule actions of a Workspace Admin. */

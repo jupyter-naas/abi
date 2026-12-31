@@ -764,6 +764,11 @@ message SetBranchProtectionRequest {
   string branch = 3;
   int32 required_approvals = 4;
   repeated string required_checks = 5;
+  // Only the forge account of the service pushes to the branch and merges into it, administrators of the
+  // repository too. False: as the protection has it.
+  bool service_only = 6;
+  bool keep_approvals = 7;  // required_approvals is not read: as the protection has them
+  bool keep_checks = 8;     // required_checks is not read: as the protection has them
 }
 message SetBranchProtectionResponse {
   optional abi.common.v1.CallError error = 1;

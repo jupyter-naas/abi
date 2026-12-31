@@ -7,12 +7,15 @@
  * and says why. In its own column, a card takes the place it is dropped at (not in a final
  * column, which lists the newest arrival first).
  *
- * A column shows its first cards, and more on request: a board of 1,000 tasks stays quick.
+ * A column shows its first cards, and more as a person comes near their end: a board of 1,000 tasks
+ * stays quick. An empty
+ * column keeps its name and its place to drop, and gives its room to the others.
  */
-import { memo, useCallback, useMemo, useState, type CSSProperties } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { DndContext, DragOverlay, useDroppable, type DragEndEvent, type DragStartEvent } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
+import { Plus } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -27,13 +30,16 @@ import {
   taskKey,
   useCardSensors,
 } from './drag';
-import { TaskCardBody, type CardInfo } from './task-card';
+import { TaskCardBody, useCardName, type CardInfo, type CardLook } from './task-card';
 
-/** The cards a column shows before "Show more". */
-export const CARDS_PER_COLUMN = 100;
+/** The cards a column shows at first, and adds each time its end comes near (or by "Show more"). */
+export const CARDS_PER_COLUMN = 30;
+/** How far from the end more cards come. */
+const NEAR_END_PX = 900;
 
 export interface BoardViewProps {
   infoOf: (task: Task) => CardInfo;
+  look: CardLook;
   workflowOf: (task: Task) => Workflow | null;
   selected: number | null;
   /** Whether the caller may move the task (it is draggable). */
@@ -45,6 +51,10 @@ export interface BoardViewProps {
   onRefuse: (reason: string) => void;
   /** A card is lifted (the board's keys then leave the keyboard to the drag). */
   onLift: (lifted: boolean) => void;
+  /** Make a task in this column; null: the caller may make none. */
+  onNewTask: ((column: BoardColumn) => void) | null;
+  /** Whether a new task may start in the column: a stage, not the last one, of a project the caller may add to. */
+  takesNewTask: (column: BoardColumn) => boolean;
 }
 
 export function ColumnsView({ columns, ...props }: BoardViewProps & { columns: BoardColumn[] }) {
@@ -100,7 +110,7 @@ export function ColumnsView({ columns, ...props }: BoardViewProps & { columns: B
       <DragOverlay dropAnimation={DROP_ANIMATION}>
         {lifted ? (
           <div className="work-card work-card-overlay">
-            <TaskCardBody info={props.infoOf(lifted)} />
+            <TaskCardBody info={props.infoOf(lifted)} look={props.look} />
           </div>
         ) : null}
       </DragOverlay>
@@ -127,37 +137,72 @@ const ColumnView = memo(function ColumnView({
     lifted !== null && !column.tasks.some((t) => t.id === lifted.id) && !column.ids.has(props.workflowOf(lifted)?.id ?? -1);
   const more = column.tasks.length - shown.length;
 
+  const empty = column.tasks.length === 0;
+  const { onNewTask } = props;
+  const end = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const button = end.current;
+    if (!button || typeof IntersectionObserver === 'undefined') return;
+    const seen = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) setLimit(shown.length + CARDS_PER_COLUMN);
+      },
+      { root: button.closest('.work-column-body'), rootMargin: `${NEAR_END_PX}px 0px` },
+    );
+    seen.observe(button);
+    return () => seen.disconnect();
+    // Again after each addition: the end may still be near.
+  }, [shown.length, more]);
+
   return (
     <section
       className={cn('work-column', refuses && 'work-column-refuses')}
       aria-label={tr('columnTasks', { column: column.label, count: column.tasks.length })}
       data-column={column.key}
+      data-empty={empty || undefined}
     >
       <header className="work-column-header">
-        <span className="work-column-label">{column.label}</span>
+        <h2 className="work-column-label">{column.label}</h2>
         <span className="work-column-count">{column.tasks.length}</span>
       </header>
-      <ul ref={setNodeRef} className={cn('work-column-cards', isOver && !refuses && 'work-column-over')}>
-        <SortableContext items={items} strategy={verticalListSortingStrategy}>
-          {shown.map((task) => (
-            <SortableCard
-              key={task.id}
-              task={task}
-              info={props.infoOf(task)}
-              selected={props.selected === task.id}
-              movable={props.canMove(task)}
-              onSelect={props.onSelect}
-              onOpen={props.onOpen}
-            />
-          ))}
-        </SortableContext>
-        {column.tasks.length === 0 && <li className="work-column-empty">{tr('noTask')}</li>}
-      </ul>
-      {more > 0 && (
-        <Button variant="ghost" size="sm" className="work-column-more" onClick={() => setLimit((n) => n + CARDS_PER_COLUMN)}>
-          {tr('showMore', { count: Math.min(more, CARDS_PER_COLUMN), more })}
-        </Button>
-      )}
+      <div ref={setNodeRef} className={cn('work-column-body', isOver && !refuses && 'work-column-over')}>
+        {!empty && (
+          <ul className="work-column-cards">
+            <SortableContext items={items} strategy={verticalListSortingStrategy}>
+              {shown.map((task) => (
+                <SortableCard
+                  key={task.id}
+                  task={task}
+                  info={props.infoOf(task)}
+                  look={props.look}
+                  selected={props.selected === task.id}
+                  movable={props.canMove(task)}
+                  onSelect={props.onSelect}
+                  onOpen={props.onOpen}
+                />
+              ))}
+            </SortableContext>
+          </ul>
+        )}
+        {more > 0 && (
+          <Button ref={end} variant="ghost" size="sm" className="work-column-add" onClick={() => setLimit((n) => n + CARDS_PER_COLUMN)}>
+            {tr('showMore', { count: Math.min(more, CARDS_PER_COLUMN), more })}
+          </Button>
+        )}
+        {onNewTask && props.takesNewTask(column) && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="work-column-add"
+            aria-label={tr('newTaskIn', { column: column.label })}
+            title={empty ? tr('newTaskIn', { column: column.label }) : undefined}
+            onClick={() => onNewTask(column)}
+          >
+            <Plus size={14} aria-hidden="true" />
+            {empty ? null : tr('newTask')}
+          </Button>
+        )}
+      </div>
     </section>
   );
 });
@@ -165,6 +210,7 @@ const ColumnView = memo(function ColumnView({
 const SortableCard = memo(function SortableCard({
   task,
   info,
+  look,
   selected,
   movable,
   onSelect,
@@ -172,6 +218,7 @@ const SortableCard = memo(function SortableCard({
 }: {
   task: Task;
   info: CardInfo;
+  look: CardLook;
   selected: boolean;
   movable: boolean;
   onSelect: (taskId: number) => void;
@@ -184,6 +231,7 @@ const SortableCard = memo(function SortableCard({
   });
   const style: CSSProperties = { transform: CSS.Translate.toString(transform), transition };
   const select = useCallback(() => onSelect(task.id), [onSelect, task.id]);
+  const name = useCardName(info, look.stage);
   return (
     <li ref={setNodeRef} style={style} className={cn('work-card-item', isDragging && 'work-card-dragging')}>
       <div
@@ -194,7 +242,7 @@ const SortableCard = memo(function SortableCard({
         tabIndex={selected ? 0 : -1}
         aria-pressed={selected}
         aria-roledescription={movable ? tr('draggable') : tr('task')}
-        aria-label={`#${task.id} ${task.title}${info.needs ? `. ${info.needs.text}` : ''}`}
+        aria-label={name}
         className={cn('work-card', selected && 'work-card-selected')}
         data-work-card=""
         data-task-id={task.id}
@@ -204,7 +252,7 @@ const SortableCard = memo(function SortableCard({
           onOpen(task.id);
         }}
       >
-        <TaskCardBody info={info} />
+        <TaskCardBody info={info} look={look} />
       </div>
     </li>
   );

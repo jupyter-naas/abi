@@ -594,7 +594,8 @@ when the owner lost the right (no sandbox, a `start_failed` error).
   store. A person's own environment whose name has the prefix has no mark:
   it stays. The template is not checked: a sandbox made before a change of
   it goes too. A session that cannot be read keeps its sandbox. A refused
-  list is a warning: the next lease tries again.
+  list is a warning. A list, a delete or a revoke that failed is tried again
+  at the next checks of the runner, with no wait for a new lease.
 - **A sandbox whose owner left still goes** (`_delete_ended`): the close and
   the sweep delete a session's sandbox for its owner first. One its owner may
   no longer delete (a person with no role left: their sandbox is not found to
@@ -621,7 +622,12 @@ Each of these has one credential, the slot's variable, and one vendor's host:
 the key reaches no other vendor. The
 agent's environment holds a placeholder (`openshell:resolve:env:...`); the
 sandbox's proxy puts the value in place at the provider's endpoints only, for
-its binaries only. `launch` returns no value.
+its binaries only. `launch` returns no value. Before it grants anything,
+`launch` (and `launch_login`) removes **every** grant that the sandbox still
+holds, also when the profile has no secret and no login: a secret that left the
+profile, an older login or an older MCP key never stays for the new agent. When
+a grant cannot be read or removed, the start fails (`start_failed` or
+`resume_failed`): no agent runs with an old credential.
 
 **The MCP key** (`mcp_headers`, `rotate`, `revoke`): the runner mints the
 session key (`McpSessionKey`, see [ABI's tools](#abis-tools-mcp-and-the-session-key))
@@ -629,14 +635,16 @@ before the launch, for a profile with tools, and gives it to the adapter in
 process. The key goes in **its own provider**
 (profile `abi-mcp`, variable `ABI_MCP_KEY`, a bearer credential with a
 stable placeholder), attached to this sandbox only
-(`coding_environment.grant_credential`). The header of `session/new` and
-`session/load` (server `abi`, `mcp_url`) carries the **placeholder**, read
+(`coding_environment.grant_credential`). `mcp_headers` always makes a **new
+grant**, never a new value in an old one: the grant waits until the sandbox has
+applied it, so the agent's first MCP call has the current key. The header of
+`session/new` and `session/load` (server `abi`, `mcp_url`) carries the **placeholder**, read
 from the sandbox (`credential_placeholder`): the agent never holds the key.
-`rotate` gives a new value under the same placeholder
-(`coding_environment.rotate_credential`: OpenShell's `UpdateProvider`, not
+`rotate`, only for an agent that runs, gives a new value under the same
+placeholder (`coding_environment.rotate_credential`: OpenShell's `UpdateProvider`, not
 `RotateProviderCredential`, which starts a refresh that the gateway owns and
-takes no value); a process that runs sends the new value at its next request
-(about 8 s in a live check), well in the 60 s grace of the old key.
+takes no value). It does not wait: the sandbox applies the value some seconds
+later (about 8 s in a live check), well in the 60 s grace of the old key.
 `rotates_live` is true; `rotate` returns false when the sandbox holds no MCP
 grant (the agent stopped), and the runner backs off.
 At the end of the agent (idle stop, close, failure, engine shutdown) `revoke`
@@ -644,12 +652,18 @@ detaches and deletes the MCP provider and the secrets' grants.
 
 **The grants are read from the sandbox** (`coding_environment.credential_grants`:
 its providers of kind `grant`), never kept in memory: `rotate` finds the MCP
-provider there, and `revoke` takes each grant there. A grant whose revoke
-fails stays in the sandbox and is tried again at the next `revoke`. The
-engine that takes the lease after a crash revokes the grants of each session
-that it moves to `stopped` (no agent runs there now). A revoke that fails at
-a stop is a warning; the next start of the agent replaces each grant (one
-for each variable), and the close deletes the sandbox with its providers.
+provider there, and `revoke` takes each grant there: for the session's owner
+first, then, when the owner lost the right (denied, or a sandbox that they do
+not see any more), as the engine alone, as for the delete of a sandbox. So an
+idle stop leaves no key and no login in the sandbox of a person who lost the
+right, and they have ABI's tools again at their first answer with the right
+back. The engine that takes the lease after a crash revokes the grants of each
+session that it moves to `stopped` (no agent runs there now). When the gateway
+or IAM does not answer, `revoke` tries each grant, the stop goes on, and a
+warning names the session and the type of the error. The runner tries that
+revoke again at each check (`_revoke_again`, under the sandbox's lock, never for
+an agent that runs again). The next start removes what is left before it gives
+new grants, and the close deletes the sandbox with its providers.
 
 **Egress.** `use_mcp_endpoint(mcp_url)`: the service sets it at
 `set_services`. The host of `mcp_url` goes on the allow-list of new sandboxes
@@ -2734,11 +2748,9 @@ logins as for any session.
 **In the sandbox.** The OpenShell delivery (`takes_logins`) grants the
 login with `coding_environment.grant_login` as the provider type of the
 login source, and does not grant the slot's secret: the sandbox holds the
-login's provider and **no `ANTHROPIC_API_KEY`**. The key a sandbox still
-holds from an earlier start goes first; a start on the key takes a login the
-sandbox still holds away the same way, and so does a start on a login with
-a login's grant that a failed revoke left: the old grant goes before the new
-one, so the old token is not in the sandbox even when the new grant fails. The agent sees a placeholder only;
+login's provider and **no `ANTHROPIC_API_KEY`**. Each start, on the key or on a
+login, first removes every grant that a failed revoke left: the old token is
+not in the sandbox even when the new grant fails. The agent sees a placeholder only;
 the token is opened in the engine, for the session's owner, and is never in
 a document, an event or a log. The local and in-process deliveries give no
 login (`takes_logins` False; the in-memory one records it for tests).
@@ -3258,7 +3270,11 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   refused sweep; the runner rotates the session key in the sandbox (the old
   one ends after its grace), and a sandbox with no MCP grant backs off with
   no mint at each check; after a crash, the engine that takes the lease revokes the
-  grants; the repository and branch checks; the `cwd` rules.
+  grants; an owner who lost the right leaves no grant at an idle stop; after a
+  revoke that failed, the next start removes the old grants (a secret that left
+  the profile too) and the first MCP call has the current key, with a gateway
+  that applies updates late, and the close removes the sandbox and its grants;
+  the repository and branch checks; the `cwd` rules.
 - `adapters/secondary/OpenShellSandboxAdapters_live_test.py`: the same with a
   real OpenShell gateway and agent image (skipped unless configured; see its
   docstring).

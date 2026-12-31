@@ -10,6 +10,10 @@ request, in the inbox of the people who answer it (category `needs_you`, through
   the holders of `work:ApproveRequest` on its project, else in the organisation (`RequestApprovers.holders`): nothing
   goes to a person who left. A role not read keeps the last answer read (none yet: the person), so a read error moves
   no item.
+- A wait for the landing of a task (`_FOR_LANDING`: its approval into the column that lands, or a failed landing) goes
+  to its person alone when they may land it. When they may not, it goes to them and to each member who sees the task
+  and may land it (`RequestApprovers.able`): the right to merge into its repository, or the approval of the stage for
+  a project with no repository. Rights not read keep the recipients it had (none yet: the person).
 - A wait of open requests of a run session (`blocked`) has one item. It is the work service's when the work service
   took the wait of each open request as it opened (`Wait.taken`: the agent sessions recorded it with each request, and
   opened no item for any); the work service then opens one when the wait reaches the person. Else it is the
@@ -46,7 +50,12 @@ from collections.abc import Awaitable, Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
-from naas_abi_core.services.work.approvers import Approvers, RequestApprovers
+from naas_abi_core.services.work.approvers import (
+    LAND,
+    Approvers,
+    RequestApprovers,
+    lacking,
+)
 from naas_abi_core.services.work.coordinators.domain.models import Kind
 from naas_abi_core.services.work.coordinators.domain.request_models import (
     CoordinatorRequest,
@@ -60,6 +69,7 @@ from naas_abi_core.services.work.needs_you.domain.models import Item, ItemPlace
 from naas_abi_core.services.work.needs_you.ports import (
     CoordinatorRequestSource,
     ItemPlaces,
+    LandingGates,
     MasterRequestSource,
     NeedsYouStore,
     Notifications,
@@ -91,6 +101,10 @@ WAIT_SAYS = {
     WaitKind.VOTE: "a vote of its agents is missing",
     WaitKind.BACKGROUND: "its agent may be stuck on background work",
 }
+
+# The waits that an approval of the task where it is may end: its agents are done there.
+_FOR_LANDING = (WaitKind.READY, WaitKind.VOTE, WaitKind.ENDED, WaitKind.LANDING)
+NOT_THEIRS = "Its person may not land it: it also went to the people who may."
 
 
 @dataclasses.dataclass(frozen=True)
@@ -136,12 +150,14 @@ class NeedsYou:
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         every: float = EVERY,
         member: Callable[[str, str | None], bool] | None = None,
+        landing: LandingGates | None = None,
     ) -> None:
         """`approvers`: who approves requests on a project, for a wait on no person (None: no item for it).
         `requests`, `master`: the open coordinators' requests and the Masters' pending ones (None: none).
         `member(person, workspace)`: whether they have a role in that workspace or org-wide, from a worker thread
-        (None: everyone has)."""
+        (None: everyone has). `landing`: what the landing of a waiting task needs (None: its person has it)."""
         self._member = member
+        self._landing = landing
         self._roles: dict[tuple[str, str | None], bool] = {}  # the last answers read
         self._organisation = organisation
         self._notifications = notifications
@@ -403,15 +419,51 @@ class NeedsYou:
                 self._nobody[ref] = now
                 return None
         else:
-            recipients = (who,)
+            others = await self._landers(ref, wait, who)
+            recipients = tuple(sorted({who, *others}))
         place = await self._place(wait.project_id, wait.workspace_id)
+        body = wait_body(wait, place.name if place else "")
+        if who != APPROVERS and len(recipients) > 1:
+            body = f"{body}\n{NOT_THEIRS}"
         return Draft(
             recipients,
             f"Task {wait.task_id} waits on you",
-            wait_body(wait, place.name if place else ""),
+            body,
             self._link(wait.workspace_id, wait.task_id),
             place.container if place else None,
         )
+
+    async def _landers(self, ref: str, wait: Wait, who: str) -> tuple[str, ...]:
+        """Who else gets the wait of `who`'s task: those who may land it, when it waits for that and `who` may not.
+        Not read: those who have it now, so a read error takes it from nobody, and never keeps it from `who`."""
+        task_id, project_id = wait.task_id, wait.project_id
+        if (
+            self._approvers is None
+            or self._landing is None
+            or task_id is None
+            or project_id is None
+            or wait.kind not in _FOR_LANDING
+        ):
+            return ()
+        try:
+            steps = (
+                (LAND,)
+                if wait.kind is WaitKind.LANDING
+                else await self._landing.landing_steps(task_id)
+            )
+            # With no step, nothing lands from where the task is: `who` lacks nothing.
+            if await lacking(self._approvers, who, project_id, steps, task_id) is None:
+                return ()
+            able = await self._approvers.able(project_id, steps, task_id)
+        except Exception as exc:  # noqa: BLE001 - read again at the next sync
+            log.warning(
+                "work: who may land task %s was not read (%s)",
+                task_id,
+                type(exc).__name__,
+            )
+            kept = self._open.get(ref)
+            return kept.recipients if kept is not None else ()
+        return tuple(sorted(able - {who}))[: MAX_RECIPIENTS - 1]
 
     async def _holders(self, project_id: int | None) -> tuple[str, ...]:
         if self._approvers is None:

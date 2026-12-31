@@ -24,17 +24,24 @@ def landing_columns(workflows: Mapping[int, Workflow]) -> dict[int, str | None]:
     return {task_id: workflow.landing for task_id, workflow in workflows.items()}
 
 
-def crosses_a_gate(workflow: Workflow, source: str, target: str) -> bool:
+def crosses_a_gate(
+    workflow: Workflow, source: str, target: str, *, lands: bool = False
+) -> bool:
     """Whether a move from `source` to `target` is an approval: it goes over an edge of `you` whose source is at or
     after the workflow's first column that builds, forward. An edge of `you` before the build (Ready to In progress,
     on Standard) starts the work: it approves nothing. It needs `work:ApproveStage` as well as `work:MoveTask`: a person's
-    move, a run start that moves the task, and each request step that moves it (`approvers.APPROVE`)."""
+    move, a run start that moves the task, and each request step that moves it (`approvers.APPROVE`).
+
+    `lands`: the move lands the task in its repository. The gates into the column that lands ask for nothing then: the
+    right to land stands for that approval (`landing_rules`). Any other gate on the way still counts."""
     if workflow.column(source) is None or workflow.column(target) is None:
         return False
     builds = [i for i, column in enumerate(workflow.columns) if column.builds]
     first_build = builds[0] if builds else 0
     start, end = workflow.index(source), workflow.index(target)
     for edge in workflow.edges:
+        if lands and edge.target == workflow.landing:
+            continue
         if (
             edge.by is By.YOU
             and workflow.column(edge.source) is not None
@@ -47,6 +54,51 @@ def crosses_a_gate(workflow: Workflow, source: str, target: str) -> bool:
             if first_build <= gate_from and start <= gate_from < gate_to <= end:
                 return True
     return False
+
+
+def creates_past_a_gate(workflow: Workflow, stage: str) -> bool:
+    """Whether a task made in `stage` is approved by that: a move there from the first column would cross a gate, or the
+    column lands. A task made in the column that lands went through nothing, whatever edges lead there."""
+    return stage == workflow.landing or crosses_a_gate(workflow, workflow.first, stage)
+
+
+def agents_land_alone(workflow: Workflow) -> bool:
+    """Whether agents can take a task from its build to the column that lands with no approval of yours on the way (as
+    Standard subtasks do, whose tasks land on their family's branch): over their own edges, from the last column that
+    builds or one before it; from any column in a workflow where none builds."""
+    if workflow.landing is None:
+        return False
+    builds = [i for i, column in enumerate(workflow.columns) if column.builds]
+    before = workflow.columns[: builds[-1] + 1] if builds else workflow.columns
+    todo = [column.id for column in before if column.id != workflow.landing]
+    seen = set(todo)
+    while todo:
+        for target in agent_moves(workflow, todo.pop()):
+            if target == workflow.landing:
+                return True
+            if target not in seen:
+                seen.add(target)
+                todo.append(target)
+    return False
+
+
+def agent_may_choose(current: Workflow, new: Workflow) -> bool:
+    """Whether an agent may put its task, on `current`, on `new`: not when that takes your approval away."""
+    return agents_land_alone(current) or not agents_land_alone(new)
+
+
+def approvals(
+    workflow: Workflow, column: str, target: str | None = None
+) -> tuple[str, ...]:
+    """The columns an approval moves a task to from `column`: over the edges that wait for you there (`target`: only the
+    one to that column)."""
+    return tuple(
+        edge.target
+        for edge in workflow.edges
+        if edge.source == column
+        and edge.by is By.YOU
+        and (target is None or edge.target == target)
+    )
 
 
 def agent_moves(workflow: Workflow, column: str) -> tuple[str, ...]:

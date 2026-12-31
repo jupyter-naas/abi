@@ -377,6 +377,11 @@ class ISourceControlAdapter(ABC):
     # checks and routes them. A service on such an adapter has no named forge.
     forwards_forges: bool = False
 
+    # True for a forge with a user account for each person, on which the adapter can
+    # act as one (``as_user``). Else the forge's own account (the bot) does each call,
+    # and an ``as_user`` is ``NotImplementedError``.
+    acts_as_users: bool = False
+
     @abstractmethod
     def ensure_user(
         self,
@@ -450,6 +455,12 @@ class ISourceControlAdapter(ABC):
         Required so per-user workspaces can push their branch-per-workspace
         changes to a shared monorepo they don't own.
         """
+        raise NotImplementedError()
+
+    def permission_of(self, *, repo_id: str, username: str) -> str | None:
+        """What the forge says that ``username`` may do with the repository:
+        ``read``, ``write`` or ``admin`` (its owner too), None for nothing. Only an
+        adapter with ``acts_as_users`` has it."""
         raise NotImplementedError()
 
     @abstractmethod
@@ -592,8 +603,25 @@ class ISourceControlAdapter(ABC):
         source_branch: str,
         target_branch: str,
         reviewers: list[str] | None = None,
+        as_user: str | None = None,
     ) -> Proposal:
-        """Open a change proposal (pull/merge request)."""
+        """Open a change proposal (pull/merge request).
+
+        ``as_user``: the forge user (a username) who opens it, on an adapter with
+        ``acts_as_users``; None is the forge's own account. ``AccessDeniedError`` when
+        the forge does not let that user do it, or cannot act as them: nothing was
+        opened then, and the caller may open it with the forge's own account. A forge
+        that does not answer is another error. The service alone names the user, from
+        the call's person: never a value that a caller gave.
+        """
+        raise NotImplementedError()
+
+    def opened_by(self, *, repo_id: str, number: int, external_id: str) -> bool:
+        """Whether a forge user bound to ``external_id`` (``ensure_user``) opened the
+        proposal. By what a rename does not change (the forge's id of the account),
+        never by a username: a person can rename their own at any moment. An answer
+        without that id is ``SourceControlError``, not "no". Only an adapter with
+        ``acts_as_users`` has it."""
         raise NotImplementedError()
 
     @abstractmethod
@@ -677,9 +705,17 @@ class ISourceControlAdapter(ABC):
         *,
         repo_id: str,
         branch: str,
-        required_approvals: int,
-        required_checks: list[str],
+        required_approvals: int | None = None,
+        required_checks: list[str] | None = None,
+        service_only: bool = False,
     ) -> None:
+        """Protect a branch, or change the protection it has.
+
+        ``required_approvals`` and ``required_checks``: what a merge into it
+        needs; None keeps what the protection has (nothing for a new one).
+        ``service_only``: only the account of this adapter pushes to it and
+        merges into it on the forge, administrators of the repository too; a
+        protection that is so stays so without it. Safe to repeat."""
         raise NotImplementedError()
 
     @abstractmethod
@@ -690,12 +726,15 @@ class ISourceControlAdapter(ABC):
         number: int,
         method: str = "merge",
         head_sha: str | None = None,
+        as_user: str | None = None,
     ) -> MergeResult:
         """Merge a proposal; raise MergeBlockedError if protection forbids it.
 
         With ``head_sha`` (a full commit id, in lowercase), merge only while
         the proposal's head is that commit; else raise ProposalHeadChangedError
         and merge nothing. A proposal that is not open raises MergeBlockedError.
+        ``as_user``: who merges, as for ``create_proposal``; ``AccessDeniedError``
+        when the forge does not let that user merge it: nothing merged then.
         """
         raise NotImplementedError()
 

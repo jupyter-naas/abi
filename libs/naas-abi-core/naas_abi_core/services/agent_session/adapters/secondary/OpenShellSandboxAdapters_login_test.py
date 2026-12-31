@@ -33,13 +33,17 @@ from naas_abi_core.services.agent_session.adapters.secondary.OpenShellSandboxAda
 from naas_abi_core.services.agent_session.adapters.secondary.OpenShellSandboxAdapters_test import (
     AGENT,
     KEY,
+    LOST_RIGHTS,
+    REVOKE_FAILED,
     MemorySecrets,
     World,
     _adapter,
     _EngineServices,
+    _grants,
     _owner,
     _said,
     _split,
+    caplog_lines,  # noqa: F401 - a fixture
 )
 from naas_abi_core.services.agent_session.adapters.secondary.StaticAdapters import (
     FakeClock,
@@ -256,6 +260,33 @@ def test_a_login_grant_a_failed_revoke_left_goes_before_the_next_login(
         wait_state(running.service, session.id, "idle")
         assert _providers(world, environment, LOGIN_PROVIDER) == [{LOGIN_ENV: new}]
     assert _providers(world, environment, KEY_PROVIDER) == []
+
+
+@pytest.mark.parametrize(("lost", "refusal"), LOST_RIGHTS)
+def test_the_login_of_an_owner_who_lost_the_right_leaves_the_sandbox_at_the_stop(
+    world,
+    running,
+    caplog_lines,  # noqa: F811 - the fixture
+    lost,
+    refusal,
+):
+    alice = _owner(world)
+    token = fake_token("l")
+    login = _add(world, running, alice, token)
+    session = _start(world, running, alice, credential=login.id)
+    wait_state(running.service, session.id, "idle")
+    environment = running.service.store.get_session(session.id).environment_id
+    assert _providers(world, environment, LOGIN_PROVIDER) == [{LOGIN_ENV: token}]
+    world.h.grant(alice.id, statement("Deny", lost, ["*"]))
+    with world.h.as_(actor="engine", on_behalf_of=alice), pytest.raises(refusal):
+        world.ce.credential_grants(workspace_id=environment)
+    running.clock.advance(1)
+    running.service.runner.check_idle()
+    wait_state(running.service, session.id, "stopped")
+    assert _split(environment) in world.state.sandboxes
+    assert _grants(world, environment) == []
+    assert not any(REVOKE_FAILED in line for line in caplog_lines)
+    assert any(token in line for line in caplog_lines) is False
 
 
 def test_a_removed_login_deletes_its_provider_and_stops_the_session(world, running):

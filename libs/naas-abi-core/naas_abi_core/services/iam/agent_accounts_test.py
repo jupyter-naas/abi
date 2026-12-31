@@ -375,6 +375,7 @@ def test_it_never_approves_nor_touches_iam_or_secrets(world):
         for action, resource in (
             ("work:ApproveStage", world.task(world.p3)),
             ("work:LandTask", world.task(world.p3)),
+            ("work:TakeOverWork", world.task(world.p3)),
             ("work:ApproveRequest", world.p3),
             (
                 "agent_session:ApproveAccess",

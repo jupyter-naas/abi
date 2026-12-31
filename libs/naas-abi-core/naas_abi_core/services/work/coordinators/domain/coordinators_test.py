@@ -37,6 +37,7 @@ from naas_abi_core.services.work.coordinators.domain.coordinators import (
     Coordinators,
 )
 from naas_abi_core.services.work.coordinators.domain.models import (
+    ChatKey,
     CoordinatorConfig,
     CoordinatorLaunch,
     CoordinatorNotFound,
@@ -449,6 +450,21 @@ async def test_a_coordinator_whose_session_failed_otherwise_waits_longer_each_ti
         await coordinators.settled()
         assert len(parts.launcher.launches) == starts + 1
         assert parts.launcher.launches[-1].resume is None
+
+
+async def test_each_read_of_a_session_after_its_start_holds_the_lock(parts):
+    """A read dates the state it sees: one between a prompt that goes in and its `sent_at` would date the end of that
+    turn before the prompt, and nothing more goes in for a minute."""
+    coordinators = parts.coordinators()
+    seen, held = parts.launcher.seen, []
+
+    async def looks(session_id):
+        held.append(coordinators._runtime(ChatKey(WEB)).lock.locked())
+        return await seen(session_id)
+
+    parts.launcher.seen = looks
+    await woken(coordinators)
+    assert held and all(held)
 
 
 async def test_a_lasting_refusal_is_checked_again_every_30_minutes(parts):

@@ -346,6 +346,16 @@
     },
     "codeEditor": {
       "loading": "エディターを読み込み中…"
+    },
+    "stateSign": {
+      "need": "対応待ち",
+      "run": "作業中",
+      "fail": "失敗",
+      "done": "完了",
+      "wait": "待機中"
+    },
+    "stageProgress": {
+      "passed": "通過済み"
     }
   },
   "shell": {
@@ -6336,8 +6346,15 @@
         "columns": {
           "feature": "機能",
           "access": "アクセス",
+          "who": "利用できる人",
           "key": "キー",
           "offeredHere": "ここでの提供"
+        },
+        "who": {
+          "admin": "ワークスペースの管理者",
+          "member": "メンバー",
+          "viewer": "閲覧者",
+          "external_viewer": "外部閲覧者"
         },
         "search": {
           "notOffered": "未提供",
@@ -6346,8 +6363,8 @@
         "choices": {
           "offer": {
             "everyone": {
-              "label": "全員",
-              "hint": "ワークスペースが提供：新しく参加する人も含め、全員が利用できます。"
+              "label": "提供中",
+              "hint": "ワークスペースが提供：新しく参加する人も含め、レベルにこの機能が含まれる人が利用できます。"
             },
             "nobody": {
               "label": "なし",
@@ -10496,6 +10513,26 @@
           "ltr": {
             "label": "左から右",
             "use": "右から左に読まれる可能性のあるテキスト内の、単位付きの数値、比率、範囲、バージョン、識別子、パス、URL。どの言語でも同じように読めます。文字列にはltrTextを使います。"
+          },
+          "skeleton": {
+            "label": "スケルトン",
+            "use": "読み込み中のページやペインです。これから表示される内容の形で描くので、表示がずれません。SkeletonGroupは読み込み中であることをスクリーンリーダーに一度だけ伝えます。視差効果を減らす設定では動きません。"
+          },
+          "state-sign": {
+            "label": "状態の印",
+            "use": "タスク、エージェント、チェックの状態：対応待ち、作業中、失敗、完了、待機中。プラットフォームで唯一の丸い形です。琥珀色は読む人の対応を待つものだけに使います。"
+          },
+          "stage-progress": {
+            "label": "ステージの進み具合",
+            "use": "タスクがどこまで進んだか：カードではStageSegments、タスクの上部では各ステージの名前を示すStageLineを使います。"
+          },
+          "request-card": {
+            "label": "依頼カード",
+            "use": "人の対応を待つもの：何を求めているか、その理由、正確なコマンド、そして回答です。tone fail：止まった作業と次の手段。tone wait：ほかの人を待っています。"
+          },
+          "side-sheet": {
+            "label": "サイドシート",
+            "use": "ページの横に出る詳細です。自分の幅を取り、何も覆いません。スマートフォンでは画面全体に表示されます。ダイアログではなく、ページは操作できます。"
           }
         },
         "demo": {
@@ -10542,7 +10579,11 @@
             "confirm": "確認",
             "tones": "トーン",
             "ltr": "分離あり",
-            "ltrBare": "分離なし"
+            "ltrBare": "分離なし",
+            "skeleton": "スケルトン",
+            "signs": "印",
+            "segments": "区切り",
+            "stages": "ステージ"
           },
           "primary": "プライマリ",
           "secondary": "セカンダリ",
@@ -10624,7 +10665,30 @@
           "toastArchiveReady": "アーカイブreports.zipの準備ができました（1.2GB）",
           "toastArchiveDetail": "14:30まで利用できます（24時間）。",
           "toastDownloading": "reports.zipをダウンロード中",
-          "withAction": "操作付き"
+          "withAction": "操作付き",
+          "stages": {
+            "at": "6つのうちの1つのステージ",
+            "label": "ステージ",
+            "plan": "計画",
+            "build": "構築",
+            "review": "レビュー",
+            "done": "完了"
+          },
+          "request": {
+            "title": "構築がコマンドの実行を求めています",
+            "reason": "レビューを始められるように、修正をプッシュします。",
+            "allow": "一度だけ許可",
+            "reject": "拒否",
+            "failTitle": "作業を取り込めませんでした",
+            "failReason": "別のタスクが同じ行を変更しました。",
+            "again": "もう一度試す",
+            "waitTitle": "構築は所有者を待っています",
+            "waitReason": "回答できるのはセッションの所有者だけです。"
+          },
+          "sheet": {
+            "page": "ページは操作できます。",
+            "title": "ページの横に出る詳細"
+          }
         }
       },
       "language": {
@@ -10863,7 +10927,7 @@
       "offerItem": "{label}を提供",
       "aria": "ワークスペースの提供内容",
       "title": "このワークスペースが提供する内容",
-      "intro": "{who}の全員が、ここでオンにしたものにアクセスできます。何ができるかは、各ユーザーのレベル（閲覧者、メンバー、ワークスペースの管理者）で決まります。これはワークスペースの上限でもあり、ここで付与したものがこの範囲を超えることはありません。プラットフォームに追加されたモジュールは、ここでオンにするまで提供されません。",
+      "intro": "ここでオンにしたものは、{who}で提供されます。利用できる機能と、その他のものに対してできることは、各ユーザーのレベル（閲覧者、メンバー、ワークスペースの管理者）で決まります。これはワークスペースの上限でもあり、ここで付与したものがこの範囲を超えることはありません。プラットフォームに追加されたモジュールは、ここでオンにするまで提供されません。",
       "readOnly": "読み取り専用：IAMの設定により{name}を変更できません。",
       "noPolicy": "このワークスペースにはまだアクセスポリシーがありません。",
       "features": {
@@ -11557,7 +11621,7 @@
         "title": "保持者",
         "description": "このポリシーの保持者（あなたが一覧表示できるすべてのレベル）。",
         "region": "保持者",
-        "bound": "{name}の全員が、ここで提供されているものにアクセスできます。これはワークスペースの提供内容で、ワークスペースの設定（機能、ファイル、エージェント、アプリ、ワークフロー、モデル、検索、グラフ、マップ、オントロジー）で変更します。読み取り専用です。",
+        "bound": "{name}の提供内容です。利用できる機能は、各ユーザーのレベルで決まります。ワークスペースの設定（機能、ファイル、エージェント、アプリ、ワークフロー、モデル、検索、グラフ、マップ、オントロジー）で変更します。読み取り専用です。",
         "none": "あなたが一覧表示できる適用先はありません。",
         "columns": {
           "scopeHint": "適用範囲"
@@ -12497,6 +12561,160 @@
           "gallery": "ギャラリー"
         }
       }
+    }
+  },
+  "work": {
+    "board": {
+      "search": "タスクを検索",
+      "needYou": "{count, plural, other {#件が対応待ち}}",
+      "notRead": "ボードを読み込めませんでした。",
+      "clearFilters": "フィルターをクリア",
+      "allTasks": "すべてのタスク",
+      "ownOrder": "タスクを手動で並べるには、ビューの並べ替えをリセットしてください",
+      "archivedOne": "#{id}をアーカイブしました",
+      "fields": {
+        "stage": "ステージ",
+        "subtasks": "サブタスク",
+        "updated": "最終変更",
+        "agent": "エージェント"
+      },
+      "name": "カンバン"
+    },
+    "task": {
+      "where": "このタスクの現在位置",
+      "previousKey": "前のタスク ([)",
+      "nextKey": "次のタスク (])",
+      "tryAgain": "もう一度試す",
+      "isArchived": "このタスクはアーカイブされています。",
+      "mayNot": "{title}：この操作は許可されていません。{detail}"
+    },
+    "landing": {
+      "checks": {
+        "each": "各チェック"
+      },
+      "head": "コミット",
+      "failed": {
+        "title": "作業を取り込めませんでした",
+        "noReason": "ホスティングサービスは理由を示しませんでした。",
+        "sendBack": "{column}に差し戻す",
+        "tryAgain": "もう一度試す",
+        "discard": "作業を破棄",
+        "note": "作業を取り込めませんでした：{reason}",
+        "notSentBack": "タスクを差し戻せませんでした"
+      },
+      "number": "番号",
+      "base": "取り込み先",
+      "opensAt": "{column}で作成されます"
+    },
+    "needs": {
+      "answer": "あなたの回答待ち",
+      "byHand": "{column}でエージェントを開始してください",
+      "approve": "あなたの承認待ち",
+      "gate": "あなたの移動待ち"
+    },
+    "runs": {
+      "title": "エージェント",
+      "showEvents": "セッションを見る",
+      "backToTask": "タスクに戻る",
+      "earlier": "{count, plural, other {以前の#件を表示}}"
+    },
+    "history": {
+      "made": "タスクが作成されました",
+      "madeByYou": "あなたがタスクを作成しました",
+      "agentStarted": "{agent}が開始しました",
+      "agentEnded": "{agent}が終了しました",
+      "agentStopped": "{agent}は停止されました",
+      "agentFailed": "{agent}が失敗しました"
+    },
+    "changes": {
+      "none": {
+        "nothing": "変更はまだありません。",
+        "landed": "作業は取り込まれました。変更はメインブランチにあります。",
+        "gone": "このタスクのブランチはもうないため、変更を表示できません。",
+        "noRepository": "このタスクのプロジェクトにはリポジトリの指定がないため、表示する変更がありません。",
+        "unpushed": "エージェントはまだ作業をプッシュしていません。プッシュされると、変更がここに表示されます。"
+      },
+      "filesChanged": "変更されたファイル",
+      "fileCount": "{count, plural, other {#個のファイルを変更}}",
+      "commentShort": "行番号をクリックするとコメントできます。",
+      "whatMustChange": "何を変える必要がありますか？",
+      "notSent": "{count, plural, other {未送信のコメント#件}}",
+      "discard": "破棄",
+      "sendBackTo": "{column}に差し戻す",
+      "roundComments": "{from}、{count, plural, other {コメント#件}}",
+      "pull": "{merge, select, yes {プルリクエスト#{number}はマージできます。} no {プルリクエスト#{number}には競合があります。} merged {プルリクエスト#{number}はマージ済みです。} closed {プルリクエスト#{number}はクローズされています。} other {プルリクエスト#{number}はオープンです。}}",
+      "pullChecks": "チェック：{checks}。"
+    },
+    "card": {
+      "subtasksDone": "{count, plural, other {サブタスク#件}}中{done}件完了",
+      "stageOf": "ステージ{total}中{at}：{stage}",
+      "stages": "ステージ",
+      "newTask": "新しいタスク",
+      "newTaskIn": "{column}に新しいタスク",
+      "ownerYou": "あなた",
+      "ownerOther": "ほかの人",
+      "made": "{date}に作成"
+    },
+    "newTask": {
+      "create": "⌘/Ctrl+Enter",
+      "createTask": "タスクを作成",
+      "stage": "ステージ",
+      "stageStart": "ワークフローの開始位置",
+      "addFiles": "ファイルを追加",
+      "removeFile": "{name}を外す",
+      "filesNotAdded": "{count, plural, other {#個のファイル}}を#{id}に追加できませんでした"
+    },
+    "notes": {
+      "write": "メモを書く"
+    },
+    "subtasks": {
+      "done": "{count}件中{done}件完了"
+    },
+    "line": {
+      "plans": "作業を計画中",
+      "builds": "構築中",
+      "reviews": "レビュー中",
+      "helps": "支援中",
+      "lands": "作業を取り込み中",
+      "works": "{agent}が作業中",
+      "failed": "{agent}が失敗しました",
+      "stopped": "{agent}は停止されました",
+      "waitsForOwner": "{agent}は所有者を待っています",
+      "waitsForPlace": "空きを待っています",
+      "held": "保留中：{reason}"
+    },
+    "request": {
+      "waitsForOwner": "{agent}は所有者を待っています",
+      "waitsForOwnerDetail": "回答できるのはセッションの所有者だけです。",
+      "waitsForYou": "{agent}があなたの回答を待っています",
+      "openSession": "セッションを開く",
+      "wantsToRun": "{agent}がコマンドの実行を求めています",
+      "asksPermission": "{agent}が許可を求めています",
+      "asks": "{agent}から質問があります",
+      "wantsAccess": "{agent}がネットワークアクセスを求めています",
+      "openLink": "リンクを開く",
+      "moveTo": "{column}に移動",
+      "seeChanges": "変更を見る",
+      "approve": {
+        "title": "このタスクはあなたの承認を待っています",
+        "detail": "変更を確認して、作業を承認するか差し戻してください。"
+      },
+      "gate": {
+        "title": "このタスクはあなたの移動を待っています",
+        "detail": "{column}から動かすエージェントはありません。次の操作はあなたが行います。"
+      },
+      "byHand": {
+        "title": "このタスクはエージェントの開始を待っています",
+        "detail": "{column}のエージェントは手動で開始します。"
+      },
+      "held": {
+        "title": "このタスクは保留中です"
+      }
+    },
+    "details": {
+      "title": "詳細",
+      "workflow": "ワークフロー",
+      "subtaskOf": "親タスク"
     }
   }
 }

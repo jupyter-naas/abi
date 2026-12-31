@@ -3,6 +3,8 @@ the forge user is always the call's, never a request field."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from types import SimpleNamespace
 from typing import ClassVar
 
 import pytest
@@ -40,10 +42,12 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     PROPOSAL_CLOSED,
     AccessDeniedError,
     BranchNotFoundError,
+    FileWrite,
     ForgeUser,
     ProposalNotFoundError,
     RepoExistsError,
     RepoNotFoundError,
+    SourceControlError,
     ValidationError,
 )
 from naas_abi_core.services.source_control.SourceControlService import (
@@ -531,6 +535,129 @@ def test_writing_a_branch_needs_the_branch_action():
     h.grant(bob.id, statement("Allow", ["source_control:UpsertFile"], [main]))
     with h.as_(actor="api", on_behalf_of=bob):
         write()
+
+
+def _work_says(
+    sc: SourceControlService, h: IAMHarness, lands_on: Callable[[str, str], bool]
+) -> None:
+    """The engine's work service, which says on which branches tasks land."""
+    wire(sc, h.iam, work=SimpleNamespace(tasks_land_on=lands_on))
+
+
+def _landing_on(*branches: str) -> tuple[SourceControlService, IAMHarness]:
+    """`acme/a` with the branches `main`, `release` and `free`; tasks land on `branches`."""
+    sc, h, _ = _service()
+    with as_service_account("engine"):
+        sc.ensure_repo(owner="acme", name="a")
+        for name in ("release", "free"):
+            sc.create_branch(repo_id="acme/a", name=name, from_ref="main")
+    _work_says(sc, h, lambda repo, name: repo == "acme/a" and name in branches)
+    return sc, h
+
+
+def _writes(sc: SourceControlService, branch: str) -> dict:
+    """Each write that puts something on `branch`, or takes it away."""
+    return {
+        "upsert_file": lambda: sc.upsert_file(
+            repo_id="acme/a", path="x", content="x", message="m", branch=branch
+        ),
+        "upsert_files": lambda: sc.upsert_files(
+            repo_id="acme/a",
+            files=[FileWrite("y", "y")],
+            message="m",
+            branch=branch,
+        ),
+        "create_branch": lambda: sc.create_branch(
+            repo_id="acme/a", name=f"{branch}-2", from_ref=branch
+        ),
+        "delete_branch": lambda: sc.delete_branch(repo_id="acme/a", name=branch),
+    }
+
+
+def test_a_write_on_a_branch_where_tasks_land_needs_the_right_to_merge():
+    sc, h = _landing_on("release", "release-2")
+    writer, merger = h.user("writer"), h.user("merger")
+    write = statement("Allow", ["source_control:*"], ["*"])
+    h.grant(writer.id, write, statement("Deny", ["source_control:Merge"], ["*"]))
+    h.grant(merger.id, write)
+    with h.as_(actor="api", on_behalf_of=writer):
+        for step in _writes(sc, "release").values():
+            with pytest.raises(PermissionDeniedError) as refused:
+                step()
+            assert refused.value.action == "source_control:Merge"
+            assert "needs the right to merge (source_control:Merge)" in str(
+                refused.value
+            )
+        assert {"release", "free"} <= {
+            b.name for b in sc.list_branches(repo_id="acme/a")
+        }
+        for step in _writes(sc, "free").values():
+            step()
+    with h.as_(actor="api", on_behalf_of=merger):
+        for step in _writes(sc, "release").values():
+            step()
+
+
+def test_a_write_names_its_branch_in_one_way():
+    """A forge may read `refs/heads/main` as `main`, where tasks land."""
+    sc, h = _landing_on("main")
+    writer = h.user("writer")
+    h.grant(writer.id, statement("Allow", ["source_control:*"], ["*"]))
+    with h.as_(actor="api", on_behalf_of=writer):
+        for step in _writes(sc, "refs/heads/main").values():
+            with pytest.raises(ValidationError, match="without refs/"):
+                step()
+
+
+def test_the_platforms_own_publishing_writes_where_tasks_land():
+    sc, _ = _landing_on("main")
+    with as_service_account("api"):
+        _writes(sc, "main")["upsert_file"]()
+
+
+def test_a_write_is_refused_for_now_when_nobody_can_say_where_tasks_land():
+    sc, h = _landing_on()
+
+    def unread(repo: str, name: str) -> bool:
+        raise ConnectionError("the document service is down")
+
+    _work_says(sc, h, unread)
+    writer = h.user("writer")
+    h.grant(
+        writer.id,
+        statement("Allow", ["source_control:*"], ["*"]),
+        statement("Deny", ["source_control:Merge"], ["*"]),
+    )
+    with (
+        h.as_(actor="api", on_behalf_of=writer),
+        pytest.raises(SourceControlError) as refused,
+    ):
+        _writes(sc, "free")["upsert_file"]()
+    assert refused.value.status == 503
+    with as_service_account("api"):  # it may merge: nothing to ask
+        _writes(sc, "free")["upsert_file"]()
+
+
+def test_over_nats_a_write_where_tasks_land_needs_the_right_to_merge():
+    sc, h = _landing_on("release")
+    writer = h.user("writer")
+    h.grant(
+        writer.id,
+        statement("Allow", ["source_control:*"], ["*"]),
+        statement("Deny", ["source_control:Merge"], ["*"]),
+    )
+    with nats_server() as url:
+        server = PrimaryServer(url, SourceControlPrimaryAdapterNATS(sc, JWT_SECRET))
+        server.start()
+        facade = _facade(url, "api")
+        try:
+            with h.as_(actor="api", on_behalf_of=writer):
+                with pytest.raises(PermissionDeniedError):
+                    _writes(facade, "release")["upsert_file"]()
+                _writes(facade, "free")["upsert_file"]()
+        finally:
+            facade.adapter.close()
+            server.stop()
 
 
 def test_a_reader_of_the_repository_cannot_mint_or_revoke_a_repo_token():

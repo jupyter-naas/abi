@@ -23,8 +23,18 @@ from datetime import datetime
 from typing import Any, Protocol
 
 from naas_abi_core.services.work.actor import Actor
-from naas_abi_core.services.work.board.domain.models import AfterKind, TaskNotFound
-from naas_abi_core.services.work.board.domain.workflow import crosses_a_gate
+from naas_abi_core.services.work.approvers import LAND, approve_right
+from naas_abi_core.services.work.board.domain.models import (
+    AfterKind,
+    Task,
+    TaskNotFound,
+    Workflow,
+)
+from naas_abi_core.services.work.board.domain.workflow import (
+    approvals,
+    creates_past_a_gate,
+    crosses_a_gate,
+)
 from naas_abi_core.services.work.coordinators.adapters.secondary.board_proposal_tasks import (
     BoardProposalTasks,
 )
@@ -68,7 +78,6 @@ from naas_abi_core.services.work.runs.adapters.secondary.sources import (
 from naas_abi_core.services.work.runs.domain.models import (
     ProjectInfo,
     Run,
-    RunNotFound,
 )
 from naas_abi_core.services.work.runs.ports import Runs
 from naas_abi_core.services.work.waits.adapters.secondary.board_wait_facts import (
@@ -131,34 +140,6 @@ class AgentSessionsBinding:
     requests: SessionRequests | None = None
     owners: Callable[[set[str]], Awaitable[dict[str, str]]] | None = None
     owner: Callable[[str], Awaitable[str | None]] | None = None
-
-
-class _SessionRuns:
-    """The runs' buttons of one workspace as `BoardTaskAgents` calls them: a reminder and a resume name a run's agent
-    session, a start the task and its agent."""
-
-    def __init__(self, work: WorkspaceWork, scope: Scope) -> None:
-        self._work = work
-        self._scope = scope
-
-    async def _run_of(self, session_id: str) -> Run:
-        found = await self._scope.of_session(session_id)
-        if found is None or found[0] is not self._work:
-            raise RunNotFound(NO_SESSION.format(session=session_id))
-        for run in await self._work.runs.sessions(found[1]):
-            if run.session_id == session_id:
-                return run
-        raise RunNotFound(NO_SESSION.format(session=session_id))
-
-    async def remind(self, run_id: str) -> Run:
-        return await self._work.runs.remind((await self._run_of(run_id)).id)
-
-    async def resume(self, run_id: str, *, lift_hold: bool = True) -> Run:
-        run = await self._run_of(run_id)
-        return await self._work.runs.resume(run.id, lift_hold=lift_hold)
-
-    async def start(self, task_id: int, agent: str, *, lift_hold: bool = True) -> Run:
-        return await self._work.runs.start(task_id, agent, lift_hold=lift_hold)
 
 
 async def _refuse_land(
@@ -239,9 +220,7 @@ def _joined(work: WorkspaceWork, name: str, make: Callable[[], Any]) -> Any:
     return work.joined[name]
 
 
-def task_agents(
-    work: WorkspaceWork, scope: Scope, sessions: AgentSessionsBinding
-) -> BoardTaskAgents:
+def task_agents(work: WorkspaceWork, sessions: AgentSessionsBinding) -> BoardTaskAgents:
     async def landing(task_id: int) -> Any:
         return None if work.landings is None else await work.landings.get(task_id)
 
@@ -253,7 +232,7 @@ def task_agents(
             work.workflows.workflow,
             work.runs.sessions,
             landing,
-            _SessionRuns(work, scope),
+            work.runs,
             sessions.runs,
             requests=sessions.requests,
             # The person's Retry and the task's pull request: checked for `work:LandTask` on the person's own right
@@ -277,19 +256,19 @@ class OrganisationTaskAgents:
         work = await self._scope.of_task(task_id)
         if work is None:
             raise ActionRefused(f"No task #{task_id}.")
-        return task_agents(work, self._scope, self._sessions)
+        return task_agents(work, self._sessions)
 
     async def _of_session(self, session_id: str) -> BoardTaskAgents:
         found = await self._scope.of_session(session_id)
         if found is None:
             raise ActionRefused(NO_SESSION.format(session=session_id))
-        return task_agents(found[0], self._scope, self._sessions)
+        return task_agents(found[0], self._sessions)
 
     async def task(self, task_id: int) -> TaskView | None:
         work = await self._scope.of_task(task_id)
         if work is None:
             return None
-        return await task_agents(work, self._scope, self._sessions).task(task_id)
+        return await task_agents(work, self._sessions).task(task_id)
 
     async def session(self, session_id: str, events: int) -> str:
         return await (await self._of_session(session_id)).session(session_id, events)
@@ -302,14 +281,15 @@ class OrganisationTaskAgents:
     async def tell(self, session_id: str, text: str) -> bool:
         return await (await self._of_session(session_id)).tell(session_id, text)
 
-    async def remind(self, session_id: str) -> None:
-        await (await self._of_session(session_id)).remind(session_id)
+    async def remind(self, task_id: int, run_id: str) -> None:
+        await (await self._of_task(task_id)).remind(task_id, run_id)
 
     async def restart(self, task_id: int, agent: str) -> None:
         await (await self._of_task(task_id)).restart(task_id, agent)
 
-    async def resume(self, session_id: str) -> None:
-        await (await self._of_session(session_id)).resume(session_id)
+    async def resume(self, task_id: int, run_id: str) -> None:
+        # The board from the task: the host follows live sessions alone, and forgets an ended one at the next sweep.
+        await (await self._of_task(task_id)).resume(task_id, run_id)
 
     async def note(self, task_id: int, author: str, body: str) -> None:
         await (await self._of_task(task_id)).note(task_id, author, body)
@@ -342,15 +322,13 @@ class OrganisationTaskAgents:
         work = await self._scope.of_project(project_id)
         if work is None:
             raise ActionRefused(f"No project {project_id}.")
-        return await task_agents(work, self._scope, self._sessions).new_task(
+        return await task_agents(work, self._sessions).new_task(
             project_id, title, description, column, who, idempotency_key, owner
         )
 
     async def made_with(self, idempotency_key: str) -> tuple[int, CreatedTask] | None:
         for work in await self._scope.workspaces():
-            found = await task_agents(work, self._scope, self._sessions).made_with(
-                idempotency_key
-            )
+            found = await task_agents(work, self._sessions).made_with(idempotency_key)
             if found is not None:
                 return found
         return None
@@ -416,25 +394,20 @@ class CheckedTaskAgents(OrganisationTaskAgents):
         if not await self._rights.may(action, project_id, None if new else task_id):
             raise ActionRefused(NOT_THEIR_RIGHT.format(what=what, action=action))
 
-    async def _check_session(self, action: str, what: str, session_id: str) -> None:
-        found = await self._scope.of_session(session_id)
-        if found is not None:
-            await self._check(action, what, task_id=found[1])
-
-    async def remind(self, session_id: str) -> None:
-        await self._check_session("StartRun", "start its task's agent", session_id)
-        await super().remind(session_id)
-        await self._audit("remind", session=session_id)
+    async def remind(self, task_id: int, run_id: str) -> None:
+        await self._check("StartRun", f"remind an agent of #{task_id}", task_id=task_id)
+        await super().remind(task_id, run_id)
+        await self._audit("remind", task=task_id, run=run_id)
 
     async def restart(self, task_id: int, agent: str) -> None:
         await self._check("StartRun", f"start an agent on #{task_id}", task_id=task_id)
         await super().restart(task_id, agent)
         await self._audit("restart", task=task_id)
 
-    async def resume(self, session_id: str) -> None:
-        await self._check_session("StartRun", "start its task's agent", session_id)
-        await super().resume(session_id)
-        await self._audit("resume", session=session_id)
+    async def resume(self, task_id: int, run_id: str) -> None:
+        await self._check("StartRun", f"resume an agent of #{task_id}", task_id=task_id)
+        await super().resume(task_id, run_id)
+        await self._audit("resume", task=task_id, run=run_id)
 
     async def note(self, task_id: int, author: str, body: str) -> None:
         await self._check("AddNote", f"add a note to #{task_id}", task_id=task_id)
@@ -612,6 +585,54 @@ class OrganisationStageGates:
     async def gate(
         self, task_id: int, *, stage: str | None = None, agent: str | None = None
     ) -> str | None:
+        found = await self._task(task_id)
+        if found is None:
+            return None
+        work, task, workflow = found
+        target = stage if stage is not None else _column_of(workflow, agent)
+        if target is None:
+            return None
+        lands = await lands_on_entering(work, task, workflow, target) is not None
+        crosses = crosses_a_gate(workflow, task.stage, target, lands=lands)
+        return target if crosses else None
+
+    async def approval(self, task_id: int, stage: str | None = None) -> str | None:
+        found = await self._task(task_id)
+        if found is None:
+            return None
+        _, task, workflow = found
+        targets = approvals(workflow, task.stage, stage)
+        return targets[0] if len(targets) == 1 else None
+
+    async def lands(
+        self, task_id: int, *, stage: str | None = None, agent: str | None = None
+    ) -> str | None:
+        found = await self._task(task_id)
+        if found is None:
+            return None
+        work, task, workflow = found
+        target = stage if stage is not None else _column_of(workflow, agent)
+        if target is None:
+            return None
+        place = await lands_on_entering(work, task, workflow, target)
+        return target if place is not None else None
+
+    async def landing_steps(self, task_id: int) -> tuple[str, ...]:
+        """`needs_you.LandingGates`: read once, on the task's own workflow, where it is now."""
+        found = await self._task(task_id)
+        if found is None:
+            return ()
+        work, task, workflow = found
+        target = workflow.landing
+        if target is None or not approvals(workflow, task.stage, target):
+            return ()
+        if await lands_on_entering(work, task, workflow, target) is not None:
+            return (f"move:{target}", LAND)
+        if crosses_a_gate(workflow, task.stage, target):
+            return (f"move:{target}", approve_right(target))
+        return ()
+
+    async def _task(self, task_id: int) -> tuple[WorkspaceWork, Task, Workflow] | None:
         work = await self._scope.of_task(task_id)
         if work is None:
             return None
@@ -619,20 +640,7 @@ class OrganisationStageGates:
             task = await work.board.task(task_id)
         except TaskNotFound:
             return None
-        workflow = await work.board.workflow_of(task)
-        target = stage
-        if target is None and agent is not None:
-            target = next(
-                (
-                    c.id
-                    for c in workflow.columns
-                    if any(a.id == agent for a in c.agents)
-                ),
-                None,
-            )
-        if target is None or not crosses_a_gate(workflow, task.stage, target):
-            return None
-        return target
+        return work, task, await work.board.workflow_of(task)
 
     async def create_gate(
         self, project_id: int, stage: str, workflow_id: int | None = None
@@ -643,7 +651,14 @@ class OrganisationStageGates:
         # The workflow a new task follows, as the create reads it (`WorkService.create_task`): the one named, else the
         # project's.
         workflow = await work.board.new_workflow(project_id, workflow_id)
-        return stage if crosses_a_gate(workflow, workflow.first, stage) else None
+        return stage if creates_past_a_gate(workflow, stage) else None
+
+
+def _column_of(workflow: Workflow, agent: str | None) -> str | None:
+    """The column of the workflow's agent of that id, which a start of it moves the task to."""
+    return next(
+        (c.id for c in workflow.columns if any(a.id == agent for a in c.agents)), None
+    )
 
 
 class OrganisationProposalTasks:
