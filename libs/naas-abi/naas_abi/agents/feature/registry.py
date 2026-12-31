@@ -92,7 +92,7 @@ FEATURE_AGENTS: tuple[FeatureAgentSpec, ...] = (
         "Code",
         "CodeAgent",
         ("code",),
-        "repositories and their files, branches, pull requests, a change in the code (an agent session on a branch), and code workspace vs business workspace",
+        "repositories and their files, branches, pull requests, a change in the code (an agent session on a branch), and what took the place of the code workspaces",
     ),
     FeatureAgentSpec(
         "Settings",

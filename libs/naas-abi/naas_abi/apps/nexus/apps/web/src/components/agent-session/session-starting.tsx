@@ -2,7 +2,8 @@
 
 /**
  * While the agent of a session starts: what happens, in order, and for how long it has run. The
- * sandbox and the clone are made by the first start only: a later one uses them again.
+ * sandbox and the clone are made by the first start only: a later one uses them again. A session
+ * that runs directly on the person's machine has neither.
  */
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'next-intl';
@@ -16,11 +17,13 @@ export function SessionStarting({
   since,
   first,
   repository,
+  direct = false,
 }: {
   /** When this start began. */
   since: string | null;
   first: boolean;
   repository: boolean;
+  direct?: boolean;
 }) {
   const t = useTranslations('agentSessions.starting');
   // The page's own clock when the session's start is not known, or is ahead of it.
@@ -38,9 +41,9 @@ export function SessionStarting({
         <Spinner size={14} /> {t('title')}
       </p>
       <ol className="agent-session-starting-steps">
-        {first && <li>{t('sandbox')}</li>}
+        {first && !direct && <li>{t('sandbox')}</li>}
         {first && repository && <li>{t('clone')}</li>}
-        <li>{first ? t('agent') : t('again')}</li>
+        <li>{direct ? t(first ? 'agentDirect' : 'againDirect') : t(first ? 'agent' : 'again')}</li>
       </ol>
       <p className="agent-session-note">
         {t('elapsed', { seconds })} {seconds > SLOW_START_SECONDS ? t('slow') : t('usual')}

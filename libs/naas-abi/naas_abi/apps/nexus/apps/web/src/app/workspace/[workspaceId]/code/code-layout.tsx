@@ -8,10 +8,10 @@ import { useNavText } from '@/components/shell/nav-registry';
 import { useCodeStore, useEnsureSelectedRepo } from '@/stores/code';
 import { usePlatformStatusStore } from '@/stores/platform-status';
 
-// The Code sub-app navigation (Workspaces / Branches / Pull requests + repo
+// The Code sub-app navigation (Branches / Pull requests + repo
 // selector) lives in the left section panel (see code-section.tsx), like the
 // Knowledge Graph section. We still render the shared top Header for Abi + user
-// menu. Branch / API / Coder live in PlatformStatusFooter.
+// menu. Repository / branch / API live in PlatformStatusFooter.
 /** The Code shell (the server `layout.tsx` gives it the `code` namespace). */
 export function CodeLayout({ children }: { children: React.ReactNode }) {
   const t = useTranslations('code.layout');
@@ -33,7 +33,7 @@ export function CodeLayout({ children }: { children: React.ReactNode }) {
     return () => usePlatformStatusStore.getState().clearRefresh();
   }, [refreshTitle]);
 
-  useEffect(() => () => useCodeStore.getState().clearRuntimeMeta(), []);
+  useEffect(() => () => useCodeStore.getState().setActiveBranch(null), []);
 
   return (
     <div className="flex h-full flex-col">

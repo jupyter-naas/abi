@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 from naas_abi.agents.AbiAgent import AbiAgent
+from naas_abi.agents.CodeAgent import CodeAgent
 from naas_abi.agents.feature import FEATURE_GROUNDING_GUIDELINES
 from naas_abi.agents.feature.competency import (
     COMPETENCY_QUESTIONS,
@@ -152,20 +153,21 @@ def test_abi_skips_a_supervisor_that_delegates_to_it(monkeypatch) -> None:
     assert built == ["Apps"]
 
 
-def test_sandbox_tools_are_hidden_without_a_coding_workspace() -> None:
-    """Abi listed "Workspace Files" with list_coding_dir (an error outside
-    Code) and Files then invented the listing."""
-    from naas_abi.tools.coding_tools import coding_tools
-    from naas_abi_core.services.agent.Agent import Agent
+@pytest.mark.parametrize("agent", [AbiAgent, CodeAgent])
+def test_no_agent_has_file_or_terminal_tools_of_a_workspace(agent: type) -> None:
+    """An agent that changes code is an agent session, in a sandbox of its own."""
+    from naas_abi_core.services.agent.tools.default_tools import default_tools
 
-    gated = {t.name for t in coding_tools() if Agent._requires_workspace(t)}
+    assert [t.name for t in default_tools(None)] == ["get_time_date"]
+    source = inspect.getsource(agent)
+    for gone in ("coding_tools", "write_coding_file", "run_in_coding_sandbox"):
+        assert gone not in source
 
-    assert gated == {
-        "read_coding_file",
-        "write_coding_file",
-        "list_coding_dir",
-        "run_in_coding_sandbox",
-    }
+
+def test_the_code_agent_only_reads_and_gives_a_link() -> None:
+    names = {t.name for t in CodeAgent.get_tools()}
+    assert {"read_repository_file", "agent_session_link"} <= names
+    assert not {n for n in names if n.startswith(("write_", "run_", "edit_"))}
 
 
 def test_eval_orchestrator_defaults_to_abi() -> None:

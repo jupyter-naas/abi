@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 
 import pytest
 from naas_abi.apps.nexus.apps.api.app.core.config import settings
@@ -12,9 +11,6 @@ from naas_abi.apps.nexus.apps.api.app.services.auth import credentials
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment import agent_credentials
 from naas_abi.apps.nexus.apps.api.app.services.iam.catalog import NEXUS_CATALOG
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import workspace_container
-from naas_abi.apps.nexus.apps.api.app.services.openai_gateway.adapters.primary import (
-    openai_gateway__primary_adapter__FastAPI as gateway,
-)
 from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.engine.nats_auth import CODING_AUDIENCE
 from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStoreMemory
@@ -146,43 +142,6 @@ def test_without_the_engine_there_is_no_key():
             agent_credentials.mint_agent_key(user_id="u", workspace_id="ws", sidecar_base=SIDECAR)
     finally:
         credentials.configure_iam(previous)
-
-
-# -- the gateway finds the workspace from the credential, server-side ----------------------------
-
-
-def _request(credential):
-    return SimpleNamespace(state=SimpleNamespace(nexus_credential=credential))
-
-
-def test_the_gateway_binds_the_workspace_the_coding_key_names(monkeypatch):
-    seen = []
-
-    async def sidecar(user_id, base):
-        seen.append((user_id, base))
-        return base, "the-secret"
-
-    monkeypatch.setattr(gateway, "_sidecar_of", sidecar)
-    coding = credentials.Credential(kind="coding", user_id="u-1", resource=SIDECAR)
-    assert asyncio.run(gateway._workspace_target(_request(coding))) == (SIDECAR, "the-secret")
-    assert seen == [("u-1", SIDECAR)]
-
-
-@pytest.mark.parametrize(
-    "held",
-    [
-        None,
-        credentials.Credential(kind="session", user_id="u-1"),
-        credentials.Credential(kind="api-key", user_id="u-1", resource=SIDECAR),
-        credentials.Credential(kind="coding", user_id="u-1", resource=None),
-    ],
-)
-def test_any_other_credential_names_no_workspace(monkeypatch, held):
-    async def sidecar(user_id, base):
-        pytest.fail("a credential that names no sidecar must not look one up")
-
-    monkeypatch.setattr(gateway, "_sidecar_of", sidecar)
-    assert asyncio.run(gateway._workspace_target(_request(held))) == (None, None)
 
 
 def test_a_key_narrowed_to_reading_cannot_make_an_agent_key(iam, ada):

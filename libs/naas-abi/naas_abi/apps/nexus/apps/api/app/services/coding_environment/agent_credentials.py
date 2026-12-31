@@ -1,14 +1,16 @@
 """The credential a coding environment's agent holds.
 
+Code makes no such environment, and thus no new key: only the runtimes of Documents and
+Sheets still do. A key that exists works until it expires or is revoked.
+
 The agent in a workspace (the Continue extension) talks to the OpenAI gateway as
 the user who owns the environment. It holds a *personal key* of that user
 (``abi_pk_``), made for this environment alone:
 
 * its audience is ``abi:delegated:coding``: the gateway (``/api/v1/*``) takes it,
   no other route and not the WebSocket does, and it is never a session;
-* it is bound to the environment's sidecar (``resource``, its base URL), so the
-  gateway finds the workspace's exec sidecar server-side and never from a
-  request;
+* it is bound to the environment's sidecar (``resource``, its base URL), which is how
+  the key of an environment is found and revoked. The gateway reaches no sidecar;
 * it is narrowed (``abi_scope``) to what an agent of that workspace needs: the
   workspace's own resources and the platform's models and agents;
 * it is stored hashed, expires with the configured lifetime (a year at most),
@@ -122,10 +124,6 @@ def revoke_agent_keys(user_id: str, sidecar_base: str | None) -> int:
     except Exception as exc:  # noqa: BLE001 - never fail a deletion on a key
         logger.warning(f"Coding agent keys of {user_id} were not revoked: {exc}")
         return 0
-
-
-async def amint_agent_key(**fields: Any) -> str:
-    return await asyncio.to_thread(mint_agent_key, **fields)
 
 
 async def arevoke_agent_keys(user_id: str, sidecar_base: str | None) -> int:

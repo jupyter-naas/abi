@@ -89,11 +89,6 @@
     "reason": "The product's own name (a docker-compose service with a web UI): the same in every language."
   },
   {
-    "text": "Coder",
-    "file": "src/lib/docker-services.ts",
-    "reason": "The product's own name (a docker-compose service with a web UI): the same in every language."
-  },
-  {
     "text": "YasGUI",
     "file": "src/lib/docker-services.ts",
     "reason": "The product's own name (a docker-compose service with a web UI): the same in every language."

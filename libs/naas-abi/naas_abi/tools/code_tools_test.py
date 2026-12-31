@@ -302,3 +302,11 @@ def test_no_link_where_agent_sessions_are_not_offered(world) -> None:
         assert set(answer) == {"error"} and "not offered" in answer["error"]
         # Reading goes on.
         assert "text" in _use(world, "read_repository_file", path="README.md")
+
+
+@pytest.mark.parametrize(("length", "cut"), [(0, False), (1, True)])
+def test_a_line_as_long_as_the_limit_is_whole(length: int, cut: bool) -> None:
+    line = "x" * (code_tools.MAX_CHARS + length)
+    part = code_tools._lines(line, 1, 10)
+    assert len(part["text"]) == code_tools.MAX_CHARS
+    assert part.get("truncated", False) is cut

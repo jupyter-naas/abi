@@ -549,8 +549,8 @@ source_control:
 `mode: "report"` is the dry run: one log line for each change that a sweep would make,
 and nothing changes. Run it first on an installation with old tokens: the first sweep
 revokes each one that no environment names. That includes the token in the clone of an
-environment that Nexus made before this version, on Coder or in a local directory:
-Nexus gives it no new one, so make the environment again. An OpenShell sandbox names
+environment of an older version, on Coder or in a local directory, that no row names:
+push the work with a git token of your own (Clone, on the repository's page). An OpenShell sandbox names
 its token itself, and keeps it.
 
 **Limits.** An owner of a repository on the forge keeps it (ABI's repositories belong
@@ -563,7 +563,7 @@ like that.
 
 A provision or a start whose result is not known (a timeout) counts as failed: its token
 ends at once, and a backend that makes the clone all the same (Coder) leaves one that
-cannot push. Make the environment again. A deletion that is cut off and leaves the
+cannot push. A deletion that is cut off and leaves the
 environment there (the process ends, or the database stops) leaves its token 30 days.
 
 Tests: `tests/source_control_forge_access_test.py`; on a real Forgejo and a real NATS

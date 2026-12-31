@@ -397,6 +397,7 @@
     rdfs:subClassOf abi:ActionType ;
     rdfs:label "coding_environment:GetLogs"@en ;
     skos:definition "A run of the IAM action coding_environment:GetLogs, a read action on environment."@en ;
+    rdfs:comment "Deprecated: no page or agent reads the log of an environment."@en ;
     abi:iamAction "coding_environment:GetLogs" ;
     abi:actionLevel "read" .
 

@@ -5,15 +5,15 @@
 - Bundles:
   - A fixed system prompt that instructs Bodo/pandas-style analysis behavior.
   - A default chat model from the application’s model registry.
-  - No code runner of its own: analysis scripts run in the caller's coding workspace, through the default workspace tools (`write_file`, `run_terminal`), which exist only when a coding workspace is bound to the conversation.
+  - No code runner: the agent gives the script, and the user runs it.
 
 ## Public API
 - `class BodoAgent(Agent)`
   - Agent subclass with predefined class attributes:
     - `name = "BodoAgent"`
-    - `description = "An agent that can analyze large data with Bodo DataFrames"`
+    - `description = "An agent that writes analyses of large data with Bodo DataFrames"`
     - `avatar_url = "<Naas logo URL>"`
-    - `system_prompt`: instructions to use `import bodo.pandas as pd`, run safe local analysis, and summarize findings.
+    - `system_prompt`: instructions to use `import bodo.pandas as pd`, write a safe script, and summarize the output that the user gives.
     - `suggestions`: UI-style suggestion list (currently includes “Summarize CSV”).
 
 - `BodoAgent.New(agent_shared_state: AgentSharedState | None = None, agent_configuration: AgentConfiguration | None = None) -> BodoAgent` (classmethod)
@@ -21,7 +21,7 @@
   - Behavior:
     - Gets the application singleton: `ABIModule.get_instance()`
     - Retrieves the default chat model via `abi_module.engine.services.model_registry.get_default_chat_model()`
-    - Attaches no tool of its own (the agent's default workspace tools act on the caller's coding workspace)
+    - Attaches no tool
     - Defaults:
       - `AgentConfiguration(system_prompt=cls.system_prompt)` if `agent_configuration` is `None`
       - `AgentSharedState(thread_id="0")` if `agent_shared_state` is `None`
@@ -47,4 +47,4 @@ agent = BodoAgent.New()
 
 ## Caveats
 - `BodoAgent.New()` asserts that the model registry service is initialized; otherwise it raises an `AssertionError`.
-- Without a coding workspace bound to the conversation, the agent cannot run anything and says so.
+- The agent cannot run anything and says so.

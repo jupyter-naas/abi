@@ -198,7 +198,7 @@ def _lines(text: str, start_line: int, max_lines: int) -> dict[str, Any]:
         if size + len(line) + 1 > MAX_CHARS:
             if not kept:  # one line over the limit: its start
                 kept.append(clip(line, MAX_CHARS))
-                truncated = True
+                truncated = len(line) > MAX_CHARS
             break
         kept.append(line)
         size += len(line) + 1

@@ -91,8 +91,8 @@ modules:
 {% endraw %}        feature_flags:
           # The features this deployment has. No role brings one: a policy grants
           # each (a workspace's "Features of member", say, which an invitation
-          # can carry). The in-app coding workspaces (IDE + git/review, the
-          # "code" section) are one: this project was generated
+          # can carry). Code (repositories, reviews and agent sessions, the
+          # "code" section) is one: this project was generated
           # {% if include_coding %}WITH{% else %}WITHOUT{% endif %} the coding stack, so "code" is
           # {% if include_coding %}enabled{% else %}left out{% endif %} below.
           enabled_features:

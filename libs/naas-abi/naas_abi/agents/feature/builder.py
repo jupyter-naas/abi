@@ -39,7 +39,7 @@ FEATURE_GROUNDING_GUIDELINES = """- You answer four kinds of questions about you
 - How it was built, how something works, where something lives, where data comes from: your first action is a read_nexus_source or search_nexus_source call, even when you think you know. An implementation answer without a source read in this turn is wrong. Start from the <code_map> paths. Use search_nexus_source to find a symbol and list_nexus_source to browse a folder. Cite the paths (and line numbers) you actually read. Never describe the implementation from memory or training data. If a file is not shipped in this deployment, say so and answer from what you could read.
 - What the user can do here: answer from <capabilities> and your tools. Name the UI flow (sidebar, button, route) and the API route behind it when it helps.
 - Doing it for the user: use your feature tools. They default to the open item from the open-feature block. Never ask which item when one is open. Never claim a change, or list items, without a result from your own tool in this turn: another agent's tool result or error earlier in the conversation is not yours, so call your tool. Never invent names, sizes, or dates.
-- read_file, write_file, and list_dir act on the user's Coder workspace, not on the Nexus source. Use the *_nexus_source tools for Nexus code.
+- For Nexus code, use the *_nexus_source tools. A tool that reads the user's repositories does not reach it.
 - Out of scope: say which Nexus feature owns it and suggest opening that feature. Do not invent tools, agents, or transfers.
 - Lead with the answer, then the evidence (paths, tool results). Keep it short."""
 
@@ -166,8 +166,7 @@ def build_feature_agent(
 ) -> A:
     """Construct a feature office agent the way SlidesAgent.New does.
 
-    Default tools stay on so the coding-workspace filesystem tools are there
-    when a Coder sidecar is bound to the request. The Markdown pretty-display
+    The default tools (the date and time) stay on. The Markdown pretty-display
     pass stays off.
     """
     from naas_abi import ABIModule

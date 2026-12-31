@@ -1,4 +1,4 @@
-"""Which repositories and environments a Nexus workspace owns, and who may use them.
+"""Which repositories a Nexus workspace owns, and who may use them.
 
 A repository id from a request is never trusted on its own (a repo id a client names):
 
@@ -18,8 +18,8 @@ A repository id from a request is never trusted on its own (a repo id a client n
 Nexus works on the engine's default forge only: an id that names another
 forge (``<forge>:<owner>/<name>``) is never a workspace's repository.
 
-An environment is the same: ``environment/<owner>/<id>``, placed in the
-workspace it was provisioned for, and personal to its owner.
+Code starts no environment any more. The ones that Nexus recorded
+(``environment/<owner>/<id>``) stay placed in their workspace at each start.
 """
 
 from __future__ import annotations
@@ -51,7 +51,7 @@ from naas_abi_core.engine.call_context import (
 )
 from naas_abi_core.services.iam.guard import ServiceGuard
 from naas_abi_core.services.iam.IAMPorts import IIAMService
-from naas_abi_core.services.iam.names import NONE, PLATFORM, encode_id, encode_segment
+from naas_abi_core.services.iam.names import PLATFORM, encode_segment
 from naas_abi_core.services.source_control.iam_catalog import CATALOG
 from naas_abi_core.services.source_control.repo_access import (
     WRITE,
@@ -86,10 +86,6 @@ class RepoNotInWorkspace(LookupError):
 
 class RepoAccessDenied(PermissionError):
     """The caller sees the repository but IAM does not let them do this to it."""
-
-
-class EnvironmentNotInWorkspace(LookupError):
-    """The environment was provisioned for another workspace."""
 
 
 def on_default_forge(repo_id: str) -> bool:
@@ -144,25 +140,6 @@ def authorize_repo(
         raise RepoNotInWorkspace(repo_id)
     verb = "Writing" if write else "Reading"
     raise RepoAccessDenied(f"{verb} {repo_id} is not allowed")
-
-
-def authorize_environment(iam: IIAMService | None, environment_id: str, workspace_id: str) -> None:
-    """Raise unless ``environment_id`` was provisioned for ``workspace_id``.
-
-    The owner is the call's user: an environment of someone else is not found
-    by the kernel (it names ``environment/<owner>/<id>`` from its own records),
-    and one placed in another workspace is not this workspace's. One that is
-    not placed anywhere is left to the kernel, which no workspace role reaches.
-    """
-    if iam is None:
-        raise AuthorizationUnavailable("Authorization is unavailable")
-    owner = current_call_context().user
-    placed = iam.resolve_placement(
-        ENVIRONMENT_SERVICE,
-        encode_id([owner.id if owner else NONE, environment_id], "path"),
-    )
-    if placed != PLATFORM and workspace_of(placed) != workspace_id:
-        raise EnvironmentNotInWorkspace(environment_id)
 
 
 def grant_write(
