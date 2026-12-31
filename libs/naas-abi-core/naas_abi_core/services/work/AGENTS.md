@@ -603,6 +603,8 @@ composed (the host tests that need none).
   composition. One organisation never stops the host: its composition, the waits' start and each organisation's
   start fail alone (logged); an organisation whose composition or start failed is composed or started at a later
   sweep.
+- **The waits read whole boards,** so they read 3 s after a change (`WAITS_READ_AFTER`), when its caller and the open
+  boards have their answers, and then rest 4 times as long as the read took (`REST`), 30 s at most.
 - **The waits are the platform's.** The wait history is platform-wide (`DocumentWaitHistory.open_waits` reads every
   open span), so the host keeps one `Waits`: its facts are every composed workspace's (`HostWaitFacts` over each
   `BoardWaitFacts`), the live agent sessions of the runs it follows (their state read once per report), and each
@@ -1308,6 +1310,15 @@ unstarted: the service's `AddFile` check, before a route reads an upload's body,
   was read at (`version`, ignored by equality); a save of something changed since is refused. This holds for workflows,
   projects, workspace settings and organisation settings (`WorkflowChanged`, `ProjectChanged`, `SettingsChanged`). A
   domain that writes for no one reads again and writes again on a conflict.
+- **A read asks for each document once.** An operation that only reads runs in `one_view()`: a `get` or an `all` it
+  repeats is answered from the first one. Each write of the same view forgets what it read (`WorkStore._change`), and a
+  loop that reads again to see a change calls `look_again()` first. Never keep a view over a wait. The port of the
+  board gives the tasks of one project (`tasks(project_id)`): a whole board reads its projects side by side.
+- **One read for all who ask at once** (`host/shared_reads.py`). After a change, every open board reads the same. Who asks
+  while a read runs waits for the next one, so no answer is older than its question. It runs as the engine: it decides
+  nothing for a person. What each caller may see is filtered after it (`WorkService.board`).
+- **A task's text is kept** by the repository that read it (`_Bodies`, 16 MB): a body never changes under its id.
+- **A check reads the card alone:** `get_task(task_id, card_only=True)`, not the task's page.
 - **Counters.** One document per partition and name, moved by CAS (`WorkStore.next_number`). Workflow ids count per
   workspace; project, task and file ids count on the platform; note ids count per project.
 - **Idempotency keys.** A task made by a schedule fire, a proposal or a coordinator carries a key with a sparse
