@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 from naas_abi_core.services.iam.catalog import CatalogRegistry
@@ -319,7 +319,7 @@ def policy(
                     effect="Allow",
                     actions=reads,
                     resources=(*reach, *(f"{name}/*" for name in reach)),
-                    sid="ReadsWhatItsPersonReads",
+                    sid=_READS_SID,
                 )
             )
         statements.append(
@@ -363,7 +363,7 @@ def policy(
                 effect="Allow",
                 actions=PROFILE_ACTIONS,
                 resources=_mine(reach, "agent_session:profile/*"),
-                sid="SessionProfiles",
+                sid=_PROFILES_SID,
             ),
             Statement(
                 effect="Allow",
@@ -392,6 +392,34 @@ def policy(
     )
 
 
+_READS_SID = "ReadsWhatItsPersonReads"
+_PROFILES_SID = "SessionProfiles"
+_PROFILES = "/agent_session:profile/*"
+
+
+def rewritten(account: AgentAccount, account_id: str, stored: Policy) -> Policy:
+    """The managed policy of an account as this version writes it, on the reach that
+    ``stored`` has: what the start of IAM gives the accounts that exist. A Master's
+    reads stay as they were last written: they come from the registered catalogs,
+    which are not all known at the start. ValueError when ``stored`` says no reach."""
+    by_sid = {s.sid: s for s in stored.document.statements}
+    profiles = by_sid.get(_PROFILES_SID)
+    named = [
+        resource.removesuffix(_PROFILES)
+        for resource in (profiles.resources if profiles is not None else ())
+        if resource.endswith(_PROFILES)
+    ]
+    # Each container of the reach is there twice: itself, and all that is below it.
+    reach = [name for name in named if not name.endswith("/*")]
+    new = policy(account, account_id, reach)
+    reads = by_sid.get(_READS_SID)
+    if account.form != "master" or reads is None:
+        return new
+    return replace(
+        new, document=PolicyDocument(statements=(reads, *new.document.statements))
+    )
+
+
 __all__ = [
     "FORMS",
     "MAX_REACH",
@@ -407,5 +435,6 @@ __all__ = [
     "parse_account",
     "policy",
     "policy_id",
+    "rewritten",
     "thread_account_name",
 ]

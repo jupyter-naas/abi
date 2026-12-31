@@ -6,6 +6,7 @@ is decided on both sides: the account's policy and the person's own rights."""
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import replace
 
 import pytest
 
@@ -25,6 +26,8 @@ from naas_abi_core.services.iam.IAMPorts import (
     IAMStore,
     KeyRefusedError,
     PermissionDeniedError,
+    Policy,
+    PolicyDocument,
     PrincipalRecord,
     TokenExchange,
 )
@@ -371,6 +374,99 @@ def test_each_records_in_the_log_of_its_person_alone(world):
         assert not world.allowed(acting, "activity_log:Record", log + world.bob.id)
         if not name.startswith("master/"):  # a Master reads what its person reads
             assert not world.allowed(acting, "activity_log:Query", log + world.alice.id)
+
+
+def _older(world, account: PrincipalRecord) -> Policy:
+    """The account's policy is as a version without `PersonLog` wrote it."""
+    store = world.iam.store
+    policy = store.get_policy(agent_accounts.policy_id(account.id))
+    statements = tuple(s for s in policy.document.statements if s.sid != "PersonLog")
+    assert len(statements) == len(policy.document.statements) - 1
+    return store.put_managed_policy(
+        replace(policy, document=PolicyDocument(statements=statements))
+    )
+
+
+def _accounts_of_each_form(world) -> list[PrincipalRecord]:
+    alice = world.alice.id
+    names = {
+        agent_accounts.coordinator_account_name(ORG, alice, "project:3"): [world.p3],
+        agent_accounts.thread_account_name(ORG, alice, "o1:7"): [world.p4, world.p3],
+        agent_accounts.master_account_name(ORG, alice): [world.organisation],
+    }
+    with as_service_account(roles.WORK_ACCOUNT):
+        return [
+            world.iam.create_agent_account(name, reach=reach)
+            for name, reach in names.items()
+        ]
+
+
+def test_the_next_start_of_iam_writes_the_policy_of_the_accounts_that_exist(world):
+    """A coordinator that stays on is not switched on again: without this, it keeps the policy of the version that made
+    it. Its reach, and what a Master reads, stay as they were."""
+    accounts = _accounts_of_each_form(world)
+    store = world.iam.store
+    ids = [agent_accounts.policy_id(a.id) for a in accounts]
+    written = [store.get_policy(i).document for i in ids]
+    log = f"abi:activity_log:actor/{world.alice.id}"
+    for account in accounts:
+        _older(world, account)
+    world.iam.invalidate()
+    for account in accounts:
+        acting = world.acting(account, world.alice)
+        assert not world.allowed(acting, "activity_log:Record", log)
+
+    world.iam.bootstrap()
+
+    for account in accounts:
+        acting = world.acting(account, world.alice)
+        assert world.allowed(acting, "activity_log:Record", log), account.name
+    assert [store.get_policy(i).document for i in ids] == written
+    # The next start finds nothing to write.
+    revisions = [store.get_policy(i).revision for i in ids]
+    world.iam.bootstrap()
+    assert [store.get_policy(i).revision for i in ids] == revisions
+
+
+def test_a_start_of_iam_makes_no_suspended_account_active(world):
+    account = world.make(world.alice)
+    with as_service_account(roles.WORK_ACCOUNT):
+        world.iam.suspend_agent_account(account.id)
+    older = _older(world, account)
+    world.iam.bootstrap()
+    assert world.iam.store.get_principal(account.id).status == "suspended"
+    assert world.iam.store.get_policy(older.id).document == older.document
+    # Its person switches it on again: it gets the policy of now.
+    world.make(world.alice)
+    acting = world.acting(account, world.alice)
+    log = f"abi:activity_log:actor/{world.alice.id}"
+    assert world.allowed(acting, "activity_log:Record", log)
+
+
+def test_a_policy_with_no_reach_to_read_stays_as_it_is(world):
+    account, other = world.make(world.alice), world.make(world.bob)
+    older = _older(world, account)
+    odd = world.iam.store.put_managed_policy(
+        replace(older, document=PolicyDocument(older.document.statements[:1]))
+    )
+    _older(world, other)
+    world.iam.bootstrap()
+    assert world.iam.store.get_policy(odd.id).document == odd.document
+    log = f"abi:activity_log:actor/{world.bob.id}"
+    assert world.allowed(world.acting(other, world.bob), "activity_log:Record", log)
+
+
+def test_a_start_that_cannot_read_the_accounts_writes_no_policy(world, monkeypatch):
+    older = _older(world, world.make(world.alice))
+
+    def down(*args, **kwargs):
+        raise ConnectionError("the store does not answer")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(world.iam.store, "list_principals", down)
+        with pytest.raises(ConnectionError):
+            world.iam.bootstrap()
+    assert world.iam.store.get_policy(older.id).document == older.document
 
 
 def test_it_is_refused_where_its_person_lacks_the_right(world):

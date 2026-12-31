@@ -314,7 +314,11 @@ coordinator (`project:3`, `workspace:w1`, `organisation:o1`) or the thread.
   `UseProfile`), and `activity_log:Record` on its person's log alone (`PersonLog`: what it does is
   recorded there). Always a Deny of every approval (`work:ApproveStage`, `ApproveRequest`,
   `LandTask`, `agent_session:ApproveAccess`), of a coordinator's switch
-  (`work:ConfigureCoordinator`), of `iam:*` and of `secret:*`.
+  (`work:ConfigureCoordinator`), of `iam:*` and of `secret:*`. IAM writes it at a switch-on, at a
+  start of a thread or a Master, and at a change of reach; and each start of IAM writes it again for
+  the active accounts that exist (`bootstrap`, `agent_accounts.rewritten`), so a coordinator that
+  stays on gets the policy of this version. That keeps the reach (and a Master's reads) that the
+  stored policy has, and makes no suspended account active.
 - **Both decide.** It is not first party: a call it makes for its person is allowed only when its
   policy and the person's own rights both allow it (a Member made Viewer stops its coordinator's
   moves). It acts for its own person only (its policy names their sessions; a delegation for
