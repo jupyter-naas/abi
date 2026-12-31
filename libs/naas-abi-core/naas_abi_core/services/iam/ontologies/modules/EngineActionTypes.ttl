@@ -1669,7 +1669,7 @@
     abi:iamAction "secret:Use" ;
     abi:actionLevel "write" .
 
-# source_control: 31 actions.
+# source_control: 34 actions.
 
 <http://ontology.naas.ai/abi/action/source_control/AddCollaborator> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
@@ -1769,6 +1769,13 @@
     abi:iamAction "source_control:ListChecks" ;
     abi:actionLevel "list" .
 
+<http://ontology.naas.ai/abi/action/source_control/ListCollaborators> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:ListCollaborators"@en ;
+    skos:definition "A run of the IAM action source_control:ListCollaborators, a list action on repo."@en ;
+    abi:iamAction "source_control:ListCollaborators" ;
+    abi:actionLevel "list" .
+
 <http://ontology.naas.ai/abi/action/source_control/ListComments> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
     rdfs:label "source_control:ListComments"@en ;
@@ -1788,6 +1795,14 @@
     rdfs:label "source_control:ListContents"@en ;
     skos:definition "A run of the IAM action source_control:ListContents, a list action on repo."@en ;
     abi:iamAction "source_control:ListContents" ;
+    abi:actionLevel "list" .
+
+<http://ontology.naas.ai/abi/action/source_control/ListGitTokens> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:ListGitTokens"@en ;
+    skos:definition "A run of the IAM action source_control:ListGitTokens, a list action on forge_user."@en ;
+    rdfs:comment "The names of the git tokens ABI minted, never a token."@en ;
+    abi:iamAction "source_control:ListGitTokens" ;
     abi:actionLevel "list" .
 
 <http://ontology.naas.ai/abi/action/source_control/ListProposalCommits> a owl:Class ;
@@ -1846,6 +1861,13 @@
     rdfs:comment "Mint or revoke a short git token for one repository."@en ;
     abi:iamAction "source_control:MintRepoToken" ;
     abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/source_control/RemoveCollaborator> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "source_control:RemoveCollaborator"@en ;
+    skos:definition "A run of the IAM action source_control:RemoveCollaborator, a admin action on repo."@en ;
+    abi:iamAction "source_control:RemoveCollaborator" ;
+    abi:actionLevel "admin" .
 
 <http://ontology.naas.ai/abi/action/source_control/RevokeGitToken> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;

@@ -12,7 +12,8 @@ A repository id from a request is never trusted on its own (a repo id a client n
   reaches a repository only once the repository is placed in that workspace;
 * the grant itself (``AddCollaborator``, an admin action) is made as ``api``,
   only after that check passed. The rule is core's
-  (``source_control.repo_access``), which the work service's clones share.
+  (``source_control.repo_access``), which the work service's clones share. When the
+  right ends, the engine takes the access back (``source_control.forge_access``).
 
 Nexus works on the engine's default forge only: an id that names another
 forge (``<forge>:<owner>/<name>``) is never a workspace's repository.
@@ -57,7 +58,11 @@ from naas_abi_core.services.source_control.repo_access import (
     RepositoryAccessRefused,
     grant_repository_access,
 )
-from naas_abi_core.services.source_control.SourceControlPorts import Repo, SourceControlError
+from naas_abi_core.services.source_control.SourceControlPorts import (
+    GitToken,
+    Repo,
+    SourceControlError,
+)
 from naas_abi_core.services.source_control.SourceControlService import (
     SourceControlService,
     repo_key,
@@ -184,12 +189,14 @@ def ensure_author(sc: SourceControlService, *, external_id: str, email: str, use
         return
 
 
-def user_git_token(sc: SourceControlService, *, username: str) -> str:
-    """A git token of ``username`` for a runtime to clone with. A forge without
+def user_git_token(sc: SourceControlService, *, username: str) -> GitToken:
+    """A git token of ``username`` for a runtime to clone with, and the name that
+    ``git_tokens.remember_for_environment`` keeps: the engine revokes a token that
+    no environment is known to use. A forge without
     user accounts has none: that is a ``SourceControlError``, which the routes
     give back as a runtime that is not ready, not as a server error."""
     try:
-        return sc.mint_git_token(user_id=username)
+        return sc.mint_revocable_git_token(user_id=username)
     except NotImplementedError as exc:
         raise SourceControlError(
             "The forge has no user accounts, so a runtime cannot clone as the user"

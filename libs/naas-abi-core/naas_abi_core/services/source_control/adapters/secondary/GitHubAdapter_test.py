@@ -41,6 +41,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     ValidationError,
 )
 from naas_abi_core.services.source_control.tests.source_control__secondary_adapter__generic_test import (
+    CollaboratorContract,
     GenericSourceControlSecondaryAdapterTest,
 )
 
@@ -2222,6 +2223,94 @@ def test_repo_tokens_with_auth_token_are_not_implemented() -> None:
     assert session.calls == []
 
 
+# -- collaborators -----------------------------------------------------------
+
+
+class FakeCollaborators(FakeSession):
+    """GitHub's collaborators of ``o/r``."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.held: dict[str, str] = {}
+
+    def request(self, method, url, headers=None, json=None, **kwargs):
+        route = url.removeprefix(API).split("?", 1)[0]
+        if route == "/repos/o/r/collaborators":
+            return FakeResponse(
+                200,
+                [
+                    {
+                        "login": name,
+                        "permissions": {"pull": True, access: True},
+                    }
+                    for name, access in self.held.items()
+                ],
+            )
+        if route == "/repos/o/r/invitations":
+            return FakeResponse(200, [])
+        if route == "/repos/o/r":
+            return FakeResponse(200, {})
+        if route.endswith("/collaborators/nobody"):
+            return FakeResponse(404, {"message": "Not Found"})
+        found = re.fullmatch(r"/repos/o/r/collaborators/(\w+)", route)
+        if not found:
+            return FakeResponse(404, {"message": "Not Found"})
+        if method == "PUT":
+            self.held[found[1]] = (json or {})["permission"]
+        else:
+            self.held.pop(found[1], None)
+        return FakeResponse(204)
+
+
+class TestGitHubCollaborators(CollaboratorContract):
+    @pytest.fixture
+    def shared(self):
+        return _adapter(FakeCollaborators()), "o/r", "alice"
+
+
+def test_the_collaborators_of_teams_are_listed_with_the_highest_access() -> None:
+    session = FakeSession()
+    session.on(
+        "GET",
+        "/repos/o/r/collaborators",
+        FakeResponse(
+            200,
+            [
+                {"login": "a", "permissions": {"admin": True, "push": True}},
+                {"login": "m", "permissions": {"maintain": True, "pull": True}},
+                {"login": "t", "permissions": {"triage": True, "pull": True}},
+            ],
+        ),
+    )
+    found = _adapter(session).list_collaborators(repo_id="o/r")
+    assert [(c.username, c.permission) for c in found] == [
+        ("a", "admin"),
+        ("m", "write"),
+        ("t", "read"),
+    ]
+    assert "affiliation=all" in session.calls[0]["url"]
+
+
+def test_a_removal_takes_an_open_invitation_back_too() -> None:
+    session = FakeSession()
+    session.on("DELETE", "/repos/o/r/collaborators/alice")
+    session.on(
+        "GET",
+        "/repos/o/r/invitations",
+        FakeResponse(
+            200,
+            [
+                {"id": 1, "invitee": {"login": "Alice"}},
+                {"id": 2, "invitee": {"login": "bob"}},
+            ],
+        ),
+    )
+    session.on("DELETE", r"/repos/o/r/invitations/\d+")
+    _adapter(session).remove_collaborator(repo_id="o/r", username="alice")
+    assert session.count("DELETE", "/repos/o/r/invitations/1") == 1
+    assert session.count("DELETE", "/repos/o/r/invitations/2") == 0
+
+
 # -- users: not managed ------------------------------------------------------
 
 
@@ -2236,6 +2325,8 @@ def test_user_methods_are_not_implemented_and_call_nothing() -> None:
         lambda: adapter.mint_git_token(user_id="u"),
         lambda: adapter.mint_revocable_git_token(user_id="u"),
         lambda: adapter.revoke_git_token(user_id="u", name="n"),
+        lambda: adapter.list_git_tokens(user_id="u"),
+        lambda: adapter.list_forge_users(),
     ]
     for call in calls:
         with pytest.raises(NotImplementedError, match="one bot"):

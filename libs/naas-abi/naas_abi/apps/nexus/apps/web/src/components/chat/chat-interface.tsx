@@ -66,6 +66,7 @@ import { SuggestionsBlock } from './suggestions-block';
 import { slidesEmptyStateCopy } from './slides-empty-state';
 import { templateDisplayName } from '@/lib/slides-templates';
 import { dispatchCodeFileUpdated, useCodeStore } from '@/stores/code';
+import { signOut } from '@/lib/sign-out';
 import { useAuthStore, authFetch, authCredentials, getAuthHeader } from '@/stores/auth';
 import { useWebSocket } from '@/contexts/websocket-context';
 import { useTenant } from '@/contexts/tenant-context';
@@ -2398,9 +2399,10 @@ export function ChatInterface({
           // Auto-logout on 401 (the session ended)
           if (response.status === 401) {
             console.warn('Session ended, logging out...');
-            useAuthStore.getState().logout();
-            window.location.href = '/auth/login';
-            return;
+            const left = await signOut(() => {
+              window.location.href = '/auth/login';
+            }, { asked: false });
+            if (left) return;
           }
           throw await chatResponseError(response);
         }

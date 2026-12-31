@@ -12,6 +12,8 @@ call of Mia's, a module's delegation for her or a work agent's own account gets 
 from __future__ import annotations
 
 import dataclasses
+import threading
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -287,6 +289,63 @@ def test_a_coordinator_answers_only_the_request_it_read(world, tmp_path):
         lambda: not world.agent.store.get_session(run).open_request_ids,
         what="the second request to close",
     )
+
+
+@pytest.mark.parametrize("when", ["before the check", "during the check"])
+def test_a_check_never_suspends_the_account_of_a_coordinator_switched_on_again(
+    world, monkeypatch, when
+):
+    """IAM fails at Mia's switch-off, so the account waits to be suspended. She switches her coordinator on again,
+    before the next check of the rights or while it is on that account: the account stays active, and her coordinator
+    works."""
+    project, key, _session = _coordinator(world)
+    account = agent_accounts.coordinator_account_name(
+        ORG, world.people["mia"].id, f"project:{project.id}"
+    )
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+    switch_off = org.accounts.switch_off
+
+    def failing(name: str) -> Any:
+        raise RuntimeError("IAM is away")
+
+    def status() -> str:
+        with as_service_account("engine"):
+            return world.h.iam.find_service_account(account).status
+
+    async def switch(on: bool) -> Any:
+        reach = [world.h.iam.container("work", "project", str(project.id))]
+        return await org.switch(key, on, by=key.person, reach=reach)
+
+    monkeypatch.setattr(org.accounts, "switch_off", failing)
+    world.on_loop(lambda: switch(False), "mia")
+    monkeypatch.setattr(org.accounts, "switch_off", switch_off)
+
+    if when == "before the check":
+        world.on_loop(lambda: switch(True), "mia")
+        world.on_loop(org.check_rights)
+    else:
+        suspending, go_on = threading.Event(), threading.Event()
+
+        def slow(name: str) -> Any:
+            suspending.set()
+            assert go_on.wait(10)
+            return switch_off(name)
+
+        monkeypatch.setattr(org.accounts, "switch_off", slow)
+        check = threading.Thread(target=lambda: world.on_loop(org.check_rights))
+        on = threading.Thread(target=lambda: world.on_loop(lambda: switch(True), "mia"))
+        check.start()
+        assert suspending.wait(10)
+        on.start()
+        time.sleep(0.2)  # her switch-on waits for the suspension under way
+        go_on.set()
+        check.join(20)
+        on.join(20)
+
+    assert status() == "active"
+    world.on_loop(org.check_rights)
+    assert status() == "active"
+    assert org.coordinators.halted(key) is None
 
 
 def test_an_account_a_switch_off_did_not_suspend_is_suspended_at_the_next_check(

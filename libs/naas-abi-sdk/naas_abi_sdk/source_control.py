@@ -49,6 +49,24 @@ class SourceControlClient:
             pb.AddCollaboratorResponse,
         )
 
+    async def remove_collaborator(
+        self, request: pb.RemoveCollaboratorRequest
+    ) -> pb.RemoveCollaboratorResponse:
+        return await self._transport.call(
+            "abi.svc.source_control.v1.remove_collaborator",
+            request,
+            pb.RemoveCollaboratorResponse,
+        )
+
+    async def list_collaborators(
+        self, request: pb.ListCollaboratorsRequest
+    ) -> pb.ListCollaboratorsResponse:
+        return await self._transport.call(
+            "abi.svc.source_control.v1.list_collaborators",
+            request,
+            pb.ListCollaboratorsResponse,
+        )
+
     async def list_contents(
         self, request: pb.ListContentsRequest
     ) -> pb.ListContentsResponse:
@@ -235,6 +253,15 @@ class SourceControlClient:
             "abi.svc.source_control.v1.revoke_git_token",
             request,
             pb.RevokeGitTokenResponse,
+        )
+
+    async def list_git_tokens(
+        self, request: pb.ListGitTokensRequest
+    ) -> pb.ListGitTokensResponse:
+        return await self._transport.call(
+            "abi.svc.source_control.v1.list_git_tokens",
+            request,
+            pb.ListGitTokensResponse,
         )
 
     async def mint_repo_token(

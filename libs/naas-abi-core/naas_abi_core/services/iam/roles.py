@@ -174,7 +174,7 @@ PLATFORM_TYPES: tuple[_PlatformRow, ...] = (
     _PlatformRow(
         "source_control",
         ("forge_user/${principal.id}",),
-        self_=("EnsureUser", "MintGitToken", "RevokeGitToken"),
+        self_=("EnsureUser", "MintGitToken", "RevokeGitToken", "ListGitTokens"),
     ),
     _PlatformRow(
         "activity_log",
@@ -249,14 +249,15 @@ def _chunks(actions: Sequence[str]) -> list[tuple[str, ...]]:
     ]
 
 
-def _parts(registry: CatalogRegistry) -> list[str]:
-    """The container types that are a part of their parent (``parent_roles``), of every
-    catalog: a role attached at the parent reaches them, and what they hold of any
-    service, as if attached there (a ``work:project`` holds its tasks and the agent
-    sessions of its runs)."""
+def part_prefixes(catalogs: Iterable[ActionCatalog]) -> list[str]:
+    """The container types that are a part of their parent (``parent_roles``), of each
+    of ``catalogs``: a role attached at the parent reaches them, and what they hold of
+    any service, as if attached there (a ``work:project`` holds its tasks and the agent
+    sessions of its runs). Each as the prefix of the names in it. What limits a role at
+    the parent must name them too (Nexus's access levels)."""
     return [
         f"${{scope}}/{catalog.service}:{t.name}/*/"
-        for catalog in registry.all()
+        for catalog in catalogs
         if catalog.flags_known
         for t in catalog.resource_types
         if t.placement == "placed" and t.container and t.parent_roles
@@ -267,7 +268,7 @@ def _role_statements(
     role: str, catalog: ActionCatalog, parts: Sequence[str] | None = None
 ) -> list[Statement]:
     """One statement per (catalog, kind of resource) for ``role``'s levels. ``parts``:
-    the containers of every catalog that are a part of their parent (``_parts``); the
+    the containers of every catalog that are a part of their parent (``part_prefixes``); the
     catalog's own when not given."""
     levels = ROLE_LEVELS[role]
     if catalog.service in _ADMIN_ONLY_SERVICES and role in (VIEWER, MEMBER):
@@ -386,7 +387,7 @@ def _admin_attachment_statements(registry: CatalogRegistry) -> list[Statement]:
 
 def role_policy(role: str, registry: CatalogRegistry) -> Policy:
     statements: list[Statement] = []
-    parts = _parts(registry)
+    parts = part_prefixes(registry.all())
     for catalog in registry.all():
         # A catalog whose flags are unknown (stored before they existed) holds
         # nothing for the roles until it is registered again: read as

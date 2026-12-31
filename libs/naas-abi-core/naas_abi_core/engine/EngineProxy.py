@@ -432,6 +432,18 @@ class EngineProxy:
             return False
         return configure(gate=gate, base_url=base_url, vapid_subject=vapid_subject)
 
+    def register_git_token_uses(self, name: str, uses: Any) -> None:
+        """``Engine.register_git_token_uses``, for the unlocked proxy (the platform
+        module, Nexus) only."""
+        if not self.__unlocked:
+            raise PermissionError(
+                f"Module {self.__module_name} is not the platform module: "
+                "naming the git tokens in use needs the unlocked engine proxy"
+            )
+        register = getattr(self.__engine, "register_git_token_uses", None)
+        if register is not None:
+            register(name, uses)
+
     def job_owners(self) -> dict[str, object]:
         """``Engine.job_owners``: the modules and the kernel job owners, for the
         unlocked proxy (the platform module's Jobs tab) only."""

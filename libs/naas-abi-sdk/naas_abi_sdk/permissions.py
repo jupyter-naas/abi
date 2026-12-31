@@ -24,8 +24,9 @@ that needs more names it in a manifest of its own, where the admin sees it.
 * ``email``: sending only. The platform keeps a copy of the mail it sends,
   sign-in codes included, so listing, reading and deleting kept messages is
   asked for by name;
-* ``source_control``: every action but ``AddCollaborator``, an admin action
-  that grants a forge user access to any repository (name it to ask for it);
+* ``source_control``: every action but ``AddCollaborator`` and
+  ``RemoveCollaborator``, admin actions that give or take a forge user's access to
+  any repository (name them to ask for them);
 * ``agent_session``: every action on the platform, never ``ListAllSessions``
   (every user's sessions). A session starts in a workspace, a container: a
   module that starts sessions names that container's sessions in its manifest;
@@ -154,7 +155,10 @@ _ACTIONS = {
 }
 # Actions a default grant of ``<service>:*`` never includes: a Deny.
 _NEVER = {
-    "source_control": ("source_control:AddCollaborator",),
+    "source_control": (
+        "source_control:AddCollaborator",
+        "source_control:RemoveCollaborator",
+    ),
     # SQL the query check cannot vouch for reads the engine host's files.
     "dataset": ("dataset:QueryUnchecked",),
     # Every user's sessions: a platform admin's list.

@@ -41,6 +41,7 @@ from naas_abi_core.services.iam.names import encode_segment
 from naas_abi_core.services.source_control.adapters.secondary.InMemoryAdapter import (
     InMemoryAdapter as SourceControlInMemoryAdapter,
 )
+from naas_abi_core.services.source_control.SourceControlPorts import GitToken
 from naas_abi_core.services.source_control.SourceControlService import (
     SourceControlService,
     repo_key,
@@ -128,6 +129,9 @@ class NoUserAccountsAdapter(SourceControlInMemoryAdapter):
 
     def mint_git_token(self, **_: object) -> str:
         raise NotImplementedError("mint_git_token is not supported: no user accounts")
+
+    def mint_revocable_git_token(self, **_: object) -> GitToken:
+        raise NotImplementedError("mint_revocable_git_token is not supported: no user accounts")
 
 
 def place_repo(

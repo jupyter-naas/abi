@@ -12,7 +12,9 @@ vi.mock('next/navigation', () => ({
 }));
 vi.mock('@/stores/auth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/stores/auth')>()),
-  useAuthStore: (select: (s: unknown) => unknown) => select({ logout: session.logout }),
+  useAuthStore: Object.assign((select: (s: unknown) => unknown) => select({}), {
+    getState: () => ({ logout: session.logout }),
+  }),
 }));
 
 import { FEATURE_KEYS, getWorkspaceHomePath, isWorkspacePathAllowed } from '@/lib/feature-access';
@@ -96,13 +98,22 @@ describe('SettingsShellHeader', () => {
     expect(isWorkspacePathAllowed({ pathname: href, role: 'member', workspaceFlags })).toBe(true);
   });
 
-  it('logs out as the session always did, then goes to the sign-in page', async () => {
-    session.logout.mockClear();
+  it('logs out, then goes to the sign-in page', async () => {
+    session.logout.mockReset().mockResolvedValue('ended');
     session.pushed = [];
     await header(() => undefined, { tabs: TABS });
     await mounted?.click(mounted.host.querySelector('button[aria-label="Log out"]'));
     expect(session.logout).toHaveBeenCalledTimes(1);
     expect(session.pushed).toEqual(['/auth/login']);
+  });
+
+  it('stays on the page when the session did not end', async () => {
+    session.logout.mockReset().mockResolvedValue('failed');
+    session.pushed = [];
+    await header(() => undefined, { tabs: TABS });
+    await mounted?.click(mounted.host.querySelector('button[aria-label="Log out"]'));
+    expect(session.logout).toHaveBeenCalledTimes(1);
+    expect(session.pushed).toEqual([]);
   });
 
   it('has no tab bar without tabs (one level, or a page on a phone)', async () => {

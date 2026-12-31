@@ -104,6 +104,7 @@ from naas_abi_core.services.work.board.domain.workflow import (
     creates_past_a_gate,
     crosses_a_gate,
 )
+from naas_abi_core.services.work.coordinators.domain.models import PersonsRightLost
 from naas_abi_core.services.work.host import agent_tools as host_agent_tools
 from naas_abi_core.services.work.host.composition import (
     ClosingBinding,
@@ -260,9 +261,15 @@ _INVALID: tuple[type[BaseException], ...] = (
 MAX_PREVIEW = 20
 # A project whose sandboxes are not all gone yet is not deleted.
 SANDBOXES_LEFT = "The sandboxes of the deleted tasks of project {project} are still being removed: try again in a minute."
-# Why a coordinator stops when its person may no longer have it act for them.
-LOST_RIGHT = "its person no longer holds work:ConfigureCoordinator on it"
-NO_ROLE = "its person has no role in its workspace or organisation any more"
+# Why a coordinator stops when its person may no longer have it act for them. It works again once they may.
+LOST_RIGHT = PersonsRightLost(
+    "its person no longer holds work:ConfigureCoordinator on it"
+)
+NO_ROLE = PersonsRightLost(
+    "its person has no role in its workspace or organisation any more"
+)
+# What its account's delegation is refused for that is its person's state, not its account's or its consent's.
+_PERSONS = frozenset({"person_suspended", "person_deleted", "refused"})
 
 
 MERGE = "source_control:Merge"  # the right to merge, which is the right to land
@@ -832,7 +839,9 @@ class WorkService(CoordinatorOperations, ServiceBase):
                     try:
                         await ctx.acting.coordinator(key)
                     except NotActing as refused:
-                        return WHY.get(refused.reason, refused.reason)
+                        why = WHY.get(refused.reason, refused.reason)
+                        persons = refused.reason in _PERSONS
+                        return PersonsRightLost(why) if persons else why
                 if not await asyncio.to_thread(member, key):
                     return NO_ROLE
                 if not await asyncio.to_thread(holds, key):

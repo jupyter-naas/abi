@@ -47,6 +47,7 @@ from naas_abi_core.services.work.coordinators.domain.models import (
     NewThread,
     Opener,
     OutOfScope,
+    PersonsRightLost,
     Place,
     Recipe,
     ScopeProject,
@@ -1814,3 +1815,445 @@ async def test_end_that_the_service_does_not_answer_keeps_the_session_for_the_ne
         await coordinators.end(WEB)
 
     assert [s.session_id for s in coordinators.saved()] == [FIRST]
+
+
+# Its person's right lost, and back
+
+
+SUSPENDED = "It stopped: its person is suspended."
+
+
+async def _halted_at_work(parts, coordinators):
+    """It works on its brief, with a reason waiting, when its person's right goes."""
+    await woken(coordinators, "first")
+    assert await coordinators.halt(WEB, SUSPENDED, lifts=True)
+    await coordinators.settled()
+    assert parts.launcher.stops == [FIRST]
+
+
+async def test_a_coordinator_its_person_s_lost_right_stopped_starts_again_when_it_is_back(
+    parts,
+):
+    coordinators = parts.coordinators()
+    await _halted_at_work(parts, coordinators)
+    for _ in range(3):  # no look starts it again while the right is lost
+        parts.clock.now += 3600
+        await coordinators.tick()
+        await coordinators.settled()
+    assert len(parts.launcher.launches) == 1
+    assert (await coordinators.state(WEB)).error == SUSPENDED
+
+    assert coordinators.lift(WEB)
+    await coordinators.settled()
+
+    state = await coordinators.state(WEB)
+    assert (state.live, state.error, coordinators.halted(WEB)) == (True, None, None)
+    # On the same conversation, with what waited.
+    assert parts.launcher.launches[-1].resume == FIRST
+    assert briefs(parts) == ["first"]
+    assert not coordinators.lift(WEB)  # nothing left to lift
+
+
+async def test_one_that_still_holds_something_is_told_to_go_on_when_the_right_is_back(
+    parts,
+):
+    coordinators = parts.coordinators()
+    await woken(coordinators, "first")
+    await idle(parts, coordinators)  # "first" went in
+    parts.items.counts[WEB] = 2
+    await coordinators.halt(WEB, SUSPENDED, lifts=True)
+
+    coordinators.lift(WEB)
+    await coordinators.settled()
+
+    assert (await coordinators.state(WEB)).live
+    assert "still hold 2 items" in briefs(parts)[-1]
+
+
+async def test_what_it_holds_not_read_when_the_right_is_back_is_read_at_the_next_look(
+    parts,
+):
+    coordinators = parts.coordinators()
+    await woken(coordinators, "first")
+    await idle(parts, coordinators)
+    parts.items.counts[WEB] = 1
+    await coordinators.halt(WEB, SUSPENDED, lifts=True)
+    count = parts.items.count
+
+    async def failing(key):
+        parts.items.count = count
+        raise ConnectionError("the store does not answer")
+
+    parts.items.count = failing
+    coordinators.lift(WEB)
+    await coordinators.settled()
+    assert not (await coordinators.state(WEB)).live
+
+    await coordinators.tick()
+    await coordinators.settled()
+    assert (await coordinators.state(WEB)).live
+    assert "still hold 1 item " in briefs(parts)[-1]
+
+
+async def test_one_with_nothing_to_do_sleeps_when_the_right_is_back_and_a_wake_starts_it(
+    parts,
+):
+    coordinators = parts.coordinators()
+    await woken(coordinators, "first")
+    await idle(parts, coordinators)
+    await coordinators.halt(WEB, SUSPENDED, lifts=True)
+
+    coordinators.lift(WEB)
+    await coordinators.settled()
+    state = await coordinators.state(WEB)
+    assert (state.live, state.error) == (False, None)
+
+    await woken(coordinators, "second")
+    assert (await coordinators.state(WEB)).live
+
+
+async def test_a_wake_reads_the_right_again_and_ends_the_halt_when_it_is_back(parts):
+    lost: list[str | None] = [SUSPENDED]
+
+    async def rights(key):
+        return lost[0]
+
+    coordinators = parts.coordinators(rights=rights)
+    await _halted_at_work(parts, coordinators)
+    with pytest.raises(StartRefused, match="suspended"):
+        await coordinators.wake(WEB, "second")
+
+    # It says why as it is now, not as it was at the halt.
+    lost[0] = "It stopped: its person has no role."
+    with pytest.raises(StartRefused, match="no role"):
+        await coordinators.wake(WEB, "second")
+    assert len(parts.launcher.launches) == 1
+
+    lost[0] = None
+    await woken(coordinators, "second")
+    state = await coordinators.state(WEB)
+    assert (state.live, state.error, coordinators.halted(WEB)) == (True, None, None)
+    assert len(parts.launcher.launches) == 2
+
+
+async def test_a_right_not_read_at_a_wake_changes_nothing(parts):
+    async def rights(key):
+        raise ConnectionError("IAM does not answer")
+
+    coordinators = parts.coordinators(rights=rights)
+    await _halted_at_work(parts, coordinators)
+
+    with pytest.raises(StartRefused, match="could not be read now: try again later"):
+        await coordinators.wake(WEB, "second")
+
+    assert coordinators.halted(WEB) == SUSPENDED
+    assert (await parts.sessions.get(WEB)).owed
+    assert len(parts.launcher.launches) == 1
+
+
+async def test_a_halt_for_another_reason_is_not_lifted(parts):
+    asked = []
+
+    async def rights(key):
+        asked.append(key)
+
+    coordinators = parts.coordinators(rights=rights)
+    await woken(coordinators, "first")
+    await coordinators.halt(WEB, "It stopped: its account is deleted.")
+
+    assert not coordinators.lift(WEB)
+    with pytest.raises(StartRefused, match="account is deleted"):
+        await coordinators.wake(WEB, "second")
+    await coordinators.tick()
+    await coordinators.settled()
+
+    assert asked == [] and len(parts.launcher.launches) == 1
+    assert not (await parts.sessions.get(WEB)).owed
+
+
+async def test_another_reason_found_later_replaces_the_lost_right(parts):
+    coordinators = parts.coordinators()
+    await _halted_at_work(parts, coordinators)
+
+    assert await coordinators.halt(WEB, "It stopped: its account is deleted.")
+
+    assert not coordinators.lift(WEB)
+    assert not (await parts.sessions.get(WEB)).owed
+
+
+@pytest.mark.parametrize("when", ["before", "during"])
+async def test_one_its_person_stopped_stays_stopped_when_the_right_is_back(parts, when):
+    """Its person's own Stop stands: only a wake starts it again."""
+    coordinators = parts.coordinators()
+    await woken(coordinators, "first")
+    if when == "before":
+        await coordinators.stop(WEB, "ann")
+    await coordinators.halt(WEB, SUSPENDED, lifts=True)
+    if when == "during":
+        assert (await coordinators.stop(WEB, "ann")).error == SUSPENDED
+
+    coordinators.lift(WEB)
+    await coordinators.settled()
+    await coordinators.tick()
+    await coordinators.settled()
+
+    assert len(parts.launcher.launches) == 1
+    assert (await coordinators.state(WEB)).queued == 1
+
+
+async def test_one_switched_off_during_the_halt_stays_off_when_the_right_is_back(parts):
+    coordinators = parts.coordinators()
+    await _halted_at_work(parts, coordinators)
+    await coordinators.configure(replace(ON, enabled=False), by="ann")
+
+    assert not coordinators.lift(WEB)
+    await coordinators.tick()
+    await coordinators.settled()
+
+    assert len(parts.launcher.launches) == 1
+    state = await coordinators.state(WEB)
+    assert (state.enabled, state.live) == (False, False)
+
+
+async def test_the_lost_right_is_kept_over_a_restart(parts):
+    """The process stops during the halt. The next one finds the right still lost, then back."""
+    before = parts.coordinators()
+    await _halted_at_work(parts, before)
+    await before.close()
+
+    coordinators = parts.coordinators()
+    await coordinators.halt(WEB, SUSPENDED, lifts=True)
+    await coordinators.adopt()
+    await coordinators.tick()
+    await coordinators.settled()
+    assert len(parts.launcher.launches) == 1
+
+    coordinators.lift(WEB)
+    await coordinators.settled()
+    assert (await coordinators.state(WEB)).live
+
+
+async def test_a_start_a_restart_cut_during_the_halt_is_made_when_the_right_is_back():
+    parts = Parts(sessions=(replace(LIVE, live=False, launching=True),))
+    await parts.reasons.add(WEB, "first")
+    coordinators = parts.coordinators()
+    await coordinators.halt(WEB, SUSPENDED, lifts=True)
+    await coordinators.adopt()
+    await coordinators.settled()
+    assert parts.launcher.launches == []
+
+    coordinators.lift(WEB)
+    await coordinators.settled()
+
+    assert len(parts.launcher.launches) == 1
+    assert (await coordinators.state(WEB)).live
+
+
+async def test_a_start_under_way_when_the_right_goes_is_made_again_when_it_is_back(
+    parts,
+):
+    coordinators = parts.coordinators()
+    launch = parts.launcher.launch
+    refused = StartRefused("It doesn't act: its person is suspended.")
+
+    async def halted_meanwhile(asked):
+        parts.launcher.launch = launch
+        await coordinators.halt(WEB, SUSPENDED, lifts=True)
+        raise refused
+
+    parts.launcher.launch = halted_meanwhile
+    await woken(coordinators, "first")
+    assert not (await coordinators.state(WEB)).live
+
+    coordinators.lift(WEB)
+    await coordinators.settled()
+
+    state = await coordinators.state(WEB)
+    assert (state.live, state.error) == (True, None)
+
+
+async def test_a_person_who_left_and_is_back_gets_a_fresh_session(parts):
+    """With no role left, its sessions close and none is kept (`end`); back, it starts on a new conversation."""
+    coordinators = parts.coordinators()
+    await _halted_at_work(parts, coordinators)
+    assert await coordinators.end(WEB)
+    await coordinators.tick()
+    await coordinators.settled()
+    assert len(parts.launcher.launches) == 1
+
+    coordinators.lift(WEB)
+    await coordinators.settled()
+
+    assert parts.launcher.launches[-1].resume is None
+    assert (await coordinators.state(WEB)).live
+
+
+async def _asleep(parts, coordinators):
+    """It worked on "first", and the service stopped it when idle: it holds nothing and waits for nothing."""
+    await woken(coordinators, "first")
+    await idle(parts, coordinators)
+    parts.launcher.report(FIRST, SessionState.CLOSED)
+    coordinators.sessions_changed({FIRST})
+    await coordinators.settled()
+    session = await parts.sessions.get(WEB)
+    assert (session.live, session.owed) == (False, False)
+
+
+async def _looks(parts, coordinators, times=3):
+    for _ in range(times):
+        parts.clock.now += 3600
+        await coordinators.tick()
+        await coordinators.settled()
+
+
+@pytest.mark.parametrize("restart", [False, True], ids=["", "restart"])
+@pytest.mark.parametrize("read", ["lost", "not read"])
+async def test_what_woke_it_between_the_loss_and_the_check_goes_in_when_the_right_is_back(
+    parts, read, restart
+):
+    """The start is refused before a check halts it. No other wake is needed, also when the process restarts between."""
+
+    async def rights(key):
+        if read == "not read":
+            raise ConnectionError("IAM does not answer")
+        return PersonsRightLost(SUSPENDED)
+
+    coordinators = parts.coordinators(rights=rights)
+    await _asleep(parts, coordinators)
+    parts.launcher.failure = "It doesn't act: its person is suspended."
+    await woken(coordinators, "second")
+    assert not (await coordinators.state(WEB)).live
+    if restart:
+        await coordinators.close()
+        coordinators = parts.coordinators(rights=rights)
+    assert await coordinators.halt(WEB, SUSPENDED, lifts=True)
+    if restart:
+        await coordinators.adopt()
+    await _looks(parts, coordinators)
+    state = await coordinators.state(WEB)
+    assert (state.live, state.queued, state.error) == (False, 1, SUSPENDED)
+
+    parts.launcher.failure = None
+    assert coordinators.lift(WEB)
+    await coordinators.settled()
+
+    assert (await coordinators.state(WEB)).live
+    await idle(parts, coordinators)
+    assert briefs(parts)[-1] == "second"
+
+
+async def test_a_wake_whose_start_failed_before_the_halt_goes_in_when_the_right_is_back(
+    parts,
+):
+    """Whatever it failed for."""
+    coordinators = parts.coordinators()
+    await _asleep(parts, coordinators)
+    parts.launcher.failure = "The service is full."
+    await woken(coordinators, "second")
+    await coordinators.halt(WEB, SUSPENDED, lifts=True)
+    parts.launcher.failure = None
+
+    coordinators.lift(WEB)
+    await coordinators.settled()
+
+    assert (await coordinators.state(WEB)).live
+
+
+async def test_a_stop_after_a_failed_start_stands_when_the_right_is_back(parts):
+    coordinators = parts.coordinators()
+    await _asleep(parts, coordinators)
+    parts.launcher.failure = "The service is full."
+    await woken(coordinators, "second")
+    await coordinators.stop(WEB, "ann")
+    await coordinators.halt(WEB, SUSPENDED, lifts=True)
+    parts.launcher.failure = None
+
+    coordinators.lift(WEB)
+    await coordinators.settled()
+    await _looks(parts, coordinators)
+
+    state = await coordinators.state(WEB)
+    assert (state.live, state.queued) == (False, 1)
+
+
+async def test_a_start_refused_for_another_reason_waits_for_the_next_wake(parts):
+    async def rights(key):
+        return "It stopped: its account is deleted."
+
+    coordinators = parts.coordinators(rights=rights)
+    await _asleep(parts, coordinators)
+    parts.launcher.failure = "It doesn't act: its account is deleted."
+    await woken(coordinators, "second")
+
+    assert not (await parts.sessions.get(WEB)).owed
+
+
+@pytest.mark.parametrize("cut", [True, False], ids=["at work", "asleep"])
+async def test_a_wake_that_ends_the_halt_leaves_no_word_of_it_for_a_later_stop(
+    parts, cut
+):
+    """Started by the wake, it has gone on: when the service later stops it, idle, it sleeps, and is told nothing."""
+
+    async def rights(key):
+        return None
+
+    coordinators = parts.coordinators(rights=rights)
+    if cut:
+        await _halted_at_work(parts, coordinators)
+    else:
+        await _asleep(parts, coordinators)
+        await coordinators.halt(WEB, SUSPENDED, lifts=True)
+    await woken(coordinators, "second")
+    for turn in range(4):
+        await idle(parts, coordinators, after=100.0 * (turn + 1))
+        await _looks(parts, coordinators, 1)
+    assert (await coordinators.state(WEB)).queued == 0
+    if not (await coordinators.state(WEB)).live:  # idle for long: asleep already
+        await woken(coordinators, "third")
+        await idle(parts, coordinators, after=9000.0)
+    launches, told = len(parts.launcher.launches), len(briefs(parts))
+
+    parts.items.counts[WEB] = 1
+    parts.launcher.report(FIRST, SessionState.CLOSED)
+    coordinators.sessions_changed({FIRST})
+    await coordinators.settled()
+
+    assert not (await coordinators.state(WEB)).live
+    assert (len(parts.launcher.launches), len(briefs(parts))) == (launches, told)
+
+
+async def test_one_the_halt_cut_goes_on_with_what_it_holds_when_the_right_came_back_while_the_process_was_down(
+    parts,
+):
+    before = parts.coordinators()
+    await woken(before, "first")
+    await idle(parts, before)
+    parts.items.counts[WEB] = 2
+    await before.halt(WEB, SUSPENDED, lifts=True)
+    await before.settled()
+    await before.close()
+
+    coordinators = parts.coordinators()  # its first check finds nothing to halt
+    await coordinators.adopt()
+    await coordinators.tick()
+    await coordinators.settled()
+
+    assert (await coordinators.state(WEB)).live
+    assert "still hold 2 items" in briefs(parts)[-1]
+
+
+async def test_a_check_that_reads_the_right_again_says_why_as_it_is(parts):
+    """After a wake that could not read it, the state doesn't go on saying so."""
+
+    async def rights(key):
+        raise ConnectionError("IAM does not answer")
+
+    coordinators = parts.coordinators(rights=rights)
+    await _halted_at_work(parts, coordinators)
+    with pytest.raises(StartRefused):
+        await coordinators.wake(WEB, "second")
+    assert "could not be read" in (await coordinators.state(WEB)).error
+
+    assert not await coordinators.halt(WEB, SUSPENDED, lifts=True)
+
+    assert (await coordinators.state(WEB)).error == SUSPENDED

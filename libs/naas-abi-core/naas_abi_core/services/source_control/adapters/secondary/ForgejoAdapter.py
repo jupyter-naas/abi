@@ -18,6 +18,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     CHECK_FAILURE,
     CHECK_PENDING,
     CHECK_SUCCESS,
+    GIT_TOKEN_PREFIX,
     PROPOSAL_CLOSED,
     PROPOSAL_MERGED,
     PROPOSAL_OPEN,
@@ -30,6 +31,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     BranchNameConflictError,
     BranchNotFoundError,
     Check,
+    Collaborator,
     Comment,
     Commit,
     ContentEntry,
@@ -37,6 +39,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     DiffFile,
     FileContent,
     FileWrite,
+    ForgeUser,
     GitToken,
     HeadMovedError,
     ISourceControlAdapter,
@@ -85,6 +88,8 @@ _UPSERT_MAX_ATTEMPTS = 3
 # A list endpoint's page: Forgejo's default MAX_RESPONSE_ITEMS. A list stops after MAX_PAGES pages.
 PAGE_SIZE = 50
 MAX_PAGES = 100
+# What Forgejo lets a user or a team do, from the least to the most.
+_TEAM_LEVELS = ("none", "read", "write", "admin", "owner")
 # get_diff reads the two trees: at most MAX_DIFF_FILES files (then ``Diff.truncated``), and a patch only for a blob
 # of at most MAX_DIFF_BLOB bytes on each side. A blob with a NUL byte in its first BINARY_PROBE bytes is binary
 # (git's rule).
@@ -159,6 +164,11 @@ def _seg(value: object) -> str:
     if text in ("", ".", ".."):
         raise ValidationError(f"Invalid name: {text!r}")
     return quote(text, safe="")
+
+
+def _same(login: object, username: str) -> bool:
+    """Whether two forge usernames are one: Forgejo ignores their letter case."""
+    return str(login or "").lower() == username.lower()
 
 
 def _segs(value: str) -> str:
@@ -270,6 +280,11 @@ class ForgejoAdapter(ISourceControlAdapter):
         self._organization = organization
         self._timeout = timeout
         self._session = session if session is not None else _default_session()
+        # The throwaway passwords of the token endpoints, by username
+        # (``_as_user``): in memory only.
+        self._passwords: dict[str, str] = {}
+        self._password_locks: dict[str, threading.Lock] = {}
+        self._passwords_guard = threading.Lock()
         self._login: str | None = None
 
     # -- HTTP plumbing ------------------------------------------------------
@@ -530,18 +545,7 @@ class ForgejoAdapter(ISourceControlAdapter):
         return self._to_repo(created)
 
     def list_repos(self) -> list[Repo]:
-        # Every page: the server caps a page (MAX_RESPONSE_ITEMS, 50 by default).
-        repos: list[Repo] = []
-        page = 1
-        while True:
-            result = self._request("GET", f"/repos/search?limit=50&page={page}")
-            items = (
-                result.get("data", []) if isinstance(result, dict) else result
-            ) or []
-            repos += [self._to_repo(r) for r in items]
-            if len(items) < 50:
-                return repos
-            page += 1
+        return [self._to_repo(r) for r in self._all("/repos/search", key="data")]
 
     def _pages(self, path: str) -> list[dict]:
         """Every item of a list endpoint, page by page: the server caps a page (MAX_RESPONSE_ITEMS, 50 by default),
@@ -568,6 +572,153 @@ class ForgejoAdapter(ISourceControlAdapter):
             self._repo(repo_id, f"/collaborators/{_seg(username)}"),
             json={"permission": permission},
         )
+
+    def _all(self, path: str, key: str = "") -> list[dict]:
+        """Every item of a list endpoint, until a page is empty: never cut
+        short, whatever the server's page size is (MAX_RESPONSE_ITEMS). ``key``:
+        where the answer has the list, when it is not the list itself."""
+        found: list[dict] = []
+        joiner = "&" if "?" in path else "?"
+        page = 1
+        while True:
+            items = self._request("GET", f"{path}{joiner}limit={PAGE_SIZE}&page={page}")
+            if key and isinstance(items, dict):
+                items = items.get(key, [])
+            if not isinstance(items, list):
+                raise SourceControlError(f"Forgejo gave no list for {_route(path)}")
+            if not items:
+                return found
+            found += items
+            page += 1
+
+    def _teams(self, repo_id: str) -> list[dict]:
+        """The teams that open the repository: only an organization has teams."""
+        try:
+            teams = self._request("GET", self._repo(repo_id, "/teams"))
+        except MergeBlockedError:  # 405: a user owns the repository
+            return []
+        if not isinstance(teams, list):
+            raise SourceControlError(f"Forgejo gave no list of the teams of {repo_id}")
+        return teams
+
+    def remove_collaborator(self, *, repo_id: str, username: str) -> None:
+        # 204 whether or not the user is one; 422 for a user Forgejo does not
+        # have, who has no access either.
+        try:
+            self._request(
+                "DELETE", self._repo(repo_id, f"/collaborators/{_seg(username)}")
+            )
+        except ValidationError:
+            if self._user(username) is not None:
+                raise
+
+    def leave_teams(self, *, repo_id: str, username: str) -> None:
+        for team in self._teams(repo_id):
+            members = self._all(f"/teams/{int(team['id'])}/members")
+            if any(_same(member.get("login"), username) for member in members):
+                self._request(
+                    "DELETE", f"/teams/{int(team['id'])}/members/{_seg(username)}"
+                )
+
+    @staticmethod
+    def _team_access(team: dict) -> str:
+        """The most that a team lets its members do in one part of a repository.
+        ``permission`` alone can be the least: a team has an access for each
+        part (``units_map``: the code, the wiki, the issues...)."""
+        given = [team.get("permission"), *(team.get("units_map") or {}).values()]
+        levels = [str(level) for level in given if level]
+        if not levels or not set(levels) <= set(_TEAM_LEVELS):
+            raise SourceControlError(f"Forgejo gave no access of team {team['id']}")
+        return max(levels, key=_TEAM_LEVELS.index)
+
+    @staticmethod
+    def _team_code(team: dict) -> str:
+        """What a team lets its members do on the code (after ``_team_access``)."""
+        level = str(team.get("permission") or "none")
+        if level in ("admin", "owner"):
+            return level
+        if team.get("units_map"):
+            return str(team["units_map"].get("repo.code") or "none")
+        units = team.get("units")
+        return level if units is None or "repo.code" in units else "none"
+
+    def list_collaborators(self, *, repo_id: str) -> list[Collaborator]:
+        teams: dict[str, list[str]] = {}  # username -> the teams that open it
+        through: dict[str, list[str]] = {}  # username -> what these teams give
+        code: dict[str, list[str]] = {}  # username -> what they give on the code
+        for team in self._teams(repo_id):
+            access, on_code = self._team_access(team), self._team_code(team)
+            for member in self._all(f"/teams/{int(team['id'])}/members"):
+                name = str(member.get("login") or "")
+                teams.setdefault(name, []).append(str(team.get("name") or team["id"]))
+                through.setdefault(name, []).append(access)
+                code.setdefault(name, []).append(on_code)
+        direct = {
+            str(user.get("login") or "")
+            for user in self._all(self._repo(repo_id, "/collaborators"))
+        }
+        found = []
+        for name in sorted((direct | set(teams)) - {""}):
+            # The list has no permission. This answer is not always the most that
+            # the user may do: it can say ``read`` when a team gives write.
+            held = self._request(
+                "GET", self._repo(repo_id, f"/collaborators/{_seg(name)}/permission")
+            )
+            permission = str(held.get("permission") or "")
+            if permission not in _TEAM_LEVELS:
+                raise SourceControlError(
+                    f"Forgejo gave no permission of {name} on {repo_id}"
+                )
+            # The answer is about the code for a direct collaborator only.
+            on_code = max(
+                permission if name in direct else "none",
+                *code.get(name, ()),
+                "none",
+                key=_TEAM_LEVELS.index,
+            )
+            permission = max(
+                permission, *through.get(name, ()), "none", key=_TEAM_LEVELS.index
+            )
+            if permission != "none":
+                found.append(
+                    Collaborator(
+                        name,
+                        self._level(permission),
+                        tuple(teams.get(name, ())),
+                        self._level(on_code) if name in teams else "",
+                    )
+                )
+        return found
+
+    @staticmethod
+    def _level(level: str) -> str:
+        """Forgejo's level as the port's."""
+        return {"owner": "admin", "none": ""}.get(level, level)
+
+    def list_forge_users(self) -> list[ForgeUser]:
+        # ``ensure_user`` writes the principal in ``login_name`` (local source
+        # 0). Before that binding, a mint wrote the account's own name there: such an
+        # account looks like one whose name is its principal's id.
+        # Forgejo leaves it empty for an account that someone made on the forge.
+        users = []
+        for user in self._all("/admin/users"):
+            name = str(user.get("login") or "")
+            bound = str(user.get("login_name") or "")
+            if (
+                not name
+                or not bound
+                or int(user.get("source_id") or 0) != 0
+                or user.get("is_admin")
+            ):
+                continue
+            users.append(
+                ForgeUser(
+                    username=name,
+                    external_id="" if bound == name else bound,
+                    email=str(user.get("email") or ""),
+                )
+            )
+        return users
 
     def permission_of(self, *, repo_id: str, username: str) -> str | None:
         try:
@@ -1876,13 +2027,13 @@ class ForgejoAdapter(ISourceControlAdapter):
         # basic-auth as the user to mint a scoped token (the password is never
         # persisted or returned). Token names must be unique per user. The
         # PATCH keeps the user's binding to its principal (login_name).
-        password = self._user_password(user_id, external_id)
-        name = f"abi-{user_id}-{secrets.token_hex(4)}"
-        token = self._request(
+        name = f"{GIT_TOKEN_PREFIX}{user_id}-{secrets.token_hex(4)}"
+        token = self._as_user(
+            user_id,
+            external_id,
             "POST",
-            f"/users/{_seg(user_id)}/tokens",
+            "/tokens",
             json={"name": name, "scopes": ["write:repository"]},
-            basic_auth=(user_id, password),
         )
         return GitToken(
             name=str(token.get("name") or name),
@@ -1894,21 +2045,68 @@ class ForgejoAdapter(ISourceControlAdapter):
     ) -> bool:
         # The same endpoint family as the mint: BASIC auth as the user. A token
         # that is gone already answers 404, which is not an error here.
-        password = self._user_password(user_id, external_id)
         try:
-            self._request(
-                "DELETE",
-                f"/users/{_seg(user_id)}/tokens/{_seg(name)}",
-                basic_auth=(user_id, password),
-            )
+            self._as_user(user_id, external_id, "DELETE", f"/tokens/{_seg(name)}")
         except RepoNotFoundError:
             return False
         return True
 
+    def list_git_tokens(
+        self, *, user_id: str, external_id: str | None = None
+    ) -> list[str]:
+        names: list[str] = []
+        page = 1
+        while True:
+            items = self._as_user(
+                user_id, external_id, "GET", f"/tokens?limit={PAGE_SIZE}&page={page}"
+            )
+            if not isinstance(items, list):
+                raise SourceControlError(f"Forgejo gave no tokens of {user_id}")
+            if not items:
+                break
+            names += [str(item.get("name") or "") for item in items]
+            page += 1
+        return sorted(n for n in names if n.startswith(GIT_TOKEN_PREFIX))
+
+    def _as_user(
+        self,
+        user_id: str,
+        external_id: str | None,
+        method: str,
+        tail: str,
+        **sent: Any,
+    ) -> Any:
+        """A call of the user's own endpoints, with BASIC auth as the user. The
+        throwaway password that the admin set is kept in memory for the next
+        call, so that two calls at the same moment do not cancel each other's.
+        Another process can set its own meanwhile: a refused password is set
+        again, once."""
+        path = f"/users/{_seg(user_id)}{tail}"
+        with self._passwords_guard:
+            lock = self._password_locks.setdefault(user_id.lower(), threading.Lock())
+        with lock:
+            password = self._passwords.get(user_id.lower())
+            if password is not None:
+                try:
+                    return self._request(
+                        method, path, basic_auth=(user_id, password), **sent
+                    )
+                except AccessDeniedError as exc:
+                    if exc.status != 401:
+                        raise
+                    del self._passwords[user_id.lower()]
+            password = self._user_password(user_id, external_id)
+            self._passwords[user_id.lower()] = password
+            return self._request(method, path, basic_auth=(user_id, password), **sent)
+
     def _user_password(self, user_id: str, external_id: str | None) -> str:
-        """A throwaway password of the forge user, set by the admin, for one
-        call of the token endpoints; never persisted or returned."""
+        """A new throwaway password of the forge user, set by the admin for the
+        token endpoints; never persisted or returned."""
         password = secrets.token_urlsafe(24)
+        if not external_id:
+            # The PATCH writes the binding too: keep the one the account has.
+            user = self._user(user_id) or {}
+            external_id = str(user.get("login_name") or "")
         self._bind(
             user_id,
             external_id or user_id,

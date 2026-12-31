@@ -109,7 +109,7 @@ describe('the registry follows the session', () => {
 
   it('sign-out forgets everything', () => {
     writePageState(filters, { search: 'abi' });
-    useAuthStore.getState().logout();
+    useAuthStore.getState().forgetSession();
     expect(usePageStateRegistry.getState().owner).toBeNull();
     expect(usePageStateRegistry.getState().entries.size).toBe(0);
   });

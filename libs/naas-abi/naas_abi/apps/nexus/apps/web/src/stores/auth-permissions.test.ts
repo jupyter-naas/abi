@@ -118,7 +118,7 @@ describe('permissions over the authenticated session', () => {
     expect((await (await authFetch('/api/iam/admin/access')).json()).actions).toEqual({});
     finish(answer({ 'iam:DeletePolicy': true }));
     await rejected;
-    useAuthStore.getState().logout();
+    await useAuthStore.getState().logout();
     expect(usePermissionCache.getState().entries.size).toBe(0);
     expect(usePermissionCache.getState().enabled).toBe(false);
   });

@@ -112,6 +112,12 @@ def test_deleting_an_environment_goes_through_the_service():
     assert "alpha" not in {s.name for s in service.list_all_environments()}
 
 
+def test_only_environments_are_remembered():
+    resources = CodingEnvironmentResources(_seeded())
+    names = ("environments/gone", "environments/", "environments", "templates/gone", "")
+    assert [resources.remembers(name) for name in names] == [True, False, False, False, False]
+
+
 def test_templates_cannot_be_deleted_and_nothing_is_written():
     resources = CodingEnvironmentResources(_seeded())
 

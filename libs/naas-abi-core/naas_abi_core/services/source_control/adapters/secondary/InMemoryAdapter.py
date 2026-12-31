@@ -18,6 +18,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     BranchNameConflictError,
     BranchNotFoundError,
     Check,
+    Collaborator,
     Comment,
     Commit,
     ContentEntry,
@@ -25,6 +26,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     DiffFile,
     FileContent,
     FileWrite,
+    ForgeUser,
     GitToken,
     HeadMovedError,
     ISourceControlAdapter,
@@ -417,6 +419,19 @@ class InMemoryAdapter(ISourceControlAdapter):
     ) -> None:
         self._repo(repo_id).setdefault("collaborators", {})[username] = permission
 
+    def remove_collaborator(self, *, repo_id: str, username: str) -> None:
+        self._repo(repo_id).get("collaborators", {}).pop(username, None)
+
+    def list_collaborators(self, *, repo_id: str) -> list[Collaborator]:
+        held = self._repo(repo_id).get("collaborators", {})
+        return [Collaborator(name, held[name]) for name in sorted(held)]
+
+    def list_forge_users(self) -> list[ForgeUser]:
+        return [
+            ForgeUser(username=name, external_id=self._owners[name])
+            for name in sorted(self._owners)
+        ]
+
     def _require_writer(self, repo_id: str, as_user: str | None) -> None:
         """A user who opens or merges a proposal writes to the repository, as its
         owner or a collaborator; None is the forge's own account."""
@@ -801,7 +816,9 @@ class InMemoryAdapter(ISourceControlAdapter):
         return MergeResult(merged=True, sha=sha, message="merged")
 
     def mint_git_token(self, *, user_id: str, external_id: str | None = None) -> str:
-        return self._next_id("git-token")
+        return self.mint_revocable_git_token(
+            user_id=user_id, external_id=external_id
+        ).token
 
     def mint_revocable_git_token(
         self, *, user_id: str, external_id: str | None = None
@@ -816,6 +833,11 @@ class InMemoryAdapter(ISourceControlAdapter):
         self, *, user_id: str, name: str, external_id: str | None = None
     ) -> bool:
         return self._git_tokens.get(user_id, {}).pop(name, None) is not None
+
+    def list_git_tokens(
+        self, *, user_id: str, external_id: str | None = None
+    ) -> list[str]:
+        return self.git_token_names(user_id)
 
     def git_token_names(self, user_id: str) -> list[str]:
         """The names of the user's tokens that are not revoked (for tests)."""

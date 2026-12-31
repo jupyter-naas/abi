@@ -354,7 +354,7 @@ A module asks for what it needs as a policy document (the language of core's
    name)`) and views (`<module id>/...`), reading the schema graph, and `LoadSchema` on
    its own ontologies; `email` sending only (the platform keeps a copy of what is sent, sign-in
    codes included, so reading it is named in a manifest); `source_control` all but
-   `AddCollaborator`; any other declared service (`event` among them) every action of
+   `AddCollaborator` and `RemoveCollaborator`; any other declared service (`event` among them) every action of
    it on what the platform holds; the dependency
    modules' agents, models and apps (never the identity provider's `admin` app) and
    the runs the module starts, for it and for the user it acts for; its own jobs, each

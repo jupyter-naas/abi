@@ -12,6 +12,7 @@
 
 import { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { io, Socket } from 'socket.io-client';
+import { signOut } from '@/lib/sign-out';
 import { selectSession, useAuthStore } from '@/stores/auth';
 import { getApiUrl, getWebsocketPath } from '@/lib/config';
 
@@ -31,6 +32,9 @@ interface WebSocketContextType {
   stopTyping: (workspaceId: string, conversationId: string) => void;
   onMessage: (callback: (data: any) => void) => () => void;
 }
+
+/** How long after a refused handshake it is tried again, when the session did not end. */
+const REFUSED_AGAIN_MS = 30_000;
 
 const WebSocketContext = createContext<WebSocketContextType | null>(null);
 
@@ -52,6 +56,8 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    let closed = false;
+    let again: ReturnType<typeof setTimeout> | undefined;
     const apiUrl = getApiUrl();
     const websocketPath = getWebsocketPath();
 
@@ -89,14 +95,20 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
         message.includes('unauthorized') ||
         message.includes('forbidden');
 
-      // Stop retry loop on auth failures; reconnect will happen when token changes.
+      // No quick retries after a refusal: the session is ended, and the page left. When the API could
+      // not end it (it restarts), the person is still signed in: the connection is tried again later.
       if (isAuthError) {
         socketInstance.io.opts.reconnection = false;
         socketInstance.disconnect();
-        useAuthStore.getState().logout();
-        if (typeof window !== 'undefined') {
-          window.location.href = '/auth/login';
-        }
+        void signOut(() => {
+          if (typeof window !== 'undefined') window.location.href = '/auth/login';
+        }, { asked: false }).then((left) => {
+          if (left || closed) return;
+          again = setTimeout(() => {
+            socketInstance.io.opts.reconnection = true;
+            socketInstance.connect();
+          }, REFUSED_AGAIN_MS);
+        });
         return;
       }
       console.error('WebSocket connection error:', error);
@@ -144,6 +156,8 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
     setSocket(socketInstance);
 
     return () => {
+      closed = true;
+      clearTimeout(again);
       socketInstance.disconnect();
     };
   }, [user, token, viewing]);

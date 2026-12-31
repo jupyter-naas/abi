@@ -72,12 +72,14 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     Branch,
     BranchNotFoundError,
     Check,
+    Collaborator,
     Comment,
     Commit,
     ContentEntry,
     Diff,
     FileContent,
     FileWrite,
+    ForgeUser,
     GitToken,
     ISourceControlAdapter,
     MergeBlockedError,
@@ -579,6 +581,49 @@ class SourceControlService(ServiceBase):
         _check_username(username)
         return principal, username
 
+    def list_git_tokens(self, *, user_id: str | None = None) -> list[str]:
+        """The names of the git tokens that ABI minted for the call's principal's
+        own forge user and that are not revoked (``ListGitTokens`` on its own
+        ``forge_user``); never a token. None for a principal with no forge user.
+        ``user_id`` is ignored, as for ``mint_git_token``."""
+        if not self._guard.enforcing:
+            return self._adapter.list_git_tokens(user_id=user_id or "")
+        principal = self._principal()
+        self._guard.require("ListGitTokens", "forge_user", principal)
+        username = self._adapter.find_user(external_id=principal)
+        if username is None:
+            return []
+        _check_username(username)
+        return self._adapter.list_git_tokens(user_id=username, external_id=principal)
+
+    def end_git_token(
+        self, *, user: ForgeUser, person: str, name: str, reason: str, repo_id: str = ""
+    ) -> bool:
+        """Revoke a git token of another person's forge user, when their access
+        ends or no sandbox uses it (``forge_access``): ``RevokeGitToken`` on
+        ``person``'s ``forge_user``, which a person holds on their own only.
+        Recorded with the person and the reason. False when it was gone. In
+        process only: no operation of the wire contract reaches it."""
+        username = user.username
+        _check_username(username)
+        _check_token_name(name)
+        self._guard.require("RevokeGitToken", "forge_user", person or username)
+        revoked = self._adapter.revoke_git_token(
+            user_id=username, name=name, external_id=user.external_id or None
+        )
+        if revoked is False:
+            return False
+        self.__publish_event(
+            GitTokenRevoked(
+                username=username,
+                token_name=name,
+                person=person or None,
+                reason=reason,
+                repo_id=repo_id or None,
+            )
+        )
+        return True
+
     # -- the call's person on the forge ------------------------------------------------
 
     def _person(self) -> str | None:
@@ -961,6 +1006,113 @@ class SourceControlService(ServiceBase):
         self.__repo_changed(
             "add_collaborator", repo_id, collaborator=username, permission=permission
         )
+
+    def remove_collaborator(self, *, repo_id: str, username: str) -> None:
+        """Take a forge user's access to a repository: ``RemoveCollaborator``, an
+        admin action, for whoever may give the access too (``AddCollaborator``: a
+        permission that was approved with a Deny of that one, before this action
+        existed, does not open this one). A user without access is not an error.
+        One who has the access through a team of the forge is refused, and nothing
+        changes: a team can open other repositories, that the caller may not touch.
+        Only the Forgejo adapter names teams: on GitHub and GitLab, an access through a
+        team or a group is not refused, and stays."""
+        _check_username(username)
+        self._repo("AddCollaborator", repo_id)
+        adapter, local = self._repo("RemoveCollaborator", repo_id)
+        # A service that forwards leaves this to the owner of the forge.
+        known = [] if self._forwarding else adapter.list_collaborators(repo_id=local)
+        for held in known:
+            if held.teams and held.username.lower() == username.lower():
+                raise ValidationError(
+                    f"{username} has access to {repo_id} through a team of the forge "
+                    f"({', '.join(held.teams)}): an administrator of the forge must "
+                    "change the team"
+                )
+        adapter.remove_collaborator(repo_id=local, username=username)
+        self.__repo_changed("remove_collaborator", repo_id, collaborator=username)
+
+    def reduce_access(
+        self,
+        *,
+        repo_id: str,
+        username: str,
+        permission: str | None,
+        person: str,
+        reason: str,
+        leave_teams: bool = False,
+    ) -> None:
+        """Bring a forge user's access down to ``permission`` (None: no access),
+        because the right of ``person`` changed (``forge_access``). Checked as
+        ``remove_collaborator`` and ``add_collaborator``, and recorded with the
+        person and the reason. ``leave_teams``: a team of the forge gives access
+        too. The user leaves it last: a call that fails before that leaves more
+        access, which the next pass takes, and never less than ``permission``.
+        ``repo_id`` is as the forge lists it, also a name that no other operation
+        accepts. In process only, as ``end_git_token``."""
+        _check_username(username)
+        if permission is None:
+            self._listed_repo("RemoveCollaborator", repo_id)
+            self._adapter.remove_collaborator(repo_id=repo_id, username=username)
+        else:
+            self._listed_repo("AddCollaborator", repo_id)
+            self._adapter.add_collaborator(
+                repo_id=repo_id, username=username, permission=permission
+            )
+        if leave_teams:
+            self._listed_repo("RemoveCollaborator", repo_id)
+            self._adapter.leave_teams(repo_id=repo_id, username=username)
+        self.record_reduced_access(
+            repo_id=repo_id,
+            username=username,
+            permission=permission,
+            person=person,
+            reason=reason,
+        )
+
+    def keep_access(self, *, repo_id: str, username: str, permission: str) -> None:
+        """Make a forge user a direct collaborator, before they leave a team that
+        gives them the access now. In process only, as ``reduce_access``."""
+        _check_username(username)
+        self._listed_repo("AddCollaborator", repo_id)
+        self._adapter.add_collaborator(
+            repo_id=repo_id, username=username, permission=permission
+        )
+        self.__repo_changed(
+            "add_collaborator", repo_id, collaborator=username, permission=permission
+        )
+
+    def _listed_repo(self, action: str, repo_id: str) -> None:
+        """The check of ``action`` on a repository of the default forge that the
+        forge itself listed: its name is not limited to the segments that a
+        caller may name (``.profile``)."""
+        self._guard.require(
+            action, "repo", repo_key(repo_id), not_found=_repo_missing(repo_id)
+        )
+
+    def record_reduced_access(
+        self,
+        *,
+        repo_id: str,
+        username: str,
+        permission: str | None,
+        person: str,
+        reason: str,
+    ) -> None:
+        """Record what ``reduce_access`` did. Also for one that raised, once the forge
+        shows that it was made. In process only."""
+        self.__repo_changed(
+            "remove_collaborator" if permission is None else "add_collaborator",
+            repo_id,
+            collaborator=username,
+            permission=permission,
+            person=person or None,
+            reason=reason,
+        )
+
+    def list_collaborators(self, *, repo_id: str) -> list[Collaborator]:
+        """The forge users a repository is open to, with what each may do."""
+        adapter, local = self._repo("ListCollaborators", repo_id)
+        return adapter.list_collaborators(repo_id=local)
 
     def list_contents(
         self, *, repo_id: str, path: str = "", ref: str | None = None

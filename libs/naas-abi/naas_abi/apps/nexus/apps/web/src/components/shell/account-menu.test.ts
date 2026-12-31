@@ -15,8 +15,10 @@ vi.mock('@/hooks/use-avatar-settings-links', () => ({
 }));
 vi.mock('@/stores/auth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/stores/auth')>()),
-  useAuthStore: (select: (s: unknown) => unknown) =>
-    select({ user: { name: 'Dev Admin', email: 'admin@joe.com' }, logout: session.logout }),
+  useAuthStore: Object.assign(
+    (select: (s: unknown) => unknown) => select({ user: { name: 'Dev Admin', email: 'admin@joe.com' } }),
+    { getState: () => ({ logout: session.logout }) },
+  ),
 }));
 
 import { useWorkspaceStore } from '@/stores/workspace';
@@ -42,7 +44,7 @@ const other = {
 let mounted: Mounted | null = null;
 
 beforeEach(() => {
-  session.logout.mockClear();
+  session.logout.mockReset().mockResolvedValue('ended');
   session.pushed = [];
   useWorkspaceStore.setState({
     workspaces: [joe, other] as never,
@@ -119,6 +121,14 @@ describe('the account menu', () => {
     const again = await openMenu();
     await mounted?.click(row(again, 'find'));
     expect(useWorkspaceStore.getState().activePanelSection).toBeNull();
+  });
+
+  it('stays on the page when the session did not end', async () => {
+    session.logout.mockResolvedValue('failed');
+    const menu = await openMenu();
+    await mounted?.click(row(menu, 'logout'));
+    expect(session.logout).toHaveBeenCalledOnce();
+    expect(session.pushed).toEqual([]);
   });
 
   it('logs out through the existing logout, then the login page', async () => {

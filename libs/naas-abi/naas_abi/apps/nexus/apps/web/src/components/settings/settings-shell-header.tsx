@@ -8,7 +8,7 @@ import { useText } from '@/i18n/message';
 import { ArrowLeft, HelpCircle, LogOut, Settings } from 'lucide-react';
 import { getWorkspacePath } from '@/components/shell/sidebar/utils';
 import { DesktopOnlyGate } from '@/components/shell/desktop-only-gate';
-import { useAuthStore } from '@/stores/auth';
+import { signOut } from '@/lib/sign-out';
 import { useWorkspaceStore } from '@/stores/workspace';
 import type { SettingsTab } from './settings-levels';
 import { escapeIsFree } from '@/lib/escape-key';
@@ -35,7 +35,6 @@ export function SettingsShellHeader({
   const tc = useTranslations('common');
   const text = useText();
   const router = useRouter();
-  const logout = useAuthStore((s) => s.logout);
   const helpHref = getWorkspacePath(useWorkspaceStore((s) => s.currentWorkspaceId), '/help');
 
   useEffect(() => {
@@ -72,10 +71,7 @@ export function SettingsShellHeader({
             </Link>
             <button
               type="button"
-              onClick={() => {
-                logout();
-                router.push('/auth/login');
-              }}
+              onClick={() => void signOut(() => router.push('/auth/login'))}
               className="settings-header-action settings-header-logout"
               aria-label={t('logOut')}
             >

@@ -21,6 +21,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     BranchNameConflictError,
     BranchNotFoundError,
     Check,
+    Collaborator,
     Comment,
     Commit,
     ContentEntry,
@@ -28,6 +29,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     DiffFile,
     FileContent,
     FileWrite,
+    ForgeUser,
     GitToken,
     HeadMovedError,
     ISourceControlAdapter,
@@ -329,6 +331,30 @@ class LocalGitAdapter(ISourceControlAdapter):
         self, *, repo_id: str, username: str, permission: str = "write"
     ) -> None:
         del repo_id, username, permission
+
+    # Every local repository is open to every local user: there is no list of
+    # collaborators, and no token to revoke.
+    _NO_ACCOUNTS = (
+        "the local_git adapter has no forge accounts: its repositories are "
+        "file:// clones, open to each user of this host"
+    )
+
+    def remove_collaborator(self, *, repo_id: str, username: str) -> None:
+        del repo_id, username
+        raise NotImplementedError(
+            f"remove_collaborator is not supported: {self._NO_ACCOUNTS}"
+        )
+
+    def list_collaborators(self, *, repo_id: str) -> list[Collaborator]:
+        del repo_id
+        raise NotImplementedError(
+            f"list_collaborators is not supported: {self._NO_ACCOUNTS}"
+        )
+
+    def list_forge_users(self) -> list[ForgeUser]:
+        raise NotImplementedError(
+            f"list_forge_users is not supported: {self._NO_ACCOUNTS}"
+        )
 
     def list_contents(
         self, *, repo_id: str, path: str = "", ref: str | None = None
@@ -806,6 +832,12 @@ class LocalGitAdapter(ISourceControlAdapter):
     ) -> bool:
         del user_id, name, external_id
         return False  # it mints no token
+
+    def list_git_tokens(
+        self, *, user_id: str, external_id: str | None = None
+    ) -> list[str]:
+        del user_id, external_id
+        return []  # it mints no token
 
     def mint_repo_token(
         self, *, repo_id: str, permission: str = "write", ttl_seconds: int = 3600

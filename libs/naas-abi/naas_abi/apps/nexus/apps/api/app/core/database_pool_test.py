@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from naas_abi.apps.nexus.apps.api.app.core.config import Settings
 from naas_abi.apps.nexus.apps.api.app.core.database import engine_options
+from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.ext.asyncio import create_async_engine
 
 PG = "postgresql+asyncpg://nexus:nexus@db.example.org:5432/nexus"
 
@@ -14,6 +19,7 @@ def test_the_defaults_are_the_pool_nexus_had(monkeypatch, tmp_path) -> None:
     assert options == {
         "echo": False,
         "pool_pre_ping": True,
+        "hide_parameters": True,
         "pool_size": 10,
         "max_overflow": 20,
         "pool_timeout": 30.0,
@@ -37,7 +43,28 @@ def test_sqlite_takes_no_pool_options(monkeypatch, tmp_path) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS", "60000")
     settings = Settings(database_url="sqlite+aiosqlite:///nexus.sqlite")
-    assert engine_options(settings, sqlite=True) == {"echo": False, "pool_pre_ping": True}
+    assert engine_options(settings, sqlite=True) == {
+        "echo": False,
+        "pool_pre_ping": True,
+        "hide_parameters": True,
+    }
+
+
+def test_the_text_of_a_database_error_has_no_values(tmp_path) -> None:
+    async def fail() -> str:
+        url = f"sqlite+aiosqlite:///{tmp_path / 'nexus.sqlite'}"
+        engine = create_async_engine(url, **engine_options(Settings(database_url=url), sqlite=True))
+        try:
+            async with engine.connect() as conn:
+                await conn.execute(text("INSERT INTO nowhere VALUES (:v)"), {"v": "the-secret"})
+        except OperationalError as exc:
+            return str(exc)
+        finally:
+            await engine.dispose()
+        return ""
+
+    message = asyncio.run(fail())
+    assert "nowhere" in message and "the-secret" not in message
 
 
 # --- several API workers (#1797) ---------------------------------------------------
