@@ -37,6 +37,8 @@ import { useWorkEvents, useWorkspaceWork } from '@/components/work/workspace-wor
 import { errorMessage, isWorkError } from '@/lib/work/api';
 import { readsOf } from '@/lib/work/changes';
 import {
+  PROTECTION_READS_MS,
+  awaitsProtection,
   chooseRepository,
   forgeSilent,
   projectChanges,
@@ -59,6 +61,7 @@ import '../../work.css';
 import './project.css';
 
 const LOADING = { state: 'loading' } as const;
+const NO_EDITS: ProjectEdits = {};
 
 /**
  * What `read` gave last for `key` (null: nothing to read), again at each `turn`. The last answer
@@ -124,6 +127,14 @@ export default function WorkProjectRoute() {
     );
     return () => controller.abort();
   }, [api, workspaceId, projectId, turn, reads]);
+
+  const version = project?.version;
+  const awaits = awaitsProtection(project);
+  useEffect(() => {
+    if (!awaits) return;
+    const timers = PROTECTION_READS_MS.map((ms) => window.setTimeout(() => setReads((n) => n + 1), ms));
+    return () => timers.forEach((timer) => window.clearTimeout(timer));
+  }, [awaits, version, turn]);
 
   useWorkEvents((event) => {
     if (event.type === 'sync' || readsOf(event.change).projects) setReads((n) => n + 1);
@@ -197,10 +208,12 @@ function ProjectSettings({
   const t = useTranslations('work.projects');
   const tCommon = useTranslations('common');
   const shared = useWorkspaceWork();
-  const [edits, setEdits] = useState<ProjectEdits>({});
+  const [draft, setEdits] = useState<ProjectEdits>({});
   const [saving, setSaving] = useState(false);
   const [refused, setRefused] = useState<{ field: ProjectField | null; text: string } | null>(null);
   const editor = may(project.allowed, 'UpdateProject');
+  // Who lost the right during an edit reads the stored project, not what they did not save.
+  const edits = editor ? draft : NO_EDITS;
   const form = projectForm(project, edits);
   const changes = projectChanges(project, edits);
   const dirty = Object.keys(changes).length > 0;

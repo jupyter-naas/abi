@@ -586,6 +586,7 @@ class Project:
     version: int = 0
     repository: str | None = None
     unprotected: str | None = None
+    protected: bool = False
 
 
 @dataclass

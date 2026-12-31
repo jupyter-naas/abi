@@ -46,7 +46,7 @@ const branches = (...names: string[]): RepositoryBranches => ({
   items: names.map((name) => ({ name, default: name === 'main' })),
 });
 
-const PROJECT = fakeProject(1, { name: 'Web', workflow_id: 3, repository: 'acme/web', default_branch: 'release', pull_requests: true });
+const PROJECT = fakeProject(1, { name: 'Web', workflow_id: 3, repository: 'acme/web', default_branch: 'release', pull_requests: true, protected: true });
 
 /** A project that can land, seen by a person who may land. */
 const input = (extra: Partial<ReadyInput> = {}): ReadyInput => ({
@@ -76,6 +76,10 @@ describe('projectChanges', () => {
     expect(projectChanges(PROJECT, chooseRepository(PROJECT, {}, ''))).toEqual({ repository: '', default_branch: '' });
   });
 
+  it('does not send a repository that differs only in case', () => {
+    expect(projectChanges(PROJECT, { repository: 'Acme/Web' })).toEqual({});
+  });
+
   it("reads a branch stored with its remote as the forge's name, and does not send it", () => {
     const project = fakeProject(1, { repository: 'acme/web', default_branch: 'origin/release' });
     expect(projectForm(project, {}).branch).toBe('release');
@@ -92,11 +96,14 @@ describe('chooseRepository', () => {
 });
 
 describe('refusedField', () => {
-  it('is the field the server names, else the repository or the branch that changed, else the page', () => {
+  it('is the field the server names, else the only one sent, else the page', () => {
     expect(refusedField('name', { repository: 'acme/api' })).toBe('name');
-    expect(refusedField(null, { repository: 'acme/api', default_branch: 'x' })).toBe('repository');
     expect(refusedField('something', { default_branch: 'x' })).toBe('default_branch');
-    expect(refusedField(null, { name: 'x', repository: '' })).toBeNull();
+    expect(refusedField(null, { name: 'taken' })).toBe('name');
+    expect(refusedField(null, { name: 'taken', repository: 'acme/api' })).toBeNull();
+    expect(refusedField(null, { repository: 'acme/api', default_branch: 'x' })).toBeNull();
+    // The branch cleared with another repository is part of that choice.
+    expect(refusedField(null, { repository: 'acme/api', default_branch: '' })).toBe('repository');
   });
 });
 
@@ -150,10 +157,31 @@ describe('readyLines', () => {
   it('a branch that is not there, and a repository with none', () => {
     expect(line({ branches: read(branches('main')) }, 'branch')).toMatchObject({
       state: 'missing',
-      text: 'The branch release is not in acme/web. Choose another branch, or make this one.',
+      text: 'The branch release is not in acme/web, or you may not see it. Choose another branch, or make this one.',
     });
-    expect(line({ branches: read(branches()) }, 'branch').text).toMatch(/acme\/web has no branch yet/);
+    const empty = read({ ...REPOSITORIES, items: [{ ...REPOSITORIES.items[0], empty: true }] });
+    expect(line({ repositories: empty, branches: read(branches()) }, 'branch')).toMatchObject({
+      state: 'missing',
+      text: expect.stringMatching(/acme\/web has no branch yet/),
+    });
     expect(line({ branches: read(branches('main')) }, 'protection').state).toBe('waits');
+  });
+
+  it('branches the person may not list: not known, never an empty repository', () => {
+    const hidden = { branches: read(branches()) };
+    expect(line(hidden, 'branch')).toMatchObject({ state: 'unknown', text: expect.stringMatching(/may not list the branches of acme\/web/) });
+    // The list of repositories failed: it can't say that this one is empty.
+    expect(line({ ...hidden, repositories: FAILED }, 'branch').state).toBe('unknown');
+    expect(line({ ...hidden, repositories: LOADING }, 'branch').state).toBe('loading');
+  });
+
+  it('a protection the forge has not answered for yet is not met', () => {
+    for (const known of [false, undefined]) {
+      expect(line({ project: { ...PROJECT, protected: known } }, 'protection')).toMatchObject({
+        state: 'waits',
+        text: 'Work protects release on the forge now. This can take some seconds.',
+      });
+    }
   });
 
   it('no right to land', () => {

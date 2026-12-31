@@ -13376,7 +13376,7 @@
       "branch": "Branche par défaut",
       "defaultBranch": "Celle du dépôt",
       "defaultBranchNamed": "Celle du dépôt ({branch})",
-      "branchNotThere": "{branch} (absente du dépôt)",
+      "branchNotThere": "{branch} (absente des branches que vous pouvez voir)",
       "branchNeedsRepository": "Choisissez d’abord un dépôt.",
       "branchByHand": "Les branches ne peuvent pas être listées pour l’instant. Écrivez le nom de la branche, ou laissez vide pour celle du dépôt.",
       "pullRequests": "Pull requests",
@@ -13413,11 +13413,13 @@
         "protectionWaits": "La protection, une fois la branche présente",
         "branch": "La branche {branch} existe",
         "noBranch": "{repository} n’a pas encore de branche. Poussez-y un premier commit.",
-        "goneBranch": "La branche {branch} n’est pas dans {repository}. Choisissez une autre branche, ou créez celle-ci.",
+        "goneBranch": "La branche {branch} n’est pas dans {repository}, ou vous ne pouvez pas la voir. Choisissez une autre branche, ou créez celle-ci.",
         "right": "Vous pouvez fusionner dans {repository}",
         "noRight": "Vous ne pouvez pas fusionner dans {repository}, donc vous ne pouvez pas déplacer ses tâches vers Terminé. Demandez à un administrateur du dépôt.",
         "protection": "Seule la plateforme écrit sur {branch}",
-        "triesAgain": "Travail réessaie."
+        "triesAgain": "Travail réessaie.",
+        "protecting": "Travail protège {branch} sur la forge. Cela peut prendre quelques secondes.",
+        "hiddenBranches": "Vous ne pouvez pas lister les branches de {repository}, donc cette page ne peut pas vérifier la branche."
       }
     },
     "workflows": {

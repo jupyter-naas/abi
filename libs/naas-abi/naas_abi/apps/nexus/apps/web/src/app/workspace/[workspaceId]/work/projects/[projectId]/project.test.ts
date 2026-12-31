@@ -51,6 +51,7 @@ const PROJECT = fakeProject(1, {
   repository: 'acme/web',
   default_branch: 'release',
   pull_requests: true,
+  protected: true,
   instructions: 'Run the tests.',
   use_workspace: true,
   setup: 'make install',
@@ -181,6 +182,49 @@ describe('a project’s settings', () => {
     await page.waitFor(() => expect(at<HTMLInputElement>('work-project-pull-requests')!.checked).toBe(false));
     expect(text()).toMatch(/Someone changed this project first/);
     expect(at<HTMLInputElement>('work-project-name')!.value).toBe('Site');
+  });
+
+  it('shows a refusal that names no field on the page, when more than one was sent', async () => {
+    const refusal = new WorkApiError('invalid', 422, 'A project named taken already exists in this workspace.', { code: 'INVALID' });
+    const { api } = server(PROJECT, { updateProject: vi.fn(async () => Promise.reject(refusal)) } as Partial<WorkApi>);
+    const { page, at, text } = await open(api);
+    await page.type(at('work-project-name'), 'taken');
+    await page.select(at('work-project-repository'), 'github:acme/app');
+    await page.click(at('work-project-save'));
+    await page.waitFor(() => expect(text()).toContain('A project named taken already exists'));
+    expect(page.host.querySelector('[aria-invalid="true"]')).toBeNull();
+  });
+
+  it('shows a refused protection that comes after the save, with no click', async () => {
+    const { api, held } = server();
+    const { page, at, ready, text } = await open(api);
+    api.updateProject.mockImplementation(async () => {
+      held.project = { ...held.project, default_branch: null, protected: false, version: 2 };
+      return held.project;
+    });
+    await page.select(at('work-project-branch'), '');
+    await page.click(at('work-project-save'));
+    await page.waitFor(() => expect(ready()).toEqual(['met', 'met', 'met', 'met', 'waits']));
+    expect(text()).toContain('Work protects main on the forge now.');
+    // The project itself does not change: its version stays.
+    held.project = { ...held.project, unprotected: 'main in acme/web is not protected on the forge.' };
+    await page.waitFor(() => expect(ready()[4]).toBe('missing'));
+    expect(text()).toContain('main in acme/web is not protected on the forge.');
+  });
+
+  it('shows the stored project to a person who loses the right during an edit', async () => {
+    const refusal = new WorkApiError('forbidden', 403, 'You may not change this project.');
+    const { api, held } = server(PROJECT, { updateProject: vi.fn(async () => Promise.reject(refusal)) } as Partial<WorkApi>);
+    const { page, at, text } = await open(api);
+    await page.select(at('work-project-repository'), 'github:acme/app');
+    held.project = { ...PROJECT, allowed: ['GetProject'] };
+    await page.click(at('work-project-save'));
+    await page.waitFor(() => expect(at('work-project-save')).toBeNull());
+    expect(page.host.querySelector('.work-project-form')!.textContent).toContain('acme/web · git.example.com');
+    expect(text()).not.toContain('acme/app');
+    const leave = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(leave);
+    expect(leave.defaultPrevented).toBe(false);
   });
 
   it('is text for a person who may not change it, with every field and their own right to land', async () => {

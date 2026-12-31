@@ -66,7 +66,7 @@ export function projectChanges(project: Project, edits: ProjectEdits): ProjectCh
   const changes: ProjectChanges = {};
   if (form.name.trim() !== stored.name) changes.name = form.name.trim();
   if (form.workflowId !== null && form.workflowId !== stored.workflowId) changes.workflow_id = form.workflowId;
-  if (form.repository !== stored.repository) changes.repository = form.repository;
+  if (!sameRepository(form.repository, stored.repository)) changes.repository = form.repository;
   if (form.branch.trim() !== stored.branch) changes.default_branch = form.branch.trim();
   if (form.pullRequests !== stored.pullRequests) changes.pull_requests = form.pullRequests;
   return changes;
@@ -76,15 +76,15 @@ export type ProjectField = 'name' | 'workflow_id' | 'repository' | 'default_bran
 const FIELDS: readonly ProjectField[] = ['name', 'workflow_id', 'repository', 'default_branch', 'pull_requests'];
 
 /**
- * Where the words of a refused save (a 422) go: the field it names; else the repository or the
- * branch when it changed; null for the page itself.
+ * Where the words of a refused save (a 422) go: the field it names; else the only field that was
+ * sent; null for the page itself, when they can be about more than one. A branch cleared with
+ * another repository is part of that choice, and no server refuses it.
  */
 export function refusedField(named: string | null, sent: ProjectChanges): ProjectField | null {
   const field = FIELDS.find((f) => f === named);
   if (field) return field;
-  if (sent.repository) return 'repository';
-  if (sent.default_branch) return 'default_branch';
-  return null;
+  const refusable = FIELDS.filter((f) => sent[f] !== undefined && !(f === 'default_branch' && sent[f] === ''));
+  return refusable.length === 1 ? refusable[0] : null;
 }
 
 // -- the reads -----------------------------------------------------------------------
@@ -173,12 +173,18 @@ export function landingBranch(project: Project, branches: Read<RepositoryBranche
   return plainBranch(project.default_branch) || (branches.state === 'read' ? branches.value.default_branch : null);
 }
 
-function branchLine({ project, branches }: ReadyInput): ReadyLine {
+function branchLine({ project, repositories, branches }: ReadyInput): ReadyLine {
   const id = 'branch';
   const repository = project.repository ?? '';
   if (branches.state !== 'read') return noAnswer(id, branches) ?? { id, state: 'waits', text: msg('work.projects.ready.branchWaits') };
   const names = branches.value.items.map((branch) => branch.name);
-  if (names.length === 0) return { id, state: 'missing', text: msg('work.projects.ready.noBranch', { repository }) };
+  if (names.length === 0) {
+    // The list leaves out what the person may not list: only the repository says that it has none.
+    const listed = repositoryOf(repositories, repository);
+    if (listed?.empty) return { id, state: 'missing', text: msg('work.projects.ready.noBranch', { repository }) };
+    if (!listed && repositories.state !== 'read') return noAnswer(id, repositories) ?? { id, state: 'unknown', text: cantCheck(id) };
+    return { id, state: 'unknown', text: msg('work.projects.ready.hiddenBranches', { repository }) };
+  }
   const branch = landingBranch(project, branches);
   if (branch === null) return { id, state: 'unknown', text: cantCheck(id) };
   return names.includes(branch)
@@ -199,13 +205,26 @@ function protectionLine(input: ReadyInput, branch: ReadyLine): ReadyLine {
   const id = 'protection';
   const { project, branches } = input;
   if (project.unprotected) return { id, state: 'missing', said: project.unprotected, text: msg('work.projects.ready.triesAgain') };
-  // With no word of a fault, only a branch that is there can be protected.
-  if (branch.state !== 'met') {
-    return branch.state === 'missing' || branch.state === 'waits'
-      ? { id, state: 'waits', text: msg('work.projects.ready.protectionWaits') }
-      : { id, state: branch.state, text: branch.state === 'unknown' ? cantCheck(id) : branch.text };
+  if (branch.state === 'missing' || branch.state === 'waits') {
+    return { id, state: 'waits', text: msg('work.projects.ready.protectionWaits') };
   }
-  return { id, state: 'met', text: msg('work.projects.ready.protection', { branch: landingBranch(project, branches) ?? '' }) };
+  if (branches.state !== 'read') return noAnswer(id, branches) ?? { id, state: 'unknown', text: cantCheck(id) };
+  const name = landingBranch(project, branches);
+  if (name === null) return { id, state: 'unknown', text: cantCheck(id) };
+  // Neither word: the forge has not answered yet. That is not a protected branch.
+  return project.protected
+    ? { id, state: 'met', text: msg('work.projects.ready.protection', { branch: name }) }
+    : { id, state: 'waits', text: msg('work.projects.ready.protecting', { branch: name }) };
+}
+
+/**
+ * When to read the project again while its protection is not known to be there, after a save or an
+ * open: the forge answers in the background, and no change says so to the page. Then it stops.
+ */
+export const PROTECTION_READS_MS: readonly number[] = [1_000, 3_000, 7_000, 15_000, 30_000, 60_000];
+
+export function awaitsProtection(project: Project | null): boolean {
+  return Boolean(project?.repository && !project.protected);
 }
 
 /** The five lines of "Ready to land", in order. */

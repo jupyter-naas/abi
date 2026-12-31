@@ -11,11 +11,18 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import ExitStack
+from threading import Event
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from naas_abi.apps.nexus.apps.api.app.core import config as nexus_config
+from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__primary_adapter__FastAPI import (  # noqa: E501
+    _project_summary,
+)
+from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__primary_adapter__models import (  # noqa: E501
+    ProjectChangesRequest,
+)
 from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary.work__primary_adapter__repositories import (  # noqa: E501
     get_source_control,
 )
@@ -26,6 +33,7 @@ from naas_abi.apps.nexus.apps.api.app.services.work.testing import (
     build_app,
     document_root,
     served_work,
+    wait_for,
     work_iam,
 )
 from naas_abi_core.engine.call_context import as_service_account
@@ -298,3 +306,76 @@ def test_the_service_comes_from_the_engine_of_the_platform_module(monkeypatch):
     monkeypatch.delitem(ABIModule._instances, ABIModule)
     request: Any = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
     assert get_source_control(request) is None
+
+
+@pytest.mark.parametrize("refused", (True, False))
+def test_a_project_is_protected_only_after_the_forge_answered(world, monkeypatch, refused):
+    """Until then it says neither: a page must not call the branch protected."""
+    double, answered = world.forge.doubles[""], Event()
+    protect = double.set_branch_protection
+
+    def slow(**asked: Any) -> Any:
+        assert answered.wait(30)
+        if refused:
+            raise AccessDeniedError("Upgrade the plan.")
+        return protect(**asked)
+
+    monkeypatch.setattr(double, "set_branch_protection", slow)
+    ada = world.as_("ada")
+    path = f"/projects/{ada.post('/workspaces/ws-1/projects', json={'name': 'Site'}).json()['id']}"
+
+    def said() -> tuple[bool, str | None]:
+        project = ada.get(path).json()
+        return project["protected"], project["unprotected"]
+
+    try:
+        assert said() == (False, None)
+        written = ada.patch(path, json={"repository": "acme/web"}).json()
+        assert (written["protected"], written["unprotected"]) == (False, None)
+        assert said() == (False, None)
+    finally:
+        answered.set()
+    protected, problem = wait_for(lambda: said() if any(said()) else None, what="the answer")
+    if refused:
+        assert protected is False and problem.endswith("Upgrade the plan.")
+    else:
+        assert (protected, problem) == (True, None)
+    # The answer for this branch says nothing of another one.
+    answered.clear()
+    try:
+        ada.patch(path, json={"default_branch": "release"})
+        assert said()[0] is False
+    finally:
+        answered.set()
+
+
+def test_branches_the_caller_may_not_list_do_not_make_the_repository_empty(world):
+    world.nexus.deny("ada", ["source_control:ListBranches"], ["*"], None)
+    answer = world.as_("ada").get(BRANCHES, params={"repository": "acme/web"})
+    assert answer.status_code == 200 and answer.json()["items"] == []
+    assert world.items()["acme/web"]["empty"] is False
+
+
+@pytest.mark.parametrize(
+    ("changes", "summary"),
+    [
+        (
+            {
+                "name": "Site",
+                "repository": "acme/web",
+                "default_branch": "release",
+                "pull_requests": False,
+            },
+            "Renamed to Site; Set its repository to acme/web; Set its default branch to release; "
+            "Turned pull requests off",
+        ),
+        (
+            {"repository": "", "default_branch": ""},
+            "Cleared its repository; Cleared its default branch",
+        ),
+        ({"pull_requests": True}, "Turned pull requests on"),
+        ({"instructions": "x"}, "Edited its settings"),
+    ],
+)
+def test_the_activity_names_each_change_of_where_the_tasks_land(changes, summary):
+    assert _project_summary(ProjectChangesRequest(**changes)) == summary

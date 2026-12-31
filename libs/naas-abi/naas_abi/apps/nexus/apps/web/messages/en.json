@@ -13376,7 +13376,7 @@
       "branch": "Default branch",
       "defaultBranch": "The repository’s default",
       "defaultBranchNamed": "The repository’s default ({branch})",
-      "branchNotThere": "{branch} (not in the repository)",
+      "branchNotThere": "{branch} (not in the branches you can see)",
       "branchNeedsRepository": "Choose a repository first.",
       "branchByHand": "The branches can’t be listed now. Write the branch’s name, or leave it empty for the repository’s default.",
       "pullRequests": "Pull requests",
@@ -13413,11 +13413,13 @@
         "protectionWaits": "The protection, after the branch is there",
         "branch": "The branch {branch} exists",
         "noBranch": "{repository} has no branch yet. Push a first commit to it.",
-        "goneBranch": "The branch {branch} is not in {repository}. Choose another branch, or make this one.",
+        "goneBranch": "The branch {branch} is not in {repository}, or you may not see it. Choose another branch, or make this one.",
         "right": "You may merge into {repository}",
         "noRight": "You may not merge into {repository}, so you can’t move its tasks to Done. Ask an administrator of the repository.",
         "protection": "Only the platform writes to {branch}",
-        "triesAgain": "Work tries again."
+        "triesAgain": "Work tries again.",
+        "protecting": "Work protects {branch} on the forge now. This can take some seconds.",
+        "hiddenBranches": "You may not list the branches of {repository}, so this page can’t check the branch."
       }
     },
     "workflows": {

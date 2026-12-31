@@ -1377,7 +1377,7 @@ src/lib/work/                         # No React: the data layer, with vitest te
 ├── task-panel.ts                     # The task panel's model: file limits, approving edges, runs in order, the timeline, notes order
 ├── task-changes.ts                   # The Changes tab's model: the patch's hunks, line and range anchors, where comments show, the draft review, the round choice
 ├── landing.ts                        # The pull request card's model: the words of a landing and a pull request, which landing buttons show; `nothingToLand`
-├── project-page.ts                   # A project's page: the changed fields of its form, the five lines of "Ready to land" (a failed read is "can't check", never missing)
+├── project-page.ts                   # A project's page: the changed fields of its form, the five lines of "Ready to land" (a failed read is "can't check", never missing; a protection is met only with the project's `protected`)
 ├── only-copy.ts                      # What goes with an archived or deleted task: whether it, or a subtask, holds the only copy of its work
 ├── text-edit.ts                      # A title or description save from its edit count; the stale-edit flow (keep mine, take theirs)
 ├── board-order.ts                    # The board's visible order in session storage, for [ and ] at full size

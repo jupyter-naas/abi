@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## Next release: a project says that its branches are protected
+
+- **work**: `Project.protected` (field 15): the forge protects each branch the
+  project's tasks land on, by its last answer. False with no `unprotected`: not known
+  yet. A new field only: no field number changes, and `contract_major` stays 1.
+
 ## Next release: the engine revokes the git token of a person who left
 
 - **source_control**: `RevokeGitTokenRequest.holder` (field 3): the principal whose

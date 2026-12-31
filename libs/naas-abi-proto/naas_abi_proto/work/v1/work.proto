@@ -61,9 +61,11 @@ message Project {
   int64 version = 12;
   // The source_control id of the repository its tasks land in (acme/app, github:acme/app); unset: none.
   optional string repository = 13;
-  // Why a branch its tasks land on is not protected on the forge; unset: each one is, or it has no repository.
-  // The work service tries again.
+  // Why a branch its tasks land on is not protected on the forge; unset: each one is (protected), the forge
+  // did not answer for each one yet, or it has no repository. The work service tries again.
   optional string unprotected = 14;
+  // The forge protects each branch its tasks land on, by its last answer. False with no unprotected: not known yet.
+  bool protected = 15;
 }
 
 // Every field is sent: a reader takes them as they are (no proto default).

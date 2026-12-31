@@ -107,8 +107,13 @@ class ProjectResponse(_Response):
     repository: str | None = None
     unprotected: str | None = Field(
         default=None,
-        description="Why a branch its tasks land on is not protected on the forge; null: each one is, or it "
-        "names no repository. The work service tries again.",
+        description="Why a branch its tasks land on is not protected on the forge; null: each one is "
+        "(`protected`), the forge did not answer yet, or it names no repository. The work service tries again.",
+    )
+    protected: bool = Field(
+        default=False,
+        description="The forge protects each branch its tasks land on, by its last answer. False with no "
+        "`unprotected`: not known yet, as in the answer of a write.",
     )
     allowed: list[str] = Field(
         default_factory=list,

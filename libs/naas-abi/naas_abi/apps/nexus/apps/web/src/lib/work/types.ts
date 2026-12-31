@@ -52,8 +52,10 @@ export interface Project {
   /** The repository its tasks land in (`acme/app`, `github:acme/app`); null: nothing of it lands. */
   repository: string | null;
   version: number;
-  /** Why a branch its tasks land on is not protected on the forge; none: each one is. Absent from an older server. */
+  /** Why a branch its tasks land on is not protected on the forge. Absent from an older server. */
   unprotected?: string | null;
+  /** The forge protects each of them. False with no `unprotected`: not known yet, as after each write. */
+  protected?: boolean;
   allowed: string[];
 }
 
