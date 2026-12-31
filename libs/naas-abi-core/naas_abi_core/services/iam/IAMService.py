@@ -22,6 +22,7 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, NoReturn, TypeVar
@@ -326,6 +327,13 @@ class _Flight:
         self.value: Any = None
         self.error: BaseException | None = None
         self.waiters = 0
+
+
+# The principals that the running compute of a subject has read, by id (None: the store
+# has none). Unset outside of one: it never outlives its compute.
+_LOOKED_UP: ContextVar[dict[str, PrincipalRecord | None] | None] = ContextVar(
+    "iam_looked_up", default=None
+)
 
 
 class _TTLCache:
@@ -787,9 +795,11 @@ class IAMService(IIAMService, PolicySource):
         static or carried in the token's ``grp``: each with the group it came
         through (None: its own)."""
         holders: list[tuple[str, str | None]] = []
+        groups = self.store.groups_of(record.id) if record is not None else []
+        self._look_up([*groups, *principal.groups])
         if record is not None:
             holders.append((record.id, None))
-            for group_id in self.store.groups_of(record.id):
+            for group_id in groups:
                 holders.append((group_id, group_id))
         # Mapped IdP groups travel in the token's grp claim (§2). Only ids of
         # groups count: an id of a user or an account must never lend its
@@ -813,9 +823,17 @@ class IAMService(IIAMService, PolicySource):
     def _compute_subject(
         self, principal: CallPrincipal, *, fresh: bool = False
     ) -> Subject:
-        """``fresh``: read every policy from the store, never from the cache."""
+        """``fresh``: read every policy from the store, never from the cache. The
+        groups are read from the store too, each one once (``_looked_up``)."""
         if principal.kind == "anonymous":
             return Subject(principal.id, "active", ())
+        looked = _LOOKED_UP.set({})
+        try:
+            return self._subject_of(principal, fresh=fresh)
+        finally:
+            _LOOKED_UP.reset(looked)
+
+    def _subject_of(self, principal: CallPrincipal, *, fresh: bool) -> Subject:
         record = self._resolve(principal)
         status = record.status if record is not None else "active"
         statements: list[EffectiveStatement] = []
@@ -1032,11 +1050,9 @@ class IAMService(IIAMService, PolicySource):
             if container in seen:
                 continue
             seen.add(container)
-            groups = [
-                group_id
-                for group_id in self.store.membership_groups(container)
-                if self._active(group_id)
-            ]
+            groups = self.store.membership_groups(container)
+            self._look_up(groups)
+            groups = [group_id for group_id in groups if self._active(group_id)]
             bounds = [
                 attachment
                 for attachment in (self.store.attachments_for(groups) if groups else [])
@@ -1122,6 +1138,7 @@ class IAMService(IIAMService, PolicySource):
         if record is not None:
             for membership in self.store.memberships_of(record.id):
                 found[membership.group_id] = membership.container
+        self._look_up([*found, *principal.groups])
         for group_id in sorted(principal.groups):
             if group_id in found:
                 continue
@@ -1417,16 +1434,33 @@ class IAMService(IIAMService, PolicySource):
         ]
 
     def _active(self, principal_id: str) -> bool:
-        try:
-            return self.store.get_principal(principal_id).active
-        except IAMNotFoundError:
-            return False
+        record = self._looked_up(principal_id)
+        return record is not None and record.active
 
     def _is_group(self, principal_id: str) -> bool:
-        try:
-            return self.store.get_principal(principal_id).kind == "group"
-        except IAMNotFoundError:
-            return False
+        record = self._looked_up(principal_id)
+        return record is not None and record.kind == "group"
+
+    def _looked_up(self, principal_id: str) -> PrincipalRecord | None:
+        """The principal in the store, None when it has none. One compute of a
+        subject asks about its groups many times: each is read once for it."""
+        looked = _LOOKED_UP.get()
+        if looked is None:
+            return self._load_principal(principal_id)
+        if principal_id not in looked:
+            looked[principal_id] = self._load_principal(principal_id)
+        return looked[principal_id]
+
+    def _look_up(self, principal_ids: Iterable[str]) -> None:
+        """Reads those of ``principal_ids`` that the compute has not read yet, in
+        one store read. Outside a compute, nothing."""
+        looked = _LOOKED_UP.get()
+        if looked is None:
+            return
+        missing = [p for p in dict.fromkeys(principal_ids) if p not in looked]
+        if missing:
+            found = self.store.get_principals(missing)
+            looked.update({p: found.get(p) for p in missing})
 
     def active_groups(self, group_ids: Iterable[str]) -> tuple[str, ...]:
         """The ids among ``group_ids`` that are active groups, sorted, once each."""
@@ -3151,10 +3185,7 @@ class IAMService(IIAMService, PolicySource):
         if cached:
             record = self._cached_principal(group_id)
         else:
-            try:
-                record = self._get_principal(group_id)
-            except IAMNotFoundError:
-                return None
+            record = self._looked_up(group_id)
         return record if record is not None and record.kind == "group" else None
 
     def _require_group(

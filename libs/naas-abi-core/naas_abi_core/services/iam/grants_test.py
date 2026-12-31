@@ -625,6 +625,21 @@ def test_what_a_sub_policy_of_the_giver_holds_is_bounded_by_its_chain():
     assert grants.within_chain(own, [[_grant(["triple_store:Insert"], ["*"])]], W) == []
 
 
+def test_the_equal_parts_of_a_chain_do_not_multiply():
+    """Each level of this chain allows the same through 30 statements: with one part per
+    statement, 5 levels are 24 million parts."""
+    child = _grant(["triple_store:Query"], ["${scope}/triple_store:graph/*"])
+    level = [
+        _grant(["triple_store:Query", f"other:Do{n}"], ["${scope}/*"])
+        for n in range(30)
+    ]
+
+    narrowed = grants.within_chain(child, [level] * 5, W)
+
+    assert len(narrowed) == 1
+    assert narrowed == grants.within_chain(child, [level[:1]], W)
+
+
 def test_every_side_must_hold_it():
     token = Side(
         (_allow(["triple_store:Query"], ["*"]),),
