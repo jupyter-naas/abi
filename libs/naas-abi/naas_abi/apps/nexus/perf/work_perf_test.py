@@ -102,6 +102,19 @@ def test_the_policies_come_in_pages():
     assert [p["id"] for p in asyncio.run(run())] == ["a", "b", "c"]
 
 
+def test_a_read_waits_for_a_service_that_starts(monkeypatch):
+    monkeypatch.setattr(work, "READY_PAUSE", 0)
+    answers = [httpx.Response(503), httpx.Response(200, json={"items": []})]
+    asked = asyncio.run(api(lambda _: answers.pop(0)).ask("GET", "/projects"))
+    assert asked == {"items": []} and not answers
+    # A write is not sent twice, and a wait ends.
+    with pytest.raises(perf.PerfError, match="503"):
+        asyncio.run(api(lambda _: httpx.Response(503)).ask("POST", "/projects", {}))
+    monkeypatch.setattr(work, "READY_WITHIN", 0)
+    with pytest.raises(perf.PerfError, match="503"):
+        asyncio.run(api(lambda _: httpx.Response(503)).ask("GET", "/projects"))
+
+
 def test_the_place_is_read_from_the_stack():
     def handle(request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -216,12 +229,13 @@ def test_a_move_goes_to_the_next_stage():
             random.Random(1),
             asyncio.Event(),
         )
-        person.stages[7] = "ready"
+        person.stages.update({7: "in_progress", 8: "done"})
         for _ in range(3):
             await person.move(7)
+        await person.move(8)  # not one that people move
 
     asyncio.run(run())
-    assert [s["stage"] for s in sent] == ["in_progress", "review", "ready"]
+    assert [s["stage"] for s in sent] == ["review", "in_progress", "review"]
 
 
 # -- the agents ------------------------------------------------------------------------

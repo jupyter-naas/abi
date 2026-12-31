@@ -21,7 +21,7 @@
   "ramp_up": 5,
   "think": [5, 15],
   "actions": { "open_task": 40, "move": 30, "note": 20, "open_board": 10 },
-  "move_between": ["ready", "in_progress", "review"],
+  "move_between": ["in_progress", "review"],
   "agent_pause": [5, 10],
   "agent_calls": [
     ["task_show", {}],

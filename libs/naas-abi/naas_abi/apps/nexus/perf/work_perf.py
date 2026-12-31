@@ -44,6 +44,9 @@ FEATURES = ("work", "agent_session")
 LANGUAGE = "2026-10-13"  # the version of a policy document
 # The board reads the tasks that a change names after this time, in one read (use-board.ts).
 BOARD_READ_DELAY = 0.25
+# A service that starts after the API: how long a read of the setup waits for it, in seconds.
+READY_WITHIN = 180.0
+READY_PAUSE = 2.0
 # The documents of a change that a card shows (their id starts with the task's).
 TASK_DOCUMENTS = frozenset(
     {
@@ -186,10 +189,17 @@ class Api:
         ok: Iterable[int] = (),
         timeout: float = 120,
     ) -> Any:
-        """A call of the setup: not recorded, and an error stops the run."""
-        answer = await self.client.request(
-            method, f"{self.base}{path}", json=body, timeout=timeout
-        )
+        """A call of the setup: not recorded, and an error stops the run. A read is asked
+        again while the API says that a service is not ready (503), for ``READY_WITHIN``."""
+        end = time.monotonic() + READY_WITHIN
+        while True:
+            answer = await self.client.request(
+                method, f"{self.base}{path}", json=body, timeout=timeout
+            )
+            waits = method == "GET" and answer.status_code == 503
+            if not waits or time.monotonic() > end:
+                break
+            await asyncio.sleep(READY_PAUSE)
         if answer.status_code >= 400 and answer.status_code not in set(ok):
             raise PerfError(
                 f"{method} {path}: HTTP {answer.status_code} {answer.text[:300]}"
@@ -257,6 +267,11 @@ class Place:
     projects: list[int]
     tasks: dict[int, int]  # by number, the task's id
     agent_tasks: dict[int, int]
+
+    @property
+    def scope(self) -> str:
+        """The workspace's container, where its policies are attached."""
+        return f"abi:nexus:organization/{self.organization}/nexus:workspace/{self.workspace}"
 
 
 async def find_place(admin: Api, scenario: dict[str, Any]) -> Place | None:
@@ -353,7 +368,7 @@ async def pad_store(admin: Api, scenario: dict[str, Any], place: Place) -> None:
         await admin.ask(
             "POST",
             "/api/iam/admin/policies",
-            {"name": f"Perf policy {n}", "document": small_policy(place.workspace)},
+            {"name": f"Perf policy {n}", "document": small_policy()},
         )
     size = await store_size(admin)
     missing = wanted["attachments"] - size["attachments"]
@@ -375,19 +390,20 @@ async def pad_store(admin: Api, scenario: dict[str, Any], place: Place) -> None:
             await admin.ask(
                 "POST",
                 "/api/iam/admin/attachments",
-                {"policy_id": policy, "principal_id": person, "scope": "abi:"},
+                {"policy_id": policy, "principal_id": person, "scope": place.scope},
                 ok=(409,),
             )
 
 
-def small_policy(workspace: str, extra: Iterable[str] = ()) -> dict[str, Any]:
+def small_policy() -> dict[str, Any]:
+    """Confined to the scope it is attached at, as the policies that a workspace makes."""
     return {
         "version": LANGUAGE,
         "statements": [
             {
                 "effect": "Allow",
-                "actions": ["work:GetTask", *extra],
-                "resources": [f"abi:*/nexus:workspace/{workspace}/*"],
+                "actions": ["work:GetTask"],
+                "resources": ["${scope}/work:project/*"],
             }
         ],
     }
@@ -726,12 +742,12 @@ class PersonAtBoard:
             await self.move(self.rng.choice(self.own))
 
     async def move(self, task: int) -> None:
-        """To the next of the stages that people move tasks between."""
+        """To the next of the stages that people move tasks between: the moves that need no approval, so that a member
+        may make each. A task that is in none of them stays."""
         between = self.scenario["move_between"]
-        now = self.stages.get(task)
-        stage = between[
-            (between.index(now) + 1) % len(between) if now in between else 0
-        ]
+        if (now := self.stages.get(task)) not in between:
+            return
+        stage = between[(between.index(now) + 1) % len(between)]
         self.moves.sent[task] = time.monotonic()
         status, _ = await self.api.timed(
             "task.move", "POST", f"/api/work/tasks/{task}/move", {"stage": stage}
@@ -924,7 +940,7 @@ async def save_policies(admin: Api, scenario: dict[str, Any], place: Place) -> N
         "save.new_policy",
         "POST",
         "/api/iam/admin/policies",
-        {"name": "Perf save", "document": small_policy(place.workspace)},
+        {"name": "Perf save", "document": small_policy()},
         timeout=300,
     )
     if status != 201:
@@ -938,7 +954,7 @@ async def save_policies(admin: Api, scenario: dict[str, Any], place: Place) -> N
         "save.attachment",
         "POST",
         "/api/iam/admin/attachments",
-        {"policy_id": made["id"], "principal_id": person, "scope": "abi:"},
+        {"policy_id": made["id"], "principal_id": person, "scope": place.scope},
         timeout=300,
     )
     await admin.ask(
