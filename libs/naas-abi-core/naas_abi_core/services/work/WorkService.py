@@ -1617,7 +1617,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
         async def read(work: WorkspaceWork) -> tuple[Any, ...]:
             # Each part asks for the task it shows: one read of it serves all of them.
             with one_view():
-                parts = await asyncio.gather(
+                parts: list[Any] = await asyncio.gather(
                     work.board.view(task_id),
                     work.order.links(task_id),
                     work.board.notes(task_id),
