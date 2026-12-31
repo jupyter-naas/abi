@@ -790,6 +790,10 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
             if message.HasField("workspace_id")
             else None,
             "state": state,
+            "repository": message.repository
+            if message.HasField("repository")
+            else None,
+            "branch": message.branch if message.HasField("branch") else None,
             "cursor": message.cursor if message.HasField("cursor") else None,
             "limit": max(1, min(message.limit or 50, MAX_SESSIONS)),
         }

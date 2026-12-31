@@ -6364,7 +6364,7 @@
       "moreTabs": "Plus d’onglets",
       "tabs": {
         "code": "Code",
-        "workspaces": "Espaces de code",
+        "sessions": "Sessions d’agents",
         "branches": "Branches",
         "pulls": "Pull requests",
         "actions": "Actions"
@@ -6423,7 +6423,6 @@
       "all": "Toutes les branches",
       "empty": "Aucune branche.",
       "protected": "protégée",
-      "newWorkspace": "Nouvel espace de code",
       "newPullRequest": "Nouvelle PR",
       "delete": "Supprimer {name}",
       "notDeletable": "Branche protégée / par défaut"
@@ -6449,6 +6448,7 @@
       "filterCount": "{filter, select, open {Ouvertes} closed {Fermées} other {Toutes}} ({count})",
       "new": "Nouvelle pull request",
       "sourceBranch": "branche source…",
+      "targetBranch": "branche cible…",
       "title": "Titre",
       "body": "Décrivez vos modifications (facultatif)",
       "create": "Créer la pull request",
@@ -13003,7 +13003,7 @@
       "contextUsed": "Contexte utilisé",
       "turnRuns": "Un tour est déjà en cours",
       "turnRunsDetail": "Attendez qu’il se termine, ou arrêtez-le.",
-      "noSlot": "Aucun emplacement d’agent libre. Réessayez plus tard.",
+      "noSlot": "Tous les emplacements d’agent sont pris. Fermez une session dont vous n’avez plus besoin, ou réessayez dans quelques minutes : un agent sans travail s’arrête de lui-même.",
       "answeredAlready": "Cette demande a déjà reçu une réponse",
       "answerNotSent": "La réponse n’a pas été envoyée",
       "notOpen": "Cette demande n’est plus ouverte",
@@ -13034,7 +13034,6 @@
       "giveBack": "Rendre la main",
       "giveBackHint": "Arrêter le terminal et rendre la session à l’agent",
       "stop": "Arrêter",
-      "starts": "L’agent démarre…",
       "newEvents": "Nouveaux événements",
       "failedNote": "La session n’a pas pu démarrer. Elle est en lecture seule : démarrez une nouvelle session.",
       "closedNote": "La session est fermée. Elle est en lecture seule : démarrez une nouvelle session.",
@@ -13121,7 +13120,8 @@
       "givenBackReason": "Main rendue à l’agent : {reason}",
       "imported": "{count, plural, =0 {{why} (rien de nouveau depuis le terminal)} one {{why} (# événement depuis le terminal)} other {{why} (# événements depuis le terminal)}}",
       "importSkipped": "{why} (les tours du terminal n’ont pas pu être ajoutés ici)",
-      "tokens": "{count, plural, one {# jeton} other {# jetons}}"
+      "tokens": "{count, plural, one {# jeton} other {# jetons}}",
+      "yourLogins": "Ouvrir vos connexions (Compte › Connexions)"
     },
     "start": {
       "profilesFailed": "Les profils n’ont pas pu être lus",
@@ -13141,7 +13141,22 @@
       "firstPrompt": "Premier message",
       "firstPromptHint": "Facultatif : vous pouvez aussi l’écrire quand l’agent est prêt",
       "start": "Démarrer",
-      "modelNotOffered": "{name} (modèle non proposé ici)"
+      "modelNotOffered": "{name} (modèle non proposé ici)",
+      "startSession": "Démarrer une session d’agent",
+      "fixedRepository": "Dépôt",
+      "workOn": "L’agent travaille sur",
+      "workOnNew": "Une nouvelle branche à partir de {branch}",
+      "workOnSame": "La branche {branch} elle-même",
+      "newBranchHint": "L’agent y pousse son travail : vous pouvez ensuite ouvrir une pull request.",
+      "sameBranchHint": "L’agent pousse son travail sur cette branche, si vous pouvez écrire dans le dépôt.",
+      "newBranch": "Nom de la nouvelle branche",
+      "branchTaken": "Le dépôt a déjà une branche de ce nom.",
+      "branchGone": "La branche {branch} n’est plus dans le dépôt : choisissez-en une autre.",
+      "branchesFailed": "Les branches ne peuvent pas être lues. Rechargez la page.",
+      "loginRequired": "Ce profil utilise votre propre connexion, et vous n’en avez aucune qui fonctionne. Ajoutez-en une, ou remplacez son jeton, puis démarrez la session.",
+      "loginMissing": "Vous n’avez pas de connexion personnelle qui fonctionne pour ce profil. Si la clé de l’organisation ne vous est pas ouverte, ajoutez-en une d’abord.",
+      "addLogin": "Ajouter une connexion (Compte › Connexions)",
+      "yourSessions": "Voir vos sessions"
     },
     "terminal": {
       "title": "Terminal",
@@ -13194,7 +13209,7 @@
       "notFound": "Introuvable",
       "forbidden": "Vous ne pouvez pas faire cela",
       "tooBig": "Le fichier est trop volumineux",
-      "capacity": "Aucun emplacement d’agent libre. Réessayez plus tard.",
+      "capacity": "Tous les emplacements d’agent sont pris. Fermez une session dont vous n’avez plus besoin, ou réessayez dans quelques minutes : un agent sans travail s’arrête de lui-même.",
       "unavailable": "Le service d’agents n’est pas disponible ici"
     },
     "reasons": {
@@ -13256,6 +13271,33 @@
       "loginRemoved": "L’agent s’est arrêté parce que sa connexion a été supprimée ou a reçu un nouveau jeton. Un nouveau message le redémarre avec les premiers identifiants de votre ordre qui ont de la marge.",
       "loginNotOffered": "L’agent s’est arrêté parce que cet espace de travail ne propose plus vos propres connexions. Un nouveau message le redémarre avec des identifiants que l’espace de travail propose.",
       "stopped": "L’agent s’est arrêté. Un nouveau message le redémarre."
+    },
+    "starting": {
+      "title": "L’agent démarre…",
+      "sandbox": "Son propre bac à sable est créé.",
+      "clone": "Le dépôt y est cloné.",
+      "agent": "L’agent y démarre, puis prend votre premier message.",
+      "again": "L’agent redémarre dans le bac à sable de cette session.",
+      "elapsed": "{seconds, plural, one {# seconde} other {# secondes}} jusqu’ici.",
+      "usual": "Cela prend en général moins d’une minute.",
+      "slow": "C’est plus long que d’habitude. Vous pouvez quitter cette page : le démarrage continue."
+    },
+    "branch": {
+      "open": "Ouvrir la branche dans Code",
+      "notPushed": "Rien n’est encore poussé",
+      "pull": "{state, select, open {Pull request #{number}} merged {Pull request #{number} (fusionnée)} other {Pull request #{number} (fermée)}}",
+      "newPull": "Nouvelle pull request"
+    },
+    "repository": {
+      "label": "Vos sessions d’agents sur ce dépôt",
+      "branch": "Branche",
+      "allBranches": "Toutes les branches",
+      "you": "Vous",
+      "empty": "Vous n’avez aucune session d’agent sur ce dépôt",
+      "emptyBranch": "Vous n’avez aucune session d’agent sur cette branche",
+      "emptyHint": "Un agent travaille dans son propre bac à sable, avec un clone du dépôt. Il vous pose ses questions et pousse son travail sur une branche.",
+      "listFailed": "Les sessions n’ont pas pu être lues.",
+      "notOffered": "Les sessions d’agents ne vous sont pas proposées dans cet espace de travail."
     }
   },
   "work": {

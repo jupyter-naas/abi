@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { authFetch } from '@/stores/auth';
+import { readCodeRepos, type CodeRepo } from '@/lib/code-repos';
 import { ToolbarItems } from '@/components/ui/toolbar';
 import { cn } from '@/lib/utils';
 import { ltrText } from '@/i18n/bidi';
@@ -62,7 +63,8 @@ export default function RepoPullsPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [busy, setBusy] = useState(false);
   const [prSource, setPrSource] = useState('');
-  const [prTarget, setPrTarget] = useState('main');
+  // The address's branch, else the default one once it is read, unless the person picks another.
+  const [prTarget, setPrTarget] = useState('');
   const [prTitle, setPrTitle] = useState('');
   const [prBody, setPrBody] = useState('');
 
@@ -87,7 +89,7 @@ export default function RepoPullsPage() {
     void refresh();
   }, [refresh]);
 
-  // Branch list (for the create form) + deep-link ?new=1&source=…
+  // Branch list (for the create form) + deep-link ?new=1&source=…&target=…&title=…
   useEffect(() => {
     if (!workspaceId || !repoId) return;
     void (async () => {
@@ -96,6 +98,15 @@ export default function RepoPullsPage() {
           await authFetch(`/api/coding-environments/branches?${q}`),
         );
         setBranches(bs);
+        const target = search.get('target');
+        if (target && bs.some((b) => b.name === target)) {
+          setPrTarget((prev) => prev || target);
+          return;
+        }
+        const repos = await readCodeRepos(workspaceId);
+        if (!repos.ok) return;
+        const own = ((await repos.json()) as CodeRepo[]).find((r) => r.repo_id === repoId);
+        if (own) setPrTarget((prev) => prev || own.default_branch);
       } catch {
         // create form just shows no options
       }
@@ -103,6 +114,7 @@ export default function RepoPullsPage() {
     if (search.get('new') === '1') {
       setShowCreate(true);
       setPrSource(search.get('source') ?? '');
+      setPrTitle(search.get('title') ?? '');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q]);
@@ -114,7 +126,7 @@ export default function RepoPullsPage() {
   );
 
   const createPr = async () => {
-    if (!prTitle.trim() || !prSource || prSource === prTarget) return;
+    if (!prTitle.trim() || !prSource || !prTarget || prSource === prTarget) return;
     setBusy(true);
     setError(null);
     try {
@@ -234,6 +246,7 @@ export default function RepoPullsPage() {
               onChange={(e) => setPrTarget(e.target.value)}
               className="rounded-md border border-border bg-transparent px-2.5 py-1.5 text-sm outline-none focus:border-workspace-accent"
             >
+              {!prTarget && <option value="">{t('targetBranch')}</option>}
               {branches.map((b) => (
                 <option key={b.name} value={b.name}>
                   {ltrText(b.name)}
@@ -256,7 +269,7 @@ export default function RepoPullsPage() {
           />
           <button
             onClick={createPr}
-            disabled={busy || !prTitle.trim() || !prSource || prSource === prTarget}
+            disabled={busy || !prTitle.trim() || !prSource || !prTarget || prSource === prTarget}
             className={btnPrimary}
           >
             {busy ? <Loader2 size={14} className="animate-spin" /> : <GitPullRequest size={14} />}

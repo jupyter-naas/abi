@@ -1763,14 +1763,19 @@ class AgentSessionService(ServiceBase, AgentSessions):
         *,
         workspace_id: str | None = None,
         state: SessionState | None = None,
+        repository: str | None = None,
+        branch: str | None = None,
         cursor: str | None = None,
         limit: int = 50,
     ) -> SessionPage:
-        """The caller's own sessions, newest first."""
+        """The caller's own sessions, newest first; of one repository and on one
+        branch when given (the ones their start named)."""
         page = self.store.list_sessions(
             owner=self._principal("ListSessions"),
             workspace_id=workspace_id,
             state=state,
+            repository=repository,
+            branch=branch,
             cursor=cursor,
             limit=limit,
         )
@@ -1786,12 +1791,19 @@ class AgentSessionService(ServiceBase, AgentSessions):
         *,
         workspace_id: str | None = None,
         state: SessionState | None = None,
+        repository: str | None = None,
+        branch: str | None = None,
         cursor: str | None = None,
         limit: int = 50,
     ) -> SessionPage:
         """Every user's sessions (platform admin), newest first."""
         page = self.store.list_sessions(
-            workspace_id=workspace_id, state=state, cursor=cursor, limit=limit
+            workspace_id=workspace_id,
+            state=state,
+            repository=repository,
+            branch=branch,
+            cursor=cursor,
+            limit=limit,
         )
         items = self._guard.filter(
             "ListAllSessions", "session", page.items, lambda s: [s.owner, s.id]

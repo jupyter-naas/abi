@@ -29,6 +29,11 @@ from naas_abi_core.services.agent_session.tests.agent_session__session_store__ge
 from naas_abi_core.services.document.adapters.secondary.DocumentSecondaryAdapterSQLite import (
     DocumentSecondaryAdapterSQLite,
 )
+from naas_abi_core.services.document.DocumentPort import (
+    CollectionSpec,
+    FieldSpec,
+    IndexSpec,
+)
 from naas_abi_core.services.document.DocumentService import DocumentService
 
 
@@ -87,6 +92,34 @@ def test_the_store_lives_in_its_namespace_with_its_indexes(root):
         SESSIONS: {"owner", "workspace_id", "state", "created_at", "wait_until"},
         EVENTS: {"session_id", "seq"},
     }
+    # One person's sessions of one repository in a workspace, newest first.
+    assert documents.collection_spec(SESSIONS).indexes == (
+        IndexSpec(equal=("owner", "workspace_id", "repository"), sort="created_at"),
+    )
+
+
+def test_a_store_of_an_older_release_takes_the_index_and_lists_its_sessions(root):
+    """The collection, and a session with a repository, were there before the
+    index: the next release declares it over them."""
+    documents = root.for_namespace(NAMESPACE)
+    documents.ensure_collection(
+        CollectionSpec(
+            name=SESSIONS,
+            fields=(
+                FieldSpec(name="owner", type="string", indexed=True),
+                FieldSpec(name="workspace_id", type="string", indexed=True),
+                FieldSpec(name="state", type="string", indexed=True),
+                FieldSpec(name="created_at", type="datetime", indexed=True),
+                FieldSpec(name="wait_until", type="datetime", indexed=True),
+            ),
+        )
+    )
+    for session in (a_session("s1", repository="acme/web"), a_session("s2")):
+        documents.put(SESSIONS, session.id, session_to_data(session), if_version=0)
+    page = wired(root).list_sessions(
+        owner="alice", workspace_id="ws-1", repository="acme/web"
+    )
+    assert [s.id for s in page.items] == ["s1"]
 
 
 def test_two_writers_never_store_one_seq_twice(root):

@@ -10,6 +10,7 @@ import type {
   AnswerInput,
   BranchItem,
   ContentBlock,
+  PullItem,
   RepoItem,
   ResourceLink,
   SessionEvent,
@@ -141,9 +142,25 @@ export function createAgentSessionsApi(fetchFn: FetchFn) {
     call<T>(url, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body), signal });
 
   return {
-    list: (params: { workspaceId: string; state?: SessionState; cursor?: string | null; limit?: number; signal?: AbortSignal }) =>
+    /** The caller's own sessions; `repository` and `branch` keep those started on them. */
+    list: (params: {
+      workspaceId: string;
+      state?: SessionState;
+      repository?: string;
+      branch?: string;
+      cursor?: string | null;
+      limit?: number;
+      signal?: AbortSignal;
+    }) =>
       call<SessionPage>(
-        `${AGENT_SESSIONS_API}${query({ workspace_id: params.workspaceId, state: params.state, cursor: params.cursor, limit: params.limit })}`,
+        `${AGENT_SESSIONS_API}${query({
+          workspace_id: params.workspaceId,
+          state: params.state,
+          repository: params.repository,
+          branch: params.branch,
+          cursor: params.cursor,
+          limit: params.limit,
+        })}`,
         { signal: params.signal },
       ),
     get: (sessionId: string, signal?: AbortSignal) => call<AgentSession>(`${AGENT_SESSIONS_API}/${id(sessionId)}`, { signal }),
@@ -208,6 +225,9 @@ export function createAgentSessionsApi(fetchFn: FetchFn) {
       call<RepoItem[]>(`/api/coding-environments/repos${query({ workspace_id: workspaceId })}`, { signal }),
     branches: (workspaceId: string, repoId: string, signal?: AbortSignal) =>
       call<BranchItem[]>(`/api/coding-environments/branches${query({ workspace_id: workspaceId, repo_id: repoId })}`, { signal }),
+    /** The repository's pull requests, open and closed. */
+    pulls: (workspaceId: string, repoId: string, signal?: AbortSignal) =>
+      call<PullItem[]>(`/api/code-review/proposals${query({ workspace_id: workspaceId, repo_id: repoId, state: 'all' })}`, { signal }),
   };
 }
 

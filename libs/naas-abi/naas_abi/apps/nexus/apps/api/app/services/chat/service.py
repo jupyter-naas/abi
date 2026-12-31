@@ -433,11 +433,11 @@ def _render_coding_context_block(client_context: dict | None) -> str:
     repo_id = str(coding.get("repo_id") or "").strip()
     if not repo_id:
         return ""
-    branch = str(coding.get("branch") or "main").strip()
+    branch = str(coding.get("branch") or "").strip()
     path = str(coding.get("path") or ".").strip()
     lines = [
         f"- repo_id: {repo_id}",
-        f"- branch: {branch}",
+        f"- branch: {branch or '(default branch)'}",
         f"- cwd: {path}",
     ]
     return (

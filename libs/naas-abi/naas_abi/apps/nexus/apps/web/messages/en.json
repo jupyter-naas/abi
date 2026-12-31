@@ -6364,7 +6364,7 @@
       "moreTabs": "More tabs",
       "tabs": {
         "code": "Code",
-        "workspaces": "Workspaces",
+        "sessions": "Agent sessions",
         "branches": "Branches",
         "pulls": "Pull requests",
         "actions": "Actions"
@@ -6423,7 +6423,6 @@
       "all": "All branches",
       "empty": "No branches.",
       "protected": "protected",
-      "newWorkspace": "New workspace",
       "newPullRequest": "New PR",
       "delete": "Delete {name}",
       "notDeletable": "Protected / default branch"
@@ -6449,6 +6448,7 @@
       "filterCount": "{filter, select, open {Open} closed {Closed} other {All}} ({count})",
       "new": "New pull request",
       "sourceBranch": "source branch…",
+      "targetBranch": "target branch…",
       "title": "Title",
       "body": "Describe your changes (optional)",
       "create": "Create pull request",
@@ -13003,7 +13003,7 @@
       "contextUsed": "Context used",
       "turnRuns": "A turn runs already",
       "turnRunsDetail": "Wait for it to end, or stop it.",
-      "noSlot": "No free agent slot. Try again later.",
+      "noSlot": "Every place for an agent is in use. Close a session that you do not need, or try again in a few minutes: an agent with no work stops by itself.",
       "answeredAlready": "This request is answered already",
       "answerNotSent": "The answer was not sent",
       "notOpen": "This request is not open any more",
@@ -13034,7 +13034,6 @@
       "giveBack": "Give back",
       "giveBackHint": "Stop the terminal and give the session back to the agent",
       "stop": "Stop",
-      "starts": "The agent starts…",
       "newEvents": "New events",
       "failedNote": "The session failed to start. It is read only: start a new session.",
       "closedNote": "The session is closed. It is read only: start a new session.",
@@ -13121,7 +13120,8 @@
       "givenBackReason": "Given back to the agent: {reason}",
       "imported": "{count, plural, =0 {{why} (nothing new from the terminal)} one {{why} (# event from the terminal)} other {{why} (# events from the terminal)}}",
       "importSkipped": "{why} (the terminal’s turns could not be added here)",
-      "tokens": "{count, plural, one {# token} other {# tokens}}"
+      "tokens": "{count, plural, one {# token} other {# tokens}}",
+      "yourLogins": "Open your logins (Account › Logins)"
     },
     "start": {
       "profilesFailed": "The profiles could not be read",
@@ -13141,7 +13141,22 @@
       "firstPrompt": "First prompt",
       "firstPromptHint": "Optional: you can also write it once the agent is ready",
       "start": "Start",
-      "modelNotOffered": "{name} (model not offered here)"
+      "modelNotOffered": "{name} (model not offered here)",
+      "startSession": "Start an agent session",
+      "fixedRepository": "Repository",
+      "workOn": "The agent works on",
+      "workOnNew": "A new branch from {branch}",
+      "workOnSame": "The branch {branch} itself",
+      "newBranchHint": "The agent pushes its work there: you can open a pull request from it.",
+      "sameBranchHint": "The agent pushes its work to this branch, if you may write to the repository.",
+      "newBranch": "Name of the new branch",
+      "branchTaken": "The repository has a branch of this name already.",
+      "branchGone": "The branch {branch} is not in the repository any more: choose another one.",
+      "branchesFailed": "The branches cannot be read. Load the page again.",
+      "loginRequired": "This profile runs on a login of your own, and you have none that works. Add one, or replace its token, then start the session.",
+      "loginMissing": "You have no login of your own that works for this profile. If the organisation’s key is not open to you, add one first.",
+      "addLogin": "Add a login (Account › Logins)",
+      "yourSessions": "See your sessions"
     },
     "terminal": {
       "title": "Terminal",
@@ -13194,7 +13209,7 @@
       "notFound": "Not found",
       "forbidden": "You may not do this",
       "tooBig": "The file is too big",
-      "capacity": "No free agent slot. Try again later.",
+      "capacity": "Every place for an agent is in use. Close a session that you do not need, or try again in a few minutes: an agent with no work stops by itself.",
       "unavailable": "The agent service is not available here"
     },
     "reasons": {
@@ -13256,6 +13271,33 @@
       "loginRemoved": "The agent stopped because its login was removed or got a new token. A new message starts it again on the first credential of your order that has room.",
       "loginNotOffered": "The agent stopped because this workspace no longer offers your own logins. A new message starts it again on a credential that the workspace offers.",
       "stopped": "The agent stopped. A new message starts it again."
+    },
+    "starting": {
+      "title": "The agent starts…",
+      "sandbox": "A sandbox of its own is made.",
+      "clone": "The repository is cloned into it.",
+      "agent": "The agent starts there, then takes your first prompt.",
+      "again": "The agent starts again in the sandbox of this session.",
+      "elapsed": "{seconds, plural, one {# second} other {# seconds}} so far.",
+      "usual": "This usually takes less than a minute.",
+      "slow": "This is longer than usual. You can leave this page: the start goes on."
+    },
+    "branch": {
+      "open": "Open the branch in Code",
+      "notPushed": "Nothing is pushed yet",
+      "pull": "{state, select, open {Pull request #{number}} merged {Pull request #{number} (merged)} other {Pull request #{number} (closed)}}",
+      "newPull": "New pull request"
+    },
+    "repository": {
+      "label": "Your agent sessions on this repository",
+      "branch": "Branch",
+      "allBranches": "All branches",
+      "you": "You",
+      "empty": "You have no agent session on this repository",
+      "emptyBranch": "You have no agent session on this branch",
+      "emptyHint": "An agent works in a sandbox of its own, with a clone of the repository. It asks you its questions, and pushes its work to a branch.",
+      "listFailed": "The sessions could not be read.",
+      "notOffered": "Agent sessions are not available to you in this workspace."
     }
   },
   "work": {

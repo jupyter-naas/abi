@@ -2726,3 +2726,20 @@ def test_who_opened_a_proposal_is_told_by_the_account_s_id() -> None:
 def test_an_answer_without_an_id_does_not_say_who_opened_it(users, pull) -> None:
     with pytest.raises(SourceControlError):
         _opened_by(users, pull)
+
+
+@pytest.mark.parametrize(
+    ("head", "branch"),
+    [
+        ({"ref": "agent/a", "label": "agent/a"}, "agent/a"),
+        # Merged, then its branch deleted: the forge gives the pull request's own ref.
+        ({"ref": "refs/pull/7/head", "label": "agent/a"}, "agent/a"),
+        ({"ref": "refs/pull/7/head"}, "refs/pull/7/head"),
+        (None, ""),
+    ],
+)
+def test_a_pull_request_keeps_the_name_of_its_deleted_branch(
+    head: dict | None, branch: str
+) -> None:
+    pull = {"number": 7, "state": "closed", "merged": True, "head": head}
+    assert ForgejoAdapter._to_proposal("alice/proj", pull).source_branch == branch

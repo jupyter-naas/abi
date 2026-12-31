@@ -168,6 +168,33 @@ class GenericAgentSessionsTest:
             assert [s.id for s in stopped.items] == [ids[0]]
             assert sessions.list(workspace_id="ws-2").items == []
 
+    def test_a_list_of_one_repository(self, world, sessions):
+        with world.call(world.owner):
+            on_main, on_x, _none = (self.begun(world, sessions) for _ in range(3))
+        for session_id, branch in ((on_main, "main"), (on_x, "feat/x")):
+            # As a start that cloned: no sandbox in this world.
+            stored = world.service.store.get_session(session_id)
+            world.service.store.put_session(
+                stored.but(repository="acme/web", branch=branch)
+            )
+
+        def ids(listed: Any) -> list[str]:
+            return [s.id for s in listed.items]
+
+        with world.call(world.owner):
+            assert ids(sessions.list(repository="acme/web")) == [on_x, on_main]
+            assert ids(sessions.list(repository="acme/web", branch="main")) == [on_main]
+            assert ids(sessions.list(repository="acme/api")) == []
+        # Another person's list of the same repository has none of them.
+        with world.call(world.h.user("someone-else")):
+            assert ids(sessions.list(repository="acme/web")) == []
+        root = world.h.user("root")
+        world.h.attach(PLATFORM_ADMIN, root.id)
+        with world.call(root):
+            assert ids(sessions.list_all(repository="acme/web", branch="feat/x")) == [
+                on_x
+            ]
+
     def test_a_list_of_everyone_s_is_for_the_platform_s_admin(self, world, sessions):
         with world.call(world.owner):
             session_id = self.begun(world, sessions)

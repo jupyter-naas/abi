@@ -4,13 +4,16 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import { Code, GitBranch, GitPullRequest, Lock, MonitorPlay, Play, Unlock } from 'lucide-react';
+import { Bot, Code, GitBranch, GitPullRequest, Lock, Play, Unlock } from 'lucide-react';
+import { useFeature } from '@/hooks/use-feature';
+import { useIsMobile } from '@/hooks/use-is-mobile';
 import { readCodeRepos } from '@/lib/code-repos';
+import { repoSessionsBack } from '@/lib/code-routes';
 import { ToolbarItems } from '@/components/ui/toolbar';
 import { cn } from '@/lib/utils';
 import { useCodeStore } from '@/stores/code';
 
-type RepoTab = 'code' | 'workspaces' | 'branches' | 'pulls' | 'actions';
+type RepoTab = 'code' | 'sessions' | 'branches' | 'pulls' | 'actions';
 
 export default function RepoLayout({ children }: { children: React.ReactNode }) {
   const t = useTranslations('code.repo');
@@ -23,10 +26,13 @@ export default function RepoLayout({ children }: { children: React.ReactNode }) 
   const repoId = owner && repo ? `${owner}/${repo}` : '';
   const repoBase = `/workspace/${workspaceId}/code/r/${repoId}`;
   const { setSelectedRepoId } = useCodeStore();
+  const sessionsOffered = useFeature('agent_session');
+  // A session on a phone owns the screen: its back button leads to the tab.
+  const immersive = useIsMobile() && repoSessionsBack(pathname) !== null;
   const [meta, setMeta] = useState<{ private: boolean } | null>(null);
 
-  // Make this repo the active selection so the reused tab views (workspaces /
-  // branches / pull requests) scope to it.
+  // Make this repo the active selection so the reused tab views (branches /
+  // pull requests) scope to it.
   useEffect(() => {
     if (repoId) setSelectedRepoId(repoId);
   }, [repoId, setSelectedRepoId]);
@@ -49,7 +55,7 @@ export default function RepoLayout({ children }: { children: React.ReactNode }) 
 
   const tabs: { id: RepoTab; key: string; icon: typeof Code }[] = [
     { id: 'code', key: '', icon: Code },
-    { id: 'workspaces', key: '/workspaces', icon: MonitorPlay },
+    ...(sessionsOffered ? [{ id: 'sessions' as const, key: '/sessions', icon: Bot }] : []),
     { id: 'branches', key: '/branches', icon: GitBranch },
     { id: 'pulls', key: '/pulls', icon: GitPullRequest },
     { id: 'actions', key: '/actions', icon: Play },
@@ -57,7 +63,7 @@ export default function RepoLayout({ children }: { children: React.ReactNode }) 
 
   return (
     <div className="flex h-full flex-col">
-      <header className="flex flex-shrink-0 flex-col gap-2 border-b border-border/50 px-4 pt-3">
+      <header className={cn('flex flex-shrink-0 flex-col gap-2 border-b border-border/50 px-4 pt-3', immersive && 'hidden')}>
         <div className="flex items-center gap-2">
           <Link
             href={`/workspace/${workspaceId}/code/repos`}

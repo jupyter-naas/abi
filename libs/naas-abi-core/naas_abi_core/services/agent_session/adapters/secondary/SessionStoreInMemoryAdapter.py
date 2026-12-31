@@ -54,6 +54,8 @@ class SessionStoreInMemoryAdapter(SessionStore):
         owner: str | None = None,
         workspace_id: str | None = None,
         state: SessionState | None = None,
+        repository: str | None = None,
+        branch: str | None = None,
         cursor: str | None = None,
         limit: int = 50,
     ) -> SessionPage:
@@ -64,6 +66,8 @@ class SessionStoreInMemoryAdapter(SessionStore):
                 if (owner is None or s.owner == owner)
                 and (workspace_id is None or s.workspace_id == workspace_id)
                 and (state is None or s.state == state)
+                and (repository is None or s.repository == repository)
+                and (branch is None or s.branch == branch)
             ]
         found.sort(key=lambda s: (s.created_at, s.id), reverse=True)
         start = int(cursor) if cursor else 0

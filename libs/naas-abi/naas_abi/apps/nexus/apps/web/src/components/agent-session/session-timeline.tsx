@@ -4,6 +4,7 @@
 import { memo, useState, type ReactNode } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import Link from 'next/link';
 import {
   ArrowRightLeft,
   Brain,
@@ -202,11 +203,19 @@ function ThoughtView({ text, truncated }: { text: string; truncated: boolean }) 
 }
 
 function ErrorView({ item }: { item: Extract<TimelineItem, { type: 'error' }> }) {
+  const t = useTranslations('agentSessions.timeline');
   return (
     <Notice tone="error" className="agent-session-error">
       <p>
         <code>{item.code}</code> {item.message}
       </p>
+      {item.code === 'no_credential' && (
+        <p>
+          <Link href="/account/logins" className="agent-session-link">
+            {t('yourLogins')}
+          </Link>
+        </p>
+      )}
       {item.stderr && <pre className="agent-session-pre">{item.stderr}</pre>}
       {item.truncated && <CutNote />}
     </Notice>
