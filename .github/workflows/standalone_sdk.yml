@@ -80,6 +80,8 @@ jobs:
             libs/naas-abi-core/naas_abi_core/engine/nats_rpc_test.py \
             libs/naas-abi-core/naas_abi_core/engine/nats_transfer_test.py \
             libs/naas-abi-core/naas_abi_core/engine/nats_test_server_test.py \
+            libs/naas-abi-core/naas_abi_core/engine/nats_credentials_test.py \
+            libs/naas-abi-core/naas_abi_core/engine/nats_port_operations_test.py \
             libs/naas-abi-core/naas_abi_core/services/object_storage/adapters/primary/object_storage__primary_adapter__NATS_test.py \
             libs/naas-abi-core/naas_abi_core/engine/engine_loaders/EngineNATSLoader_test.py \
             libs/naas-abi-core/naas_abi_core/engine/engine_loaders/EngineNATSDependencies_test.py \
@@ -147,6 +149,7 @@ jobs:
             libs/naas-abi-core/naas_abi_core/services/document/adapters \
             libs/naas-abi-core/naas_abi_core/services/event \
             libs/naas-abi-core/naas_abi_core/services/activity_log \
+            libs/naas-abi-core/naas_abi_core/services/notification \
             libs/naas-abi-core/naas_abi_core/services/vector_store \
             libs/naas-abi-core/naas_abi_core/services/triple_store/adapters \
             libs/naas-abi-core/naas_abi_core/engine/engine_loaders/EngineJobLoader_integration_test.py \
