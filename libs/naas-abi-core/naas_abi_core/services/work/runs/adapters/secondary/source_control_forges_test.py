@@ -1,5 +1,6 @@
 import pytest
 
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.source_control.adapters.secondary.GitLabAdapter import (
     GitLabAdapter,
 )
@@ -18,7 +19,9 @@ from naas_abi_core.services.work.runs.domain.models import (
     CheckState,
     ForgeInfo,
     PullCheck,
+    PullFailed,
     PullState,
+    PullUnreachable,
 )
 
 pytestmark = pytest.mark.anyio
@@ -190,3 +193,18 @@ async def test_a_pull_request_the_forge_does_not_call_mergeable_still_merges():
 
     assert read.mergeable is None
     assert world.pinned("acme/web", opened.number) == head
+
+
+async def test_a_read_that_iam_refuses_is_not_a_forge_without_an_answer(monkeypatch):
+    world = SourceControlWorld()
+    repository = world.repository("acme/web")
+
+    def refused(**_):
+        raise PermissionDeniedError("source_control:GetProposal", "abi:x")
+
+    monkeypatch.setattr(world.source_control, "get_proposal", refused)
+    with pytest.raises(PullFailed, match="GetProposal is not allowed") as said:
+        await SourceControlForges(world.source_control).pull_request(
+            ForgeInfo(repository=repository), 1
+        )
+    assert not isinstance(said.value, PullUnreachable)

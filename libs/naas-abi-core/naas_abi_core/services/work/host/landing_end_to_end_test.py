@@ -17,6 +17,9 @@ and the PostgreSQL document adapters.
   head.
 - A task that lands on a new branch, with a push after QA: Done merges nothing onto the new branch and says why; a
   Retry refuses again; once the task went through QA again, the new branch holds the new head, and Done lands it.
+- A pull request merged by hand on the forge while the task is in QA: the task lands, and its branch stays, with a note
+  that says why (the work service's account only reads the forge).
+- A read of the pull request that IAM refuses: the record says so, and nothing else changes.
 - A task split in two: the first subtask makes the family branch, the second is cut from it, and the parent lands both
   on `main`, or on a new branch whose pull request stays open.
 - A project that names no repository: a task alone, two subtasks and their parent finish with nothing to land.
@@ -42,10 +45,12 @@ from naas_abi_core.services.work.tests.landing_world import (
     a_parent_whose_project_names_a_repository_later_is_built_again,
     a_push_after_the_read_merges_nothing,
     a_push_after_the_review_merges_nothing,
+    a_refused_read_decides_nothing,
     a_repository_named_later_takes_the_work_of_a_new_build,
     a_review_compares_with_what_its_build_was_cut_from,
     a_split_task_lands_through_its_family_branch,
     landing_world,
+    lands_after_a_merge_by_hand,
     lands_after_a_review_round,
     lands_once_the_qa_helper_stopped,
     the_forge_shows_who_opened_and_who_merged_it,
@@ -88,6 +93,18 @@ def test_a_qa_helper_still_working_at_done_stops_and_the_task_lands(
     world: World, repository: str
 ):
     lands_once_the_qa_helper_stopped(world, repository)
+
+
+def test_a_task_lands_after_a_merge_by_hand_and_its_branch_stays(
+    world: World, repository: str
+):
+    lands_after_a_merge_by_hand(world, repository)
+
+
+def test_a_refused_read_of_the_pull_request_decides_nothing(
+    world: World, repository: str
+):
+    a_refused_read_decides_nothing(world, repository)
 
 
 def test_a_push_after_the_head_was_read_merges_nothing_and_the_task_says_why(

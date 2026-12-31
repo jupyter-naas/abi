@@ -5,6 +5,7 @@ NATS facades of the engine's owners (`nats_engine`), and each owner checks the c
 - The repository of a project: its branches, as the person who names it.
 - The pull request refresh: as the work service's own account, which only reads the forge.
 - The keys a person may use, when the secret is in another deployment's store.
+- The reports of the agent sessions, on the bus.
 - An item of Needs you: the inbox keeps its container and lets its recipient close it.
 
 Each needs ``nats-server``.
@@ -16,6 +17,7 @@ import asyncio
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -27,6 +29,17 @@ from naas_abi_core.engine.call_context import (
 )
 from naas_abi_core.engine.IEngine import IEngine
 from naas_abi_core.engine.nats_test_tokens import TEST_TOKENS
+from naas_abi_core.services.agent_session.adapters.secondary.LivePublisherAdapters import (
+    LivePublisherBusAdapter,
+)
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    EventKind,
+    SessionEvent,
+)
+from naas_abi_core.services.bus.adapters.secondary.NATSJetStreamAdapter import (
+    NATSJetStreamAdapter,
+)
+from naas_abi_core.services.bus.BusService import BusService
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.iam.roles import WORK_ACCOUNT
 from naas_abi_core.services.iam.tests.authorization_contract import (
@@ -66,6 +79,9 @@ from naas_abi_core.services.work.needs_you.adapters.secondary.notification_servi
     NotificationServiceNotifications,
 )
 from naas_abi_core.services.work.needs_you.domain.models import Item
+from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
+    AgentSessionRunEvents,
+)
 from naas_abi_core.services.work.runs.adapters.secondary.in_memory_runs import (
     InMemoryRuns,
 )
@@ -401,3 +417,41 @@ def test_the_current_context_is_not_changed_by_a_call(world: World):
         assert current_call_context() is before
         with use_call_context(before):
             assert world.services.source_control.list_branches(repo_id=REPOSITORY)
+
+
+# -- the reports of agent sessions -------------------------------------------------------------------------------------
+
+
+def test_the_report_of_an_agent_session_crosses_the_bus(nats_url: str):
+    """The bus is the broker itself, with no owner and no facade: what the agent session service publishes reaches the
+    work service of the engine that holds the work lease."""
+    url = nats_url
+    publishing, following = NATSJetStreamAdapter(url), NATSJetStreamAdapter(url)
+    reported: list[str] = []
+    freed: list[bool] = []
+
+    def event(session_id: str, kind: EventKind, **data: Any) -> SessionEvent:
+        return SessionEvent(
+            session_id=session_id, seq=1, at=datetime.now(UTC), kind=kind, data=data
+        )
+
+    try:
+        AgentSessionRunEvents(BusService(following)).follow(
+            reported.append, freed=lambda: freed.append(True)
+        )
+        publisher = LivePublisherBusAdapter(BusService(publishing))
+
+        # A subscription starts in the background, and what is sent before it is up is lost.
+        def up() -> bool:
+            publisher.publish(event("probe", EventKind.STATUS, state="running"))
+            return bool(reported)
+
+        wait_for(up)
+        assert not freed  # it runs: its place is not free
+        publisher.publish(event("s-1", EventKind.TEXT, role="agent", text="Hello"))
+        publisher.publish(event("s-2", EventKind.STATUS, state="stopped"))
+        wait_for(lambda: "s-2" in reported and freed)
+        assert "s-1" not in reported  # words of an agent are no report
+    finally:
+        publishing.close()
+        following.close()

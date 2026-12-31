@@ -25,9 +25,11 @@ from naas_abi_core.services.work.tests.landing_world import (
     InMemoryForge,
     World,
     a_push_after_the_read_merges_nothing,
+    a_refused_read_decides_nothing,
     a_split_task_lands_through_its_family_branch,
     builds,
     landing_world,
+    lands_after_a_merge_by_hand,
     lands_after_a_review_round,
     project_on,
     the_forge_shows_who_opened_and_who_merged_it,
@@ -108,6 +110,15 @@ def test_the_forge_shows_over_nats_who_opened_and_who_merged_a_task(world: World
 
 def test_a_merge_refused_for_a_moved_head_comes_back_over_nats(world: World):
     a_push_after_the_read_merges_nothing(world, "acme/web")
+
+
+def test_a_task_lands_over_nats_after_a_merge_by_hand(world: World):
+    """The refresh lands it on the `work` account's own token: with the engine's, the branch would go."""
+    lands_after_a_merge_by_hand(world, "acme/web")
+
+
+def test_a_refused_read_decides_nothing_over_nats(world: World):
+    a_refused_read_decides_nothing(world, "acme/web")
 
 
 def test_a_split_task_lands_over_nats_through_its_family_branch(world: World):

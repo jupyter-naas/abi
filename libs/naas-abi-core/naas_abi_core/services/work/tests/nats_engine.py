@@ -39,11 +39,12 @@ def nats_engine(owners: IEngine.Services, nats_url: str) -> Iterator[IEngine.Ser
 
     config = NATSConfiguration(nats_url=nats_url)
     wiring = EngineNATSDependencies(config, account("engine"), for_account=account)
-    facades = wiring.build(owners)
-    owners.wire_services(facades)
-    loader = EngineNATSLoader(cast(Any, SimpleNamespace(nats=config)))
-    started = loader.expose_services(owners)
+    started: list[Any] = []
     try:
+        facades = wiring.build(owners)
+        owners.wire_services(facades)
+        loader = EngineNATSLoader(cast(Any, SimpleNamespace(nats=config)))
+        started = loader.expose_services(owners)
         yield facades
     finally:
         wiring.close()

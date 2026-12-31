@@ -1,5 +1,6 @@
 import pytest
 
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.work.runs.adapters.secondary.in_memory_source_control import (
     SourceControlWorld,
 )
@@ -82,6 +83,20 @@ async def test_no_repository_or_no_answer_is_refused(world, at):
     world.unreachable()
     with pytest.raises(RetargetRefused, match="did not answer"):
         await retarget.retarget(RetargetSpec(1, "main", "release", repository=at))
+
+
+async def test_a_refusal_by_iam_is_not_a_forge_without_an_answer(
+    world, at, monkeypatch
+):
+    def refused(**_):
+        raise PermissionDeniedError("source_control:ListBranches", "abi:x")
+
+    monkeypatch.setattr(world.source_control, "list_branches", refused)
+    with pytest.raises(RetargetRefused, match="refused it: .*ListBranches") as said:
+        await SourceControlRetargeting(world.source_control).retarget(
+            RetargetSpec(1, "main", "release", repository=at)
+        )
+    assert "did not answer" not in str(said.value)
 
 
 async def test_a_new_branch_is_made_from_an_old_base_named_with_its_remote(world, at):
