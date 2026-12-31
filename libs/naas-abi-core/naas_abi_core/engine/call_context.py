@@ -90,6 +90,17 @@ def call_subject(context: CallContext | None = None) -> str | None:
     return context.principal.id
 
 
+def engine_alone(context: CallContext | None = None) -> bool:
+    """Whether the engine's own account calls, for nobody."""
+    context = context or current_call_context()
+    caller = context.principal
+    return (
+        context.user is None
+        and caller.kind == "service_account"
+        and (caller.name or caller.id) == "engine"
+    )
+
+
 def vouched_by_first_party(context: CallContext | None = None) -> bool:
     """Whether the call's actor is a first-party account (``api``, ``engine``)
     that verified what it says about its user, such as the user's email."""

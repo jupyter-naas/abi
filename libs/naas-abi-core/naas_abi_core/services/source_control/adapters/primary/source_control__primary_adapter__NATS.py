@@ -1346,7 +1346,10 @@ class SourceControlPrimaryAdapterNATS(ServicePrimary):
     def _call_revoke_git_token(
         self, req: source_control_pb2.RevokeGitTokenRequest
     ) -> source_control_pb2.RevokeGitTokenResponse:
-        self._adapter.revoke_git_token(user_id="", name=req.name)
+        if req.holder:  # the engine's own account alone: the service checks it
+            self._adapter.revoke_git_token(user_id="", name=req.name, holder=req.holder)
+        else:
+            self._adapter.revoke_git_token(user_id="", name=req.name)
         return source_control_pb2.RevokeGitTokenResponse()
 
     async def _handle_mint_repo_token(self, request: Request) -> None:

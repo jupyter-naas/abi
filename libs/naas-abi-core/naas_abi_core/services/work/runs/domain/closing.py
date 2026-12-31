@@ -43,6 +43,7 @@ from naas_abi_core.services.work.runs.domain.builds import build_to_land, cloned
 from naas_abi_core.services.work.runs.domain.models import (
     NO_REPOSITORY,
     Kept,
+    KeysStay,
     LandingStatus,
     Look,
     PushUnsafe,
@@ -93,6 +94,10 @@ NONE_KEPT = (
 CAME_BACK = "The person of this work has a role in this workspace again: it is theirs."
 NOT_NOW = (
     "The sandbox can't be read now, so nothing was taken over: try again in a minute."
+)
+KEYS_STAY = (
+    "The keys of the person who left are not all taken away, so nothing was taken over: {what}. ABI tries again by "
+    "itself: take the work over once it did."
 )
 SAVED_ONLY = "Its work is saved, but the task could not be given to you: try again in a minute. The sandbox stays."
 TAKEN_NOTE = "{name} took over the work of a person who left the workspace: {where}."
@@ -269,6 +274,8 @@ class Closing:
         # The take-overs that run, by task, and why the last one of a task did not end.
         self._taking: dict[int, asyncio.Task[TakeOver]] = {}
         self._refused: dict[str, str] = {}  # by run, when the store did not take it
+        # By run: the credential that could not be taken away.
+        self._stay: dict[str, str] = {}
         self._looking: set[asyncio.Task[Look | None]] = set()
 
     # Once a task is settled
@@ -582,8 +589,11 @@ class Closing:
         try:
             await self._sandboxes.strip(run.session_id)
         except SandboxUnread as unread:
+            if isinstance(unread, KeysStay):
+                self._stay[run.id] = str(unread)
             log.warning("%s still holds keys: %s", run.id, unread)
             return False
+        self._stay.pop(run.id, None)
         await self._engine.stripped(run.id)
         return True
 
@@ -703,8 +713,10 @@ class Closing:
         try:
             if await member(run.person):
                 raise TakeOverRefused(CAME_BACK)
+            self._stay.pop(run.id, None)
             if not await self._end_for(run):
-                raise TakeOverRefused(NOT_NOW)
+                what = self._stay.pop(run.id, None)
+                raise TakeOverRefused(KEYS_STAY.format(what=what) if what else NOT_NOW)
             taken: Taken | None = None
             bundled = False
             if run.branch is not None and cloned(run):

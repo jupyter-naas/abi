@@ -700,7 +700,8 @@ class ISourceControlAdapter(ABC):
     ) -> bool | None:
         """Revoke the git token ``name`` of the forge user ``user_id``. A token
         that is gone already is not an error: False then. None: the adapter
-        cannot tell (a client of the owner, which records it)."""
+        cannot tell (a client of the owner, which records it). ``external_id``:
+        the principal that the user is bound to."""
         raise NotImplementedError()
 
     @abstractmethod

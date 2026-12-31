@@ -1654,6 +1654,10 @@ class SandboxUnread(RunError):
     nothing is decided. The next check tries again."""
 
 
+class KeysStay(SandboxUnread):
+    """A credential of a run's sandbox still works, as it could not be taken away: the message names it."""
+
+
 class TakeOverRefused(RunError, ValueError):
     """A run's work can't be taken over now: the message says why. Its sandbox stays as it is."""
 

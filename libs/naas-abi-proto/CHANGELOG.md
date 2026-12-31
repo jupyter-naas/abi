@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## Next release: the engine revokes the git token of a person who left
+
+- **source_control**: `RevokeGitTokenRequest.holder` (field 3): the principal whose
+  token it is, for the engine's own account alone. A new field only: no field number
+  changes, and `contract_major` stays 1. An older owner ignores it, and answers that
+  the caller has no forge user: nothing is revoked, and the engine tries again.
+
 ## Next release: an agent stopped, a run that waits for a place
 
 - **agent_session**: `StopRequest`/`Response` on `abi.svc.agent_session.v1.stop`.

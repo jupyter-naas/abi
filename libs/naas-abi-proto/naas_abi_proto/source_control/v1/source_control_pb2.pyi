@@ -950,12 +950,14 @@ class MintRevocableGitTokenResponse(_message.Message):
     def __init__(self, git_token: _Optional[_Union[GitToken, _Mapping]] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
 
 class RevokeGitTokenRequest(_message.Message):
-    __slots__ = ("context", "name")
+    __slots__ = ("context", "name", "holder")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
+    HOLDER_FIELD_NUMBER: _ClassVar[int]
     context: _common_pb2.CallContext
     name: str
-    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., name: _Optional[str] = ...) -> None: ...
+    holder: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., name: _Optional[str] = ..., holder: _Optional[str] = ...) -> None: ...
 
 class RevokeGitTokenResponse(_message.Message):
     __slots__ = ("error",)

@@ -13,6 +13,7 @@ from naas_abi_core.engine.call_context import (
     as_service_account,
     call_subject,
     current_call_context,
+    engine_alone,
     service_account,
     use_call_context,
     user,
@@ -545,20 +546,44 @@ class SourceControlService(ServiceBase):
         self.__publish_event(GitTokenMinted(username=username))
         return token
 
-    def revoke_git_token(self, *, name: str, user_id: str | None = None) -> None:
+    def revoke_git_token(
+        self, *, name: str, user_id: str | None = None, holder: str | None = None
+    ) -> None:
         """Revoke a git token of the call's principal's own forge user, by its
         name: a token of another user is not reached (``RevokeGitToken`` on the
         principal's own ``forge_user``). A token that is gone is not an error.
-        ``user_id`` is ignored, as for ``mint_git_token``."""
+        ``user_id`` is ignored, as for ``mint_git_token``.
+
+        ``holder``: the principal whose token it is, for the engine's own account
+        alone (a sandbox that it takes the token out of): any other caller is
+        refused, one that acts for that principal too. The holder can be
+        suspended or deleted: they are not asked."""
         _check_token_name(name)
         if not self._guard.enforcing:
-            revoked = self._adapter.revoke_git_token(user_id=user_id or "", name=name)
+            revoked = self._adapter.revoke_git_token(
+                user_id=user_id or "", name=name, external_id=holder
+            )
             if revoked is not False:
                 self.__publish_event(
                     GitTokenRevoked(username=user_id or None, token_name=name)
                 )
             return
-        principal, username = self._own_forge_user("RevokeGitToken")
+        if holder is None:
+            principal, username = self._own_forge_user("RevokeGitToken")
+        else:
+            if not engine_alone():
+                raise PermissionDeniedError("RevokeGitToken", "forge_user")
+            principal = holder
+            self._guard.require("RevokeGitToken", "forge_user", principal)
+            found = self._adapter.find_user(external_id=principal)
+            if found is None:
+                logger.warning(
+                    f"source_control: {principal} has no forge user: git token {name} "
+                    "went with it, there is nothing to revoke"
+                )
+                return
+            _check_username(found)
+            username = found
         revoked = self._adapter.revoke_git_token(
             user_id=username, name=name, external_id=principal
         )

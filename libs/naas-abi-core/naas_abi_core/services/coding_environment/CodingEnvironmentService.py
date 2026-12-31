@@ -19,10 +19,10 @@ from naas_abi_core.engine.call_context import (
     as_service_account,
     call_subject,
     current_call_context,
+    engine_alone,
     use_call_context,
     vouched_by_first_party,
 )
-from naas_abi_core.engine.call_context import user as the_user
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     GIT_BOT_TOKEN,
     GIT_REPO_TOKEN,
@@ -36,6 +36,7 @@ from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     CredentialGrant,
     GitCredential,
     GitLoan,
+    GitTokenStaysError,
     ICodingEnvironmentAdapter,
     InvalidRequestError,
     ISandboxAdapter,
@@ -71,7 +72,6 @@ from naas_abi_core.services.coding_environment.ontologies.modules.CodingEnvironm
 from naas_abi_core.services.iam.guard import ServiceGuard
 from naas_abi_core.services.iam.IAMPorts import (
     PermissionDeniedError,
-    ResourceNotFoundError,
 )
 from naas_abi_core.services.iam.listing import ResourceLister, named_lister
 from naas_abi_core.services.iam.names import UNRESOLVED, parse_container
@@ -160,16 +160,6 @@ def _scrubbed(text: str, value: str) -> str:
     if value:
         text = text.replace(value, "***")
     return _KEY_LIKE.sub("***", text)
-
-
-def _engine_alone(context: CallContext) -> bool:
-    """Whether the engine's own account calls, for nobody."""
-    caller = context.principal
-    return (
-        context.user is None
-        and caller.kind == "service_account"
-        and (caller.name or caller.id) == "engine"
-    )
 
 
 def _missing(workspace_id: str):
@@ -865,12 +855,12 @@ class CodingEnvironmentService(ServiceBase):
         self, adapter: ISandboxAdapter, workspace_id: str, owner: str | None
     ) -> None:
         """Revoke each user token that the sandbox holds at its forge: the
-        caller's own, and for the engine's own account, alone, those of
-        another principal: it asks for them, as when it lends one, so that
-        ``source_control`` checks the revoke as the holder's, here or in
-        another process. One that may not be revoked stays, and is named in a
-        warning. Any other failure raises: the caller tries again, and the
-        sandbox still names its tokens."""
+        caller's own, and for the engine's own account, alone, those of another
+        principal, by their name and holder as the gateway keeps them. The
+        engine asks as itself: a person who is suspended or deleted has no
+        identity that a call can carry. Another caller may not revoke them:
+        they stay, named in a warning. Any other failure raises, with the token
+        that stays: the caller tries again, and the sandbox still names it."""
         names = adapter.git_token_names(workspace_id=workspace_id)
         if not names:
             return
@@ -878,29 +868,36 @@ class CodingEnvironmentService(ServiceBase):
             self._revoke_git_tokens(names, strict=True)
             return
         principals = adapter.git_token_principals(workspace_id=workspace_id)
-        caller, context = self._principal(), current_call_context()
+        caller, as_engine = self._principal(), engine_alone()
+        failed: Exception | None = None
         for name in names:
             holder = principals.get(name) or owner
             if holder == caller:
                 self._revoke_git_tokens([name], strict=True)
                 continue
-            try:
-                if holder is None or not _engine_alone(context):
-                    raise PermissionDeniedError("RevokeGitToken", "forge_user")
-                with use_call_context(replace(context, on_behalf_of=the_user(holder))):
-                    self._revoke_git_tokens([name], strict=True)
-            except (
-                PermissionDeniedError,
-                ResourceNotFoundError,
-                SourceControlValidationError,  # they have no forge user any more
-            ):
+            if not as_engine:
                 logger.warning(
                     f"coding_environment: git token {name} of environment "
                     f"{workspace_id} is another principal's: it stays until its "
                     f"owner revokes it"
                 )
+                continue
+            try:
+                if holder is None or holder == UNKNOWN_OWNER:
+                    raise CodingEnvironmentError("nobody knows whose it is")
+                self._revoke_git_tokens([name], strict=True, holder=holder)
+            except Exception as exc:  # noqa: BLE001 - each token is tried
+                stays = GitTokenStaysError(name, workspace_id, exc)
+                stays.__cause__ = exc
+                failed = failed or stays
+        if failed is not None:
+            raise failed
 
-    def _revoke_git_tokens(self, names: list[str], *, strict: bool) -> None:
+    def _revoke_git_tokens(
+        self, names: list[str], *, strict: bool, holder: str | None = None
+    ) -> None:
+        """``holder``: whose tokens, when they are not the caller's (the engine
+        alone)."""
         if not names:
             return
         if not self.services_wired or not self.services.source_control_available():
@@ -912,7 +909,9 @@ class CodingEnvironmentService(ServiceBase):
             return
         for token_name in names:
             try:
-                self.services.source_control.revoke_git_token(name=token_name)
+                self.services.source_control.revoke_git_token(
+                    name=token_name, holder=holder
+                )
             except Exception as exc:
                 if strict:
                     raise
@@ -1052,7 +1051,7 @@ class CodingEnvironmentService(ServiceBase):
         """Refuses everybody but the engine alone while a sandbox is held (``hold``), or has a git credential of
         somebody else than its owner: an engine that stopped before it took a loan back does not know the hold."""
         adapter = self._adapter
-        if _engine_alone(current_call_context()) or not isinstance(
+        if engine_alone(current_call_context()) or not isinstance(
             adapter, ISandboxAdapter
         ):
             return

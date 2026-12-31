@@ -160,6 +160,7 @@ jobs:
             libs/naas-abi-core/naas_abi_core/services/source_control/tests/source_control_as_person_test.py \
             libs/naas-abi-core/naas_abi_core/services/source_control/opener_test.py \
             libs/naas-abi-core/naas_abi_core/services/coding_environment/adapters/secondary/CodingEnvironmentSecondaryAdapterNATSClient_broker_test.py \
+            libs/naas-abi-core/naas_abi_core/services/coding_environment/tests/coding_environment_people_who_left_nats_test.py \
             libs/naas-abi-core/naas_abi_core/services/coding_environment/adapters/secondary/OpenShellSandboxPolicyWriter_test.py
 
   # The two jobs below hold the longest of the kernel services' tests over a real broker.
