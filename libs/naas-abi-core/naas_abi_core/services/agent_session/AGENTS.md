@@ -1059,10 +1059,15 @@ has no sandbox) and, in `coding_environment`, `OpenShellSandboxPolicyWriter`
   logged and recorded, the start goes on.
 - **The reconcile job** (`AgentSessionJobs.py`, owner
   `naas_abi_core.agent_session`, job `sandbox_policy_reconcile`, trigger
-  `Every(reconcile_seconds)`, timeout 10 minutes) checks each live sandbox
+  `Every(reconcile_seconds)`, timeout 10 minutes) first puts right what the
+  backend keeps besides the policies (`SandboxPolicyWriter.refresh_backend`:
+  OpenShell's provider profiles, with their present hosts; a failure is
+  logged and stops no policy write). Then it checks each live sandbox
   and writes the ones whose policy hash is not the composed one (a write
   that a save missed, a sandbox that was down). Its result counts
-  `checked`, `repaired` and `failed`. Then it forgets the recorded write
+  `checked`, `repaired` and `failed`, and in `backend_failed` the parts of the
+  backend that were not put right (the workspaces that keep old profiles); the
+  job's log line has them all. Then it forgets the recorded write
   failures of the sandboxes that are gone (`forget_failures`). It runs on
   the engine that owns the service, and not with `writer: none`, nor when
   the writer found no backend at the wiring. In NATS mode the job host runs
@@ -1280,11 +1285,20 @@ ABI keeps one `AccessRequest` for each sandbox and chunk.
    event closes the card.
 
 **One connection.** `ApproveDraftChunk` adds the chunk's whole proposed
-rule, and the floor checks one host, one port and one binary. So the floor
-refuses a chunk whose rule names more than one endpoint, more than one port
-(`port` and `ports` together), more than one binary, another binary than
-the one that tried, or addresses (`allowed_ips`, other than the public
-addresses alone): `DraftChunk.too_wide` gives the reason
+rule, and a person sees one host, one port, one binary, the protocol and the
+access. So the floor refuses a chunk whose rule names more than one endpoint,
+more than one port (`port` and `ports` together), more than one binary,
+another binary than the one that tried (or none), addresses (`allowed_ips`,
+other than the public addresses alone), or no port (0: it is never shown as
+443). It also refuses **any other field that is set** on the rule, its binary
+or its endpoint: the credential fields (binding, rewrite in a request body or
+a websocket, signing, uninspected), TLS, the allow and deny rules, the path,
+MCP, GraphQL and JSON-RPC, a REST rule that does not enforce or has no access
+preset, a protocol other than REST or plain TCP, and a field that a later
+gateway adds (unknown to ABI's version of its messages), on the chunk too. The list is what is
+shown, not what is forbidden: `test_each_field_of_an_endpoint_is_shown_or_refused`
+fails when a new version of the messages has a field that no one decided on.
+`DraftChunk.too_wide` gives the reason
 (`OpenShellSandboxPolicyWriter.too_wide`). Before `ApproveDraftChunk`, the
 OpenShell writer limits the chunk's rule to the public addresses
 (`EditDraftChunk`, `allowed_ips` = `PUBLIC_ADDRESSES`), reads its new review
@@ -1299,7 +1313,11 @@ agent in the sandbox proposes through the gateway's policy advisor
 (`agent_policy_proposals_enabled`, off by default) can name more: do not
 turn the advisor on for a gateway that ABI manages. An approval checks the
 chunk that it reads again before `ApproveDraftChunk`: such a rule is a 422,
-and the request stays pending (reject it).
+and the request stays pending (reject it). The same when the chunk now asks
+for another host, port, process, protocol or access than the stored request
+(`AccessRequest.asks_for`). A chunk that is still pending after its approval
+(the sandbox did not take it) is approved again only when both checks hold;
+else it is rejected with a text for the sandbox ("ask again").
 
 **States.** `pending` (shown, waiting), `approved`, `rejected`, `refused`
 (the floor: never shown), `closed` (the session or the sandbox ended, or the
@@ -1512,8 +1530,17 @@ codec, `SandboxAuditReceiver.py` the receiver; Nexus serves it). Off unless
 `POST <path>/v1/logs` (`agent_sessions__primary_adapter__OTLP.py`, a pure
 ASGI layer outside the user API: no sign-in, no `http.request` event, no
 CORS). The agent sessions' service must be in the Nexus process's engine
-(with the coding environment, as the sandbox policy writer needs): a NATS
-client of another engine has no receiver, and the path stays a 404.
+(with the coding environment, as the sandbox policy writer needs). That is so
+in NATS mode too, when one process runs the engine and the API
+(`process_mode: all`): the receiver then reads its token and writes the
+activity log through that engine's own NATS services. An API apart from the
+engine (`process_mode: api`) has a NATS client and no receiver, and does not
+start with agent sessions and `offer_check`.
+**A 404 on the path** means that no receiver is configured there: the gateway
+then loses its records. ABI logs it: a warning when the service starts with
+sandboxes and no `ocsf_receiver`, and one, at most each hour for each path,
+when a log export comes that no receiver takes (it names the setting, or the receiver's
+own path).
 
 - OTLP/HTTP in binary protobuf only (`application/x-protobuf`;
   OpenShell 0.1.10 has no HTTP/JSON), gzip or no encoding. The answer is an

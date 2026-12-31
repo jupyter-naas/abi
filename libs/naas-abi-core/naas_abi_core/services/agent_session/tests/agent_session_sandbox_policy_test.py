@@ -529,13 +529,14 @@ def test_the_reconcile_repairs_an_old_hash(world):
     world.writer.add("w1.a", Placement("org-1", "ws-1"), policy_hash="old")
     world.writer.add("w2.b", Placement("org-1", "ws-2"))
     first = world.service.reconcile_sandbox_policies()
-    assert first == {"checked": 2, "repaired": 2, "failed": 0}
+    assert first == {"checked": 2, "repaired": 2, "failed": 0, "backend_failed": 0}
     composed = world.writer.policies["w1.a"]
     assert world.writer.sandboxes["w1.a"].policy_hash == composed.hash
     assert world.service.reconcile_sandbox_policies() == {
         "checked": 2,
         "repaired": 0,
         "failed": 0,
+        "backend_failed": 0,
     }
     # A document the sandboxes missed (a write when they were down).
     world.store.put(
@@ -573,6 +574,38 @@ def test_without_a_job_host_a_thread_runs_the_reconcile(world):
     assert not reconcile.running
 
 
+def test_the_reconcile_tells_what_the_backend_did_not_take(world, monkeypatch):
+    """The parts of the backend that keep old settings (OpenShell's provider
+    profiles) are in the job's result and in its log line, and stop no write."""
+    from naas_abi_core.services.agent_session.AgentSessionJobs import AgentSessionJobs
+
+    class Context:
+        lines: list[str] = []
+
+        def log(self, line: str) -> None:
+            self.lines.append(line)
+
+    def broken() -> int:
+        raise RuntimeError("the gateway is down")
+
+    world.writer.add("w1.a", Placement("org-1", "ws-1"), policy_hash="old")
+    jobs, context = AgentSessionJobs(world.service, 300), Context()
+    monkeypatch.setattr(world.writer, "refresh_backend", lambda: 2)
+    counts = jobs.reconcile(context)
+    assert counts == {"checked": 1, "repaired": 1, "failed": 0, "backend_failed": 2}
+    # Nothing else to say: the failure alone has its line.
+    assert jobs.reconcile(context)["repaired"] == 0
+    monkeypatch.setattr(world.writer, "refresh_backend", broken)
+    assert jobs.reconcile(context)["backend_failed"] == 1
+    first, second, third = context.lines
+    assert "1 repaired" in first and "2 parts of the sandbox backend" in first
+    assert "0 repaired" in second and "2 parts of the sandbox backend" in second
+    assert "1 parts of the sandbox backend" in third
+    monkeypatch.setattr(world.writer, "refresh_backend", lambda: 0)
+    jobs.reconcile(context)
+    assert len(context.lines) == 3
+
+
 def test_a_failed_reconcile_run_does_not_stop_the_thread(world, monkeypatch):
     from naas_abi_core.services.agent_session.AgentSessionJobs import (
         InProcessReconcile,
@@ -584,7 +617,7 @@ def test_a_failed_reconcile_run_does_not_stop_the_thread(world, monkeypatch):
         calls.append("run")
         if len(calls) == 1:
             raise RuntimeError("the gateway is down")
-        return {"checked": 0, "repaired": 0, "failed": 0}
+        return {"checked": 0, "repaired": 0, "failed": 0, "backend_failed": 0}
 
     monkeypatch.setattr(world.service, "reconcile_sandbox_policies", reconcile)
     thread = InProcessReconcile(world.service, 0.02)

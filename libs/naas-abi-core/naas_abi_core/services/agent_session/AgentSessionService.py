@@ -704,6 +704,11 @@ class AgentSessionService(ServiceBase, AgentSessions):
         if self.sandbox_audit is not None and services.secret_available():
             # The receiver's bearer token: a secret, read by its name as the engine.
             self.sandbox_audit.use_secrets(self._engine_secret)
+        if self.sandbox_audit is None and self.sandboxes is not None:
+            logger.warning(
+                "agent_session: the decisions of the sandboxes' gateway are not in "
+                "the activity log: services.agent_session.ocsf_receiver is not set"
+            )
         if (
             self.sandboxes is not None
             and self.mcp_url

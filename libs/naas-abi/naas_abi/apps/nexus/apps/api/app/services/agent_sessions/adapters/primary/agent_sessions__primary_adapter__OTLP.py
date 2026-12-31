@@ -12,7 +12,9 @@ its whole body is sent gets no answer, and nothing of the body is used. An
 unexpected error is answered 503 (a ``google.rpc.Status``), so the exporter
 sends the batch again. Any other request, and every request when no
 receiver is configured, goes on to Nexus unchanged (an unknown path stays a
-404).
+404). A log export that no receiver takes is logged, once an hour: the
+sandboxes' decisions are lost until the configuration is right. Each path has
+its own hour, so a stranger's call to another path hides nothing.
 
 The work (the token, the records, the store, the activity log) is
 ``naas_abi_core``'s ``SandboxAuditReceiver``, run in a worker thread.
@@ -21,11 +23,13 @@ The work (the token, the records, the store, the activity log) is
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Callable
 from typing import Any
 
 from naas_abi_core import logger
 from naas_abi_core.services.agent_session.sandbox_audit.SandboxAuditReceiver import (
+    PROTOBUF,
     Answer,
     SandboxAuditReceiver,
     too_large,
@@ -49,6 +53,15 @@ def engine_receiver() -> SandboxAuditReceiver | None:
     except Exception:  # noqa: BLE001 - no engine here: no receiver
         return None
     return found if isinstance(found, SandboxAuditReceiver) else None
+
+
+#: How often a log export that no receiver takes is logged, for each path.
+MISSED_SECONDS = 3600.0
+#: How many paths other than the default one are logged in that time. Anyone
+#: can call any path: past this, only the default path is still logged.
+MISSED_PATHS = 16
+#: The path of a receiver with the default settings: it always has its place.
+DEFAULT_LOGS_PATH = "/otlp/openshell/v1/logs"
 
 
 async def _answer(send: Send, status: int, body: bytes, content_type: str, **headers: str) -> None:
@@ -84,6 +97,7 @@ class OcsfReceiverMiddleware:
     ) -> None:
         self.app = app
         self._receiver_of = receiver_of
+        self._missed_at: dict[str, float] = {}  # by path, cut to 120 characters
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -91,6 +105,7 @@ class OcsfReceiverMiddleware:
             return
         receiver = self._receiver_of()
         if receiver is None or scope.get("path", "") != receiver.logs_path:
+            self._missed(scope, receiver)
             await self.app(scope, receive, send)
             return
         if scope.get("method") != "POST":
@@ -123,6 +138,37 @@ class OcsfReceiverMiddleware:
             )
             answer = unavailable()
         await _send(send, answer)
+
+    def _missed(self, scope: Scope, receiver: SandboxAuditReceiver | None) -> None:
+        """Log an OTLP log export that this API does not take, and why."""
+        path = scope.get("path", "")
+        if scope.get("method") != "POST" or not path.endswith("/v1/logs"):
+            return
+        kind = Headers(scope=scope).get("content-type", "").split(";", 1)[0].strip().lower()
+        if kind != PROTOBUF or not self._first_miss(path[:120]):
+            return
+        if receiver is None:
+            why = (
+                "this API has no receiver. Set services.agent_session.ocsf_receiver, on the "
+                "engine that this API runs in"
+            )
+        else:
+            why = f"the receiver is at {receiver.logs_path}"
+        logger.warning(
+            f"agent_session: a log export came to {path[:120]!r} and is not recorded: {why}"
+        )
+
+    def _first_miss(self, path: str) -> bool:
+        """Whether an export to ``path`` is to be logged now."""
+        now = time.monotonic()
+        self._missed_at = {p: at for p, at in self._missed_at.items() if now - at < MISSED_SECONDS}
+        if path in self._missed_at:
+            return False
+        others = len(self._missed_at.keys() - {DEFAULT_LOGS_PATH})
+        if path != DEFAULT_LOGS_PATH and others >= MISSED_PATHS:
+            return False
+        self._missed_at[path] = now
+        return True
 
     @staticmethod
     async def _body(receive: Receive, headers: Headers, limit: int) -> bytes | _Gone | None:

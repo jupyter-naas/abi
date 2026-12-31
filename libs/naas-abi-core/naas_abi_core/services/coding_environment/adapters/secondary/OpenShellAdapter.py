@@ -1046,6 +1046,16 @@ class OpenShellAdapter(ISandboxAdapter):
         self, *, workspace_id: str, params: dict[str, str] | None = None
     ) -> WorkspaceStatus:
         workspace, sandbox = self._parse(workspace_id)
+        try:
+            with _ported():
+                self._client.import_profiles(workspace, self._profiles)
+        except CodingEnvironmentError as exc:
+            # The sandbox starts all the same: its files and its other hosts
+            # do not need the profile. A grant of it or a new sandbox is refused.
+            logger.warning(
+                f"coding_environment: {workspace_id} starts with the provider "
+                f"profiles that the gateway holds: {exc}"
+            )
         with _ported():
             self._client.start_sandbox(workspace, sandbox)
         return self.get_status(workspace_id=workspace_id)
@@ -1262,18 +1272,37 @@ class OpenShellAdapter(ISandboxAdapter):
             self._client.detach(workspace, sandbox, provider)
 
     def _provider_profile(self, workspace: str, profile: str) -> Any:
-        """A provider profile of the workspace. One of ABI's that it does not
-        hold yet (the MCP endpoint's, set after the workspace was made) is
-        imported first."""
-        try:
-            with _ported():
-                return self._client.provider_profile(workspace, profile)
-        except WorkspaceNotFoundError:
-            if not any(p.get("id") == profile for p in self._profiles):
-                raise
+        """A provider profile of the workspace. One of ABI's is put right
+        first: the workspace can hold an old one, or none (the MCP endpoint's,
+        set after the workspace was made; a restored gateway). Only this one:
+        a refusal of another profile stops no grant."""
         with _ported():
-            self._client.import_profiles(workspace, self._profiles)
+            self._client.import_profiles(
+                workspace, [p for p in self._profiles if p.get("id") == profile]
+            )
             return self._client.provider_profile(workspace, profile)
+
+    def refresh_profiles(self) -> int:
+        """ABI's provider profiles in each of ABI's workspaces on the gateway:
+        each one is read at each run, and written when it is not ABI's present
+        one (a host name of the forge or of ABI's API that changed, another
+        writer, a restored gateway). So the sandboxes that run get the new
+        ones with no start and no grant. The number of workspaces that did not
+        take them: the next run tries again."""
+        profiles, failed = self._profiles, 0
+        with _ported():
+            workspaces = self._client.workspaces(f"{LABEL_MANAGED}=true")
+        for workspace in workspaces:
+            try:
+                with _ported():
+                    self._client.import_profiles(workspace, profiles)
+            except Exception as exc:  # noqa: BLE001 - the next workspace goes on
+                failed += 1
+                logger.warning(
+                    f"coding_environment: the provider profiles of workspace "
+                    f"{workspace} are not ABI's present ones: {exc}"
+                )
+        return failed
 
     def _grant(self, workspace: str, sandbox: str, provider: str) -> Any:
         """A credential grant of the sandbox (``grant_credential``'s provider),
