@@ -9,7 +9,9 @@ from naas_abi_core.services.work.protection.adapters.secondary.in_memory_landing
 )
 from naas_abi_core.services.work.protection.domain.models import (
     BranchNotThere,
+    LandingBranch,
     LandingBranchChanged,
+    ProjectProtection,
     ProtectionFailed,
 )
 from naas_abi_core.services.work.protection.domain.service import (
@@ -64,6 +66,14 @@ class World:
             self.records, self.forge, self.places, lambda: self.now
         )
 
+    async def problems(self) -> dict[int, str]:
+        states = await self.branches.states()
+        return {project: s.problem for project, s in states.items() if s.problem}
+
+    async def protected(self) -> set[int]:
+        states = await self.branches.states()
+        return {project for project, s in states.items() if s.protected}
+
     async def names(self) -> list[tuple[int, str, str | None]]:
         return [
             (r.project_id, r.repository, r.branch) for r in await self.records.all()
@@ -83,7 +93,7 @@ async def test_a_project_that_gets_a_repository_gets_its_branch_protected(world)
     assert world.forge.asked == [("acme/web", "trunk")]
     [record] = await world.records.all()
     assert (record.branch, record.protected_at, record.error) == ("trunk", T0, "")
-    assert await world.branches.problems() == {}
+    assert await world.problems() == {}
 
 
 async def test_a_project_with_no_branch_named_lands_on_the_forge_s_default_one(world):
@@ -155,14 +165,41 @@ async def test_a_refusal_is_said_on_the_project_and_tried_again(world):
     world.forge.refusal = ProtectionFailed("Upgrade to GitHub Pro.")
     world.branches.projects_changed()
     await world.branches.settled()
-    assert await world.branches.problems() == {
+    assert await world.problems() == {
         1: "main in acme/web is not protected on the forge, so a person who may write to the repository can push to "
         "it there: Upgrade to GitHub Pro."
     }
 
     world.forge.refusal = None
     assert await world.branches.retry() == 1
-    assert await world.branches.problems() == {}
+    assert await world.problems() == {}
+
+
+async def test_a_project_is_protected_only_after_the_forge_took_it(world):
+    """Before the first answer it is neither protected nor refused; the answers for an earlier repository, or for
+    another branch, say nothing of the present one."""
+    unknown = {1: ProjectProtection()}
+    world.places.named = {1: ("acme/web", "main"), 2: (None, None)}
+    assert await world.branches.states() == unknown
+    await world.records.save(LandingBranch(1, "acme/web", "main", branch="main"))
+    assert await world.branches.states() == unknown
+
+    await world.branches.retry()
+    assert await world.branches.states() == {1: ProjectProtection(protected=True)}
+
+    world.places.named[1] = ("acme/web", None)
+    assert await world.branches.states() == unknown
+    world.places.named[1] = ("acme/api", "main")
+    assert await world.branches.states() == unknown
+
+    world.forge.refusal = ProtectionFailed("no")
+    world.branches.projects_changed()
+    await world.branches.settled()
+    assert await world.protected() == set()
+    assert set(await world.problems()) == {1}
+    # The refusal of a repository the project no longer names is not the new one's.
+    world.places.named[1] = ("acme/web", "main")
+    assert await world.branches.states() == unknown
 
 
 async def test_an_error_nobody_expected_is_said_and_its_words_are_not_shown(world):
@@ -170,7 +207,7 @@ async def test_an_error_nobody_expected_is_said_and_its_words_are_not_shown(worl
     world.forge.refusal = RuntimeError("internal: 10.0.0.1")
     world.branches.projects_changed()
     await world.branches.settled()
-    problem = (await world.branches.problems())[1]
+    problem = (await world.problems())[1]
     assert problem.startswith("the default branch in acme/web is not protected")
     assert problem.endswith(UNKNOWN)
     # Which branch it is is not known: `source_control` takes each one as the one.
@@ -269,7 +306,7 @@ async def test_a_step_the_store_failed_is_said_and_done_at_the_next_sweep(
         await world.branches.settled()
     assert world.forge.asked == []
 
-    said = await world.branches.problems()
+    said = await world.problems()
     assert said[1] == MISSED.format(repository="acme/web")
     # A step of one project says nothing of the others; one with no repository lands nowhere.
     assert set(said) == ({1} if step == "lands_on" else {1, 3})
@@ -277,7 +314,7 @@ async def test_a_step_the_store_failed_is_said_and_done_at_the_next_sweep(
     await one_sweep(world)
     asked = [("acme/a", "x"), ("acme/web", "main"), ("acme/web", "release")]
     assert sorted(world.forge.asked) == asked
-    assert await world.branches.problems() == {}
+    assert await world.problems() == {}
     await one_sweep(world)
     assert len(world.forge.asked) == 3  # nothing left to do
 
@@ -293,10 +330,10 @@ async def test_a_sweep_that_fails_too_is_tried_again(world, monkeypatch):
         world.branches.projects_changed()
         await world.branches.settled()
         await one_sweep(world)
-    assert 1 in await world.branches.problems()
+    assert 1 in await world.problems()
     await one_sweep(world)
     assert world.forge.asked == [("acme/web", "main")]
-    assert await world.branches.problems() == {}
+    assert await world.problems() == {}
 
 
 async def test_an_answer_of_the_forge_that_is_not_stored_is_asked_again(
@@ -315,10 +352,10 @@ async def test_an_answer_of_the_forge_that_is_not_stored_is_asked_again(
         world.branches.projects_changed()
         await world.branches.settled()
     assert len(world.forge.asked) == 2  # the other project has its protection
-    assert set(await world.branches.problems()) == {1}
+    assert set(await world.problems()) == {1}
     await one_sweep(world)
     assert world.forge.asked[2:] == [("acme/web", "main")]
-    assert await world.branches.problems() == {}
+    assert await world.problems() == {}
 
 
 @pytest.mark.parametrize("broken", ["records.save", "places.projects"])
@@ -343,16 +380,16 @@ async def test_what_a_start_missed_is_asked_again_though_it_was_checked_just_bef
         await world.branches.settled()
         await one_sweep(world)
     if name == "save":
-        assert set(await world.branches.problems()) == {1, 2}
+        assert set(await world.problems()) == {1, 2}
     await one_sweep(world)
-    said = await world.branches.problems()
+    said = await world.problems()
     assert set(said) == {1, 2}
     assert said[1].startswith("main in acme/web is not protected on the forge")
     assert MISSED.format(repository="acme/web") not in said[1]
 
     world.forge.refusal = None
     await one_sweep(world)
-    assert await world.branches.problems() == {}
+    assert await world.problems() == {}
     world.forge.asked.clear()
     await one_sweep(world)
     assert world.forge.asked == []
@@ -376,11 +413,11 @@ async def test_a_sweep_asks_again_only_for_the_project_a_step_failed_for(
     monkeypatch.setattr(world.records, "save", changed)
     world.branches.lands_on(1, "release")
     await world.branches.settled()
-    assert set(await world.branches.problems()) == {1}
+    assert set(await world.problems()) == {1}
     world.places.chosen = {1: ["release"]}
     await one_sweep(world)
     assert world.forge.asked == [("acme/web", "main"), ("acme/web", "release")]
-    assert await world.branches.problems() == {}
+    assert await world.problems() == {}
 
 
 async def test_a_branch_that_is_not_there_yet_says_so_and_is_protected_when_it_comes(
@@ -390,7 +427,7 @@ async def test_a_branch_that_is_not_there_yet_says_so_and_is_protected_when_it_c
     world.forge.refusal = BranchNotThere("Branch release/2 is not in acme/web")
     world.branches.projects_changed()
     await world.branches.settled()
-    assert await world.branches.problems() == {
+    assert await world.problems() == {
         1: NOT_THERE.format(branch="release/2", repository="acme/web")
     }
     # A write there through the platform needs the right to merge from now on.
@@ -398,7 +435,7 @@ async def test_a_branch_that_is_not_there_yet_says_so_and_is_protected_when_it_c
 
     world.forge.refusal = None
     await one_sweep(world)
-    assert await world.branches.problems() == {}
+    assert await world.problems() == {}
 
 
 async def test_a_project_that_gets_its_repository_after_a_task_chose_a_branch(world):

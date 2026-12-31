@@ -11,7 +11,7 @@ gives each one that protection:
   protection somebody changed on the forge comes back.
 
 A step that fails before its records, or the forge's answers, are stored leaves nothing to try again. So it is kept
-(`_missed`), each project it is about says so (`problems`), and the next sweep reads the projects and their tasks again and
+(`_missed`), each project it is about says so (`states`), and the next sweep reads the projects and their tasks again and
 asks the forge for each branch of those projects, until each answer is stored. A sweep reads them again each `CHECK_EVERY`
 too, whatever was missed.
 
@@ -36,6 +36,7 @@ from naas_abi_core.services.work.protection.domain.models import (
     BranchNotThere,
     LandingBranch,
     LandingBranchChanged,
+    ProjectProtection,
     ProtectionFailed,
 )
 from naas_abi_core.services.work.protection.ports import (
@@ -103,19 +104,34 @@ class LandingBranches:
 
     # Reads
 
-    async def problems(self) -> dict[int, str]:
-        """By project, why a branch its tasks land on is not protected, or may not be; a project not named has each one
-        protected, or waits for its first try."""
-        found: dict[int, list[str]] = {}
+    async def states(self) -> dict[int, ProjectProtection]:
+        """By project that names a repository, whether the branches its tasks land on are protected. The records follow
+        a project's change in the background: one of an earlier repository says nothing, and a default branch with no
+        record yet, or no answer, is not protected yet."""
+        records: dict[int, list[LandingBranch]] = {}
         for record in sorted(await self._records.all(), key=lambda r: r.chosen or ""):
-            if record.error:
-                found.setdefault(record.project_id, []).append(record.error)
-        if self._missed:
-            for project_id, (repository, _) in (await self._places.projects()).items():
-                if repository and self._missed & {project_id, None}:
-                    said = MISSED.format(repository=repository)
-                    found.setdefault(project_id, []).append(said)
-        return {project: " ".join(errors) for project, errors in found.items()}
+            records.setdefault(record.project_id, []).append(record)
+        found: dict[int, ProjectProtection] = {}
+        for project_id, (repository, default) in (
+            await self._places.projects()
+        ).items():
+            if repository is None:
+                continue
+            own = [
+                r
+                for r in records.get(project_id, ())
+                if r.repository.lower() == repository.lower()
+            ]
+            said = [r.error for r in own if r.error]
+            if self._missed & {project_id, None}:
+                said.append(MISSED.format(repository=repository))
+            found[project_id] = ProjectProtection(
+                protected=not said
+                and any(r.chosen == default for r in own)
+                and all(r.protected_at is not None for r in own),
+                problem=" ".join(said) or None,
+            )
+        return found
 
     # Work
 

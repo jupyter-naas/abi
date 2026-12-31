@@ -1,4 +1,4 @@
-/* The projects page: one row for each project (name, workflow, Rename). The page frame
+/* The projects page: one row for each project (name, repository, workflow, Settings). The page frame
    (.work-page) is in ../work.css. */
 
 .work-projects-list {
@@ -55,6 +55,26 @@
   white-space: nowrap;
 }
 
+.work-projects-repository {
+  display: flex;
+  flex: 0 1 240px;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground-hex);
+}
+
+.work-projects-repository > svg {
+  flex-shrink: 0;
+}
+
+.work-projects-repository-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .work-projects-workflow {
   display: flex;
   flex-shrink: 0;
@@ -90,6 +110,10 @@
   .work-projects-name {
     flex-basis: 100%;
     min-height: 44px;
+  }
+
+  .work-projects-repository {
+    flex-basis: 100%;
   }
 
   .work-projects-workflow {

@@ -56,6 +56,7 @@ export function fakeProject(id: number, extra: Partial<Project> = {}): Project {
     pull_requests: false,
     issues: false,
     default_branch: null,
+    repository: null,
     version: 1,
     allowed: [],
     ...extra,

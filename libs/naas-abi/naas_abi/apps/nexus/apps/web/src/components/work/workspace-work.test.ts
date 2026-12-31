@@ -33,6 +33,7 @@ const PROJECT: Project = {
   pull_requests: false,
   issues: false,
   default_branch: null,
+  repository: null,
   version: 1,
   allowed: [],
 };

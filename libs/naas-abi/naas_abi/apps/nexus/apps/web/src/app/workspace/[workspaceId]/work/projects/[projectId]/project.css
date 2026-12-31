@@ -1,0 +1,194 @@
+/* A project's settings: the form at the start, "Ready to land" in a sheet beside it; on a phone,
+   under it. The page frame (.work-page) is in ../../work.css. */
+
+.work-project-gone {
+  margin: auto;
+}
+
+.work-project-crumb {
+  font-weight: var(--font-weight-normal);
+  color: var(--muted-foreground-hex);
+  text-decoration: none;
+}
+
+.work-project-crumb:hover {
+  text-decoration: underline;
+}
+
+.work-project-crumb-sign {
+  display: inline;
+  margin-inline: var(--space-1);
+  color: var(--muted-foreground-hex);
+}
+
+.work-project-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.work-project-form {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-6);
+  min-width: 0;
+  overflow-y: auto;
+  padding: var(--space-3) var(--space-6) var(--space-6);
+}
+
+.work-project-form > * {
+  flex-shrink: 0;
+  width: 100%;
+  max-width: 720px;
+}
+
+.work-project-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.work-project-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-3);
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--border-hex);
+}
+
+.work-project-section-head h3,
+.work-project-ready-head h3 {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--foreground-hex);
+}
+
+.work-project-section-head p,
+.work-project-value-hint,
+.work-project-check p {
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground-hex);
+}
+
+.work-project-check {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+
+.work-project-value {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  font-size: var(--font-size-sm);
+}
+
+.work-project-value dt {
+  font-weight: var(--font-weight-medium);
+  color: var(--foreground-hex);
+}
+
+.work-project-value dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.work-project-text {
+  max-height: 320px;
+  padding: var(--space-2) var(--space-3);
+  overflow: auto;
+  border: 1px solid var(--border-hex);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.work-project-code {
+  margin: 0;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--font-size-xs);
+}
+
+.work-project-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  font-size: var(--font-size-sm);
+  color: var(--foreground-hex);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+
+.work-project-link > svg {
+  flex-shrink: 0;
+}
+
+.work-project-ready {
+  max-height: calc(100% - 2 * var(--space-3));
+}
+
+.work-project-ready-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border-hex);
+}
+
+.work-project-ready ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+  margin: 0;
+  padding: var(--space-4);
+  overflow-y: auto;
+  list-style: none;
+}
+
+.work-project-ready li {
+  display: flex;
+  gap: var(--space-2);
+  font-size: var(--font-size-sm);
+}
+
+.work-project-ready li > svg {
+  margin-top: 2px;
+}
+
+.work-project-ready-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.work-project-ready li[data-ready-state='waits'] .work-project-ready-text,
+.work-project-ready li[data-ready-state='loading'] .work-project-ready-text,
+.work-project-ready li[data-ready-state='unknown'] .work-project-ready-text {
+  color: var(--muted-foreground-hex);
+}
+
+/* `MEDIA.mobile` (src/lib/breakpoints.ts): the phone either way up, as the sheet's `phone:`. */
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  .work-project-body {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  .work-project-form {
+    flex: none;
+    overflow: visible;
+    padding: var(--space-2) var(--space-4) var(--space-4);
+  }
+
+  .work-project-ready {
+    flex: none;
+    max-height: none;
+  }
+}

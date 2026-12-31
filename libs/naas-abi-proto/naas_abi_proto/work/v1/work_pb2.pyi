@@ -23,7 +23,7 @@ class BusyDetail(_message.Message):
     def __init__(self, task_id: _Optional[int] = ...) -> None: ...
 
 class Project(_message.Message):
-    __slots__ = ("id", "workspace_id", "name", "instructions", "setup", "use_workspace", "use_organisation", "workflow_id", "pull_requests", "issues", "default_branch", "version", "repository", "unprotected")
+    __slots__ = ("id", "workspace_id", "name", "instructions", "setup", "use_workspace", "use_organisation", "workflow_id", "pull_requests", "issues", "default_branch", "version", "repository", "unprotected", "protected")
     ID_FIELD_NUMBER: _ClassVar[int]
     WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
@@ -38,6 +38,7 @@ class Project(_message.Message):
     VERSION_FIELD_NUMBER: _ClassVar[int]
     REPOSITORY_FIELD_NUMBER: _ClassVar[int]
     UNPROTECTED_FIELD_NUMBER: _ClassVar[int]
+    PROTECTED_FIELD_NUMBER: _ClassVar[int]
     id: int
     workspace_id: str
     name: str
@@ -52,7 +53,8 @@ class Project(_message.Message):
     version: int
     repository: str
     unprotected: str
-    def __init__(self, id: _Optional[int] = ..., workspace_id: _Optional[str] = ..., name: _Optional[str] = ..., instructions: _Optional[str] = ..., setup: _Optional[str] = ..., use_workspace: bool = ..., use_organisation: bool = ..., workflow_id: _Optional[int] = ..., pull_requests: bool = ..., issues: bool = ..., default_branch: _Optional[str] = ..., version: _Optional[int] = ..., repository: _Optional[str] = ..., unprotected: _Optional[str] = ...) -> None: ...
+    protected: bool
+    def __init__(self, id: _Optional[int] = ..., workspace_id: _Optional[str] = ..., name: _Optional[str] = ..., instructions: _Optional[str] = ..., setup: _Optional[str] = ..., use_workspace: bool = ..., use_organisation: bool = ..., workflow_id: _Optional[int] = ..., pull_requests: bool = ..., issues: bool = ..., default_branch: _Optional[str] = ..., version: _Optional[int] = ..., repository: _Optional[str] = ..., unprotected: _Optional[str] = ..., protected: bool = ...) -> None: ...
 
 class NewProject(_message.Message):
     __slots__ = ("name", "instructions", "setup", "use_workspace", "use_organisation", "pull_requests", "default_branch", "repository")
