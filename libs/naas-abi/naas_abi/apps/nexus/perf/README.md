@@ -201,14 +201,17 @@ export NEXUS_PERF_CODE_SOURCE=dir:/path/to/project/storage/email NEXUS_PERF_ALLO
 
 uv run work_perf.py all                    # sign in, seed, load, saves, report
 uv run work_perf.py all --saves-every 10   # and one more part: an admin saves during the load
-uv run work_perf.py load --seconds 60      # the people and the agents again (or: seed, saves)
+uv run work_perf.py load --seconds 60      # a short look: the people and the agents again (or: seed, saves)
 uv run work_perf.py load --agents 0        # with no agent
 uv run work_perf.py load --think 5-15      # the same people, in a great hurry
 uv run work_perf.py clean                  # close the agents' sessions
 ```
 
-A second run finds what the first one made. The exit status is 0 when each target is met, 1
-when one is not, 2 when the run could not be made.
+A second run finds what the first one made. Each kind of call of a target has its own result, with
+its number of calls: a quick kind does not hide a slow one. The exit status is 0 when each one is
+met by everybody to the end, 1 when one is not or **has no call** (nothing was measured), 2 when
+the run could not be made. Use enough time: under about 20 calls of a kind, its 95 % is its
+slowest call. The parts with the people take 5 minutes each (`seconds`).
 
 **What it does** (`scenario.work.json` has the numbers):
 
@@ -224,7 +227,8 @@ when one is not, 2 when the run could not be made.
   called. It says the time of each call (`FAKE_ACP_TIMES=1`).
 - **Each round of saves** takes a feature back and offers it again at the workspace, the
   organization and the platform, changes the policy "Member access" and puts it back, then
-  makes a small policy and gives it to a person.
+  makes a small policy and gives it to a person. What it changed is put back, also when a save
+  has no answer.
 
 **What the stack needs:**
 

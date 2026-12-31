@@ -17,7 +17,7 @@
     "done": 55
   },
   "store": { "containers": 24, "policies": 76, "attachments": 150 },
-  "seconds": 60,
+  "seconds": 300,
   "ramp_up": 5,
   "think": [20, 60],
   "actions": { "open_task": 40, "move": 30, "note": 20, "open_board": 10 },

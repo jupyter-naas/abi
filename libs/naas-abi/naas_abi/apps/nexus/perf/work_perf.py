@@ -47,6 +47,7 @@ BOARD_READ_DELAY = 0.25
 # A service that starts after the API: how long a read of the setup waits for it, in seconds.
 READY_WITHIN = 180.0
 READY_PAUSE = 2.0
+SAVED = "Perf save"  # the policy that a save makes, and removes
 # The documents of a change that a card shows (their id starts with the task's).
 TASK_DOCUMENTS = frozenset(
     {
@@ -436,7 +437,8 @@ async def seed(
     scenario: dict[str, Any],
     sessions: Callable[[list[str]], Awaitable[dict[str, perf.Session]]],
 ) -> Place:
-    """What the test needs, made where it is missing: a second seed makes nothing."""
+    """What the test needs, made where it is missing. The offers are saved each time: a seed that stopped may have made
+    the workspace alone."""
     address = env("NEXUS_PERF_ADMIN")
     if not address:
         raise PerfError(
@@ -455,17 +457,17 @@ async def seed(
                     "The admin sees no workspace: the stack needs an organization"
                 )
             organization = str(first[0]["organization_id"])
-            await offer(admin, f"/api/organizations/{organization}", FEATURES)
             made = await admin.ask(
                 "POST", "/api/workspaces", {**spec, "organization_id": organization}
             )
             say(f"workspace {spec['slug']} made")
-            await offer(
-                admin,
-                f"/api/workspaces/{made['id']}",
-                [*FEATURES, scenario["save_feature"]],
-            )
             place = Place(str(made["id"]), organization, [], {}, {})
+        await offer(admin, f"/api/organizations/{place.organization}", FEATURES)
+        await offer(
+            admin,
+            f"/api/workspaces/{place.workspace}",
+            [*FEATURES, scenario["save_feature"]],
+        )
         members = {
             str(m.get("email") or "").lower()
             for m in items_of(
@@ -798,10 +800,9 @@ class LiveAgent:
         task: int,
         scenario: dict[str, Any],
         rng: random.Random,
-        stop: asyncio.Event,
     ) -> None:
         self.admin, self.number, self.task = admin, number, task
-        self.scenario, self.rng, self.stop = scenario, rng, stop
+        self.scenario, self.rng = scenario, rng
         self.session = ""
         self.seq = 0
 
@@ -844,11 +845,18 @@ class LiveAgent:
         )
         return max(runs, key=lambda r: r["started_at"]) if runs else None
 
-    async def events(self) -> list[dict[str, Any]]:
-        page = await self.admin.ask(
-            "GET",
-            f"/api/agent-sessions/{self.session}/events?limit=500&after_seq={self.seq}",
+    async def events(self, measured: bool = False) -> list[dict[str, Any]]:
+        """What it said since the last read. ``measured``: a read that fails is an error of the run, not its end: the
+        next one starts where this one did."""
+        path = (
+            f"/api/agent-sessions/{self.session}/events?limit=500&after_seq={self.seq}"
         )
+        if measured:
+            status, page = await self.admin.timed("agent.events", "GET", path)
+            if status != 200:
+                return []
+        else:
+            page = await self.admin.ask("GET", path)
         found = items_of(page)
         if found:
             self.seq = int(found[-1]["seq"])
@@ -859,9 +867,9 @@ class LiveAgent:
             pass
         return self.seq
 
-    async def run(self) -> None:
+    async def run(self, stop: asyncio.Event) -> None:
         text = calls_text(self.scenario["agent_calls"])
-        while not self.stop.is_set():
+        while not stop.is_set():
             status, _ = await self.admin.timed(
                 "agent.prompt",
                 "POST",
@@ -873,14 +881,14 @@ class LiveAgent:
             end = time.monotonic() + 60
             while len(answers) < wanted and time.monotonic() < end:
                 await asyncio.sleep(0.5)
-                answers += tool_answers(await self.events())
+                answers += tool_answers(await self.events(measured=True))
             for tool, failed, ms in answers:
                 self.admin.record.add(f"mcp.{tool}", 500 if failed else 200, ms)
             for _ in range(wanted - len(answers)):
                 self.admin.record.add("mcp.no_answer", 0, 60_000, error="NoAnswer")
             try:
                 await asyncio.wait_for(
-                    self.stop.wait(), self.rng.uniform(*self.scenario["agent_pause"])
+                    stop.wait(), self.rng.uniform(*self.scenario["agent_pause"])
                 )
             except TimeoutError:
                 pass
@@ -897,8 +905,14 @@ def with_more(document: dict[str, Any]) -> dict[str, Any]:
         "actions": ["work:GetTask"],
         "resources": ["${scope}/work:project/*"],
     }
+    kept = without_more(document)
+    return {**kept, "statements": [*kept["statements"], more]}
+
+
+def without_more(document: dict[str, Any]) -> dict[str, Any]:
+    """The policy as it was, also after a run that stopped before it put it back."""
     kept = [s for s in document["statements"] if s.get("sid") != "PerfMore"]
-    return {**document, "statements": [*kept, more]}
+    return {**document, "statements": kept}
 
 
 async def save_offers(admin: Api, scenario: dict[str, Any], place: Place) -> None:
@@ -910,14 +924,20 @@ async def save_offers(admin: Api, scenario: dict[str, Any], place: Place) -> Non
         ("organization", f"/api/organizations/{place.organization}"),
         ("platform", "/api/platform"),
     ):
-        for choice in ("nobody", "everyone"):
-            await admin.timed(
-                f"save.offer_{name}",
-                "PUT",
-                f"{prefix}/feature-access",
-                {"changes": [{"feature": feature, "choice": choice}]},
-                timeout=300,
-            )
+        status = 0
+        try:
+            for choice in ("nobody", "everyone"):
+                status = 0
+                status, _ = await admin.timed(
+                    f"save.offer_{name}",
+                    "PUT",
+                    f"{prefix}/feature-access",
+                    {"changes": [{"feature": feature, "choice": choice}]},
+                    timeout=300,
+                )
+        finally:
+            if status != 200:
+                await offer(admin, prefix, [feature])
 
 
 async def save_policies(admin: Api, scenario: dict[str, Any], place: Place) -> None:
@@ -928,25 +948,37 @@ async def save_policies(admin: Api, scenario: dict[str, Any], place: Place) -> N
     policy = next((p for p in found if p["name"] == name), None)
     if policy is None:
         raise PerfError(f"No policy {name!r} (save_policy of the scenario)")
-    original, revision = policy["document"], policy["revision"]
-    for document in (with_more(original), original):
-        status, saved = await admin.timed(
-            "save.policy",
-            "PUT",
-            f"/api/iam/admin/policies/{policy['id']}",
-            {"document": document, "expected_revision": revision},
-            timeout=300,
-        )
-        if status == 200:
+    original, revision = without_more(policy["document"]), policy["revision"]
+    status = 0
+    try:
+        for document in (with_more(original), original):
+            status = 0
+            status, saved = await admin.timed(
+                "save.policy",
+                "PUT",
+                f"/api/iam/admin/policies/{policy['id']}",
+                {"document": document, "expected_revision": revision},
+                timeout=300,
+            )
+            if status != 200:
+                break
             revision = saved["revision"]
+    finally:
+        if status != 200:
+            await put_back(admin, policy["id"], original)
     status, made = await admin.timed(
         "save.new_policy",
         "POST",
         "/api/iam/admin/policies",
-        {"name": "Perf save", "document": small_policy()},
+        {"name": SAVED, "document": small_policy()},
         timeout=300,
     )
     if status != 201:
+        # It may be made, with no answer.
+        for left in [p for p in await policies_of(admin) if p["name"] == SAVED]:
+            await admin.ask(
+                "DELETE", f"/api/iam/admin/policies/{left['id']}", ok=(404,)
+            )
         return
     person = next(
         p["id"]
@@ -958,16 +990,42 @@ async def save_policies(admin: Api, scenario: dict[str, Any], place: Place) -> N
         "save.attachment", "POST", "/api/iam/admin/attachments", given, timeout=300
     )
     # A policy that someone holds is not deleted: it is taken from the person first.
-    await admin.ask("DELETE", f"/api/iam/admin/attachments?{urlencode(given)}")
+    detach = f"/api/iam/admin/attachments?{urlencode(given)}"
+    await admin.ask("DELETE", detach, ok=(404,))
     await admin.ask("DELETE", f"/api/iam/admin/policies/{made['id']}")
+
+
+async def put_back(admin: Api, policy: str, original: dict[str, Any]) -> None:
+    """The policy as it was, over the revision that it has now. Written also when it reads as it was: a save with no
+    answer may still come, and is refused then, for its older revision."""
+    for left in (2, 1, 0):
+        found = next(p for p in await policies_of(admin) if p["id"] == policy)
+        saved = await admin.ask(
+            "PUT",
+            f"/api/iam/admin/policies/{policy}",
+            {"document": original, "expected_revision": found["revision"]},
+            ok=(409,) if left else (),
+        )
+        if isinstance(saved, dict) and "revision" in saved:
+            return
+
+
+async def save_round(admin: Api, scenario: dict[str, Any], place: Place) -> None:
+    """One save of each kind. What is around them (a list, a put back) can fail too under load: an error of the run,
+    not its end."""
+    for saves in (save_offers, save_policies):
+        try:
+            await saves(admin, scenario, place)
+        except (PerfError, httpx.HTTPError) as exc:
+            say(f"a round of saves stopped: {exc!r}")
+            admin.record.add("save.stopped", 0, 0, error=type(exc).__name__)
 
 
 async def run_saves(
     admin: Api, scenario: dict[str, Any], place: Place, rounds: int
 ) -> None:
     for _ in range(rounds):
-        await save_offers(admin, scenario, place)
-        await save_policies(admin, scenario, place)
+        await save_round(admin, scenario, place)
 
 
 # -- the server ------------------------------------------------------------------------------
@@ -1036,17 +1094,25 @@ class ProcessSampler:
 # -- the report ------------------------------------------------------------------------------
 
 
-def verdicts(samples: list[Sample], targets: dict[str, Any]) -> list[dict[str, Any]]:
-    """Each target: its calls together, and whether 95 % of them are within it. No call, or
-    more than 1 % of errors: not met."""
+def verdicts(
+    samples: list[Sample], targets: dict[str, Any], needs: Iterable[str] = ()
+) -> list[dict[str, Any]]:
+    """Each kind of call of each target: whether 95 % of its calls are within it. Each kind has its own result: the
+    quick ones do not hide a slow one. More than 1 % of errors: not met. No call: not met when the part ``needs`` the
+    target, else no row."""
     out = []
-    for name, target in targets.items():
-        inside = [s for s in samples if s.name in target["calls"]]
+    for name, call, target in [
+        (n, c, t) for n, t in targets.items() for c in t["calls"]
+    ]:
+        inside = [s for s in samples if s.name == call]
+        if not inside and name not in needs:
+            continue
         stats = perf.stats_of(inside, 1)
         met = bool(inside) and stats.p95 <= target["p95_ms"] and stats.error_rate <= 1
         out.append(
             {
                 "target": name,
+                "call": call,
                 "limit_ms": target["p95_ms"],
                 "calls": stats.count,
                 "p50_ms": stats.p50,
@@ -1076,12 +1142,14 @@ def render(result: dict[str, Any]) -> str:
     ]
     for part in result["parts"]:
         for row in part["verdicts"]:
-            if row["calls"]:
-                lines.append(
-                    f"| {part['name']} | {row['target']} | {row['limit_ms']} | {row['calls']} | "
-                    f"{row['p50_ms']:.0f} | {row['p95_ms']:.0f} | {row['max_ms']:.0f} | "
-                    f"{row['errors']} | {'met' if row['met'] else '**not met**'} |"
-                )
+            times = [f"{row[k]:.0f}" for k in ("p50_ms", "p95_ms", "max_ms")]
+            said = "met" if row["met"] else "**not met**"
+            if not row["calls"]:
+                times, said = ["-"] * 3, "**not measured**"
+            lines.append(
+                f"| {part['name']} | {row['target']}: `{row['call']}` | {row['limit_ms']} | "
+                f"{row['calls']} | {' | '.join(times)} | {row['errors']} | {said} |"
+            )
     for part in result["parts"]:
         lines += [
             "",
@@ -1105,6 +1173,7 @@ def render(result: dict[str, Any]) -> str:
             lines.append(
                 f"- error: `{row['name']}` {row['status'] or row['error']}, {row['count']} times"
             )
+        lines += [f"- stopped before the end: {text}" for text in part["stopped"]]
     return "\n".join(lines) + "\n"
 
 
@@ -1144,8 +1213,24 @@ class Run:
         self.scenario, self.samplers = scenario, samplers
         self.record = Record()
         self.parts: list[dict[str, Any]] = []
+        self.stopped: list[str] = []  # the people and agents that stopped in this part
 
-    async def part(self, name: str, work: Callable[[], Awaitable[None]]) -> None:
+    @property
+    def met(self) -> bool:
+        """Each target of each part, by calls that were made, with everybody there to its end."""
+        return bool(self.parts) and all(
+            not p["stopped"] and all(v["met"] for v in p["verdicts"])
+            for p in self.parts
+        )
+
+    async def part(
+        self,
+        name: str,
+        work: Callable[[], Awaitable[None]],
+        needs: Iterable[str] = (),
+    ) -> None:
+        """``needs``: the targets that this part measures: with no call, they are not met."""
+        self.stopped = []
         number = self.record.stage = len(self.parts)
         say(f"{name}...")
         done = asyncio.Event()
@@ -1178,10 +1263,11 @@ class Run:
             {
                 "name": name,
                 "seconds": seconds,
-                "verdicts": verdicts(inside, self.scenario["targets"]),
+                "verdicts": verdicts(inside, self.scenario["targets"], needs),
                 "calls": {k: perf.stats_json(v) for k, v in calls.items()},
                 "errors": errors,
                 "server": server,
+                "stopped": self.stopped,
             }
         )
 
@@ -1225,9 +1311,10 @@ async def work_load(
     place: Place,
     people: list[Api],
     admin: Api,
+    agents: list[LiveAgent],
     saves_every: float | None = None,
 ) -> None:
-    """The people and the agents for ``seconds``; an admin's saves with them when asked."""
+    """The people and the agents (live already) for ``seconds``; an admin's saves with them when asked."""
     scenario, stop, moves = run.scenario, asyncio.Event(), Moves()
     numbers = sorted(place.tasks)
     # Each person moves and notes tasks of their own: no two people move one at once. They
@@ -1251,28 +1338,23 @@ async def work_load(
         )
         tasks.append(asyncio.create_task(person.run()))
         await asyncio.sleep(scenario["ramp_up"] / max(1, len(people)))
-    for n, task in sorted(place.agent_tasks.items())[: scenario["agents"]]:
-        agent = LiveAgent(admin, n, task, scenario, random.Random(100 + n), stop)
-        await agent.start()
-        tasks.append(asyncio.create_task(agent.run()))
+    tasks += [asyncio.create_task(agent.run(stop)) for agent in agents]
 
     async def saves() -> None:
         while not stop.is_set():
-            await save_offers(admin, scenario, place)
-            await save_policies(admin, scenario, place)
+            await save_round(admin, scenario, place)
             await asyncio.sleep(saves_every or 0)
 
     if saves_every is not None:
         tasks.append(asyncio.create_task(saves()))
     await asyncio.sleep(scenario["seconds"])
     stop.set()
-    failed = [
-        r
+    # What was measured is kept: the report names who stopped, and the run is not met.
+    run.stopped += [
+        repr(r)
         for r in await asyncio.gather(*tasks, return_exceptions=True)
         if isinstance(r, Exception)
     ]
-    if failed:
-        raise PerfError(f"{len(failed)} of the people or agents stopped: {failed[0]!r}")
 
 
 async def command(args: argparse.Namespace) -> int:
@@ -1299,19 +1381,24 @@ async def command(args: argparse.Namespace) -> int:
             addresses = people_addresses(scenario["people"])[: scenario["people"]]
             found = await signed_in(base, addresses)
             people = [await Api.of(base, run.record, found[a]) for a in addresses]
-            await make_agents_live(admin, scenario, place)
+            agents = await make_agents_live(admin, scenario, place)
+            seen = ("board", "move") if people else ()
             await run.part(
-                "People and agents", lambda: work_load(run, place, people, admin)
+                "People and agents",
+                lambda: work_load(run, place, people, admin, agents),
+                seen,
             )
         if args.command in ("all", "saves"):
             await run.part(
                 "Saves alone",
                 lambda: run_saves(admin, scenario, place, scenario["saves"]),
+                ("save",),
             )
         if args.command in ("all", "load") and args.saves_every is not None:
             await run.part(
                 "People and agents, with saves",
-                lambda: work_load(run, place, people, admin, args.saves_every),
+                lambda: work_load(run, place, people, admin, agents, args.saves_every),
+                (*seen, "save"),
             )
         size = await store_size(admin)
         size["containers"] += len(place.projects)
@@ -1331,27 +1418,27 @@ async def command(args: argparse.Namespace) -> int:
     (out / f"work-{stamp}.md").write_text(report)
     print(report)
     print(f"Wrote {out / f'work-{stamp}.md'} and .json")
-    met = all(v["met"] for p in run.parts for v in p["verdicts"] if v["calls"])
-    return 0 if met else 1
+    return 0 if run.met else 1
 
 
-async def make_agents_live(admin: Api, scenario: dict[str, Any], place: Place) -> None:
+async def make_agents_live(
+    admin: Api, scenario: dict[str, Any], place: Place
+) -> list[LiveAgent]:
     """Before the measured part: a sandbox takes many seconds to start."""
     agents = [
-        LiveAgent(admin, n, task, scenario, random.Random(n), asyncio.Event())
+        LiveAgent(admin, n, task, scenario, random.Random(n))
         for n, task in sorted(place.agent_tasks.items())[: scenario["agents"]]
     ]
     say(f"{len(agents)} agents start...")
     await asyncio.gather(*(a.start() for a in agents))
+    return agents
 
 
 async def clean(admin: Api, scenario: dict[str, Any], place: Place) -> int:
     """The agents' sessions closed, so that their sandboxes go. The workspace stays: remove
     the stack, or archive it, when it is not a stack of its own."""
     for n, task in sorted(place.agent_tasks.items()):
-        run = await LiveAgent(
-            admin, n, task, scenario, random.Random(n), asyncio.Event()
-        ).last_run()
+        run = await LiveAgent(admin, n, task, scenario, random.Random(n)).last_run()
         if run is not None and run["session_id"]:
             await admin.ask(
                 "POST",

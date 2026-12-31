@@ -18,6 +18,7 @@ import work_perf as work
 
 SCENARIO = json.loads(Path(work.DEFAULT_SCENARIO).read_text())
 BASE = "http://localhost:9879"
+STORE = {"policies": 76, "attachments": 150, "containers": 24}
 
 
 def api(handle, record: work.Record | None = None) -> work.Api:
@@ -257,7 +258,128 @@ def test_the_agents_answers_give_the_time_of_each_call():
     assert work.calls_text([["task_show", {}]]) == "call task_show {}"
 
 
+def test_a_failed_poll_of_an_agent_is_an_error_and_not_the_end():
+    """The API is full: a read of the events may time out. The next one starts where it did."""
+    asked: list[str] = []
+    answer = 'task_show: {"is_error": false, "ms": 5}'
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            return httpx.Response(202, json={})
+        asked.append(str(request.url.params["after_seq"]))
+        if len(asked) == 1:
+            raise httpx.ReadTimeout("full")
+        if len(asked) == 2:
+            return httpx.Response(500)
+        return httpx.Response(
+            200, json={"items": [{"seq": 9, "kind": "text", "data": {"text": answer}}]}
+        )
+
+    async def run() -> work.Record:
+        record, stop = work.Record(), asyncio.Event()
+        scenario = {
+            **SCENARIO,
+            "agent_calls": [["task_show", {}]],
+            "agent_pause": [9, 9],
+        }
+        agent = work.LiveAgent(api(handle, record), 1, 7, scenario, random.Random(1))
+        agent.seq = 4
+        running = asyncio.create_task(agent.run(stop))
+        while not [s for s in record.samples if s.name == "mcp.task_show"]:
+            await asyncio.sleep(0.05)
+        stop.set()
+        await running
+        return record
+
+    record = asyncio.run(asyncio.wait_for(run(), 10))
+    assert asked == ["4", "4", "4"]
+    polls = [s.failed for s in record.samples if s.name == "agent.events"]
+    assert polls == [True, True, False]
+
+
 # -- the saves -------------------------------------------------------------------------
+
+
+class Access:
+    """The access store of a stack: a policy, and the offers. ``lost``: the writes (counted from 1) with no answer;
+    they are done, as when the answer is late."""
+
+    def __init__(self, lost: tuple[int, ...]) -> None:
+        kept = {
+            "sid": "Features",
+            "effect": "Allow",
+            "actions": ["a"],
+            "resources": ["*"],
+        }
+        self.original = {"version": "1", "statements": [kept]}
+        self.policies = {
+            "pol_1": {
+                "id": "pol_1",
+                "name": "Member access",
+                "revision": 3,
+                "document": self.original,
+            }
+        }
+        self.offers: dict[str, str] = {}
+        self.lost, self.writes = lost, 0
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if request.method == "GET":
+            if path.endswith("/principals"):
+                people = [{"id": "u", "email": "perf-001@example.org"}]
+                return httpx.Response(200, json={"items": people})
+            return httpx.Response(200, json={"items": list(self.policies.values())})
+        self.writes += 1
+        answer = self.write(request, path)
+        if self.writes in self.lost:
+            raise httpx.ReadTimeout("late")
+        return answer
+
+    def write(self, request: httpx.Request, path: str) -> httpx.Response:
+        body = json.loads(request.content) if request.content else {}
+        if path.endswith("/feature-access"):
+            self.offers[path] = body["changes"][0]["choice"]
+            return httpx.Response(200, json={})
+        if request.method == "DELETE":
+            self.policies.pop(path.rsplit("/", 1)[1], None)
+            return httpx.Response(204)
+        if request.method == "PUT":
+            policy = self.policies[path.rsplit("/", 1)[1]]
+            if body["expected_revision"] != policy["revision"]:
+                return httpx.Response(409, json={"detail": "conflict"})
+            policy |= {
+                "document": body["document"],
+                "revision": policy["revision"] + 1,
+            }
+            return httpx.Response(200, json={"revision": policy["revision"]})
+        if path.endswith("/policies"):
+            self.policies["pol_2"] = {"id": "pol_2", "revision": 1, **body}
+            return httpx.Response(201, json={"id": "pol_2"})
+        return httpx.Response(201, json={})
+
+
+@pytest.mark.parametrize("lost", range(1, 13))
+def test_a_save_with_no_answer_leaves_the_access_as_it_was(lost):
+    access, record = Access((lost,)), work.Record()
+    place = work.Place("ws", "o", [], {}, {})
+
+    asyncio.run(work.save_round(api(access, record), SCENARIO, place))
+
+    assert set(access.offers.values()) == {"everyone"} and len(access.offers) == 3
+    assert access.policies["pol_1"]["document"] == access.original
+    if lost <= 10:  # the last two are the removal itself
+        assert list(access.policies) == ["pol_1"]
+
+
+def test_a_policy_left_changed_by_a_run_that_stopped_is_put_right():
+    access = Access(())
+    access.policies["pol_1"]["document"] = work.with_more(access.original)
+    place = work.Place("ws", "o", [], {}, {})
+
+    asyncio.run(work.save_policies(api(access), SCENARIO, place))
+
+    assert access.policies["pol_1"]["document"] == access.original
 
 
 def test_a_policy_edited_is_put_back():
@@ -333,12 +455,78 @@ def test_the_processes_are_read_with_their_children(tmp_path):
         ([sample("board.read", 400)] * 20, True),
         ([sample("board.read", 400)] * 18 + [sample("board.read", 900)] * 2, False),
         ([sample("board.read", 100)] * 90 + [sample("board.read", 1, 500)] * 2, False),
-        ([], False),
     ],
 )
 def test_a_target_is_met_by_95_percent_of_its_calls_and_few_errors(samples, met):
     (found,) = work.verdicts(samples, {"board": SCENARIO["targets"]["board"]})
-    assert found["met"] is met
+    assert found["call"] == "board.read" and found["met"] is met
+
+
+def test_a_slow_kind_of_save_is_not_hidden_by_the_quick_ones():
+    samples = [sample("save.policy", 200)] * 95 + [
+        sample("save.offer_organization", ms) for ms in (900, 900, 11_000)
+    ]
+    found = work.verdicts(samples, SCENARIO["targets"])
+    assert {v["call"]: v["met"] for v in found} == {
+        "save.policy": True,
+        "save.offer_organization": False,
+    }
+
+
+@pytest.mark.parametrize(
+    ("needs", "called", "met"),
+    [
+        (("board", "move"), (), False),  # nobody read or moved: nothing was measured
+        (("move",), ("board.read",), False),
+        (("move",), ("board.read", "task.move"), True),
+        ((), ("board.read",), True),  # this part does not measure the moves
+    ],
+)
+def test_a_part_with_no_call_for_a_target_is_not_met(needs, called, met):
+    async def run() -> work.Run:
+        run = work.Run(SCENARIO, [])
+
+        async def part() -> None:
+            for name in called:
+                run.record.add(name, 200, 10)
+
+        await run.part("People", part, needs)
+        return run
+
+    run = asyncio.run(run())
+    text = work.render(
+        {"when": "now", "scenario": SCENARIO, "store": STORE, "parts": run.parts}
+    )
+    assert run.met is met
+    assert ("**not measured**" in text) is not met
+
+
+def test_who_stopped_is_in_the_report_and_the_run_goes_on():
+    async def run() -> work.Run:
+        run = work.Run({**SCENARIO, "seconds": 0.05, "ramp_up": 0}, [])
+        place = work.Place("ws", "o", [1], {1: 7}, {})
+
+        class Broken(work.LiveAgent):
+            async def run(self, stop):
+                raise ValueError("no session")
+
+        admin = api(lambda _: httpx.Response(200, json={}), run.record)
+        agent = Broken(admin, 1, 7, SCENARIO, random.Random(1))
+
+        async def part() -> None:
+            run.record.add("board.read", 200, 10)
+            await work.work_load(run, place, [], admin, [agent])
+
+        await run.part("People", part)
+        return run
+
+    run = asyncio.run(run())
+    text = work.render(
+        {"when": "now", "scenario": SCENARIO, "store": STORE, "parts": run.parts}
+    )
+    assert "| People | board: `board.read` | 500 | 1 | 10 | 10 | 10 | 0 | met |" in text
+    assert "- stopped before the end: ValueError('no session')" in text
+    assert not run.met
 
 
 def test_the_report_says_each_target_and_each_error():
@@ -357,12 +545,15 @@ def test_the_report_says_each_target_and_each_error():
         {
             "when": "now",
             "scenario": SCENARIO,
-            "store": {"policies": 76, "attachments": 150, "containers": 24},
+            "store": STORE,
             "parts": run.parts,
         }
     )
-    assert "| People and agents | board | 500 | 1 | 120 | 120 | 120 | 0 | met |" in text
-    assert "| move | 300 | 1 | 700 | 700 | 700 | 1 | **not met** |" in text
+    assert (
+        "| People and agents | board: `board.read` | 500 | 1 | 120 | 120 | 120 | 0 | met |"
+        in text
+    )
+    assert "| move: `task.move` | 300 | 1 | 700 | 700 | 700 | 1 | **not met** |" in text
     assert "- error: `task.move` 500, 1 times" in text
 
 
