@@ -26,7 +26,11 @@ def test_a_cap_denies_what_is_above_its_level_and_reads_back():
     graph, store = doc["statements"]
     assert graph["effect"] == "Deny" and "nexus:CreateView" in graph["actions"]
     assert "nexus:GetView" not in graph["actions"]
-    assert store["sid"] == "AccessLevelCap2" and store["resources"] == ["${scope}/triple_store:*"]
+    assert store["sid"] == "AccessLevelCap2"
+    assert store["resources"] == [
+        "${scope}/triple_store:*",
+        "${scope}/work:project/*/triple_store:*",
+    ]
     read = levels.levels_of(doc, "cap")
     assert read["feature:graph"] == "read" and read["service:triple_store"] == "none"
     # No cap: the highest level.
@@ -135,3 +139,78 @@ def test_a_read_cap_on_work_refuses_the_project_writes_to_an_admin():
     assert allowed("GetProject", project)
     assert allowed("ListProjects", project)
     assert allowed("GetTask", f"{project}/work:task/3")
+
+
+IN_A_PROJECT = "${scope}/work:project/*/agent_session:*"
+
+
+def test_a_service_s_level_names_its_resources_in_the_projects_too():
+    """A project is a part of its workspace (``parent_roles``): a role of the workspace reaches
+    the agent sessions of its runs, so a limit and a grant name them."""
+    for mode, level in (("cap", "read"), ("grant", "write")):
+        (statement,) = levels.statements({"service:agent_session": level}, mode)
+        assert statement["resources"] == ["${scope}/agent_session:*", IN_A_PROJECT]
+        doc = levels.with_levels(DOC, mode, {"service:agent_session": level})
+        assert levels.levels_of(doc, mode)["service:agent_session"] == level
+    # A feature's actions are on what the workspace itself holds.
+    assert not any("work:project" in r for g in levels.groups("feature") for r in g.resources())
+
+
+def _written_before(document):
+    """``document`` as it was written when a level named the workspace's own resources alone."""
+    return {
+        **document,
+        "statements": [
+            {**s, "resources": [r for r in s["resources"] if "work:project" not in r]}
+            for s in document["statements"]
+        ],
+    }
+
+
+def test_a_level_written_before_gets_the_projects_and_reads_back_the_same():
+    other = {
+        "sid": "OfferFeatures",
+        "effect": "Allow",
+        "actions": ["nexus:UseFeature"],
+        "resources": ["${scope}/nexus:feature/chat"],
+    }
+    for mode, chosen in (
+        (
+            "cap",
+            {"service:agent_session": "read", "service:secret": "none", "feature:graph": "read"},
+        ),
+        ("grant", {"service:agent_session": "write", "service:work": "read"}),
+    ):
+        now = levels.with_levels({**DOC, "statements": [other]}, mode, chosen)
+        before = _written_before(now)
+        assert before != now
+        assert levels.levels_of(before, mode) == levels.levels_of(now, mode)
+        assert levels.with_parts(before) == now
+        # Up to date: nothing to write.
+        assert levels.with_parts(now) is None
+
+
+def test_the_upgrade_of_a_level_adds_no_action():
+    """A level written when its service had fewer actions keeps those it names: the upgrade
+    takes nothing more from anybody, and gives nothing more."""
+    (statement,) = levels.statements({"service:agent_session": "read"}, "cap")
+    fewer = {
+        **statement,
+        "actions": ["agent_session:StartSession"],
+        "resources": ["${scope}/agent_session:*"],
+    }
+    upgraded = levels.with_parts({**DOC, "statements": [fewer]})
+    assert upgraded is not None
+    assert upgraded["statements"] == [
+        {**fewer, "resources": ["${scope}/agent_session:*", IN_A_PROJECT]}
+    ]
+
+
+def test_a_statement_of_no_level_is_not_upgraded():
+    own = {
+        "sid": "Ours",
+        "effect": "Deny",
+        "actions": ["agent_session:StartSession"],
+        "resources": ["${scope}/agent_session:*"],
+    }
+    assert levels.with_parts({**DOC, "statements": [own]}) is None

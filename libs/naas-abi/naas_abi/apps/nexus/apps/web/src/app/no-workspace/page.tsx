@@ -8,6 +8,7 @@ import { AlertCircle, Loader2, LogOut } from 'lucide-react';
 import { msg, useText, type Text } from '@/i18n/message';
 import { useTenant } from '@/contexts/tenant-context';
 import { clearAuthFlagCookie } from '@/lib/auth-session';
+import { signOut } from '@/lib/sign-out';
 import { authFetch, selectSession, useAuthStore } from '@/stores/auth';
 import { useWorkspaceStore } from '@/stores/workspace';
 
@@ -34,7 +35,6 @@ export default function NoWorkspacePage() {
   const tenant = useTenant();
   const user = useAuthStore((s) => s.user);
   const token = useAuthStore(selectSession);
-  const logout = useAuthStore((s) => s.logout);
   const fetchWorkspaces = useWorkspaceStore((s) => s.fetchWorkspaces);
   const workspaces = useWorkspaceStore((s) => s.workspaces);
   const t = useTranslations('shell.noWorkspace');
@@ -130,9 +130,7 @@ export default function NoWorkspacePage() {
   };
 
   const handleSignOut = () => {
-    logout();
-    clearAuthFlagCookie();
-    router.replace('/auth/login');
+    void signOut(() => router.replace('/auth/login'));
   };
 
   // The login page's look (auth/login/login-form.tsx), from the same tenant branding.

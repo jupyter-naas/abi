@@ -1272,6 +1272,11 @@
       "findWorkspace": "Trouver un espace de travail",
       "logOut": "Se déconnecter"
     },
+    "signOut": {
+      "underWay": "Déconnexion en cours…",
+      "failed": "Vous êtes toujours connecté",
+      "failedDetail": "Le serveur n’a pas mis fin à votre session. Essayez à nouveau de vous déconnecter."
+    },
     "activityPane": {
       "close": "Fermer l’activité",
       "scope": "Portée de l’activité",

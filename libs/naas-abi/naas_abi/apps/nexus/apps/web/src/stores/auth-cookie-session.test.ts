@@ -84,7 +84,7 @@ describe('a cookie session', () => {
     fetchMock
       .mockResolvedValueOnce(json({ detail: 'Not authenticated' }, 401)) // the request
       .mockResolvedValueOnce(json({ detail: 'Not signed in' }, 401)) // /session
-      .mockResolvedValue(json({ status: 'logged out' })); // logout
+      .mockResolvedValue(json({})); // this host's web pass, dropped
     const response = await authFetch('/api/workspaces');
     expect(response.status).toBe(401);
     expect(useAuthStore.getState().isAuthenticated).toBe(false);

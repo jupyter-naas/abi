@@ -20,6 +20,11 @@ A policy holds the levels in sections of their own, apart from the offer's
 * in another policy of the workspace, **grants** (``AccessLevelGrant``, Allow): the actions up to
   the level, granted to whoever holds it, within the offer. No statement: ``none``.
 
+A core service's level also names its resources in the parts of the workspace (the containers
+its roles reach, ``roles.part_prefixes``: a ``work:project`` holds the agent sessions of its
+runs), so a cap holds there and a grant gives the same there. A policy written before that
+names the workspace's own alone: ``with_parts`` adds the rest (``level_upgrade``, at start).
+
 Pure (the catalogs are read at import): ``FeatureAccessService`` reads and writes them.
 """
 
@@ -41,6 +46,7 @@ from naas_abi_core.services.dataset.iam_catalog import CATALOG as DATASET
 from naas_abi_core.services.document.iam_catalog import CATALOG as DOCUMENT
 from naas_abi_core.services.event.iam_catalog import CATALOG as EVENT
 from naas_abi_core.services.iam.catalog import ActionCatalog
+from naas_abi_core.services.iam.roles import part_prefixes
 from naas_abi_core.services.keyvalue.iam_catalog import CATALOG as KEYVALUE
 from naas_abi_core.services.object_storage.iam_catalog import CATALOG as OBJECT_STORAGE
 from naas_abi_core.services.secret.iam_catalog import CATALOG as SECRET
@@ -92,7 +98,10 @@ CORE_LABELS: dict[str, str] = {
 class LevelAction:
     action: str  # qualified: ``nexus:CreateView``, ``triple_store:InsertTriples``
     level: str  # its catalog level: list, read, write, admin
-    resource: str  # the pattern naming its resources in the workspace
+    # The pattern naming its resources in the workspace: with the action, it tells the group.
+    resource: str
+    # The patterns naming them in the workspace's parts, which ``resource`` does not match.
+    in_parts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -119,7 +128,7 @@ class LevelGroup:
         return {level: sorted(names) for level, names in out.items() if names}
 
     def resources(self) -> list[str]:
-        return sorted({a.resource for a in self.actions})
+        return sorted({r for a in self.actions for r in (a.resource, *a.in_parts)})
 
 
 def _every(type_name: str) -> str:
@@ -162,6 +171,17 @@ def _feature_groups() -> list[LevelGroup]:
     ]
 
 
+def _in_parts(service: str) -> tuple[str, ...]:
+    """The patterns naming a service's resources in the parts of a workspace. Not in its own
+    parts: ``${scope}/work:*`` names what a ``work:project`` holds of ``work`` already."""
+    own = f"${{scope}}/{service}:"
+    return tuple(
+        f"{prefix}{service}:*"
+        for prefix in part_prefixes((NEXUS_CATALOG, *CORE_CATALOGS))
+        if not prefix.startswith(own)
+    )
+
+
 def _service_groups() -> list[LevelGroup]:
     groups: list[LevelGroup] = []
     for catalog in CORE_CATALOGS:
@@ -173,7 +193,12 @@ def _service_groups() -> list[LevelGroup]:
             if t.placement == "placed" and (not t.container or "nexus:workspace" in t.parents)
         }
         actions = tuple(
-            LevelAction(catalog.qualified(a.name), a.level, f"${{scope}}/{catalog.service}:*")
+            LevelAction(
+                catalog.qualified(a.name),
+                a.level,
+                f"${{scope}}/{catalog.service}:*",
+                _in_parts(catalog.service),
+            )
             for a in catalog.actions
             if any(t in placed for t in a.resource_types)
         )
@@ -323,12 +348,44 @@ def with_levels(document: Any, mode: Mode, levels: Mapping[str, str]) -> dict[st
         for s in _statements(document)
         if _section(s.get("sid")) != sid
     ]
-    version = (
-        document.get("version")
-        if isinstance(document, Mapping)
-        else getattr(document, "version", None)
-    )
-    return {"version": version, "statements": [*kept, *statements(levels, mode)]}
+    return {"version": _version(document), "statements": [*kept, *statements(levels, mode)]}
+
+
+def with_parts(document: Any) -> dict[str, Any] | None:
+    """``document`` with each level's statement naming its service's resources in the parts of
+    the workspace too; None when each does already. Its actions stay as they are: the level
+    reads back the same. Every other statement is kept."""
+    of = _groups_of_action()
+    statements: list[dict[str, Any]] = []
+    changed = False
+    for s in _statements(document):
+        actions = list(s.get("actions") or [])
+        resources = list(s.get("resources") or [])
+        if _section(s.get("sid")) is not None:
+            named = {of[key].key for a in actions for r in resources if (key := (a, r)) in of}
+            missing = {
+                r for g in groups("service") if g.key in named for r in g.resources()
+            }.difference(resources)
+            if missing:
+                resources = sorted({*resources, *missing})
+                changed = True
+        statements.append(
+            {
+                **({"sid": s["sid"]} if s.get("sid") else {}),
+                "effect": str(s.get("effect")),
+                "actions": actions,
+                "resources": resources,
+            }
+        )
+    if not changed:
+        return None
+    return {"version": _version(document), "statements": statements}
+
+
+def _version(document: Any) -> Any:
+    if isinstance(document, Mapping):
+        return document.get("version")
+    return getattr(document, "version", None)
 
 
 def ceiling_levels(documents: Iterable[Any]) -> dict[str, Level] | None:
@@ -393,4 +450,5 @@ __all__ = [
     "rows",
     "statements",
     "with_levels",
+    "with_parts",
 ]
