@@ -5,6 +5,7 @@
  *   /workspace/{id}/work?view=list&project=2...  → the board, with its query (a detail on a phone)
  *   /workspace/{id}/work/tasks/{task}            → the task at full size
  *   /workspace/{id}/work/projects                → the projects
+ *   /workspace/{id}/work/projects/{project}      → a project's settings
  *   /workspace/{id}/work/workflows               → the workflows
  *   /workspace/{id}/work/workflows/{workflow}    → the workflow editor
  *   /workspace/{id}/work/schedules               → the schedules
@@ -16,7 +17,7 @@
 import { msg, translate } from '@/i18n/message';
 import { boardQueryString, hasBoardQuery, type BoardQuery } from '@/lib/work/board-model';
 
-export type WorkPage = 'board' | 'task' | 'projects' | 'workflows' | 'workflow' | 'schedules' | 'coordinators';
+export type WorkPage = 'board' | 'task' | 'projects' | 'project' | 'workflows' | 'workflow' | 'schedules' | 'coordinators';
 
 export interface WorkRoute {
   isWorkRoute: boolean;
@@ -24,11 +25,12 @@ export interface WorkRoute {
   page: WorkPage | null;
   taskId: number | null;
   workflowId: number | null;
+  projectId: number | null;
   /** A detail screen on a phone: anything but `/work` with no board query. */
   isDetail: boolean;
 }
 
-const NONE: WorkRoute = { isWorkRoute: false, page: null, taskId: null, workflowId: null, isDetail: false };
+const NONE: WorkRoute = { isWorkRoute: false, page: null, taskId: null, workflowId: null, projectId: null, isDetail: false };
 
 // The segments after `/work`, up to the query or the hash.
 const WORK = /\/workspace\/[^/?#]+\/work(?=[/?#]|$)((?:\/[^/?#]*)*)/;
@@ -46,10 +48,10 @@ export function parseWorkRoute(
   const parts = match[1].split('/').filter(Boolean);
   if (parts.length === 0) {
     const query = search ?? (pathname?.includes('?') ? pathname.slice(pathname.indexOf('?') + 1).split('#')[0] : null);
-    return { isWorkRoute: true, page: 'board', taskId: null, workflowId: null, isDetail: hasBoardQuery(query) };
+    return { isWorkRoute: true, page: 'board', taskId: null, workflowId: null, projectId: null, isDetail: hasBoardQuery(query) };
   }
   const [first, second, ...rest] = parts;
-  const detail = { isWorkRoute: true, taskId: null, workflowId: null, isDetail: true };
+  const detail = { isWorkRoute: true, taskId: null, workflowId: null, projectId: null, isDetail: true };
   if (first === 'tasks' && id(second) !== null && rest.length === 0) {
     return { ...detail, page: 'task', taskId: id(second) };
   }
@@ -59,6 +61,9 @@ export function parseWorkRoute(
   if (first === 'coordinators' && second === undefined) return { ...detail, page: 'coordinators' };
   if (first === 'workflows' && id(second) !== null && rest.length === 0) {
     return { ...detail, page: 'workflow', workflowId: id(second) };
+  }
+  if (first === 'projects' && id(second) !== null && rest.length === 0) {
+    return { ...detail, page: 'project', projectId: id(second) };
   }
   return { ...detail, page: null };
 }
@@ -85,6 +90,10 @@ export function workProjectsPath(workspaceId: string): string {
   return `/workspace/${workspaceId}/work/projects`;
 }
 
+export function workProjectPath(workspaceId: string, projectId: number): string {
+  return `/workspace/${workspaceId}/work/projects/${projectId}`;
+}
+
 export function workWorkflowsPath(workspaceId: string): string {
   return `/workspace/${workspaceId}/work/workflows`;
 }
@@ -106,11 +115,12 @@ export function workWorkflowPath(workspaceId: string, workflowId: number): strin
 /**
  * Where a phone's back goes from a detail, and what it says: the board, the projects and the schedules go
  * back to the section list, a task to the board (its List view: the phone's), the editor to
- * the workflows. Null on the list itself.
+ * the workflows, a project's settings to the projects. Null on the list itself.
  */
 export function workBack(route: WorkRoute, workspaceId: string): { href: string; label: string } | null {
   if (!route.isWorkRoute || !route.isDetail) return null;
   if (route.page === 'task') return { href: workTaskBackPath(workspaceId), label: translate(msg('shell.sidebar.work.back.board')) };
   if (route.page === 'workflow') return { href: workWorkflowsPath(workspaceId), label: translate(msg('shell.sidebar.work.back.workflows')) };
+  if (route.page === 'project') return { href: workProjectsPath(workspaceId), label: translate(msg('shell.sidebar.work.back.projects')) };
   return { href: workPath(workspaceId), label: translate(msg('shell.sidebar.work.back.work')) };
 }

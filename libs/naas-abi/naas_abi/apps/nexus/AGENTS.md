@@ -337,7 +337,7 @@ Tests: `agent_logins__primary_adapter__FastAPI_test.py` (SQLite; PostgreSQL too 
 
 ## Work (`/api/work`)
 
-The routes of the core `work` service (projects, the board, tasks, workflows and schedules). The service, its host, the work lease and its IAM catalog: `libs/naas-abi-core/naas_abi_core/services/work/AGENTS.md`. The routes: `apps/api/app/services/work/adapters/primary/` (`work__primary_adapter__FastAPI.py` for the routes, `work__primary_adapter__schedules.py` for the schedules' routes, `work__primary_adapter__review.py` for a task's changes and review rounds, `work__primary_adapter__coordinators.py` for the coordinators', the Masters' and Settings › Coordinators' routes, `work__primary_adapter__models.py` for their request and response models); `handlers/__init__.py` joins the four routers.
+The routes of the core `work` service (projects, the board, tasks, workflows and schedules). The service, its host, the work lease and its IAM catalog: `libs/naas-abi-core/naas_abi_core/services/work/AGENTS.md`. The routes: `apps/api/app/services/work/adapters/primary/` (`work__primary_adapter__FastAPI.py` for the routes, `work__primary_adapter__schedules.py` for the schedules' routes, `work__primary_adapter__review.py` for a task's changes and review rounds, `work__primary_adapter__repositories.py` for the repositories a project may name, `work__primary_adapter__coordinators.py` for the coordinators', the Masters' and Settings › Coordinators' routes, `work__primary_adapter__models.py` for their request and response models); `handlers/__init__.py` joins the five routers.
 
 **Off by default.** Every route is a 404 (`{"detail": "Not found"}`) unless:
 
@@ -349,7 +349,9 @@ The routes of the core `work` service (projects, the board, tasks, workflows and
 | `GET /api/work/workspaces/{workspace_id}/projects` | `ListProjects` | `{items, allowed}`: the projects the caller may list, each with its `allowed`; the list's `allowed` is `["CreateProject"]` or `[]` |
 | `POST /api/work/workspaces/{workspace_id}/projects` (`name`, `instructions?`, `setup?`, `pull_requests?`, `repository?`, ...) | `CreateProject` | 201, the project |
 | `GET /api/work/projects/{project_id}` | `GetProject` | the project, with its `allowed` |
-| `PATCH /api/work/projects/{project_id}` (the fields that change, `workflow_id?`, `pull_requests?`, `repository?`: `""` clears it) | `UpdateProject` (a `repository`: and the caller lists its branches in `source_control`) | the project; 422 for a repository the caller does not read, or one of a named forge not placed in the workspace |
+| `PATCH /api/work/projects/{project_id}` (the fields that change, `workflow_id?`, `pull_requests?`, `repository?`: `""` clears it, `default_branch?`: `""` is the repository's default) | `UpdateProject` (a `repository`: and the caller lists its branches in `source_control`) | the project; 422 for a repository the caller does not read, or one of a named forge not placed in the workspace |
+| `GET /api/work/workspaces/{workspace_id}/repositories` | `source_control:ListRepos` on each | `{available, items, unanswered}`: the repositories a change of a project takes, the workspace's own first: those of the default forge the caller may list, and those of a named forge that are placed in the workspace. Each: `{id, forge, forge_label, default_branch, url, empty, in_workspace}`. `available` is false with no `source_control`; `unanswered` names the forges that did not answer (their repositories are not in `items`: not "gone") |
+| `GET /api/work/workspaces/{workspace_id}/repositories/branches?repository=` | `source_control:ListBranches` on each | `{repository, default_branch, items: [{name, default}]}`, with no task's own branch; 404 for a repository the caller may not read, 503 with `Retry-After` when its forge does not answer |
 | `DELETE /api/work/projects/{project_id}` | `DeleteProject` | 204; 422 while it has tasks or schedules (paused ones too) |
 | `POST /api/work/projects/{project_id}/tasks` (`title`, `description?`, `stage?`, `links?`, `workflow_id?`, `idempotency_key?`) | `CreateTask` (and `ApproveStage` for a `stage` past a gate of you, from the workflow's first column: Done, on Standard) | 201, the task (a repeat of the key in the project: the same task) |
 | `GET /api/work/workspaces/{workspace_id}/board?project_id=&stage=&archived=&task_id=` | `ListTasks` | `{tasks, allowed, states, you}`: the tasks the caller may see, in board order (each with `allowed: null`); `allowed` by project id; `states`, one per task in the same order: `{task_id, held, after, after_hold, runs}` (why it is held, the tasks it comes after that have not landed, the newest run of each agent of its column). `task_id` (repeated, at most 100): only those tasks, in id order, read with their families and not with the rest of their projects; a task that does not exist, of another workspace (whoever reads) or that the caller may not list is left out. `you`: the caller's id as a task's `owner_id` gives it (their IAM principal, which is not always their Nexus user id): the board's `mine=1` compares on it |
@@ -1340,7 +1342,8 @@ The pages of the work service: the board, a task, the projects, the workflows, t
 |---|---|---|
 | `/work` | The board. Query: `view=columns\|list`, `project=<n>`, `mine=1`, `needs=1`, `done=0`, `archived=1` (List only), `q=`, `filter=<property>.<is\|is_not>.<value>` (one or more), `task=<n>` (the side sheet), `new=1` (New task) | With no board query: the Work section list (New task, the views, the projects). With a query: the board |
 | `/work/tasks/<task>` | The task at full size | The task, with back to the board's List view |
-| `/work/projects` | Projects: the list; New and Rename for who may; the workflow of each | The same, with back |
+| `/work/projects` | Projects: the list; New for who may; the repository and the workflow of each, and its Settings | The same, with back |
+| `/work/projects/<project>` | A project's settings: name, workflow, repository, default branch, pull requests; the agents' instructions and setup (read only); "Ready to land" in a side sheet. Text only without `UpdateProject`. The board opens it too ("Project settings") when it shows one project | The same, "Ready to land" under the form, with back to the projects |
 | `/work/workflows` | The workflows, the default first, the projects of each; New, Duplicate, Delete, Make default for who may | The same, with back |
 | `/work/workflows/<workflow>` | The workflow editor | The editor, read only, with a notice: open the workflow on a larger screen to change it |
 | `/work/schedules` | The schedules: the list; New, Change, Pause, Resume, Run now, Files, Hand over, Delete for who may | The same, with back |
@@ -1353,7 +1356,8 @@ src/app/workspace/[workspaceId]/work/
 ├── layout.tsx                        # WorkShortcutsProvider: the keys of the page open, "?" lists them
 ├── page.tsx, work.tsx, work.css      # /work: the board (its query: view, project, filters); the frame of every Work page
 ├── tasks/[taskId]/task.tsx           # /work/tasks/<task>: the task panel at full size (shared link, the phone's task screen)
-├── projects/projects.tsx             # /work/projects: the projects, New project, Rename, the workflow of each
+├── projects/projects.tsx             # /work/projects: the projects, New project, the repository and the workflow of each, Settings
+├── projects/[projectId]/project.tsx  # /work/projects/<project>: a project's settings and "Ready to land" (reads the project, the repositories, the branches, the board's allowed)
 ├── workflows/workflows.tsx           # /work/workflows: the workflows, the default first, the projects of each; New, Duplicate, Delete, Make default
 ├── workflows/[workflowId]/workflow.tsx  # /work/workflows/<workflow>: the workflow editor (reads the workflow and workflow-options)
 ├── schedules/schedules.tsx           # /work/schedules: the schedules, New schedule, the dialogs of a row
@@ -1373,6 +1377,7 @@ src/lib/work/                         # No React: the data layer, with vitest te
 ├── task-panel.ts                     # The task panel's model: file limits, approving edges, runs in order, the timeline, notes order
 ├── task-changes.ts                   # The Changes tab's model: the patch's hunks, line and range anchors, where comments show, the draft review, the round choice
 ├── landing.ts                        # The pull request card's model: the words of a landing and a pull request, which landing buttons show; `nothingToLand`
+├── project-page.ts                   # A project's page: the changed fields of its form, the five lines of "Ready to land" (a failed read is "can't check", never missing)
 ├── only-copy.ts                      # What goes with an archived or deleted task: whether it, or a subtask, holds the only copy of its work
 ├── text-edit.ts                      # A title or description save from its edit count; the stale-edit flow (keep mine, take theirs)
 ├── board-order.ts                    # The board's visible order in session storage, for [ and ] at full size
@@ -1786,7 +1791,7 @@ One registry, `components/shell/nav-registry.ts` (`NAV_FEATURES`), builds the de
 | Maps | `/workspace/{id}/maps` | `/workspace/{id}/maps/{datasetId}` | `MapsSection` (Public / Private; Custom when populated) | Dataset canvas (Public SA layers, presence) |
 | Chat | `/workspace/{id}/chat` | `/workspace/{id}/chat/{id\|new}` | `ChatSection` (conversations) | Chat thread page |
 | Agent sessions | `/workspace/{id}/agent-sessions` | `/workspace/{id}/agent-sessions/{id\|new}` | `AgentSessionsSection` (New session, then Waiting, Running, Recent) | Session page, or the start form |
-| Work | `/workspace/{id}/work` (no board query) | `/workspace/{id}/work?{query}`, `/work/tasks/{task}`, `/work/projects`, `/work/workflows[/{workflow}]`, `/work/schedules` | `WorkSection` (New task, the views, the projects) | The board, a task, the projects, the workflows, the schedules; back through `workBack` |
+| Work | `/workspace/{id}/work` (no board query) | `/workspace/{id}/work?{query}`, `/work/tasks/{task}`, `/work/projects[/{project}]`, `/work/workflows[/{workflow}]`, `/work/schedules` | `WorkSection` (New task, the views, the projects) | The board, a task, the projects, the workflows, the schedules; back through `workBack` |
 | Settings (any level) | `/settings`, `/organizations/{orgId}/settings`, `/workspace/{id}/settings`, `/account` | The level's page | Header (back, Settings, Help and Log out icons), the tabs of the levels the caller opens (scrolling sideways), then `SettingsLevelsNav`: the active level's pages | Section page under the header (back, its title, Help and Log out icons), no tabs; back to the level's list URL |
 | Account | `/account` | `/account/{section}` | Header (back, Settings, Help and Log out icons), then the settings nav (`lib/nav.ts`); no level tabs | Section page under the header (back, its title); the top bar's avatar opens the account menu (Account → `/account/profile`) |
 | Files | `/workspace/{id}/files` | `/workspace/{id}/files/browse` | `FilesSection` (Drive and View pickers, search, Starred, then the views' tree) | File browser page |

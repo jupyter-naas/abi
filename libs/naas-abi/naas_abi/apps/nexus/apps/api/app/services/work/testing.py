@@ -48,6 +48,9 @@ from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary import (
     work__primary_adapter__FastAPI as routes,
 )
 from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary import (
+    work__primary_adapter__repositories as repository_routes,
+)
+from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary import (
     work__primary_adapter__review as review_routes,
 )
 from naas_abi.apps.nexus.apps.api.app.services.work.adapters.primary import (
@@ -316,17 +319,20 @@ def build_app(
     users: Directory | None = None,
     workspace_names: dict[str, str] | None = None,
     by_nexus_id: bool = False,
+    source_control: Any = None,
 ) -> FastAPI:
     """The work routes for ``service``; ``hub``: the process's ``ChangeHub``; ``users``:
     Nexus's users (``directory()`` when not given); ``workspace_names``: Nexus's names of
     workspaces, by id (none when not given: a label keeps the id); ``by_nexus_id``: the
-    calls name each person by their Nexus id, as Nexus does (``AsHeaderUser``)."""
+    calls name each person by their Nexus id, as Nexus does (``AsHeaderUser``);
+    ``source_control``: the engine's, for a project's repositories (None: it has none)."""
     app = FastAPI()
     if hub is not None:
         app.state.work_changes = hub
     app.include_router(routes.router, prefix=PREFIX)
     app.include_router(schedule_routes.router, prefix=PREFIX)
     app.include_router(review_routes.router, prefix=PREFIX)
+    app.include_router(repository_routes.router, prefix=PREFIX)
     app.include_router(coordinator_routes.router, prefix=PREFIX)
     app.add_middleware(AsHeaderUser, nexus=nexus, by_nexus_id=by_nexus_id)
 
@@ -336,6 +342,7 @@ def build_app(
 
     app.dependency_overrides[get_current_user_required] = signed_in
     app.dependency_overrides[routes.get_work_service] = lambda: service
+    app.dependency_overrides[repository_routes.get_source_control] = lambda: source_control
     people = users if users is not None else directory()
     # The names read only IAM's roles of the workspace's service: it reads no store.
     workspaces = WorkspaceService(adapter=None)  # type: ignore[arg-type]

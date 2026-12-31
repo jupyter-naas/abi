@@ -39,7 +39,7 @@ export const WORK_VIEWS: readonly WorkView[] = [
     label: msg('shell.sidebar.work.view.projects'),
     icon: 'folder',
     href: workProjectsPath,
-    isActive: (route) => route.page === 'projects',
+    isActive: (route) => route.page === 'projects' || route.page === 'project',
   },
   {
     id: 'workflows',

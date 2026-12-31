@@ -1,0 +1,235 @@
+// @vitest-environment jsdom
+import { createElement } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { WorkspaceWorkProvider } from '@/components/work/workspace-work';
+import { mount, type Mounted } from '@/lib/testing/mount';
+import { WorkApiError, type WorkApi } from '@/lib/work/api';
+import type { Project, ProjectChanges, RepositoryList } from '@/lib/work/types';
+import { fakeProject, fakeWorkflow } from '@/lib/work/work.testkit';
+import { registerTestCatalog } from '@/i18n/testing';
+import WorkProjectRoute from './project';
+
+registerTestCatalog();
+
+vi.mock('next/navigation', () => ({
+  useParams: () => ({ workspaceId: 'ws', projectId: '1' }),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => '/workspace/ws/work/projects/1',
+  useSearchParams: () => new URLSearchParams(),
+}));
+vi.mock('@/components/shell/header', () => ({ Header: () => null }));
+vi.mock('@/lib/work/changes', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/work/changes')>()),
+  followChanges: ({ signal }: { signal: AbortSignal }) =>
+    new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve())),
+}));
+
+const option = (id: string, extra = {}) => ({
+  id,
+  forge: '',
+  forge_label: 'git.example.com',
+  default_branch: 'main',
+  url: `https://git.example.com/${id}`,
+  empty: false,
+  in_workspace: true,
+  ...extra,
+});
+const REPOSITORIES: RepositoryList = {
+  available: true,
+  items: [
+    option('acme/web'),
+    option('github:acme/app', { forge: 'github', forge_label: 'github', url: 'https://github.com/acme/app' }),
+    option('acme/bare', { empty: true }),
+    option('acme/shared', { in_workspace: false }),
+  ],
+  unanswered: [],
+};
+const PROJECT = fakeProject(1, {
+  name: 'Web',
+  workflow_id: 1,
+  repository: 'acme/web',
+  default_branch: 'release',
+  pull_requests: true,
+  instructions: 'Run the tests.',
+  use_workspace: true,
+  setup: 'make install',
+  allowed: ['GetProject', 'UpdateProject'],
+});
+
+let mounted: Mounted | null = null;
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = null;
+});
+
+function server(project: Project = PROJECT, extra: Partial<WorkApi> = {}) {
+  const held = { project };
+  const api = {
+    projects: vi.fn(async () => ({ items: [held.project], allowed: [] })),
+    workflows: vi.fn(async () => ({ items: [fakeWorkflow()], allowed: [] })),
+    project: vi.fn(async () => held.project),
+    updateProject: vi.fn(async (_id: number, changes: ProjectChanges) => {
+      const { default_branch, repository, ...rest } = changes;
+      held.project = {
+        ...held.project,
+        ...rest,
+        ...(default_branch !== undefined && { default_branch: default_branch || null }),
+        ...(repository !== undefined && { repository: repository || null }),
+        version: held.project.version + 1,
+      };
+      return held.project;
+    }),
+    repositories: vi.fn(async () => REPOSITORIES),
+    repositoryBranches: vi.fn(async (_ws: string, repository: string) => ({
+      repository,
+      default_branch: 'main',
+      items: [
+        { name: 'main', default: true },
+        { name: 'release', default: false },
+      ],
+    })),
+    board: vi.fn(async () => ({ tasks: [], allowed: { '1': ['LandTask'] } })),
+    ...extra,
+  };
+  return { api: api as unknown as WorkApi & typeof api, held };
+}
+
+async function open(api: WorkApi) {
+  const Tree = () => createElement(WorkspaceWorkProvider, { workspaceId: 'ws', enabled: true, api }, createElement(WorkProjectRoute));
+  mounted = await mount(Tree, {});
+  const page = mounted;
+  const at = <T extends HTMLElement>(id: string) => page.host.querySelector<T>(`[data-testid="${id}"]`);
+  await page.waitFor(() => {
+    expect(at('work-project-ready')).not.toBeNull();
+    expect(page.host.querySelector('[data-ready-state="loading"]')).toBeNull();
+  });
+  const ready = () => [...page.host.querySelectorAll('[data-ready]')].map((el) => el.getAttribute('data-ready-state'));
+  return { page, at, ready, text: () => page.host.textContent ?? '' };
+}
+
+describe('a project’s settings', () => {
+  it('sends only what changed, then shows the stored project and checks again', async () => {
+    const { api } = server();
+    const { page, at, ready } = await open(api);
+    expect(ready()).toEqual(['met', 'met', 'met', 'met', 'met']);
+    expect(at<HTMLButtonElement>('work-project-save')!.disabled).toBe(true);
+    expect(at<HTMLButtonElement>('work-project-discard')!.disabled).toBe(true);
+
+    const reads = api.board.mock.calls.length;
+    await page.select(at('work-project-branch'), '');
+    await page.click(at('work-project-save'));
+    await page.waitFor(() => expect(at<HTMLButtonElement>('work-project-save')!.disabled).toBe(true));
+    expect(api.updateProject).toHaveBeenCalledExactlyOnceWith(1, { default_branch: '' });
+    await page.waitFor(() => expect(api.board.mock.calls.length).toBeGreaterThan(reads));
+    expect(at<HTMLSelectElement>('work-project-branch')!.value).toBe('');
+  });
+
+  it('lists the repositories with their forge, the workspace’s first, and starts another one on its default branch', async () => {
+    const { api } = server();
+    const { page, at } = await open(api);
+    const select = at<HTMLSelectElement>('work-project-repository')!;
+    expect([...select.querySelectorAll('optgroup')].map((g) => g.label)).toEqual(['In this workspace', 'Others you can read']);
+    expect([...select.options].map((o) => o.textContent)).toEqual([
+      'None: nothing of this project lands',
+      'acme/web · git.example.com',
+      'acme/app · github',
+      'acme/bare · git.example.com (it has no branch yet)',
+      'acme/shared · git.example.com',
+    ]);
+    expect(select.options[3].disabled).toBe(true);
+    await page.select(select, 'github:acme/app');
+    await page.waitFor(() => expect(api.repositoryBranches).toHaveBeenCalledWith('ws', 'github:acme/app', expect.anything()));
+    await page.click(at('work-project-pull-requests'));
+    await page.click(at('work-project-save'));
+    expect(api.updateProject).toHaveBeenCalledExactlyOnceWith(1, {
+      repository: 'github:acme/app',
+      default_branch: '',
+      pull_requests: false,
+    });
+  });
+
+  it('discards the edits', async () => {
+    const { api } = server();
+    const { page, at } = await open(api);
+    await page.type(at('work-project-name'), 'Site');
+    expect(at<HTMLButtonElement>('work-project-save')!.disabled).toBe(false);
+    await page.click(at('work-project-discard'));
+    expect(at<HTMLInputElement>('work-project-name')!.value).toBe('Web');
+    await page.type(at('work-project-name'), '  ');
+    expect(at<HTMLButtonElement>('work-project-save')!.disabled).toBe(true);
+  });
+
+  it('shows a refusal at the repository, and keeps the edits', async () => {
+    const refusal = new WorkApiError('invalid', 422, 'github:acme/app is not placed in this workspace.', { code: 'INVALID' });
+    const { api } = server(PROJECT, { updateProject: vi.fn(async () => Promise.reject(refusal)) } as Partial<WorkApi>);
+    const { page, at } = await open(api);
+    await page.select(at('work-project-repository'), 'github:acme/app');
+    await page.click(at('work-project-save'));
+    await page.waitFor(() => expect(at('work-project-repository')!.getAttribute('aria-invalid')).toBe('true'));
+    expect(page.host.querySelector('[role="alert"]')?.textContent).toMatch(/not placed in this workspace/);
+    expect(at<HTMLSelectElement>('work-project-repository')!.value).toBe('github:acme/app');
+  });
+
+  it('reads the project again after a conflict, says so, and keeps the edits', async () => {
+    const conflict = new WorkApiError('conflict', 409, 'x', { version: 2 });
+    const { api, held } = server(PROJECT, { updateProject: vi.fn(async () => Promise.reject(conflict)) } as Partial<WorkApi>);
+    const { page, at, text } = await open(api);
+    held.project = { ...PROJECT, pull_requests: false, version: 2 };
+    await page.type(at('work-project-name'), 'Site');
+    await page.click(at('work-project-save'));
+    await page.waitFor(() => expect(at<HTMLInputElement>('work-project-pull-requests')!.checked).toBe(false));
+    expect(text()).toMatch(/Someone changed this project first/);
+    expect(at<HTMLInputElement>('work-project-name')!.value).toBe('Site');
+  });
+
+  it('is text for a person who may not change it, with every field and their own right to land', async () => {
+    const { api } = server({ ...PROJECT, allowed: ['GetProject'] }, {
+      board: vi.fn(async () => ({ tasks: [], allowed: { '1': ['GetTask'] } })),
+    } as unknown as Partial<WorkApi>);
+    const { page, at, ready, text } = await open(api);
+    expect(at('work-project-save')).toBeNull();
+    expect(at('work-project-discard')).toBeNull();
+    expect(page.host.querySelectorAll('input, select, textarea')).toHaveLength(0);
+    for (const said of [
+      'Only an admin of this workspace changes these settings.',
+      'Web',
+      'Standard (the default)',
+      'acme/web · git.example.com',
+      'release',
+      'On: a task gets a pull request before it lands.',
+      'Run the tests.',
+      'Workspace instructionsAdded',
+      'Organization instructionsNot added',
+      'make install',
+    ]) {
+      expect(text()).toContain(said);
+    }
+    expect(page.host.querySelector('a[href="https://git.example.com/acme/web"]')).not.toBeNull();
+    expect(ready()).toEqual(['met', 'met', 'met', 'missing', 'met']);
+  });
+
+  it('takes the branch by hand when the branches can’t be listed, and says that it can’t check', async () => {
+    const down = new WorkApiError('unavailable', 503, 'No answer', { retryAfter: 1 });
+    const { api } = server(PROJECT, { repositoryBranches: vi.fn(async () => Promise.reject(down)) } as Partial<WorkApi>);
+    const { page, at, ready } = await open(api);
+    expect(at('work-project-branch')!.tagName).toBe('INPUT');
+    expect(ready()).toEqual(['met', 'met', 'unknown', 'met', 'unknown']);
+    api.repositoryBranches.mockImplementation(async (_ws: string, repository: string) => ({
+      repository,
+      default_branch: 'main',
+      items: [{ name: 'release', default: false }],
+    }));
+    await page.click(at('work-project-check-again'));
+    await page.waitFor(() => expect(ready()).toEqual(['met', 'met', 'met', 'met', 'met']));
+  });
+
+  it('says that a project is not here', async () => {
+    const { api } = server(PROJECT, {
+      project: vi.fn(async () => Promise.reject(new WorkApiError('not_found', 404, 'Not found'))),
+    } as Partial<WorkApi>);
+    const Tree = () => createElement(WorkspaceWorkProvider, { workspaceId: 'ws', enabled: true, api }, createElement(WorkProjectRoute));
+    mounted = await mount(Tree, {});
+    await mounted.waitFor(() => expect(mounted!.host.textContent).toContain('This project is not here'));
+  });
+});

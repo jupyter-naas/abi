@@ -1,0 +1,229 @@
+/**
+ * A project's page (`/work/projects/<n>`), without React: what its form changes, and what
+ * "Ready to land" says.
+ *
+ * The form keeps only what the person edited over the stored project, so a change someone else
+ * made meanwhile shows in the fields they did not touch, and a save sends only what changed.
+ *
+ * "Ready to land" is five lines, each from what the server said last: the project, the
+ * repositories, the repository's branches and the board's `allowed`. A read that failed decides
+ * nothing: its line is `unknown` ("Can't check now"), never missing.
+ */
+import { msg, type Message } from '@/i18n/message';
+import type { Project, ProjectChanges, RepositoryBranches, RepositoryList, RepositoryOption } from './types';
+
+// -- the form ------------------------------------------------------------------------
+
+export interface ProjectForm {
+  name: string;
+  workflowId: number | null;
+  /** Empty: none. */
+  repository: string;
+  /** Empty: the repository's default branch. */
+  branch: string;
+  pullRequests: boolean;
+}
+
+export type ProjectEdits = Partial<ProjectForm>;
+
+/** A stored branch as the forge names it: a project may keep a remote's name of it. */
+function plainBranch(name: string | null): string {
+  return (name ?? '').replace(/^origin\//, '');
+}
+
+/** The repository as the forges compare ids: `Acme/App` is `acme/app`. */
+export function sameRepository(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase();
+}
+
+export function storedForm(project: Project): ProjectForm {
+  return {
+    name: project.name,
+    workflowId: project.workflow_id,
+    repository: project.repository ?? '',
+    branch: plainBranch(project.default_branch),
+    pullRequests: project.pull_requests,
+  };
+}
+
+export function projectForm(project: Project, edits: ProjectEdits): ProjectForm {
+  return { ...storedForm(project), ...edits };
+}
+
+/**
+ * The edits with `repository` chosen: a branch belongs to its repository, so another one starts on
+ * its own default branch, and the stored one gets the stored branch back.
+ */
+export function chooseRepository(project: Project, edits: ProjectEdits, repository: string): ProjectEdits {
+  const { branch: _branch, ...rest } = edits;
+  return sameRepository(repository, storedForm(project).repository) ? { ...rest, repository } : { ...rest, repository, branch: '' };
+}
+
+/** The fields to send: only those that differ from the stored project. */
+export function projectChanges(project: Project, edits: ProjectEdits): ProjectChanges {
+  const stored = storedForm(project);
+  const form = projectForm(project, edits);
+  const changes: ProjectChanges = {};
+  if (form.name.trim() !== stored.name) changes.name = form.name.trim();
+  if (form.workflowId !== null && form.workflowId !== stored.workflowId) changes.workflow_id = form.workflowId;
+  if (form.repository !== stored.repository) changes.repository = form.repository;
+  if (form.branch.trim() !== stored.branch) changes.default_branch = form.branch.trim();
+  if (form.pullRequests !== stored.pullRequests) changes.pull_requests = form.pullRequests;
+  return changes;
+}
+
+export type ProjectField = 'name' | 'workflow_id' | 'repository' | 'default_branch' | 'pull_requests';
+const FIELDS: readonly ProjectField[] = ['name', 'workflow_id', 'repository', 'default_branch', 'pull_requests'];
+
+/**
+ * Where the words of a refused save (a 422) go: the field it names; else the repository or the
+ * branch when it changed; null for the page itself.
+ */
+export function refusedField(named: string | null, sent: ProjectChanges): ProjectField | null {
+  const field = FIELDS.find((f) => f === named);
+  if (field) return field;
+  if (sent.repository) return 'repository';
+  if (sent.default_branch) return 'default_branch';
+  return null;
+}
+
+// -- the reads -----------------------------------------------------------------------
+
+/** What a read gave last. `gone`: the server answered that the person can't see it. */
+export type Read<T> = { state: 'loading' } | { state: 'failed' } | { state: 'gone' } | { state: 'read'; value: T };
+
+/** The repository in the list the person may choose from. */
+export function repositoryOf(repositories: Read<RepositoryList>, id: string): RepositoryOption | null {
+  if (repositories.state !== 'read') return null;
+  return repositories.value.items.find((item) => sameRepository(item.id, id)) ?? null;
+}
+
+// -- ready to land ---------------------------------------------------------------------
+
+export type ReadyId = 'forge' | 'repository' | 'branch' | 'right' | 'protection';
+/**
+ * `met`; `missing`; `unknown`: it can't be checked now; `loading`; `waits`: it has no answer
+ * before a line above it is met.
+ */
+export type ReadyState = 'met' | 'missing' | 'unknown' | 'loading' | 'waits';
+
+export interface ReadyLine {
+  id: ReadyId;
+  state: ReadyState;
+  text: Message;
+  /** The server's own words, before `text`. */
+  said?: string;
+  /** The repository's page on its forge. */
+  href?: string | null;
+}
+
+export interface ReadyInput {
+  project: Project;
+  /** The person may change the project. */
+  editor: boolean;
+  repositories: Read<RepositoryList>;
+  /** Of the project's stored repository. */
+  branches: Read<RepositoryBranches>;
+  /** The board's `allowed` for the project: the person's actions on its tasks. */
+  allowed: Read<readonly string[]>;
+}
+
+const CANT_CHECK = msg('work.projects.ready.cantCheck');
+const CHECKING = msg('work.projects.ready.checking');
+
+/** A read that gave no answer, as a line; null when it gave one. */
+function noAnswer(id: ReadyId, read: Read<unknown>): ReadyLine | null {
+  if (read.state === 'loading') return { id, state: 'loading', text: CHECKING };
+  if (read.state === 'failed') return { id, state: 'unknown', text: CANT_CHECK };
+  return null;
+}
+
+function forgeLine({ repositories }: ReadyInput): ReadyLine {
+  const id = 'forge';
+  if (repositories.state !== 'read') return noAnswer(id, repositories) ?? { id, state: 'unknown', text: CANT_CHECK };
+  return repositories.value.available
+    ? { id, state: 'met', text: msg('work.projects.ready.forge') }
+    : { id, state: 'missing', text: msg('work.projects.ready.noForge') };
+}
+
+function repositoryLine({ project, editor, repositories, branches }: ReadyInput): ReadyLine {
+  const id = 'repository';
+  const repository = project.repository;
+  if (!repository) {
+    return { id, state: 'missing', text: editor ? msg('work.projects.ready.chooseRepository') : msg('work.projects.ready.askRepository') };
+  }
+  const listed = repositoryOf(repositories, repository);
+  if (branches.state === 'gone') return { id, state: 'missing', text: msg('work.projects.ready.goneRepository', { repository }) };
+  // Its branches, or its place in the list, say that the person reads it.
+  if (branches.state === 'read' || listed) {
+    return { id, state: 'met', text: msg('work.projects.ready.repository', { repository }), href: listed?.url ?? null };
+  }
+  return noAnswer(id, branches) ?? { id, state: 'unknown', text: CANT_CHECK };
+}
+
+/** The branch the project's tasks land on; null when the forge's default is not known. */
+export function landingBranch(project: Project, branches: Read<RepositoryBranches>): string | null {
+  return plainBranch(project.default_branch) || (branches.state === 'read' ? branches.value.default_branch : null);
+}
+
+function branchLine({ project, branches }: ReadyInput): ReadyLine {
+  const id = 'branch';
+  const repository = project.repository ?? '';
+  if (branches.state !== 'read') return noAnswer(id, branches) ?? { id, state: 'waits', text: msg('work.projects.ready.branchWaits') };
+  const names = branches.value.items.map((branch) => branch.name);
+  if (names.length === 0) return { id, state: 'missing', text: msg('work.projects.ready.noBranch', { repository }) };
+  const branch = landingBranch(project, branches);
+  if (branch === null) return { id, state: 'unknown', text: CANT_CHECK };
+  return names.includes(branch)
+    ? { id, state: 'met', text: msg('work.projects.ready.branch', { branch }) }
+    : { id, state: 'missing', text: msg('work.projects.ready.goneBranch', { branch, repository }) };
+}
+
+function rightLine({ project, allowed }: ReadyInput): ReadyLine {
+  const id = 'right';
+  const repository = project.repository ?? '';
+  if (allowed.state !== 'read') return noAnswer(id, allowed) ?? { id, state: 'unknown', text: CANT_CHECK };
+  return allowed.value.includes('LandTask')
+    ? { id, state: 'met', text: msg('work.projects.ready.right', { repository }) }
+    : { id, state: 'missing', text: msg('work.projects.ready.noRight', { repository }) };
+}
+
+function protectionLine(input: ReadyInput, branch: ReadyLine): ReadyLine {
+  const id = 'protection';
+  const { project, branches } = input;
+  if (project.unprotected) return { id, state: 'missing', said: project.unprotected, text: msg('work.projects.ready.triesAgain') };
+  // With no word of a fault, only a branch that is there can be protected.
+  if (branch.state !== 'met') {
+    return branch.state === 'missing' || branch.state === 'waits'
+      ? { id, state: 'waits', text: msg('work.projects.ready.protectionWaits') }
+      : { id, state: branch.state, text: branch.text };
+  }
+  return { id, state: 'met', text: msg('work.projects.ready.protection', { branch: landingBranch(project, branches) ?? '' }) };
+}
+
+/** The five lines of "Ready to land", in order. */
+export function readyLines(input: ReadyInput): ReadyLine[] {
+  const forge = forgeLine(input);
+  if (forge.state === 'missing') {
+    const waits = (id: ReadyId, text: Message): ReadyLine => ({ id, state: 'waits', text });
+    return [
+      forge,
+      waits('repository', msg('work.projects.ready.repositoryWaits')),
+      waits('branch', msg('work.projects.ready.branchWaits')),
+      waits('right', msg('work.projects.ready.rightWaits')),
+      waits('protection', msg('work.projects.ready.protectionWaits')),
+    ];
+  }
+  const repository = repositoryLine(input);
+  if (!input.project.repository) {
+    return [
+      forge,
+      repository,
+      { id: 'branch', state: 'waits', text: msg('work.projects.ready.branchWaits') },
+      { id: 'right', state: 'waits', text: msg('work.projects.ready.rightWaits') },
+      { id: 'protection', state: 'waits', text: msg('work.projects.ready.protectionWaits') },
+    ];
+  }
+  const branch = branchLine(input);
+  return [forge, repository, branch, rightLine(input), protectionLine(input, branch)];
+}

@@ -47,7 +47,10 @@ export interface Project {
   workflow_id: number | null;
   pull_requests: boolean;
   issues: boolean;
+  /** Where its tasks with no branch chosen land; null: the repository's default branch. */
   default_branch: string | null;
+  /** The repository its tasks land in (`acme/app`, `github:acme/app`); null: nothing of it lands. */
+  repository: string | null;
   version: number;
   /** Why a branch its tasks land on is not protected on the forge; none: each one is. Absent from an older server. */
   unprotected?: string | null;
@@ -68,6 +71,7 @@ export interface NewProjectInput {
   use_organisation?: boolean;
   pull_requests?: boolean;
   default_branch?: string | null;
+  repository?: string;
 }
 
 /** The fields to change; a field left out is kept. */
@@ -80,7 +84,40 @@ export interface ProjectChanges {
   workflow_id?: number;
   pull_requests?: boolean;
   issues?: boolean;
+  /** `''`: the repository's default branch. */
   default_branch?: string;
+  /** `''`: no repository. */
+  repository?: string;
+}
+
+/** A repository a project may name (`GET /workspaces/{id}/repositories`). */
+export interface RepositoryOption {
+  /** As a project stores it. */
+  id: string;
+  /** The forge's name; empty: the default forge. */
+  forge: string;
+  forge_label: string;
+  default_branch: string | null;
+  /** Its page on the forge. */
+  url: string | null;
+  /** It has no branch yet: a project can't name it. */
+  empty: boolean;
+  in_workspace: boolean;
+}
+
+export interface RepositoryList {
+  /** False: the platform has no source control. */
+  available: boolean;
+  items: RepositoryOption[];
+  /** The forges that did not answer: their repositories are not in `items`. */
+  unanswered: { forge: string; label: string }[];
+}
+
+/** A repository's branches the caller may list. */
+export interface RepositoryBranches {
+  repository: string;
+  default_branch: string | null;
+  items: { name: string; default: boolean }[];
 }
 
 export interface Task {
