@@ -13,12 +13,14 @@ rough number only: with less than 20 calls, "95 %" is the slowest one.
 
 | Target | One person | 20 people and 4 live agents, quiet | The same, long | Result |
 |---|---:|---:|---:|---|
-| Read of a board ≤ 500 ms: the cards after a change | @T1@ | 8.0 s (379) | 10.1 s (1,182) | met alone, **not met** under load |
-| Read of a board ≤ 500 ms: the whole board, 1,000 tasks | @B1@ | 6.2 s (24) | 8.3 s (32) | **not met** |
-| Move of a task ≤ 300 ms | @M1@ | 5.5 s (16) | 6.9 s (43) | **not met** |
+| Read of a board ≤ 500 ms: the cards after a change | 0.21 s (30) | 8.0 s (379) | 10.1 s (1,182) | met alone, **not met** under load |
+| Read of a board ≤ 500 ms: the whole board, 1,000 tasks | 0.89 s (30) | 6.2 s (24) | 8.3 s (32) | **not met** |
+| Move of a task ≤ 300 ms | 1.2 s (30) | 5.5 s (16) | 6.9 s (43) | **not met** |
 | Save of a feature offer or an access policy ≤ 10 s | 0.12 to 1.5 s (8 to 16 of each kind) | 0.8 to 11.7 s (2 to 4 of each kind) | 11.4 to 15.1 s (4 to 8 of each kind) | met alone, **not met** under load |
 
-The middle of the calls is lower: 1.4 to 1.8 s for a move, 1.9 to 3.0 s for the cards.
+With 20 people, the middle of the calls is lower: 1.4 to 1.8 s for a move, 1.9 to 3.0 s for the
+cards. The numbers of one person are of a quiet machine; one minute later, with more other work
+on it, they were 0.34 s, 1.7 s and 1.7 s.
 
 Before the corrections below, no board opened with 20 people: each call ended at the 30 s limit
 of the client. They make each call of one person 4 to 16 times faster, and Work now serves the
