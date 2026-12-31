@@ -926,6 +926,40 @@ def test_a_take_of_what_was_deleted_ends_when_iam_gives_its_name(w: World) -> No
     assert not w.access._taking
 
 
+@pytest.mark.parametrize("then", ["placed", "possible", "not read"])
+def test_a_take_that_moved_nothing_is_forgotten(
+    w: World, monkeypatch: pytest.MonkeyPatch, then: str
+) -> None:
+    """It failed, and in the next pass IAM does not say to take the repository. When an
+    administrator gives it to the forge's own account later, nobody closes it."""
+    w.person("alice")
+    fork = _fork(w)
+    w.forge.broken = {"take_repo"}
+    assert not w.access.sweep().complete
+    w.forge.broken = set()
+    w.forge.calls.clear()
+    real = w.access._rights
+
+    def rights(*args: Any, **kwargs: Any) -> Any:
+        if then == "not read":
+            raise ConnectionError("no database")
+        return replace(real(*args, **kwargs), possible={fork: "read"})
+
+    with monkeypatch.context() as patch:
+        if then == "placed":
+            patch.setattr(w.access, "_placed", lambda repo_id: True)
+        else:
+            patch.setattr(w.access, "_rights", rights)
+        w.access.sweep()
+    (repo,) = [r for r in w.forge.list_repos() if r.owner == "alice"]
+    InMemoryAdapter.take_repo(w.forge, repo=repo)  # by hand
+
+    report = w.access.sweep()
+
+    assert report.complete and not report.changes
+    assert "take_repo" not in w.forge.calls
+
+
 def test_a_take_that_moved_is_not_forgotten_when_the_list_misses_it(
     w: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:

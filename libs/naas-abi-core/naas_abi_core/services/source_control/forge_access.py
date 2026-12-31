@@ -395,12 +395,16 @@ class ForgeAccess:
         owners = {r.user.id: r for r in rights if r.user.id}
         done: set[str] = set()
         for repo in listed:
+            # A take that moved nothing: what IAM says now decides, from the start.
+            begun = self._taking.get(repo.id)
+            if begun is not None and begun[0].owner_id == repo.owner_id:
+                del self._taking[repo.id]
+        for repo in listed:
             person = owners.get(repo.owner_id) if repo.owner_id else None
             repo_id = full_repo_id(repo)
             if person is None:
                 continue
             if repo_id in person.access:
-                self._taking.pop(repo.id, None)
                 continue
             if repo_id in person.possible:
                 report.undecided.append(f"{person.user.username} on {repo_id}")

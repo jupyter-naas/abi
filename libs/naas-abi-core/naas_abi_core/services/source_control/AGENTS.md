@@ -473,7 +473,7 @@ tokens that ABI minted:
   ended. The repository gets the name `<name>-<number>`; its collaborators, keys,
   webhooks, mirrors, and the secrets and variables of its Actions are deleted, its open
   proposals are closed, its Actions are off, and a pull mirror does not fetch its source
-  by itself any more. Its content stays. Until all that is
+  by itself any more. It is private then, and not archived. Its content stays. Until all that is
   done its name ends with `-<number>-taking`: the next pass finishes it, also of an
   engine that started again (its record then names no person). One that IAM places in a
   container is only reported (a warning in the log): other people use it by its name, so
@@ -579,7 +579,10 @@ registered on a repository that was taken stays, with nothing new to run: a job 
 waited at that moment can still run, and sees what the repository had then. Do not turn
 the Actions of such a repository on again. The owner can take the mark `-taking` off
 until the repository moves, and the next call puts it on again: when the engine stops
-between the two, no pass finishes that take. The last member of the forge's own team of
+between the two, no pass finishes that take. A server that has proposals turned off for
+all (`DISABLED_REPO_UNITS`) hides the open ones and does not close them, and they still
+receive commits: there, the take of a fork is a failure of each pass. Turn proposals on
+until the next sweep. The last member of the forge's own team of
 owners stays in it. The sweep does
 not know who made a deploy key, a webhook or a mirror of a repository that it does not
 take: a person whom somebody made its administrator by hand can leave one. Look at them

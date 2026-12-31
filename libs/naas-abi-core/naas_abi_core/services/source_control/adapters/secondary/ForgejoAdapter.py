@@ -705,7 +705,7 @@ class ForgejoAdapter(ISourceControlAdapter):
 
     def find_repo(self, *, repo: Repo) -> Repo | None:
         try:
-            return self._to_repo(self._request("GET", f"/repositories/{int(repo.id)}"))
+            return self._by_number(int(repo.id))
         except RepoNotFoundError:
             return None
 
@@ -785,28 +785,56 @@ class ForgejoAdapter(ISourceControlAdapter):
     def _owner_and_name(self, number: int) -> tuple[str, str, str]:
         """The owner, their id and the name of a repository by its number: neither a
         rename nor a transfer changes that."""
+        repo = self._by_number(number)
+        return repo.owner, repo.owner_id, repo.name
+
+    def _by_number(self, number: int) -> Repo:
         repo = self._to_repo(self._request("GET", f"/repositories/{number}"))
         if not repo.owner or not repo.name:
             raise SourceControlError(f"Forgejo did not name the repository {number}")
-        return repo.owner, repo.owner_id, repo.name
+        return repo
 
     def _close(self, repo_id: str) -> bool:
         """End each access that an owner can give, each copy that leaves, and each way
         in for new content: an open proposal from the repository that this one was
         forked from goes on receiving its commits, and a mirror fetches its source. No
         Actions run starts after this; Forgejo has no call to remove a runner. What the
-        forge refuses, a list too, does not keep the rest open: it is the error at the
-        end. Whether there was something to end."""
-        refused: list[SourceControlError] = []
+        forge refuses or does not answer, a list too, does not keep the rest open: it is
+        the error at the end. Whether there was something to end."""
+        refused: list[Exception] = []
         found = False
 
         @contextlib.contextmanager
         def going_on() -> Iterator[None]:
             try:
                 yield
-            except SourceControlError as exc:
+            except (SourceControlError, OSError) as exc:  # OSError: the connection
                 refused.append(exc)
 
+        # What brings new content comes first. With the proposals turned off, Forgejo
+        # does not list them, and an open one still receives the commits.
+        repo: dict[str, Any] = {}
+        path = self._repo(repo_id)
+        with going_on():
+            units = {"has_actions": False, "has_pull_requests": True}
+            repo = self._request("PATCH", path, json=units)
+        with going_on():
+            for number in self._open_proposals(repo_id):
+                found = True
+                with going_on():
+                    self._unless_gone(
+                        "PATCH",
+                        self._repo(repo_id, f"/pulls/{number}"),
+                        json={"state": "closed"},
+                    )
+        with going_on():  # means nothing for what is no mirror
+            self._request("PATCH", path, json={"mirror_interval": "0"})
+        with going_on():  # who may read a public one is everybody, its last owner too
+            self._request("PATCH", path, json={"private": True})
+        if repo.get("archived"):
+            # Forgejo deletes no push mirror of an archived repository (423).
+            with going_on():
+                self._request("PATCH", path, json={"archived": False})
         for tail, key in (
             ("/collaborators", "login"),
             ("/keys", "id"),
@@ -819,34 +847,29 @@ class ForgejoAdapter(ISourceControlAdapter):
                 for item in self._opened(repo_id, tail):
                     found = True
                     with going_on():
-                        path = self._repo(repo_id, f"{tail}/{_seg(item.get(key))}")
-                        self._unless_gone("DELETE", path)
-        # With the proposals turned off, Forgejo does not list them, and an open one
-        # still receives the commits. The interval means nothing for what is no mirror.
-        for settings in (
-            {"has_actions": False, "has_pull_requests": True},
-            {"mirror_interval": "0"},
-        ):
-            with going_on():
-                self._request("PATCH", self._repo(repo_id), json=settings)
-        with going_on():
-            for number in self._open_proposals(repo_id):
-                found = True
-                with going_on():
-                    path = self._repo(repo_id, f"/pulls/{number}")
-                    self._unless_gone("PATCH", path, json={"state": "closed"})
+                        self._unless_gone(
+                            "DELETE",
+                            self._repo(repo_id, f"{tail}/{_seg(item.get(key))}"),
+                        )
         if refused:
             raise refused[0]
         return found
 
     def _open_proposals(self, repo_id: str) -> list[int]:
-        """Forgejo has none (404) in an empty repository, or in a mirror. For any other
-        repository that answer is an error."""
+        """Forgejo has none (404) in an empty repository, in a mirror, or on a server
+        that has them turned off for all. There, a proposal that was opened before goes
+        on receiving commits and nobody can close it: only a repository without forks,
+        that is no fork, has none. For any other one that answer is an error."""
         try:
             found = self._all(self._repo(repo_id, "/pulls?state=open"))
         except RepoNotFoundError:
             repo = self._request("GET", self._repo(repo_id))
-            if repo.get("empty") or repo.get("mirror"):
+            alone = not (repo.get("fork") or repo.get("forks_count"))
+            if (
+                repo.get("empty")
+                or repo.get("mirror")
+                or (alone and repo.get("has_pull_requests") is False)
+            ):
                 return []
             raise
         return [int(proposal["number"]) for proposal in found]

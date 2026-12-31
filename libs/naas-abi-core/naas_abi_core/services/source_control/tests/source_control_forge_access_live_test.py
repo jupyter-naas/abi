@@ -17,6 +17,7 @@ On Forgejo 9.0.3 and 11.0.16 all pass.
 
 from __future__ import annotations
 
+import base64
 import os
 import secrets
 import subprocess
@@ -545,6 +546,12 @@ def test_a_person_who_goes_on_renaming_their_account_loses_the_access(
     assert not bob.clones(live.app)  # nobody else keeps theirs for it either
 
 
+def _key() -> str:
+    """A public key that no other repository of the forge has."""
+    head = b"\0\0\0\x0bssh-ed25519\0\0\0 "
+    return f"ssh-ed25519 {base64.b64encode(head + secrets.token_bytes(32)).decode()}"
+
+
 class Fork:
     """A person's fork of ``app`` with all that its owner can open, and an open proposal
     that follows ``main`` of ``app``."""
@@ -561,6 +568,15 @@ class Fork:
         until(lambda: self.owner("POST", "/pulls", json=proposal).ok)
         assert self.owner("PATCH", "", json={"has_actions": True}).ok
         assert self.webhook().ok
+        friend = f"friend-{live.run}"
+        email = f"{friend}@example.com"
+        other = {"username": friend, "email": email, "password": secrets.token_hex(12)}
+        assert live.api("POST", "/admin/users", json=other).status_code in (201, 422)
+        may = {"permission": "admin"}
+        assert self.owner("PUT", f"/collaborators/{friend}", json=may).ok
+        assert self.owner("POST", "/keys", json={"title": "k", "key": _key()}).ok
+        mirror = {"remote_address": "https://example.com/x.git", "interval": "0"}
+        assert self.owner("POST", "/push_mirrors", json=mirror).ok
         for path, sent in (
             ("/actions/secrets/S1", {"json": {"data": "x"}}),
             ("/actions/variables/V1", {"json": {"value": "x"}}),
@@ -624,7 +640,8 @@ class Fork:
             "pulls?state=open",
         ):
             assert not self.live.api("GET", f"/repos/{name}/{what}").json(), what
-        assert not self.now["has_actions"]
+        now = self.now
+        assert not now["has_actions"] and now["private"] and not now["archived"]
         assert not self.follows()
 
 
@@ -640,6 +657,7 @@ def fork(live: Live) -> Iterator[Fork]:
     alice.loses(policy)
     yield made
     live.api("DELETE", f"/repos/{made.name}")
+    live.api("DELETE", f"/admin/users/friend-{live.run}?purge=true")
 
 
 @pytest.mark.parametrize(
