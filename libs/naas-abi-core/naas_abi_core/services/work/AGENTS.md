@@ -560,6 +560,13 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   `source_control` repository id; `WorkService.agent_sessions` binds it to `Project.repository`), a run on a branch starts its session with the repository cloned into its sandbox on
   `SessionStart.branch`: checked out when the remote has it, else cut from the first branch of `cut_points(spec)` that
   the remote has (the `family` branch, then `new_from` when `new_branch`, else `base`); none of them fails the start.
+  A build always names that branch (`RunService._cut_from`): the one the task recorded, else the one it chose, else the
+  project's, else the default branch of the repository, which the start then asks the forge for (`runs.DefaultBranches`,
+  only in that last case, five seconds at most, as it holds the task). The board records it, so the pull request, the
+  landing and the changes stay on that branch when the forge's default becomes another one. A forge that does not
+  answer, or names none, or a repository with no branch yet: the build fails, once, with the reason and what to do, and
+  nothing is recorded as the base; a new start asks again. A build that waits for a place fails only when the forge
+  answers that there is none (`NoDefaultBranch`): with no answer, or a refused read, it keeps its position in the queue.
   It reports the base it asked for (`SessionStarted.base` and `made_from`), as `InMemoryRuns` does (both pass
   `StartContract`). A subtask's base is its family branch, where it lands, also while the forge has none;
   `family_base` is where that branch is cut from, and the board records it on the parent. `cloned` says that a
@@ -603,6 +610,13 @@ composed (the host tests that need none).
   composition. One organisation never stops the host: its composition, the waits' start and each organisation's
   start fail alone (logged); an organisation whose composition or start failed is composed or started at a later
   sweep.
+- **The waits read whole boards,** so they read 3 s after a change (`WAITS_READ_AFTER`), when its caller and the open
+  boards have their answers, and then rest 4 times as long as the read took (`REST`), 10 s at most. So an item of
+  "Needs you" opens and closes about 3 s after the report of an agent that stopped working (`changed(soon=True)` cuts
+  the rest), and up to 10 s after another change of the board while changes go on, each time plus the read itself.
+- **A turn between two reads is not missed.** The host says at each report that an agent works, or did until now
+  (`WorkHost._run_worked`, `Waits.worked`): the quiet time of a person's coordinator counts from it. The history has only
+  what the reads saw: a wait or a turn shorter than the time between two reads is not in the KPI.
 - **The waits are the platform's.** The wait history is platform-wide (`DocumentWaitHistory.open_waits` reads every
   open span), so the host keeps one `Waits`: its facts are every composed workspace's (`HostWaitFacts` over each
   `BoardWaitFacts`), the live agent sessions of the runs it follows (their state read once per report), and each
@@ -941,8 +955,10 @@ person who may merge. So nobody else pushes to a branch where tasks land, or mer
 administrator of the repository neither: people merge in the Code app or in Work.
 
 - *Which branches* (`LandingBranches`, the collection `landing_branches`, one record for each project, repository and
-  branch): the project's default branch (`default_branch`, else the forge's), and each existing branch that a task
-  chose to land on. Not a branch that a task makes itself, nor the branch of a split task's family: agents push there.
+  branch): the project's default branch (`default_branch`, else the forge's), and each existing branch that an open
+  task chose to land on or recorded when it was built (`branch_chosen`): the branch it was built on stays protected
+  when the project's default, or the forge's, becomes another one. Not a branch that a task makes itself, nor the
+  branch of a split task's family: agents push there.
 - *On the forge*: `source_control.set_branch_protection(service_only=True)`, as the `api` account. The approvals and
   the checks that a protection asks for stay as they are.
 - *In `source_control`*: a write on such a branch (a file, a new branch of that name, its deletion) also needs
@@ -951,8 +967,8 @@ administrator of the repository neither: people merge in the Code app or in Work
   or `engine`, which hold that right. While the forge has not named a repository's default branch, each branch may be
   the one; when the records can't be read, the write is refused for now (503).
 - *When*: a project gets its repository or another branch (with the branches its open tasks chose), a task chooses a
-  branch or comes back from the archive, and each adoption of the workspace, so a project from before gets its
-  protection at the first start. The record is stored before the forge is asked, in the background: no move waits for it.
+  branch, records the one it was built on (`TaskBoard.on_base`) or comes back from the archive, and each adoption of
+  the workspace, so a project from before gets its protection at the first start. The record is stored before the forge is asked, in the background: no move waits for it.
 - *When it is there*, the project says it (`Project.protected`): the forge took it for the project's present default
   branch, and for each other branch kept for its repository. With neither `protected` nor `unprotected`, the first
   answer is not there yet: a reader must not say that the branch is protected. The answer of a write says neither.
@@ -963,6 +979,9 @@ administrator of the repository neither: people merge in the Code app or in Work
   not on the forge yet gets no protection there (Forgejo, GitHub): the project says so, and it gets it at the first sweep
   after it comes. A branch that has its protection is checked again each hour (`CHECK_EVERY`), with a full read of the projects
   and the tasks, so what somebody took off comes back.
+- A branch that is not on the forge any more (deleted, or renamed as the default one was) loses its record at the first
+  check that finds no open task and no project default with its name. While one names it, the project says that it is
+  not there. A branch that is there keeps its record.
 - A project that leaves its repository, or is deleted, gives up its records. The protection on the forge stays: a
   forge administrator removes it there.
 
@@ -1319,6 +1338,17 @@ unstarted: the service's `AddFile` check, before a route reads an upload's body,
   was read at (`version`, ignored by equality); a save of something changed since is refused. This holds for workflows,
   projects, workspace settings and organisation settings (`WorkflowChanged`, `ProjectChanged`, `SettingsChanged`). A
   domain that writes for no one reads again and writes again on a conflict.
+- **A read asks for each document once.** An operation that only reads runs in `one_view()`: a `get` or an `all` it
+  repeats is answered from the first one. Each write of the same view forgets what it read (`WorkStore._change`), and a
+  loop that reads again to see a change calls `look_again()` first. A view that waits for a lock reads nothing before it
+  has it, nor side by side with it: a task's page reads `board.view` first, alone, then its other parts. The port of the
+  board gives the tasks of one project (`tasks(project_id)`): a whole board reads its projects side by side.
+- **One read for all who ask at once** (`host/shared_reads.py`). After a change, every open board reads the same. Who asks
+  while a read runs waits for the next one, so no answer is older than its question. It runs as the engine: it decides
+  nothing for a person. What each caller may see is filtered after it (`WorkService.board`).
+- **A task's text is kept** in memory (`_Bodies`, 16 million characters for each `WorkStore`: all workspaces of the
+  host together): a body never changes under its id.
+- **A check reads the card alone:** `get_task(task_id, card_only=True)`, not the task's page.
 - **Counters.** One document per partition and name, moved by CAS (`WorkStore.next_number`). Workflow ids count per
   workspace; project, task and file ids count on the platform; note ids count per project.
 - **Idempotency keys.** A task made by a schedule fire, a proposal or a coordinator carries a key with a sparse
@@ -1572,6 +1602,7 @@ source_control_branch_lister.py`, `runs/adapters/secondary/secret_service_scan.p
 |---|---|---|
 | `runs.Forges` | `SourceControlForges` | `detect`: the project's repository, or "no repository" with the reason. `open_or_update`: the open proposal for the same head and target, else `create_proposal`; `update_proposal` when the title or the body changed. `pull_request`: `get_proposal` (its `head_sha`) and `list_checks`, as the forges' adapters map check states (a success whose conclusion is `skipped` or `neutral` is SKIPPED). `mergeable` is True when the forge says it merges, else None, never False: `source_control`'s False is a conflict or much else (a pipeline running, approvals missing, a draft, a forge still checking), so the refresh never sends a task back for a conflict it can't tell; Done's merge does (`MergeConflictError`). `merge`: a failing check is named first, then `merge(head_sha=...)`: `ProposalHeadChangedError` is `PullHeadChanged`, `MergeConflictError` is `PullConflict`, `MergeBlockedError` is the forge's reason. `close` (its comment first, best effort), `reopen`, `set_base`: `update_proposal` |
 | `runs.Lands` | `SourceControlLands` | `push`: the head of the task's branch (`list_branches`); none is `unpushed` ("the agent did not push its branch"); nothing ahead of the target (`get_diff`) is `nothing`; a value of a secret is `secrets_found`. A new-branch task's work goes to its new branch: made at the task's head when the forge lacks it, else, while it is where the work service put it (`lease`), the task's branch merges into it through a proposal pinned to the head (with `pin`, only while the task's branch is at that head: else `HeadNotReviewed`, and nothing is put there); `branch_commit` is the head of the task's branch it read; the new branch is never deleted, as it is the head of the task's pull request, which GitHub and Forgejo close when its head branch goes. A conflict there is git's refusal (merge the new branch into the task's branch, push again), and the proposal that tried it is closed. `land` (Done with pull requests off, a subtask onto its family branch, a new-branch task onto its new branch): a base the forge lacks is made from `create_from` (`create_branch`; for a family branch, what the parent's work is cut from, `builds.whole_cut_from`: a parent's new branch is not on the forge before the parent's own review), then a proposal is opened and merged at once with `head_sha`; with `pin`, a task's branch at another head, or gone, lands nothing (`HeadNotReviewed`, before "nothing to land" and before a branch the agent did not push is git's refusal), and a push between the read and the merge is `HeadNotReviewed` too; a conflict is `conflict`; the task's branch is deleted after. `merged`: deletes the task's branch (gone already is fine), unless it holds more than what merged or someone pushed to it since. After a merge (and when there is nothing to land), a branch the forge does not delete (protected, a delete the caller may not make, no answer) is a note on the landing, never a failure: the work landed, and a Retry would fail the same way. `discard`: deletes the task's branch, and a new branch that holds nothing its origin lacks; the landing service closes the pull request |
+| `runs.DefaultBranches` | `SourceControlDefaultBranches`: the default branch of a repository that has one (`list_repos`), read as the protection reads it, as the `api` account |
 | `protection.LandingBranchRepository`, `protection.BranchProtection`, `protection.ProjectPlaces` | `DocumentLandingBranches`; `SourceControlBranchProtection`, as the `api` account; `BoardProjectPlaces` over the projects catalog and the board |
 | `runs.Retargeting` | `SourceControlRetargeting` | The new target must be a branch of the repository (`list_branches`), or, for a new branch, is made from the old one. An `origin/` before either name is dropped: the forge has branches, not remotes. The runs and the landings record it; `PullRequestService.rebase` moves an open pull request onto it (`set_base`), and one the forge does not move keeps why on its record until the next push moves it |
 | `runs.SecretScan` | `SecretServiceScan` | The secret service's scan (`Secret.scan`) of the texts, with the keys of the secrets given to the project's agents |
@@ -2205,6 +2236,10 @@ make test-work-core-parallel WORK_TESTS=tests      # tests/ only; `others`: all 
     person moves it), on `main` or on a new branch. The first subtask makes the family branch from `main`, the second
     is cut from it, and the parent lands both files. On a new branch, that one is not made before the parent's QA, and
     its pull request stays open. The family branch is deleted.
+  - `lands_where_it_was_built_after_the_default_changes`: a project that names no branch. The forge's default becomes
+    another branch after the build: the pull request and the landing stay on the first one, and both are protected.
+    With `World.names_branch` off, the other scenarios run on such a project too: a task alone, a split task, and a
+    task on a new branch that nobody chose the origin of.
   - `with_no_repository_tasks_finish_with_nothing_to_land`: a task alone, and a parent with two subtasks, the second
     after the first: each finishes with the reason and one note.
   - `a_first_subtask_is_reviewed_before_its_branch_is_pushed`: the reviewer's sandbox starts with neither the branch

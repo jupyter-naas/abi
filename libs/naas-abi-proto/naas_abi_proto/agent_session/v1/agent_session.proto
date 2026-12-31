@@ -325,6 +325,10 @@ message SessionFilter {
   optional string cursor = 3;
   // 0: the service's default.
   int32 limit = 4;
+  // Only the sessions whose start named this repository, letter for letter.
+  optional string repository = 5;
+  // Only the sessions whose start named this branch.
+  optional string branch = 6;
 }
 
 // The caller's own sessions, newest first.

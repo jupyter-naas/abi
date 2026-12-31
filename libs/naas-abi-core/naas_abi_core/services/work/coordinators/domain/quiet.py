@@ -21,7 +21,8 @@ archived nor held, are candidates. The coordinator picks one and asks for it wit
 that nothing should start.
 
 "Woken this stretch" is when it was woken, kept in memory: an agent of the person's tasks of the project seen working
-after it (the waits service's `last_worked_people`, which no read misses) or its coordinator switched on again (`switched`, heard as it happens)
+after it (the waits service's `last_worked_people`: its session's reports count too, so a turn between two reads is not
+missed) or its coordinator switched on again (`switched`, heard as it happens)
 begins a new stretch. After a restart, a quiet project may be woken once more, unless a suggestion of its coordinator
 is open. The detector follows the waits service: each change of the board, the working agent sessions or the
 coordinators checks again, once for a burst. Time alone makes a project due: one timer waits for the earliest due

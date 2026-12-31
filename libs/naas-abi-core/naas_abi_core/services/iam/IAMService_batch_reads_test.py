@@ -8,11 +8,15 @@ read."""
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 import pytest
 
-from naas_abi_core.engine.call_context import as_service_account
+from naas_abi_core.engine.call_context import (
+    as_service_account,
+    current_call_context,
+)
 from naas_abi_core.services.iam import roles
 from naas_abi_core.services.iam.IAMPorts import (
     IAMNotFoundError,
@@ -174,3 +178,55 @@ def test_batch_reads_make_a_bounded_number_of_store_reads(h):
                 read(some)
                 counts.append(len(reads))
             assert counts[0] == counts[1] <= 3, (read.__name__, counts, reads)
+
+
+def test_the_rights_of_a_principal_read_each_of_its_groups_once(h, monkeypatch):
+    """After each change of access the rights of each caller are computed again, so a
+    group read many times in one compute made every save slow."""
+    person = h.user("person")
+    with as_service_account("engine"):
+        for n in range(4):
+            at = workspace(f"ws-{n}")
+            h.register(f"ws-{n}")
+            people = h.iam.create_group(f"people {n}", scope=at, membership_of=at)
+            h.iam.add_group_member(people.id, person.id)
+            h.attach(roles.MEMBER, people.id, at)
+        team = h.iam.create_group("team")
+        h.iam.add_group_member(team.id, person.id)
+        h.attach(roles.VIEWER, team.id, W1)
+    store = h.iam.store
+    asked: list[str] = []
+    reads = 0
+    one, many = store.get_principal, store.get_principals
+
+    def get_principal(principal_id: str):
+        nonlocal reads
+        reads += 1
+        asked.append(principal_id)
+        return one(principal_id)
+
+    def get_principals(principal_ids):
+        nonlocal reads
+        reads += 1
+        asked.extend(principal_ids)
+        return many(principal_ids)
+
+    monkeypatch.setattr(store, "get_principal", get_principal)
+    monkeypatch.setattr(store, "get_principals", get_principals)
+    with h.as_(person):
+        ctx = current_call_context()
+
+    subject = h.iam._compute_subject(ctx.principal)
+
+    assert subject.statements
+    groups = [p for p in asked if p.startswith("grp_")]
+    assert len(groups) == len(set(groups)) == 5
+    assert reads == 2  # the person, then all the groups
+    # The next compute reads the groups again: a change of one counts at once.
+    monkeypatch.undo()
+    store.update_principal(replace(store.get_principal(team.id), status="suspended"))
+    again = h.iam._compute_subject(ctx.principal)
+    assert {s.via_group for s in subject.statements} > {
+        s.via_group for s in again.statements
+    }
+    assert team.id not in {s.via_group for s in again.statements}

@@ -21,6 +21,9 @@ from naas_abi_core.services.work.board.adapters.secondary.target_refusals import
 )
 from naas_abi_core.services.work.board.domain.models import Built
 
+# The project of every task that a fixture sets up.
+PROJECT = 1
+
 
 class TargetRulesContract:
     async def test_a_build_cutting_its_worktree_refuses_a_new_branch_with_the_reason(
@@ -54,8 +57,8 @@ class TargetRulesContract:
         ):
             await given(task_id, build)
 
-        assert await rules.refusals([12, 13, 15]) == {12: BUILD_CUTTING}
-        assert await rules.refusals([]) == {}
+        assert await rules.refusals([12, 13, 15], [PROJECT]) == {12: BUILD_CUTTING}
+        assert await rules.refusals([], []) == {}
 
     @pytest.mark.parametrize("build", ["opening", "reviewing"])
     async def test_a_reviewer_holds_no_branch(self, rules, given, build):

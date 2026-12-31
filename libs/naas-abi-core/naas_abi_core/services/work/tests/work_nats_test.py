@@ -104,7 +104,7 @@ class Refusing:
     def get_project(self, project_id: int) -> Any:
         return self._answer("get_project", None)
 
-    def get_task(self, task_id: int) -> Any:
+    def get_task(self, task_id: int, card_only: bool = False) -> Any:
         return self._answer("get_task", None)
 
     def update_task(self, task_id: int, changes: Any) -> Any:

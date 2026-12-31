@@ -204,7 +204,7 @@ class Recording:
     def __init__(self) -> None:
         self.ran: list[str] = []
 
-    def get_task(self, task_id: int) -> Any:
+    def get_task(self, task_id: int, card_only: bool = False) -> Any:
         from types import SimpleNamespace
 
         return SimpleNamespace(task=SimpleNamespace(workspace_id="ws-1"))

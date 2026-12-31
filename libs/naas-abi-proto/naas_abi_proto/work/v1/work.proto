@@ -425,6 +425,8 @@ message BoardResponse {
 message GetTaskRequest {
   abi.common.v1.CallContext context = 1;
   int64 task_id = 2;
+  // The task alone: no notes, files, links, history or runs, and not whether it lands.
+  bool card_only = 3;
 }
 
 message GetTaskResponse {

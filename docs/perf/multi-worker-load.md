@@ -69,7 +69,7 @@ Check each item. The API refuses to start when one is missing, with a message th
 | `ABI_PROCESS_MODE` | environment (wins), `api.process_mode` | `all` | `engine` for the engine, `api` for the API apart |
 | `ABI_API_WORKERS` | environment (wins), `api.workers` | `1` | Worker processes of the API. More than 1 needs `ABI_PROCESS_MODE=api`, and no auto-reload |
 | `ABI_DB_MAX_CONNECTIONS` | environment | unset | The connections the pools may open in all. Above it, a warning at start |
-| `DATABASE_POOL_SIZE` / `DATABASE_MAX_OVERFLOW` | environment or `.env` (Nexus) | 10 / 20 in one worker; 5 / 5 each with several | Nexus's pool, per worker. A value set explicitly is kept for every worker. An empty value is refused: the override has them commented out |
+| `DATABASE_POOL_SIZE` / `DATABASE_MAX_OVERFLOW` | environment or `.env` (Nexus) | 25 / 5 in one worker; 5 / 5 each with several | Nexus's pool, per worker. A value set explicitly is kept for every worker. When only `DATABASE_POOL_SIZE` is set, one worker has an overflow of 5 (it was 20): set `DATABASE_MAX_OVERFLOW` too if you need more. An empty value is refused: the override has them commented out |
 | `ABI_IAM_POOL_SIZE` / `ABI_IAM_MAX_OVERFLOW` | environment (wins; empty is unset) | – | IAM's store pool in the process that reads them, explicit for every worker |
 | `services.iam.store.pool_size` / `max_overflow` | `config.yaml` | 5 / 10 in one worker; 5 / 5 each with several | IAM's store pool, per process |
 | `services.document.document_adapter.config.pool_max_size`, `services.event.event_adapter.config.pool_max_size` | `config.yaml` | 10 | The engine's document and event stores (engine process only) |
@@ -81,7 +81,7 @@ A psycopg pool opens at most `pool_max_size`. In mode `api` with N workers:
 
 | Pool | Processes | Per process, defaults (N = 1) | Per process, defaults (N > 1) |
 |---|---|---:|---:|
-| Nexus database | N workers | 10 + 20 | 5 + 5 |
+| Nexus database | N workers | 25 + 5 | 5 + 5 |
 | IAM store (API side) | N workers | 5 + 10 | 5 + 5 |
 | IAM store (engine) | 1 engine | 5 + 10 | 5 + 10 |
 | Document store, event store (when PostgreSQL) | 1 engine | 10 each | 10 each |

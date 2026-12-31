@@ -19,6 +19,9 @@ export interface CredentialChoice {
   disabled: boolean;
 }
 
+/** Whether a start takes this login: one out of usage waits, a token that does not work fails. */
+const takesStart = (login: LoginList['logins'][number]) => login.state === 'ok' || login.state === 'out';
+
 /** The choices for `profile`, or none when there is nothing to choose. */
 export function credentialChoices(
   profile: AgentProfile | undefined,
@@ -34,17 +37,28 @@ export function credentialChoices(
   const choices: CredentialChoice[] = [{ value: BY_ORDER, label: translate(msg('agentSessions.credential.yourOrder')), disabled: false }];
   for (const id of ordered) {
     const login = byId.get(id)!;
-    const usable = login.state === 'ok' || login.state === 'out';
     choices.push({
       value: login.id,
       label: login.state === 'ok' ? login.name : `${login.name} (${stateLabel(login.state)})`,
-      disabled: !usable,
+      disabled: !takesStart(login),
     });
   }
   if (!profile.login_only) {
     choices.push({ value: ORGANISATION, label: translate(msg('agentSessions.credential.organisationKey')), disabled: false });
   }
   return choices;
+}
+
+/**
+ * Whether the person has a login to add (or a token to replace) for `profile`: `required` when it runs on a login only
+ * (the start would fail), `missing` when it has an organisation key too, which may not be theirs
+ * to use; null when they have one that a start takes, or when the profile takes none.
+ */
+export function loginToAdd(profile: AgentProfile | undefined, logins: LoginList | null, onAbi: boolean): 'required' | 'missing' | null {
+  const kinds = profile?.logins ?? [];
+  if (!profile || !onAbi || kinds.length === 0 || logins === null) return null;
+  if (logins.logins.some((login) => kinds.includes(login.kind) && takesStart(login))) return null;
+  return profile.login_only ? 'required' : 'missing';
 }
 
 /** What a start sends for the choice: nothing for the person's order. */

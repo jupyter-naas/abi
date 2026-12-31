@@ -32,6 +32,7 @@ class Forge:
         self.default = "main"
         self.refusal: Exception | None = None
         self.asked: list[tuple[str, str]] = []
+        self.gone: set[str] = set()  # branches the repository does not have
 
     async def default_branch(self, repository: str) -> str:
         if self.refusal is not None:
@@ -40,6 +41,8 @@ class Forge:
 
     async def protect(self, repository: str, branch: str) -> None:
         self.asked.append((repository, branch))
+        if branch in self.gone:
+            raise BranchNotThere(f"Branch {branch} is not in {repository}")
         if self.refusal is not None:
             raise self.refusal
 
@@ -108,6 +111,43 @@ async def test_a_project_with_no_branch_named_lands_on_the_forge_s_default_one(w
     assert await world.branches.retry() == 1
     assert world.forge.asked[-1] == ("acme/web", "trunk")
     assert await world.names() == [(1, "acme/web", "trunk")]
+
+
+async def test_the_branch_a_task_was_built_on_stays_protected_when_the_default_changes(
+    world,
+):
+    world.places.named = {1: ("acme/web", None)}
+    world.branches.projects_changed()
+    await world.branches.settled()
+    world.places.chosen = {1: ["main"]}  # a build recorded it
+    world.branches.lands_on(1, "main")
+    await world.branches.settled()
+
+    world.forge.default = "trunk"
+    world.now += CHECK_EVERY
+    await world.branches.retry()
+
+    assert set(world.forge.asked[-2:]) == {("acme/web", "main"), ("acme/web", "trunk")}
+    assert {name for _, _, name in await world.names()} == {"main", "trunk"}
+    assert await world.protected() == {1}
+
+
+async def test_a_default_branch_that_a_task_names_too_gives_one_reason(world):
+    world.places.named = {1: ("acme/web", None)}
+    world.branches.projects_changed()
+    await world.branches.settled()
+
+    async def main(repository: str) -> str:
+        return "main"
+
+    world.forge.default_branch = main  # the forge says its name, and refuses the rest
+    world.forge.refusal = ProtectionFailed("the plan has no protections.")
+    world.now += CHECK_EVERY
+    world.branches.lands_on(1, "main")
+    await world.branches.settled()
+
+    problem = (await world.problems())[1]
+    assert problem.count("the plan has no protections.") == 1
 
 
 async def test_a_change_of_a_project_asks_only_for_what_is_new(world):
@@ -435,6 +475,91 @@ async def test_a_branch_that_is_not_there_yet_says_so_and_is_protected_when_it_c
 
     world.forge.refusal = None
     await one_sweep(world)
+    assert await world.problems() == {}
+
+
+async def built_on_master(world, default: str | None = None) -> None:
+    """Project 1 lands on `master`, where an open task was built; then the forge renames it to `main`."""
+    world.places.named = {1: ("acme/web", default)}
+    world.forge.default = "master"
+    world.branches.projects_changed()
+    world.places.chosen = {1: ["master"]}
+    world.branches.lands_on(1, "master")
+    await world.branches.settled()
+    assert await world.protected() == {1}
+    world.forge.default, world.forge.gone = "main", {"master"}
+
+
+async def test_a_renamed_branch_that_no_open_task_names_loses_its_record(world):
+    await built_on_master(world)
+    world.places.chosen = {}  # the task landed
+    world.now += CHECK_EVERY
+    await one_sweep(world)
+    await one_sweep(world)
+
+    assert await world.names() == [(1, "acme/web", "main")]
+    assert (await world.problems(), await world.protected()) == ({}, {1})
+
+
+async def test_a_renamed_branch_keeps_its_record_while_an_open_task_names_it(world):
+    await built_on_master(world)
+    world.now += CHECK_EVERY
+    await one_sweep(world)
+
+    gone = NOT_THERE.format(branch="master", repository="acme/web")
+    assert await world.problems() == {1: gone}
+    assert {name for _, _, name in await world.names()} == {"main", "master"}
+
+    world.places.chosen = {}  # the task is archived: the next sweep lets the branch go
+    await one_sweep(world)
+    assert await world.names() == [(1, "acme/web", "main")]
+    assert (await world.problems(), await world.protected()) == ({}, {1})
+
+
+async def test_a_branch_that_is_gone_keeps_its_record_while_its_project_names_it(world):
+    await built_on_master(world, default="master")
+    world.places.chosen = {}
+    world.now += CHECK_EVERY
+    await one_sweep(world)
+
+    gone = NOT_THERE.format(branch="master", repository="acme/web")
+    assert await world.problems() == {1: gone}
+
+
+async def test_a_branch_that_is_there_keeps_its_record_when_nothing_names_it(world):
+    await built_on_master(world)
+    world.forge.gone = (
+        set()
+    )  # another branch is the default one now, and `master` stays
+    world.places.chosen = {}
+    world.now += CHECK_EVERY
+    await one_sweep(world)
+
+    assert {name for _, _, name in await world.names()} == {"main", "master"}
+    assert await world.protected() == {1}
+
+
+async def test_a_branch_that_is_gone_keeps_its_record_when_the_tasks_can_t_be_read(
+    world, monkeypatch
+):
+    await built_on_master(world)
+    world.places.chosen = {}
+    read = world.places.chosen_branches
+    world.now += CHECK_EVERY
+    await one_sweep(world)  # the full read; then the store fails
+    await world.records.save(LandingBranch(1, "acme/web", "master", "master"))
+
+    async def fails():
+        raise ConnectionError("no store")
+
+    monkeypatch.setattr(world.places, "chosen_branches", fails)
+    await one_sweep(world)
+    assert {name for _, _, name in await world.names()} == {"main", "master"}
+    assert set(await world.problems()) == {1}
+
+    monkeypatch.setattr(world.places, "chosen_branches", read)
+    await one_sweep(world)
+    assert await world.names() == [(1, "acme/web", "main")]
     assert await world.problems() == {}
 
 

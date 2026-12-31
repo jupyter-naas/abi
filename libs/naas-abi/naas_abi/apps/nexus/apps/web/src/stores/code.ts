@@ -62,7 +62,9 @@ export const useCodeStore = create<CodeState>()(
       coderUiUrl: null,
       sandboxRuntimeStatus: 'idle',
       refreshToken: 0,
-      setSelectedRepoId: (repoId) => set({ selectedRepoId: repoId }),
+      // Another repository: the branch that was open is not one of its own.
+      setSelectedRepoId: (repoId) =>
+        set((state) => (state.selectedRepoId === repoId ? {} : { selectedRepoId: repoId, activeBranch: null })),
       setRuntimeMeta: (meta) =>
         set({
           activeBranch:

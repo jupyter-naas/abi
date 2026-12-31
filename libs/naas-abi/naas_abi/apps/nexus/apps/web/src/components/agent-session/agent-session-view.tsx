@@ -9,6 +9,9 @@
  * `events` follows another stream of the session's events (a work run's), with no read of the
  * session: the view is then read only, with the source's title.
  *
+ * A session on a repository shows its branch and its pull request, or the way to open one
+ * (`session-branch.tsx`).
+ *
  * The composer takes files too: pasted, dropped or picked. Each one uploads at once into the
  * session's sandbox and shows as a chip; Send gives the text and the links of the ready files
  * (off while a file uploads).
@@ -55,16 +58,20 @@ import { placementText } from '@/lib/agent-sessions/run-on';
 import { runsOnText, usageWaitText } from '@/lib/agent-sessions/credential';
 import { stoppedNote } from '@/lib/agent-sessions/stop-note';
 import { listLogins, ORGANISATION, type LoginList } from '@/lib/agent-logins';
+import { useFeature } from '@/hooks/use-feature';
 import { useLoginsOffered } from '@/hooks/use-logins-offered';
 import { stateLabel, stateTone } from '@/lib/agent-sessions/list-model';
 import { compactCount as compact, formatCost } from '@/lib/agent-sessions/usage-format';
 import { terminalEndLabel } from '@/lib/agent-sessions/terminal-socket';
 import type { AgentSession, AnswerInput, SessionState } from '@/lib/agent-sessions/types';
+import { pullTitle } from '@/lib/agent-sessions/work-branch';
 import type { SessionAccessRights } from '@/lib/agent-sessions/sandbox-policy';
 import type { SendAccessAnswer } from './request-cards';
 import { AgentSettingsLine } from './agent-settings-line';
 import { FileChip } from './file-chip';
 import { useAgentSession, type SessionEventSource } from './use-agent-session';
+import { SessionBranch } from './session-branch';
+import { SessionStarting } from './session-starting';
 import { SessionTimeline } from './session-timeline';
 import { TerminalPanel } from './terminal-panel';
 import './agent-session.css';
@@ -133,6 +140,7 @@ export function AgentSessionView({
   const { session, view, error, follow, refresh } = useAgentSession(sessionId, api, onSessionChange, events);
   const viewOnly = readOnly || events !== undefined;
   const currentUserId = useAuthStore((s) => s.user?.id ?? null);
+  const codeOffered = useFeature('code');
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [promptError, setPromptError] = useState<string | null>(null);
@@ -607,6 +615,16 @@ export function AgentSessionView({
           )}
         </div>
       </header>
+      {/* Its links are pages of Code. */}
+      {session?.repository && codeOffered && (
+        <SessionBranch
+          session={session}
+          state={state}
+          api={api}
+          title={pullTitle(session.title, view.turns, session.branch ?? '')}
+          readOnly={viewOnly}
+        />
+      )}
 
       {!viewOnly && takenOver && session && (
         <TerminalPanel
@@ -625,8 +643,14 @@ export function AgentSessionView({
 
       <div className="agent-session-scroll" ref={scroller} onScroll={onScroll} data-testid="agent-session-timeline">
         <div className="agent-session-timeline">
-          {view.turns.length === 0 && state === 'starting' && (
-            <p className="agent-session-status-line">{t('starts')}</p>
+          {/* With events that are not read yet, the page does not know which start it is. */}
+          {view.turns.length === 0 && state === 'starting' && (view.starting !== null || session?.last_seq === 0) && (
+            <SessionStarting
+              key={view.starting?.at}
+              since={view.starting?.at ?? session?.created_at ?? null}
+              first={view.starting?.first ?? true}
+              repository={Boolean(session?.repository)}
+            />
           )}
           <SessionTimeline
             view={view}

@@ -38,6 +38,7 @@ from naas_abi_core.services.document.DocumentPort import (
     CollectionSpec,
     DocumentNotFound,
     FieldSpec,
+    IndexSpec,
     Predicate,
     VersionConflict,
 )
@@ -78,6 +79,16 @@ class SessionStoreDocumentAdapter(SessionStore):
                         # Set only while a session waits for a usage limit:
                         # the wait check's one key.
                         FieldSpec(name="wait_until", type="datetime", indexed=True),
+                        # Null for a session with no repository.
+                        FieldSpec(name="repository", type="string"),
+                    ),
+                    indexes=(
+                        # One person's sessions of one repository, newest first; a
+                        # branch filters them.
+                        IndexSpec(
+                            equal=("owner", "workspace_id", "repository"),
+                            sort="created_at",
+                        ),
                     ),
                 )
             )
@@ -131,6 +142,8 @@ class SessionStoreDocumentAdapter(SessionStore):
         owner: str | None = None,
         workspace_id: str | None = None,
         state: SessionState | None = None,
+        repository: str | None = None,
+        branch: str | None = None,
         cursor: str | None = None,
         limit: int = 50,
     ) -> SessionPage:
@@ -141,6 +154,10 @@ class SessionStoreDocumentAdapter(SessionStore):
             where.append(("workspace_id", "eq", workspace_id))
         if state is not None:
             where.append(("state", "eq", state.value))
+        if repository is not None:
+            where.append(("repository", "eq", repository))
+        if branch is not None:
+            where.append(("branch", "eq", branch))
         page = self._store().find(
             SESSIONS,
             where=where,

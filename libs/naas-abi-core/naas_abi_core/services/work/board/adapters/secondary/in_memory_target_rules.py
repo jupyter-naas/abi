@@ -44,7 +44,9 @@ class InMemoryTargetRules:
     async def refusal(self, task_id: int) -> str | None:
         return BUILD_CUTTING if self._builds.get(task_id) == "cutting" else None
 
-    async def refusals(self, task_ids: Iterable[int]) -> dict[int, str]:
+    async def refusals(
+        self, task_ids: Iterable[int], project_ids: Iterable[int]
+    ) -> dict[int, str]:
         return {
             task_id: BUILD_CUTTING
             for task_id in task_ids

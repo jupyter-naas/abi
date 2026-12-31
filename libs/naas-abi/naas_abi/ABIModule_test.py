@@ -751,7 +751,7 @@ def test_the_api_apart_never_makes_the_key_when_it_mounts_nexus(
 @pytest.mark.parametrize(
     ("database_url", "workers", "expected"),
     [
-        ("postgresql+asyncpg://u:p@db/nexus", 1, [("Nexus database", 10, 20, 1)]),
+        ("postgresql+asyncpg://u:p@db/nexus", 1, [("Nexus database", 25, 5, 1)]),
         ("postgresql+asyncpg://u:p@db/nexus", 4, [("Nexus database", 5, 5, 4)]),
         ("sqlite+aiosqlite:///nexus.sqlite", 4, []),
     ],

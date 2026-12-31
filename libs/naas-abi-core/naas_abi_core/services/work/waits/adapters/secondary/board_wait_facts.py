@@ -104,6 +104,11 @@ def landing_fact(landing: TaskLanding) -> LandingFact:
     )
 
 
+def works(state: SessionState) -> bool:
+    """Whether an agent in this state works, as the waits read it."""
+    return STATUS.get(state) == "working"
+
+
 def agent_fact(
     session_id: str,
     state: SessionState,

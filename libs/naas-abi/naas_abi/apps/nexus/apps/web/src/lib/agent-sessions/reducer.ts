@@ -218,6 +218,8 @@ export interface SessionView {
   openRequests: string[];
   /** Where a session on an enrolled machine runs: its first `starting` status (null on ABI). */
   placement: SessionPlacement | null;
+  /** Its latest `starting` status: when, and whether the agent had never been up before it. */
+  starting: { at: string; first: boolean } | null;
 }
 
 export function emptyView(state: SessionState | null = null): SessionView {
@@ -233,6 +235,7 @@ export function emptyView(state: SessionState | null = null): SessionView {
     requests: {},
     openRequests: [],
     placement: null,
+    starting: null,
   };
 }
 
@@ -550,6 +553,11 @@ function addStatus(view: SessionView, event: SessionEvent): SessionView {
   const state = str(event.data.state);
   const detail = strOrNull(event.data.detail);
   let next: SessionView = STATES.has(state) ? { ...view, state: state as SessionState } : view;
+  if (state === 'starting') {
+    // Written again before the agent was up (another login, another engine): still its first start.
+    const first = view.starting === null ? view.state === null : view.starting.first && view.state === 'starting';
+    next = { ...next, starting: { at: event.at, first } };
+  }
   // The first start on a machine says where it runs; a resume's status does not change it.
   if (next.placement === null) {
     const placement = placementOf(event);

@@ -4,6 +4,7 @@ import { mount, type Mounted } from '@/lib/testing/mount';
 import { errorFromBody, type AgentSessionsApi } from '@/lib/agent-sessions/api';
 import type { AgentProfile, AgentSession } from '@/lib/agent-sessions/types';
 import type { Machine } from '@/lib/machines';
+import type { LoginList } from '@/lib/agent-logins';
 import { StartSessionForm } from './start-session-form';
 
 const PROFILE: AgentProfile = {
@@ -18,11 +19,20 @@ const PROFILE: AgentProfile = {
   model_offered: true,
 };
 
+const loginState = vi.hoisted(() => ({ offered: false, list: null as unknown }));
+vi.mock('@/hooks/use-logins-offered', () => ({ useLoginsOffered: () => loginState.offered }));
+vi.mock('@/lib/agent-logins', async (original) => ({
+  ...(await original<typeof import('@/lib/agent-logins')>()),
+  listLogins: async () => loginState.list as LoginList,
+}));
+
 let mounted: Mounted | null = null;
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
   document.body.innerHTML = '';
+  loginState.offered = false;
+  loginState.list = null;
 });
 
 async function startWith(error: unknown) {
@@ -204,5 +214,180 @@ describe('StartSessionForm › Run on', () => {
     await mounted.click(mounted.host.querySelector('[data-testid="agent-session-start"]'));
     await mounted.flush();
     expect(start).toHaveBeenCalledWith(expect.objectContaining({ machine_id: undefined }));
+  });
+});
+
+const BRANCHES = [
+  { name: 'main', protected: false },
+  { name: 'release', protected: true },
+  { name: 'feat/x', protected: false },
+];
+
+async function repoForm(
+  initial: { repository: string; branch?: string; prompt?: string } | undefined,
+  { profile = PROFILE, start = vi.fn(async () => ({ id: 's1' }) as AgentSession), branches = async () => BRANCHES, repos = async () => [REPO] } = {},
+) {
+  const api = {
+    profiles: vi.fn(async () => ({ items: [profile] })),
+    repos: vi.fn(repos),
+    branches: vi.fn(branches),
+    machines: vi.fn(async () => [machine({})]),
+    directMode: vi.fn(async () => ({ organisation_allows: false })),
+    start,
+  } as unknown as AgentSessionsApi;
+  mounted = await mount(StartSessionForm, { workspaceId: 'w1', api, onStarted: vi.fn(), initial, listHref: '/workspace/w1/agent-sessions' });
+  await mounted.flush();
+  await mounted.flush();
+  const at = <T extends Element>(id: string) => mounted!.host.querySelector<T>(`[data-testid="${id}"]`);
+  return {
+    host: mounted.host,
+    start,
+    api,
+    from: () => at<HTMLSelectElement>('agent-session-branch-from'),
+    mode: () => at<HTMLSelectElement>('agent-session-work-on'),
+    name: () => at<HTMLInputElement>('agent-session-new-branch'),
+    button: () => at<HTMLButtonElement>('agent-session-start')!,
+    login: () => at<HTMLElement>('agent-session-add-login'),
+    at,
+  };
+}
+
+describe('StartSessionForm › from a repository', () => {
+  it('works on the branch that is open, and waits for the person to press Start', async () => {
+    const form = await repoForm({ repository: 'org/proj', branch: 'feat/x', prompt: 'Fix the title' });
+    expect(form.at<HTMLSelectElement>('agent-session-repository')).toMatchObject({ value: 'org/proj', disabled: true });
+    expect(form.from()!.value).toBe('feat/x');
+    expect(form.mode()!.value).toBe('same');
+    expect(form.at<HTMLTextAreaElement>('agent-session-first-prompt')!.value).toBe('Fix the title');
+    // The clone runs on ABI: no machine to pick.
+    expect(form.at('agent-session-run-on')).toBeNull();
+    expect(form.start).not.toHaveBeenCalled();
+    await mounted!.click(form.button());
+    await mounted!.flush();
+    const sent = (form.start.mock.calls as unknown[][])[0][0] as Record<string, unknown>;
+    expect(sent).toMatchObject({ repository: 'org/proj', branch: 'feat/x', prompt: 'Fix the title' });
+    expect(sent.cut_from).toBeUndefined();
+  });
+
+  it.each(['main', 'release'])('cuts a new branch from %s, which a pull request cannot start from', async (branch) => {
+    const form = await repoForm({ repository: 'org/proj', branch });
+    expect(form.mode()!.value).toBe('new');
+    expect(form.name()!.value).toMatch(/^agent\/\d{8}-\d{6}$/);
+    await mounted!.type(form.name(), 'agent/fix ');
+    await mounted!.click(form.button());
+    await mounted!.flush();
+    expect(form.start).toHaveBeenCalledWith(expect.objectContaining({ branch: 'agent/fix', cut_from: [branch] }));
+  });
+
+  it('works on the default branch itself when the person says so', async () => {
+    const form = await repoForm({ repository: 'org/proj', branch: 'main' });
+    await pick(form.mode()!, 'same');
+    expect(form.name()).toBeNull();
+    await mounted!.click(form.button());
+    await mounted!.flush();
+    expect(form.start).toHaveBeenCalledWith(expect.objectContaining({ branch: 'main' }));
+  });
+
+  it('does not take the name of a branch that is there, nor no name', async () => {
+    const form = await repoForm({ repository: 'org/proj', branch: 'main' });
+    await mounted!.type(form.name(), 'feat/x');
+    expect(form.host.textContent).toContain('has a branch of this name already');
+    expect(form.button().disabled).toBe(true);
+    await mounted!.type(form.name(), ' ');
+    expect(form.button().disabled).toBe(true);
+  });
+
+  it('says that a branch is gone, and picks the default one', async () => {
+    const form = await repoForm({ repository: 'org/proj', branch: 'old' });
+    expect(form.host.textContent).toContain('The branch old is not in the repository any more');
+    expect(form.from()!.value).toBe('main');
+  });
+
+  it('keeps the branch of the page when the branches cannot be read', async () => {
+    const form = await repoForm({ repository: 'org/proj', branch: 'feat/x' }, { branches: async () => { throw new Error('no'); } });
+    expect(form.from()!.value).toBe('feat/x');
+    expect(form.button().disabled).toBe(false);
+  });
+
+  it('does not start before the default branch is known, and keeps what the person picked until then', async () => {
+    let answer: (items: (typeof REPO)[]) => void = () => undefined;
+    const repos = () => new Promise<(typeof REPO)[]>((resolve) => (answer = resolve));
+    const form = await repoForm({ repository: 'org/proj', branch: 'main' }, { repos });
+    expect(form.from()!.value).toBe('main');
+    expect(form.button().disabled).toBe(true);
+    await pick(form.from()!, 'feat/x');
+    answer([REPO]);
+    await mounted!.flush();
+    expect(form.from()!.value).toBe('feat/x');
+    expect(form.mode()!.value).toBe('same');
+    expect(form.button().disabled).toBe(false);
+    expect(form.api.branches).toHaveBeenCalledTimes(1);
+  });
+
+  it('proposes a new branch when the default branch cannot be read', async () => {
+    const form = await repoForm({ repository: 'org/proj', branch: 'main' }, { repos: async () => { throw new Error('no'); } });
+    expect(form.mode()!.value).toBe('new');
+    await mounted!.click(form.button());
+    await mounted!.flush();
+    expect(form.start).toHaveBeenCalledWith(
+      expect.objectContaining({ branch: expect.stringMatching(/^agent\//), cut_from: ['main'] }),
+    );
+  });
+
+  it('starts nothing on a branch that it cannot name', async () => {
+    const no = async () => { throw new Error('no'); };
+    const form = await repoForm({ repository: 'org/proj' }, { repos: no, branches: no });
+    expect(form.host.textContent).toContain('The branches cannot be read');
+    expect(form.button().disabled).toBe(true);
+  });
+
+  it('says that every place is in use, and where to close a session', async () => {
+    const start = vi.fn(async () => {
+      throw errorFromBody(503, { detail: { code: 'CAPACITY', message: 'This engine runs 4 live agents already' } });
+    });
+    const form = await repoForm({ repository: 'org/proj', branch: 'feat/x' }, { start });
+    await mounted!.click(form.button());
+    await mounted!.flush();
+    expect(form.host.textContent).toContain('Every place for an agent is in use. Close a session that you do not need');
+    expect(form.host.querySelector('[role="alert"] a')!.getAttribute('href')).toBe('/workspace/w1/agent-sessions');
+    expect(form.button().disabled).toBe(false);
+  });
+});
+
+describe('StartSessionForm › with no login', () => {
+  const NONE = { logins: [], orders: {} };
+  const OWN = { logins: [{ id: 'l1', kind: 'claude', name: 'Mine', state: 'ok' }], orders: { claude: ['l1'] } };
+
+  it('says how to add one, and does not start a profile that runs on a login only', async () => {
+    loginState.offered = true;
+    loginState.list = NONE;
+    const form = await repoForm({ repository: 'org/proj', branch: 'feat/x' }, { profile: { ...PROFILE, logins: ['claude'], login_only: true } });
+    expect(form.login()!.textContent).toContain('runs on a login of your own');
+    expect(form.login()!.querySelector('a')!.getAttribute('href')).toBe('/account/logins');
+    expect(form.button().disabled).toBe(true);
+  });
+
+  it.each(['rejected', 'unreadable'])('says it to a person whose only login is %s', async (state) => {
+    loginState.offered = true;
+    loginState.list = { ...OWN, logins: [{ ...OWN.logins[0], state }] };
+    const form = await repoForm(undefined, { profile: { ...PROFILE, logins: ['claude'], login_only: true } });
+    expect(form.login()!.textContent).toContain('replace its token');
+    expect(form.button().disabled).toBe(true);
+  });
+
+  it('says it too when the profile has a key of the organisation, and lets the person start', async () => {
+    loginState.offered = true;
+    loginState.list = NONE;
+    const form = await repoForm(undefined, { profile: { ...PROFILE, logins: ['claude'] } });
+    expect(form.login()!.querySelector('a')!.getAttribute('href')).toBe('/account/logins');
+    expect(form.button().disabled).toBe(false);
+  });
+
+  it('says nothing to a person who has one', async () => {
+    loginState.offered = true;
+    loginState.list = OWN;
+    const form = await repoForm(undefined, { profile: { ...PROFILE, logins: ['claude'], login_only: true } });
+    expect(form.login()).toBeNull();
+    expect(form.button().disabled).toBe(false);
   });
 });

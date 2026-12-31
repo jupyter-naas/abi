@@ -715,9 +715,12 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://nexus:nexus@localhost:5432/nexus"  # PostgreSQL only
     # The API process's connection pool (PostgreSQL; ``DATABASE_POOL_SIZE`` ...). A
     # request holds a connection only while a statement or a write transaction runs
-    # (``core/released_session.py``), so a few connections serve many requests.
-    database_pool_size: int = Field(default=10, ge=1)
-    database_max_overflow: int = Field(default=20, ge=0)
+    # (``core/released_session.py``), so a few connections serve many requests. The pool
+    # opens one when it needs it and keeps it. One of the overflow is closed after its use:
+    # its password handshake is work of the event loop, so a burst that lives on the
+    # overflow makes every request slower. Hence most of the 30 are the pool's.
+    database_pool_size: int = Field(default=25, ge=1)
+    database_max_overflow: int = Field(default=5, ge=0)
     # Seconds a request waits for a free connection before it fails.
     database_pool_timeout: float = Field(default=30.0, gt=0)
     # PostgreSQL ends a session left idle inside a transaction this long (ms): a

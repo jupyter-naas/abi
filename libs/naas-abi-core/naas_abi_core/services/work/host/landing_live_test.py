@@ -16,9 +16,10 @@ tests (`source_control/adapters/secondary/*_live_test.py`), with the same scratc
 - GitLab: `SOURCE_CONTROL_LIVE_GITLAB_TOKEN`, `SOURCE_CONTROL_LIVE_GITLAB_PROJECT`, and
   `SOURCE_CONTROL_LIVE_GITLAB_API_URL` (optional, `https://gitlab.com/api/v4` by default).
 
-On Forgejo, the test of who landed a task makes a forge user, so it needs an administrator's token.
+On Forgejo, the test of who landed a task makes a forge user, so it needs an administrator's token. The test of a default
+branch that changes makes another branch the default one for a time, on Forgejo only.
 
-The repository has a `main` branch and no protection that stops the bot. The scenarios merge into `main`: never point
+The repository has a `main` branch, its default one, and no protection that stops the bot. The scenarios merge into `main`: never point
 them at a repository that matters. Each run writes its own file (`landing-live/<run>.py`) on a branch of its own (the
 task's title has the run's id), and closes its pull request and deletes its branch when it fails.
 """
@@ -60,6 +61,7 @@ from naas_abi_core.services.work.tests.landing_world import (
     landing_world,
     lands_after_a_review_round,
     lands_once_the_qa_helper_stopped,
+    lands_where_it_was_built_after_the_default_changes,
     the_forge_shows_who_opened_and_who_merged_it,
 )
 
@@ -192,3 +194,26 @@ def test_live_a_split_task_lands_through_its_family_branch(
     world: World, live, new_branch: bool
 ):
     a_split_task_lands_through_its_family_branch(world, live[0], new_branch)
+
+
+def test_live_a_task_of_a_project_that_names_no_branch_lands_on_the_default_one(
+    world: World, live
+):
+    world.names_branch = False
+    lands_after_a_review_round(world, live[0])
+
+
+@pytest.mark.parametrize("new_branch", [False, True], ids=["on main", "on a new one"])
+def test_live_a_split_task_of_a_project_that_names_no_branch_lands(
+    world: World, live, new_branch: bool
+):
+    world.names_branch = False
+    a_split_task_lands_through_its_family_branch(world, live[0], new_branch)
+
+
+def test_live_a_task_lands_where_it_was_built_after_the_default_branch_changes(
+    world: World, live
+):
+    if ":" in live[0]:
+        pytest.skip("the default branch is only changed on Forgejo")
+    lands_where_it_was_built_after_the_default_changes(world, live[0])

@@ -91,9 +91,11 @@ from naas_abi_core.services.work.runs.domain.models import (
     Caller,
     ChangesPlace,
     Column,
+    DefaultBranchUnknown,
     FileInfo,
     Kept,
     LandingStatus,
+    NoDefaultBranch,
     NoPlace,
     NotAsked,
     NoteInfo,
@@ -140,6 +142,7 @@ from naas_abi_core.services.work.runs.domain.recipes import with_choice
 from naas_abi_core.services.work.runs.ports import (
     Acting,
     BranchHeads,
+    DefaultBranches,
     LandingRepository,
     ProjectSource,
     PullRequestRepository,
@@ -178,6 +181,10 @@ BUILT_ANEW = (
 )
 # How long a round's head is read on the forge before the builder is told without it.
 ROUND_HEAD_SECONDS = 20.0
+NO_DEFAULT_BRANCH = (
+    "The project names no branch, and the default branch of {repository} is not known: {why} Start the build again, or "
+    "choose a branch in the project's settings."
+)
 # How long an agent leaving its column may end its turn (a helper's wind-down included) before it is cancelled.
 STOP_WAIT = 120.0
 # The states of a session whose agent is working: a turn in progress, or the session coming up.
@@ -198,6 +205,14 @@ class _NotNow(RunRefused):
 class _LeftColumn(RunRefused):
     """An agent the work service was about to start as its task entered its column: the task moved on before its start
     ran, and leaving the column stopped what was there. Nothing starts, and no failed session says so."""
+
+
+class _ForgeNotRead(RunRefused):
+    """The forge gave no answer that decides where a build starts: one that waits for a place goes on waiting."""
+
+
+class _AlreadySaid(RunRefused):
+    """A start refused once its run was written: that run has failed with the reason, so no other one says it."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -264,6 +279,7 @@ class RunService:
         profiles: Mapping[str, str] | None = None,
         rounds: RoundRecords | None = None,
         heads: BranchHeads | None = None,
+        defaults: DefaultBranches | None = None,
         places: StartQueue | None = None,
         acting: Acting | None = None,
         audit: RunAudit | None = None,
@@ -276,12 +292,14 @@ class RunService:
         `agent_session` profiles, which tells the provider of a recipe's profile (`claude-code` is Claude's).
         `rounds` are the board's review rounds, and `heads` the forge's branches: a task sent back to its builder gets
         the head of its branch then recorded on its round, and told to its builder and to its reviewers next round
-        (without them, briefs name no round's head). `places`: the queue of the starts that wait for a free place, one
-        for every workspace of the host (one of its own without it). `acting`: whom each start is for, so that one that
-        waited acts for that person, with their rights then. `audit`: the record of each start that took place
-        (`_audited`)."""
+        (without them, briefs name no round's head). `defaults`: the forge's default branches, where a build of a
+        project that names no branch starts (without them, its sandbox chooses, and no base is recorded). `places`: the
+        queue of the starts that wait for a free place, one for every workspace of the host (one of its own without
+        it). `acting`: whom each start is for, so that one that waited acts for that person, with their rights then.
+        `audit`: the record of each start that took place (`_audited`)."""
         self._rounds = rounds
         self._heads = heads
+        self._defaults = defaults
         self._tasks = tasks
         self._projects = projects
         self._sessions = sessions
@@ -347,6 +365,20 @@ class RunService:
     async def project_sessions(self, project_id: int) -> dict[int, list[Run]]:
         """Every session of the project's tasks, by task, newest first: for showing only."""
         return (await self._project_runs(project_id))[1]
+
+    async def sessions_of(
+        self, project_ids: Iterable[int], stage_ops: Mapping[int, Iterable[str]]
+    ) -> dict[int, list[Run]]:
+        """`project_sessions` of several projects, for a caller that has read their tasks: `stage_ops` has each task's,
+        by task. The tasks are not read again."""
+        read = await asyncio.gather(
+            *(self._runs.of_project(project_id) for project_id in project_ids)
+        )
+        grouped: dict[int, list[Run]] = {}
+        for run in (run for runs in read for run in runs):
+            if is_real_run(run, stage_ops.get(run.task_id, ())):
+                grouped.setdefault(run.task_id, []).append(run)
+        return grouped
 
     async def _project_runs(
         self, project_id: int
@@ -465,7 +497,7 @@ class RunService:
                     raise
                 except RunRefused as refusal:
                     await self._fail(run.id, str(refusal))
-                    raise
+                    raise _AlreadySaid(str(refusal)) from refusal
         wait = PlaceWait(asked, stage, entry=in_column is not None)
         self._spawn(self._open(run, spec, asked, wait))
         return run
@@ -541,16 +573,21 @@ class RunService:
             if family is not None:
                 parent = await self._tasks.task(task.parent_id)
         source = parent or task
-        # With no branch chosen, the project's default, chosen as a target is; without one either, the sandbox cuts
-        # from the remote's default branch.
+        # With no branch chosen, the project's default, chosen as a target is; without one either, the forge's.
         base = source.base or source.target or project.default_branch
         fixed = source.base is not None
         base_remote = source.base_remote if fixed else None
         if source.new_branch:
             _check_named(source)
         new_from = (
-            (source.new_from or project.default_branch) if source.new_branch else None
+            (source.made_from or source.new_from or project.default_branch)
+            if source.new_branch
+            else None
         )
+        if base is None:
+            base = await self._forge_default(project)
+        elif source.new_branch and new_from is None:
+            new_from = await self._forge_default(project)
         return dataclasses.replace(
             spec,
             base=base,
@@ -561,6 +598,21 @@ class RunService:
             new_branch=source.new_branch,
             new_from=new_from,
         )
+
+    async def _forge_default(self, project: ProjectInfo) -> str | None:
+        """The default branch of the project's repository, as the forge says it now: the build records it, so the task
+        lands there whatever the default becomes. None: no repository, or no forge to ask. Raises RunRefused,
+        `_ForgeNotRead` when the forge may say it later."""
+        if self._defaults is None or project.forge is None:
+            return None
+        repository = project.forge.repository
+        try:
+            return await self._defaults.default_branch(repository)
+        except DefaultBranchUnknown as unknown:
+            why = NO_DEFAULT_BRANCH.format(repository=repository, why=unknown)
+            if isinstance(unknown, NoDefaultBranch):
+                raise RunRefused(why) from unknown
+            raise _ForgeNotRead(why) from unknown
 
     async def _begin(
         self,
@@ -1491,6 +1543,10 @@ class RunService:
                 )
                 if spec.branch and starting.role is Role.BUILDS:
                     spec = await self._cut_from(starting, c.project, spec)
+            except _ForgeNotRead as unread:
+                log.warning("did not start %s yet: %s", run.id, unread)
+                await self._wait(run, wait)
+                return Tried.UNREAD
             except RunRefused as refusal:
                 await self._fail(run.id, str(refusal), asked)
                 return Tried.FAILED
@@ -1593,6 +1649,8 @@ class RunService:
             await self._start(task_id, agent.id, recipe, in_column=column)
         except _LeftColumn as moved_on:
             log.info("%s", moved_on)
+        except _AlreadySaid as refusal:
+            log.info("no agent started for task %s: %s", task_id, refusal)
         except RunRefused as refusal:
             await self._record_refusal(task_id, agent, column, recipe, refusal)
         except Exception:

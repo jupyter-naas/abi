@@ -97,6 +97,7 @@ from naas_abi_core.services.work.board.domain.models import (
 from naas_abi_core.services.work.board.domain.task_order import TaskOrder
 from naas_abi_core.services.work.board.domain.uploads import IDLE, AgentUploads
 from naas_abi_core.services.work.board.ports import ProjectLabels
+from naas_abi_core.services.work.host.shared_reads import SharedReads
 from naas_abi_core.services.work.projects.adapters.secondary.catalog_workflow_defaults import (
     CatalogWorkflowDefaults,
 )
@@ -133,6 +134,9 @@ from naas_abi_core.services.work.runs.adapters.secondary.document_run_repository
 )
 from naas_abi_core.services.work.runs.adapters.secondary.profile_offered_models import (
     ProfileOfferedModels,
+)
+from naas_abi_core.services.work.runs.adapters.secondary.source_control_default_branches import (
+    SourceControlDefaultBranches,
 )
 from naas_abi_core.services.work.runs.adapters.secondary.source_control_landing import (
     SourceControlForges,
@@ -335,6 +339,8 @@ class WorkspaceWork:
     # The adapters that join this board to the coordinators, the waits and the Masters of its organisation, made at
     # their first use (`organisation_adapters.py`).
     joined: dict[str, Any] = field(default_factory=dict)
+    # The reads of its board that many people ask for at the same moment.
+    shared: SharedReads = field(default_factory=SharedReads)
 
     def project_lock(self, project_id: int) -> asyncio.Lock:
         """Held by a task's create and a project's delete: no task is added to a project between the check that it
@@ -547,6 +553,9 @@ def compose(
         profiles=recipes.names.profiles,
         rounds=BoardRounds(board),
         heads=heads,
+        defaults=SourceControlDefaultBranches(landing.source_control)
+        if landing is not None
+        else None,
         stop_wait=landing.stop_wait if landing is not None else STOP_WAIT,
         places=places,
         acting=acting,
@@ -738,7 +747,8 @@ def _follow(board: TaskBoard, order: TaskOrder, engine: RunService) -> None:
 def _follow_branches(
     board: TaskBoard, projects: ProjectCatalog, branches: LandingBranches
 ) -> None:
-    """The protection of the landing branches hears the projects and each branch a task chooses."""
+    """The protection of the landing branches hears the projects and each branch a task chooses or is built
+    from."""
 
     def chosen(task: Task) -> None:
         if (branch := branch_chosen(task)) is not None:
@@ -747,6 +757,7 @@ def _follow_branches(
     projects.on_change(branches.projects_changed)
     board.on_create(chosen)
     board.on_target(chosen)
+    board.on_base(chosen)
     board.on_landing_choice(chosen)
     board.on_unarchive(chosen)
 

@@ -23,8 +23,8 @@ def test_the_defaults_are_the_pool_nexus_had(monkeypatch, tmp_path) -> None:
         "echo": False,
         "pool_pre_ping": True,
         "hide_parameters": True,
-        "pool_size": 10,
-        "max_overflow": 20,
+        "pool_size": 25,
+        "max_overflow": 5,
         "pool_timeout": 30.0,
     }
 
@@ -107,7 +107,7 @@ def test_the_text_of_a_database_error_has_no_values(tmp_path) -> None:
 def test_one_worker_keeps_the_pool(monkeypatch, tmp_path) -> None:
     monkeypatch.chdir(tmp_path)
     options = engine_options(Settings(database_url=PG), sqlite=False, workers=1)
-    assert (options["pool_size"], options["max_overflow"]) == (10, 20)
+    assert (options["pool_size"], options["max_overflow"]) == (25, 5)
 
 
 def test_each_of_several_workers_takes_a_smaller_pool(monkeypatch, tmp_path) -> None:
@@ -152,7 +152,7 @@ def test_the_nexus_pool_share(monkeypatch, tmp_path) -> None:
     monkeypatch.delenv("DATABASE_POOL_SIZE", raising=False)
     monkeypatch.delenv("DATABASE_MAX_OVERFLOW", raising=False)
     assert nexus_pool_share(Settings(database_url=PG), workers=1) == PoolShare(
-        "Nexus database", 10, 20, 1
+        "Nexus database", 25, 5, 1
     )
     assert nexus_pool_share(Settings(database_url=PG), workers=4) == PoolShare(
         "Nexus database", 5, 5, 4

@@ -7,6 +7,7 @@ A task is three kinds of documents, all in its project's partition:
 - `task_bodies`, id `<task id>:<nonce>`: the rest (description, summary, choices, `after`, edge counts, votes, stays).
   A body is never changed: a save that changes it writes a new body first, then the card naming it, then deletes the
   old one. So a reader never sees a card with half a body, and a save that loses its CAS leaves an orphan body only.
+  And so a repository keeps the bodies it read (`_Bodies`): a board read again reads its cards alone.
 - `task_agents`, id `<agent session id>`: the task each agent works on, written before the card that names the agent,
   and deleted after the card that drops it. A reservation counts only while its task's card names the agent: one left
   by a stopped write is taken over.
@@ -27,10 +28,12 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+from collections import OrderedDict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
+from weakref import WeakKeyDictionary
 
 from naas_abi_core.services.document.DocumentPort import (
     DocumentStorageError,
@@ -75,6 +78,7 @@ CARDS = Collection(
     (
         FieldSpec(name="task", type="int", indexed=True),
         FieldSpec(name="parent_id", type="int", indexed=True),
+        FieldSpec(name="stage", type="string"),
         FieldSpec(name="schedule_id", type="int"),
         FieldSpec(name="scheduled_for", type="datetime"),
         FieldSpec(name="idempotency_key", type="string", unique=True),
@@ -93,6 +97,11 @@ COUNTER = "tasks"
 LEASE = timedelta(seconds=60)
 FAMILY_OPS_KEPT = STAGE_OPS_KEPT
 SETTLE_ATTEMPTS = 10
+# The characters of bodies kept for one store, by all its repositories together, and what one body counts for besides its texts.
+BODIES_KEPT = 16_000_000
+BODY_OVERHEAD = 1_000
+# The bodies missing for a project's tasks that are read one by one: more are one read of the project's.
+READ_ONE_BY_ONE = 5
 
 CARD_FIELDS = (
     "title",
@@ -255,6 +264,36 @@ class _Read:
 _READS = 3
 
 
+class _Bodies:
+    """The bodies read last, by id, at most `size` characters of them. A body is never changed: one kept is right as
+    long as a card names it."""
+
+    def __init__(self, size: int = BODIES_KEPT) -> None:
+        self._size = size
+        self._used = 0
+        self._kept: OrderedDict[str, tuple[Mapping[str, Any], int]] = OrderedDict()
+
+    def get(self, body: str) -> Mapping[str, Any] | None:
+        if (kept := self._kept.get(body)) is None:
+            return None
+        self._kept.move_to_end(body)
+        return kept[0]
+
+    def keep(self, body: str, data: Mapping[str, Any]) -> None:
+        if body in self._kept:
+            return
+        size = BODY_OVERHEAD + sum(len(v) for v in data.values() if isinstance(v, str))
+        self._kept[body] = (data, size)
+        self._used += size
+        while self._used > self._size:
+            _, (_, freed) = self._kept.popitem(last=False)
+            self._used -= freed
+
+
+# One for each store, which all the workspaces of a host share: a repository is made for each workspace.
+_BODIES: WeakKeyDictionary[WorkStore, _Bodies] = WeakKeyDictionary()
+
+
 class DocumentTaskRepository:
     """TaskRepository on the work service's documents (see the module's docstring)."""
 
@@ -265,6 +304,7 @@ class DocumentTaskRepository:
     ) -> None:
         self._store = store
         self._clock = clock
+        self._bodies = _BODIES.setdefault(store, _Bodies())
 
     # Reads
 
@@ -277,6 +317,7 @@ class DocumentTaskRepository:
             if task is not None:
                 return task
             # A save between the two reads wrote a new body and deleted the one this card names: read the card again.
+            self._store.look_again()
             again = await self._read(task_id)
             if again is None or again.card.version == read.card.version:
                 return None
@@ -292,18 +333,21 @@ class DocumentTaskRepository:
 
     async def of_project(self, project_id: int) -> list[Task]:
         cards = await self._store.all(CARDS, [("project", "eq", project_id)])
-        bodies = {
-            stored.id: stored.data
-            for stored in await self._store.all(BODIES, [("project", "eq", project_id)])
-        }
         by_id = {card.data["task"]: card for card in cards}
+        reads = [
+            (card, self._resolve(card, by_id.get(card.data.get("parent_id") or -1)))
+            for card in sorted(cards, key=lambda card: card.data["task"])
+        ]
+        bodies = await self._bodies_of(
+            project_id, [read.effect["body"] for _, read in reads if read.effect]
+        )
         tasks = []
-        for card in sorted(cards, key=lambda card: card.data["task"]):
-            read = self._resolve(card, by_id.get(card.data.get("parent_id") or -1))
+        for card, read in reads:
             if read.effect is None:
                 continue
             if read.effect["body"] not in bodies:
                 # A save between the two reads replaced the body: read the task again, as `get` does.
+                self._store.look_again()
                 again = await self.get(card.data["task"])
                 if again is not None:
                     tasks.append(again)
@@ -314,6 +358,57 @@ class DocumentTaskRepository:
                 )
             )
         return tasks
+
+    async def _bodies_of(
+        self, project_id: int, named: Sequence[str]
+    ) -> dict[str, Mapping[str, Any]]:
+        """The bodies of the project that these cards name, those that still exist: the ones kept, and the others read,
+        a few one by one, more in one read of the project's."""
+        found = {
+            body: data for body in named if (data := self._bodies.get(body)) is not None
+        }
+        missing = [body for body in named if body not in found]
+        if len(missing) > READ_ONE_BY_ONE:
+            for stored in await self._store.all(
+                BODIES, [("project", "eq", project_id)]
+            ):
+                found[stored.id] = stored.data
+        else:
+            for body in missing:
+                if (data := await self._body(body)) is not None:
+                    found[body] = data
+        for body in missing:
+            if body in found:
+                self._bodies.keep(body, found[body])
+        return found
+
+    async def _body(self, body: str) -> Mapping[str, Any] | None:
+        if (data := self._bodies.get(body)) is not None:
+            return data
+        if (stored := await self._store.get(BODIES, body)) is None:
+            return None
+        self._bodies.keep(body, stored.data)
+        return stored.data
+
+    async def last_rank(
+        self, project_id: int, stage: str, but: Sequence[int] = ()
+    ) -> float | None:
+        # The column's cards alone, no task's text: a card counts in the column it is saved in, also while a change of
+        # its family is on its way to another.
+        cards = await self._store.all(
+            CARDS, [("project", "eq", project_id), ("stage", "eq", stage)]
+        )
+        ranks = []
+        for card in cards:
+            effect = (await self._settled(card)).effect
+            if (
+                effect is not None
+                and effect["stage"] == stage
+                and effect["archived_at"] is None
+                and effect["task"] not in but
+            ):
+                ranks.append(float(effect["rank"]))
+        return max(ranks, default=None)
 
     async def of_family(self, task_id: int) -> list[Task]:
         # The card of the task, then its subtasks' by `parent_id` (indexed): never the rest of its project.
@@ -330,6 +425,7 @@ class DocumentTaskRepository:
             task = await self._task(read)
             if task is None:
                 # A save between the two reads replaced the body: read the task again, as `get` does.
+                self._store.look_again()
                 task = await self.get(read.card.data["task"])
             if task is not None:
                 tasks.append(task)
@@ -606,8 +702,10 @@ class DocumentTaskRepository:
 
     async def _read(self, task_id: int) -> _Read | None:
         card = await self._store.get(CARDS, str(task_id))
-        if card is None:
-            return None
+        return await self._settled(card) if card is not None else None
+
+    async def _settled(self, card: Stored) -> _Read:
+        """The card by the rule for readers, its parent's read when a family change is staged on it."""
         parent = None
         if card.data.get("staged") and card.data.get("parent_id") is not None:
             parent = await self._store.get(CARDS, str(card.data["parent_id"]))
@@ -631,12 +729,10 @@ class DocumentTaskRepository:
 
     async def _task(self, read: _Read) -> Task | None:
         assert read.effect is not None
-        body = await self._store.get(BODIES, read.effect["body"])
+        body = await self._body(read.effect["body"])
         if body is None:
             return None
-        return task_of(
-            read.effect, body.data, read.card.data["project"], read.card.version
-        )
+        return task_of(read.effect, body, read.card.data["project"], read.card.version)
 
     def _check_fresh(self, task: Task, read: _Read) -> None:
         if read.in_flight and self._clock() - read.card.data["staged"]["at"] <= LEASE:
@@ -715,13 +811,9 @@ class DocumentTaskRepository:
         self, task: Task, effect: Mapping[str, Any]
     ) -> tuple[str, bool]:
         """The body the task's card names: the stored one when the task's body is the same, else a new one."""
-        stored = (
-            await self._store.get(BODIES, effect["body"])
-            if effect.get("body")
-            else None
-        )
-        if stored is not None and _same_body(stored.data, body_data(task)):
-            return stored.id, False
+        stored = await self._body(effect["body"]) if effect.get("body") else None
+        if stored is not None and _same_body(stored, body_data(task)):
+            return effect["body"], False
         return _body_id(task.id), True
 
     async def _family_write(

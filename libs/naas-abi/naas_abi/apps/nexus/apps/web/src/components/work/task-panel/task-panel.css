@@ -901,6 +901,13 @@
   flex-basis: 100%;
 }
 
+/* A long branch name takes more lines, and nothing leaves the panel. */
+.work-changes-base {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .work-changes-round select {
   width: auto;
 }

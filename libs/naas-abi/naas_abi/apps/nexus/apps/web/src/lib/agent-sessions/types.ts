@@ -64,6 +64,8 @@ export interface AgentSession {
   environment_id: string | null;
   repository: string | null;
   branch: string | null;
+  /** The branches its own was cut from, when the start made it (absent from an older API). */
+  cut_from?: string[];
   /** Set while the session is `taken_over` (absent from an API with no terminal takeover). */
   lease?: TerminalLease | null;
   /** What its agent runs on: `organisation` or the id of one of its owner's logins; never a value. */
@@ -121,6 +123,16 @@ export interface BranchItem {
   protected: boolean;
 }
 
+/** A pull request of a repository, as the code review routes give it. */
+export interface PullItem {
+  number: number;
+  title: string;
+  /** `open`, `merged` or `closed`. */
+  state: string;
+  source_branch: string;
+  target_branch: string;
+}
+
 /** A link to a file of the session (`POST /{id}/files` gives it), for a prompt. */
 export interface ResourceLink {
   type: 'resource_link';
@@ -145,6 +157,8 @@ export interface StartInput {
   prompt?: string;
   repository?: string;
   branch?: string;
+  /** Make `branch` from the first of these that the repository has, when it does not have `branch`. */
+  cut_from?: string[];
   /** Run on this enrolled machine of the caller (none: on ABI, in a sandbox there). */
   machine_id?: string;
   /** Ask to run directly as the caller on that machine (it runs in its sandbox unless the
