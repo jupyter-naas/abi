@@ -168,6 +168,36 @@ def test_an_administrator_takes_the_work_over_and_gets_no_session(world, project
     assert str(task_id) in repr(event.__dict__)
 
 
+@pytest.mark.parametrize(
+    ("profile", "name", "email"),
+    [
+        (
+            {"display_name": "Alice <alice@example.com>"},
+            "Alice",
+            "ada@example.com",
+        ),
+        ({"display_name": "alice@example.com"}, "ada", "ada@example.com"),
+        ({"display_name": "Alice\nMartin"}, "Alice Martin", "ada@example.com"),
+        # Only a push needs an email: the work folder is taken over with none.
+        ({"display_name": "Alice (alice@example.com)", "email": None}, "Alice", ""),
+        ({"display_name": "alice@example.com", "email": None}, None, ""),
+    ],
+)
+def test_a_take_over_names_the_administrator_as_their_agents_commits_do(
+    world, project, profile, name, email
+):
+    task_id, _ = _left_behind(world, project)
+    world.h.user("ada", **profile)
+    ada = world.people["ada"].id
+    with world.as_("ada"):
+        taker = world.work._taker()
+        world.work.take_over_work(task_id)
+        notes = world.work.get_task(task_id).notes
+    assert (taker.person, taker.name, taker.email) == (ada, name or ada, email)
+    [note] = [n for n in notes if "took over the work" in n.body]
+    assert note.body.startswith(f"{name or ada} took over") and "@" not in note.body
+
+
 def test_a_second_try_adds_no_second_archive(world, project, monkeypatch):
     task_id, _ = _left_behind(world, project)
 
