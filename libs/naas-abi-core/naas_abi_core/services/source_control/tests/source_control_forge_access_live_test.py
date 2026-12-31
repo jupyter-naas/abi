@@ -197,7 +197,8 @@ class Live:
 
     def over_nats(self) -> SourceControlService:
         """The client of another process, which holds no service token yet."""
-        source = issuer_source(self.engine.services.iam, "api")
+        iam: Any = self.engine.services.iam
+        source = issuer_source(iam, "api")
         return SourceControlService(
             SourceControlSecondaryAdapterNATSClient(self.broker, source)
         )
