@@ -170,6 +170,10 @@ audiences, lifetimes, rotation and revocation are in
   refuses: it asks `IAMService.token_revoked`, which checks the floors of the subject and of
   the actor, and then it makes the token again. A source that gets its token from a key
   exchange has no floor query yet (#1461).
+- **The engine's other accounts.** A service that acts as the engine for no user sends the engine's token. Two
+  sources change that, where the serving engine signs: `JobAccountSource` (an engine module's job:
+  `job/<module_id>`), and `WorkAccountSource`, for the `source_control` client only (the work service's own reads
+  of the forge: `work`, which may read and change nothing). A call for a user stays the engine's delegation.
 - **Client-role engines and `nats_rpc` adapters** exchange the engine account's key:
   `nats.service_key`, else the one the serving engine keeps in the secret service
   (`iam/service-keys/engine`).
@@ -396,7 +400,9 @@ uv run pytest libs/naas-abi-core/naas_abi_core/engine/call_context_test.py libs/
 
 Tests that serve or call NATS endpoints use `nats_test_tokens.TEST_TOKENS` (`.verifier` for primaries,
 `.source("api")` for clients, `.token("api")` for a raw header; `TestTokens()` is another issuer whose tokens fail
-`TEST_TOKENS.verifier`). Broker suites need `nats-server` on `PATH` and skip without it (`ABI_REQUIRE_NATS_SERVER=1`,
+`TEST_TOKENS.verifier`). `nats_port_operations_test.py` (no broker) calls each public method of each port that the
+work service reaches over NATS, and fails for one that sends no operation, or one that the primary does not serve: a
+method that stays in process on purpose is listed there with its reason. Broker suites need `nats-server` on `PATH` and skip without it (`ABI_REQUIRE_NATS_SERVER=1`,
 set in CI, turns the skip into a failure). `call_context_integration_test.py` checks that every kernel service sees
 the same context in process, through the core client and over NATS; `nats_auth_callout_integration_test.py` runs real
 logins, renewals and revocations against a real broker; `nats_websocket_integration_test.py` runs a machine

@@ -247,7 +247,9 @@ class Engine(IEngine):
             )
 
             self.__nats_dependencies = EngineNATSDependencies(
-                self.__configuration.nats, self.__job_aware_credentials()
+                self.__configuration.nats,
+                self.__job_aware_credentials(),
+                for_account=self.__account_credentials(),
             )
             dependencies = self.__nats_dependencies.build(self.__services)
             self.__services.wire_services(dependencies)
@@ -645,6 +647,16 @@ class Engine(IEngine):
         if not isinstance(self.__services.iam, IAMService):
             return credentials
         return nats_credentials.JobAccountSource(credentials, self.service_credentials)
+
+    def __account_credentials(self) -> Any:
+        """The tokens of the engine's own accounts, by their name, for the calls
+        its services make as one of them (``EngineNATSDependencies``). None when
+        this engine holds no IAM to sign them."""
+        from naas_abi_core.services.iam.IAMService import IAMService
+
+        if not isinstance(self.__services.iam, IAMService):
+            return None
+        return self.service_credentials
 
     def __engine_host_credentials(self, name: str, audience: str) -> Any:
         """A client-role engine's tokens for one host: the engine key's

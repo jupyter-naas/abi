@@ -4,7 +4,7 @@ Owners keep local persistence adapters. Only their injected dependency container
 contains remote clients. Proxies are never passed to the endpoint exposer.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from naas_abi_core import logger
@@ -13,6 +13,7 @@ from naas_abi_core.engine.engine_configuration.EngineConfiguration import (
 )
 from naas_abi_core.engine.IEngine import IEngine
 from naas_abi_core.engine.nats_auth import TokenSource
+from naas_abi_core.engine.nats_credentials import WorkAccountSource
 from naas_abi_core.services.activity_log.ActivityLogService import ActivityLogService
 from naas_abi_core.services.activity_log.adapters.secondary.ActivityLogSecondaryAdapterNATSClient import (
     ActivityLogSecondaryAdapterNATSClient,
@@ -127,17 +128,25 @@ class RemoteTripleStoreService(TripleStoreService):
 class EngineNATSDependencies:
     """``credentials``: the engine's own tokens (``nats_credentials``): signed
     in process by a serving engine, exchanged from the engine's key by a
-    client-role one."""
+    client-role one. ``for_account``: the tokens of another of the engine's own
+    accounts, by its name, in an engine that signs them (``build``'s)."""
 
-    def __init__(self, config: NATSConfiguration, credentials: TokenSource):
+    def __init__(
+        self,
+        config: NATSConfiguration,
+        credentials: TokenSource,
+        *,
+        for_account: Callable[[str], TokenSource] | None = None,
+    ):
         self.config = config
         self.credentials = credentials
+        self.for_account = for_account
         self.clients: list[Any] = []
 
-    def _client(self, cls, **kwargs):
+    def _client(self, cls, credentials: Any = None, **kwargs):
         client = cls(
             self.config.nats_url,
-            self.credentials,
+            credentials if credentials is not None else self.credentials,
             timeout_seconds=self.config.client_timeout_seconds,
             **kwargs,
         )
@@ -154,11 +163,18 @@ class EngineNATSDependencies:
         self.clients.append(client.transport)
         return client
 
-    def _adapter(self, owner, cls):
+    def _adapter(self, owner, cls, credentials: Any = None):
         if isinstance(owner.adapter, cls):
             self.clients.append(owner.adapter)
             return owner.adapter
-        return self._client(cls)
+        return self._client(cls, credentials)
+
+    def _forge_credentials(self) -> Any:
+        """The engine's, but for the work service's own reads of the forge,
+        which carry that account's token (``WorkAccountSource``)."""
+        if self.for_account is None:
+            return self.credentials
+        return WorkAccountSource(self.credentials, self.for_account)
 
     def build(self, owners: IEngine.Services) -> IEngine.Services:
         values: dict[str, Any] = {}
@@ -232,7 +248,9 @@ class EngineNATSDependencies:
         if owners.source_control_available():
             values["source_control"] = SourceControlService(
                 self._adapter(
-                    owners.source_control, SourceControlSecondaryAdapterNATSClient
+                    owners.source_control,
+                    SourceControlSecondaryAdapterNATSClient,
+                    self._forge_credentials(),
                 )
             )
         if owners.vector_store_available():
