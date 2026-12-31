@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { codeRepo } from '@/lib/code-repos.testkit';
 import { fakeApi, freshFeatureCache } from '@/lib/feature-list-cache.testkit';
@@ -20,20 +21,26 @@ const REFUSED = 'vendor is a submodule: its files are in another repository';
 const file = (name: string) => ({ name, path: name, type: 'file', size: 9 });
 let asked: { method: string; path: string }[];
 let defaultRepo: () => Promise<Response>;
+/** What the forge answers for a folder or a file, instead of its content. */
+let down: Record<string, string>;
 let mounted: Mounted | null = null;
 
 beforeEach(() => {
   asked = [];
+  down = {};
   defaultRepo = async () => Response.json({ repo_id: 'abi/monorepo' });
   fakeApi(({ method, path, url }) => {
     asked.push({ method, path });
+    const wanted = url.searchParams.get('path') || 'root';
+    if (/repo-(contents|file)$/.test(path) && down[wanted]) return Response.json({ detail: down[wanted] }, { status: 502 });
     if (path === `${CODE}/repos`) return Response.json([codeRepo('abi/demo')]);
     if (path === `${CODE}/branches`) return Response.json([{ name: 'main' }]);
     if (path === `${CODE}/repo-commits`) return Response.json([]);
-    if (path === `${CODE}/repo-contents`) return Response.json([file('app.py'), file('vendor')]);
+    if (path === `${CODE}/repo-contents`) return Response.json([{ ...file('docs'), type: 'dir' }, file('app.py'), file('vendor'), file('README.md')]);
     if (path === `${CODE}/default-repo`) return defaultRepo();
     if (path !== `${CODE}/repo-file`) return undefined;
-    return url.searchParams.get('path') === 'vendor'
+    if (wanted === 'README.md') return Response.json({ path: wanted, name: wanted, size: 9, text: 'Read me first', is_binary: false });
+    return wanted === 'vendor'
       ? Response.json({ detail: REFUSED }, { status: 422 })
       : Response.json({ path: 'app.py', name: 'app.py', size: 9, text: 'print(42)', is_binary: false });
   });
@@ -67,6 +74,38 @@ describe('the page of a repository', () => {
     await mounted!.click(entry('app.py')!);
     await mounted!.waitFor(() => expect(mounted!.host.textContent).toContain('print(42)'));
     expect(mounted!.host.textContent).not.toContain(REFUSED);
+  });
+});
+
+describe('Refresh in the footer', () => {
+  const refresh = () => act(async () => void window.dispatchEvent(new Event('nexus-code-refresh')));
+  const text = () => mounted!.host.textContent;
+
+  it('keeps the folder and its README when the read fails, and says why', async () => {
+    await open();
+    await mounted!.waitFor(() => expect(text()).toContain('Read me first'));
+    for (const failing of ['root', 'README.md']) {
+      down = { [failing]: 'The forge does not answer' };
+      await refresh();
+      await mounted!.waitFor(() => expect(text()).toContain('The forge does not answer'));
+      expect(entry('app.py')).toBeDefined();
+      expect(text()).toContain('Read me first');
+      expect(text()).not.toContain('Empty directory');
+      down = {};
+      await refresh();
+      await mounted!.waitFor(() => expect(text()).not.toContain('The forge does not answer'));
+      expect(entry('app.py')).toBeDefined();
+    }
+  });
+
+  it('shows no file of another folder under a folder that cannot be read', async () => {
+    await open();
+    down = { docs: 'The forge does not answer' };
+    await mounted!.click(entry('docs')!);
+    await mounted!.waitFor(() => expect(text()).toContain('The forge does not answer'));
+    expect(entry('app.py')).toBeUndefined();
+    expect(text()).not.toContain('Read me first');
+    expect(text()).not.toContain('Empty directory');
   });
 });
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
 import { useFormatter, useTranslations } from 'next-intl';
@@ -52,6 +52,13 @@ interface Commit {
   message: string;
   author: string;
   date: string | null;
+}
+
+/** Why the API refused a read, in its own words when it gives them. */
+async function refusal(res: Response): Promise<Error> {
+  const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
+  if (typeof body?.detail === 'string' && body.detail) return new Error(body.detail);
+  return new UserError(msg('code.errors.failed', { status: res.status }));
 }
 
 export default function RepoCodePage() {
@@ -136,8 +143,12 @@ export default function RepoCodePage() {
     useCodeStore.getState().setActiveBranch(ref);
   }, [ref, repoId]);
 
+  // The folder (and its branch) that the entries and the README on the page belong to.
+  const shownDir = useRef('');
+
   const loadDir = useCallback(
     async (dirPath: string, atRef: string) => {
+      const dir = `${atRef}:${dirPath}`;
       setLoading(true);
       setFile(null);
       setError(null);
@@ -145,19 +156,29 @@ export default function RepoCodePage() {
         const res = await authFetch(
           `/api/coding-environments/repo-contents?${q}&path=${encodeURIComponent(dirPath)}&ref=${encodeURIComponent(atRef)}`,
         );
-        const data = res.ok ? ((await res.json()) as Entry[]) : [];
+        if (!res.ok) throw await refusal(res);
+        const data = (await res.json()) as Entry[];
         setEntries(data);
+        if (shownDir.current !== dir) setReadme(null);
+        shownDir.current = dir;
         const readmeEntry = data.find((e) => e.type === 'file' && /^readme\.md$/i.test(e.name));
         if (readmeEntry) {
           const fr = await authFetch(
             `/api/coding-environments/repo-file?${q}&path=${encodeURIComponent(readmeEntry.path)}&ref=${encodeURIComponent(atRef)}`,
           );
-          setReadme(fr.ok ? ((await fr.json()) as FileContent).text : null);
+          if (!fr.ok) throw await refusal(fr);
+          setReadme(((await fr.json()) as FileContent).text);
         } else {
           setReadme(null);
         }
       } catch (e) {
         setError(failureText(e));
+        // A failed read empties no folder: what was read of this one before stays.
+        if (shownDir.current !== dir) {
+          setEntries([]);
+          setReadme(null);
+          shownDir.current = '';
+        }
       } finally {
         setLoading(false);
       }
@@ -194,12 +215,7 @@ export default function RepoCodePage() {
       const res = await authFetch(
         `/api/coding-environments/repo-file?${q}&path=${encodeURIComponent(entry.path)}&ref=${encodeURIComponent(ref)}`,
       );
-      if (!res.ok) {
-        // A submodule, for example: the API says why there is no file to show.
-        const body = (await res.json().catch(() => ({}))) as { detail?: string };
-        if (body?.detail) throw new Error(body.detail);
-        throw new UserError(msg('code.errors.failed', { status: res.status }));
-      }
+      if (!res.ok) throw await refusal(res); // A submodule, for example.
       setFile((await res.json()) as FileContent);
     } catch (e) {
       setError(failureText(e));
@@ -503,7 +519,7 @@ export default function RepoCodePage() {
                   </div>
                 )}
                 <ul>
-                  {entries.length === 0 && (
+                  {entries.length === 0 && !error && (
                   <li className="px-3 py-3 text-xs text-muted-foreground">{t('emptyDirectory')}</li>
                 )}
                 {entries.map((e) => (

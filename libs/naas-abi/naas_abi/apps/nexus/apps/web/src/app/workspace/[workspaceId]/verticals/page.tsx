@@ -9,10 +9,12 @@ import { Boxes, Code, GitPullRequest } from 'lucide-react';
 import { getVertical, VERTICALS } from '@/lib/verticals';
 import { AgentPanel } from '@/components/verticals/agent-panel';
 import { cn } from '@/lib/utils';
+import { useFeature } from '@/hooks/use-feature';
 
 export default function VerticalsPage() {
   const t = useTranslations('verticals');
   const nav = useNavText();
+  const sessionsOffered = useFeature('agent_session');
   const params = useParams();
   const workspaceId = typeof params?.workspaceId === 'string' ? params.workspaceId : '';
   const [activeId, setActiveId] = useState<string | null>(VERTICALS[0]?.id ?? null);
@@ -63,13 +65,15 @@ export default function VerticalsPage() {
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
-                  <Link
-                    href={`${wsBase}/agent-sessions`}
-                    className="flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium hover:bg-workspace-accent-10"
-                  >
-                    <Code size={14} />
-                    {t('agentSessions')}
-                  </Link>
+                  {sessionsOffered && (
+                    <Link
+                      href={`${wsBase}/agent-sessions`}
+                      className="flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium hover:bg-workspace-accent-10"
+                    >
+                      <Code size={14} />
+                      {t('agentSessions')}
+                    </Link>
+                  )}
                   <Link
                     href={`${wsBase}/code/pulls`}
                     className="flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium hover:bg-workspace-accent-10"
