@@ -26,6 +26,9 @@ from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.prima
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.primary import (
     coding_environment__primary_adapter__guard as guard_api,
 )
+from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.primary import (
+    coding_environment__primary_adapter__repositories as repos_api,
+)
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.testing import (
     AsUser,
     code_iam,
@@ -131,7 +134,9 @@ class Client:
             name=self._holder["user"].title(),
         )
         app.dependency_overrides[ce_api._get_coding_environment_service] = lambda: self.environments
-        app.dependency_overrides[ce_api._get_source_control_service] = lambda: self.source_control
+        app.dependency_overrides[repos_api._get_source_control_service] = lambda: (
+            self.source_control
+        )
         app.dependency_overrides[guard_api.get_iam] = lambda: self.iam
         # One session shared across requests so the in-memory coding_environments
         # bindings written at provision time survive into the list request.
