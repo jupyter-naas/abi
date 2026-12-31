@@ -517,18 +517,18 @@ delegations Nexus makes over NATS for the signed-in user are in
 `apps/api/app/services/oidc/AGENTS.md` ("Credentials: which kind goes where"). Personal API keys:
 `services/api_keys/` (`/api/iam/api-keys`, session-only; the page is `app/account/api-keys`).
 
-### Business workspace vs Code workspace
+### Business workspace vs agent session
 
-These are distinct mental models. Do not conflate them in UI copy.
+"Workspace" is the business workspace only. Nexus has no Code workspace: do not call a sandbox a workspace in UI copy.
 
-| | **Business workspace** | **Code workspace** |
+| | **Business workspace** | **Agent session** |
 |---|---|---|
-| Audience | Analysts, managers, operators | Engineers |
-| Role | Collaboration, reporting, assets, workflows | A clone of a branch, commands, debugging |
+| Audience | Analysts, managers, operators, engineers | A person who gives a change to an agent |
+| Role | Collaboration, reporting, assets, workflows | A change on a branch of a repository, then a pull request |
 | Lifetime | Long-lived | Ephemeral |
-| What it is | The Nexus tenant, with org RBAC | The sandbox of an agent session, tied to one repository and branch |
+| What it is | The Nexus tenant, with org RBAC | One agent in a sandbox of its own, with a clone of the branch |
 
-Nexus starts no other code workspace: opening a repository, a branch or a file in Code starts nothing. To edit by hand, use the terminal of an agent session, or your own computer with a git token (Clone, on the repository's page). Canonical UX note: parent-app `docs/ux/business-vs-code-workspace.md` (or equivalent).
+Opening a repository, a branch or a file in Code starts nothing. To edit by hand, use the terminal of an agent session, or your own computer with a git token (Clone, on the repository's page). Canonical UX note: parent-app `docs/ux/business-vs-code-workspace.md` (or equivalent).
 
 ### Platform status footer
 

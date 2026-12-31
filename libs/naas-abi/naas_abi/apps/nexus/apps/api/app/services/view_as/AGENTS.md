@@ -192,7 +192,6 @@ A single-item route that names no workspace is "Outside this view" until it is l
 A GET that stores something (a seed, a placement, a migration, a cache) does nothing in a view: the answer is what is
 stored, as it is. Each asks `viewing()` (`active.py`) or takes a flag its primary adapter sets from it:
 
-- **The user of a coding environment**: `coding_environment`'s `_orchestrator_user` returns the user's id without `ensure_user`.
 - **My Files**: `files` skips the legacy-layout migration (`_migrate_legacy_layout`) and the drive's placement
   (`ensure_workspace_drive_placed`) in a view.
 - **The maps' seed rows**: the layouts', basemaps' and feed layers' `list` (and `get`/`data_source` of a layer) take

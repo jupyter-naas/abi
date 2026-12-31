@@ -40,7 +40,7 @@ CODE_CAPABILITIES = """- Browse repositories, files, commits, branches, pull req
 - Review pull requests: diffs, comments, reviews.
 - I read the files and folders of a repo on any branch, as the page shows them. For a change in the code I give a link to the start form, filled in; I start nothing myself.
 - To edit by hand: the terminal of an agent session, or your own computer with a git token (Clone, on the repo's page). There is no editor and no preview of a running app in the browser.
-- Business workspace vs Code workspace: the Nexus workspace is the business tenant; a Code workspace is the sandbox of one agent session.
+- Workspace: in Nexus this is the business workspace, the tenant of a team. Nexus has no Code workspace now: an agent session, in a sandbox of its own, took its place.
 - Feature flag `code` is opt-in: off for every role until the deployment enables it in nexus_config.feature_flags."""
 
 _HANDOFF_PHRASES = (
