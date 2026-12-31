@@ -336,6 +336,8 @@ coding_environment_adapter:
   `openshell:resolve:env:...`; the proxy puts the value in at the profile's
   endpoints only. A second grant of the same variable replaces the first. The
   value is never returned, logged or in an error (gRPC error texts are scrubbed).
+  A key with no value for the caller is `SecretNotGivenError`, an
+  `AccessDeniedError` of its own: a refusal of the gateway is the plain one.
 - **A caller's own credential** (in process only, for the engine's
   `agent_session`; see its `AGENTS.md`, "Sandboxes"):
   - `grant_credential(workspace_id, profile, env_var, value, label)`: a value

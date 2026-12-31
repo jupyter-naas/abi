@@ -40,9 +40,15 @@ def engine_dir(tmp_path, monkeypatch):
     return work
 
 
-def new_engine(url: str, secrets: str = ".env", **engine):
+def new_engine(url: str, secrets: str = ".env", source_control: str = "", **engine):
     from naas_abi_core.engine.Engine import Engine
 
+    forge = (
+        "  source_control:\n"
+        f"    source_control_adapter: {{adapter: {source_control}, config: {{}}}}\n"
+        if source_control
+        else ""
+    )
     settings = ", ".join(f"{key}: {value}" for key, value in engine.items())
     return Engine(
         "api: {}\n"
@@ -53,6 +59,7 @@ def new_engine(url: str, secrets: str = ".env", **engine):
         "    secret_adapters:\n"
         f"      - {{adapter: dotenv, config: {{path: '{secrets}'}}}}\n"
         "  kv: {kv_adapter: {adapter: python, config: {}}}\n"
+        f"{forge}"
         f"nats: {{nats_url: '{url}', engine: {{{settings}}}}}\n"
     )
 
@@ -124,6 +131,30 @@ def test_it_reaches_the_serving_engine_over_nats_and_keeps_iam_in_process(
             api.shutdown()
     finally:
         serving.shutdown()
+
+
+def test_the_serving_engine_signs_its_work_account_s_reads_of_the_forge(
+    broker, engine_dir
+):
+    """The work service reads pull requests as ``work``: over NATS too, that
+    account's token goes out, not the engine's."""
+    from naas_abi_core.engine.call_context import as_service_account
+
+    engine = new_engine(broker, source_control="in_memory")
+    engine.load()
+    try:
+        wiring = engine._Engine__nats_dependencies  # type: ignore[attr-defined]
+        [client] = [
+            c
+            for c in wiring.clients
+            if type(c).__name__ == "SourceControlSecondaryAdapterNATSClient"
+        ]
+        verify = engine.services.iam.verifier().verify
+        assert verify(client._credentials.token()).name == "engine"
+        with as_service_account("work"):
+            assert verify(client._credentials.token()).name == "work"
+    finally:
+        engine.shutdown()
 
 
 def test_it_refuses_signing_keys_it_cannot_read(broker, engine_dir):

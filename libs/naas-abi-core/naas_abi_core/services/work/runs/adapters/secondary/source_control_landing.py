@@ -22,7 +22,7 @@ import logging
 from collections.abc import Callable, Sequence
 from typing import Any, Protocol, TypeVar
 
-from naas_abi_core.services.iam.IAMPorts import IAMError
+from naas_abi_core.services.iam.IAMPorts import IAMError, PermissionDeniedError
 from naas_abi_core.services.source_control.opener import opener_of, with_opener
 from naas_abi_core.services.source_control.SourceControlPorts import (
     CHECK_FAILURE,
@@ -187,7 +187,10 @@ async def _as_caller(call: Callable[[], T]) -> T:
 
 
 def _unreachable(exc: BaseException) -> bool:
-    """The forge, or what reaches it, did not answer: no connection, a timeout, a gateway error."""
+    """The forge, or what reaches it, did not answer: no connection, a timeout, a gateway error. A refusal by IAM is an
+    answer (`PermissionDeniedError` is a `PermissionError`, so an `OSError`): a Retry gets it again."""
+    if isinstance(exc, IAMError):
+        return False
     if isinstance(exc, (OSError, TimeoutError)):
         return True
     return isinstance(exc, SourceControlError) and exc.status in (502, 503, 504)
@@ -762,7 +765,13 @@ class SourceControlLands:
                 _unreachable(exc) or isinstance(exc, (SourceControlError, IAMError))
             ):
                 raise
-            why = "the forge did not answer" if _unreachable(exc) else str(exc)
+            if _unreachable(exc):
+                why = "the forge did not answer"
+            elif isinstance(exc, PermissionDeniedError):
+                # Merged by hand: the refresh finishes the landing as the work service's account, which only reads.
+                why = "the account that finished the landing may not delete a branch there"
+            else:
+                why = str(exc)
             return (
                 f"{name} stays on the forge: it could not be deleted ({why or type(exc).__name__}). Delete it there "
                 "once it isn't needed."

@@ -1,5 +1,4 @@
 import asyncio
-import time
 from threading import Event as ThreadingEvent
 from threading import Thread
 from unittest.mock import AsyncMock
@@ -8,8 +7,13 @@ import nats
 import pytest
 from naas_abi_core import logger
 from naas_abi_core.engine.nats_auth import StaticTokenSource
+from naas_abi_core.engine.nats_test_server import (
+    native_nats_server,
+    nats_server_binary,
+)
 from naas_abi_core.engine.nats_test_tokens import OTHER_TOKENS, TEST_TOKENS
 from naas_abi_core.proto.common.v1 import common_pb2
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.secret.adaptors.primary.secret__primary_adapter__NATS import (
     SecretPrimaryAdapterNATS,
 )
@@ -20,6 +24,9 @@ from naas_abi_core.services.secret.adaptors.secondary.SecretSecondaryAdapterNATS
 from naas_abi_core.services.secret.SecretPorts import (
     ISecretAdapter,
     SecretAuthenticationError,
+)
+from naas_abi_core.services.secret.tests.secret__secondary_adapter__generic_test import (
+    SecretAdapterContract,
 )
 
 JWT_SECRET = TEST_TOKENS.verifier
@@ -104,7 +111,7 @@ def test_raise_for_error_maps_unauthenticated_to_runtime_error():
 
 
 # ---------------------------------------------------------------------------
-# Real live round trip against a real NATS server (testcontainers).
+# Real live round trip against a real NATS server (a local nats-server).
 # ---------------------------------------------------------------------------
 
 
@@ -173,55 +180,62 @@ class _PrimaryAdapterServer:
 
 
 @pytest.fixture(scope="session")
-def nats_url():
-    try:
-        from testcontainers.core.container import DockerContainer
-
-        with DockerContainer("nats:2.14.7-alpine").with_exposed_ports(4222) as container:
-            host = container.get_container_host_ip()
-            port = container.get_exposed_port(4222)
-            url = f"nats://{host}:{port}"
-
-            deadline = time.time() + 30
-            last_exc: Exception | None = None
-
-            async def _probe() -> None:
-                nc = await nats.connect(url, connect_timeout=2)
-                await nc.close()
-
-            while time.time() < deadline:
-                try:
-                    asyncio.run(_probe())
-                    break
-                except Exception as exc:  # noqa: BLE001
-                    last_exc = exc
-                    time.sleep(0.5)
-            else:
-                pytest.fail(f"NATS container did not become ready in time: {last_exc}")
-
-            yield url
-    except Exception as exc:  # noqa: BLE001
-        pytest.skip(f"Docker/Testcontainers unavailable: {exc}")
+def nats_url(tmp_path_factory):
+    if nats_server_binary() is None:
+        pytest.skip("nats-server is not installed")
+    with native_nats_server(tmp_path_factory.mktemp("nats")) as url:
+        yield url
 
 
 @pytest.mark.integration
-def test_get_set_remove_list_round_trip_through_real_nats(nats_url):
+class TestSecretSecondaryAdapterNATSClient(SecretAdapterContract):
+    """As ``engine``: the only account that reaches the platform's keys."""
+
+    @pytest.fixture
+    def again(self, nats_url):
+        server = _PrimaryAdapterServer(nats_url, JWT_SECRET, _InMemorySecretAdapter())
+        server.start()
+        clients = []
+
+        def client():
+            clients.append(
+                SecretSecondaryAdapterNATSClient(
+                    nats_url=nats_url,
+                    credentials=TEST_TOKENS.source("engine"),
+                    timeout_seconds=10.0,
+                )
+            )
+            return clients[-1]
+
+        yield client
+        for each in clients:
+            each.close()
+        server.stop()
+
+    @pytest.fixture
+    def adapter(self, again):
+        return again()
+
+
+@pytest.mark.integration
+def test_another_account_does_not_reach_a_platform_key(nats_url):
     wrapped = _InMemorySecretAdapter()
+    wrapped.set("API_KEY", "value")
     server = _PrimaryAdapterServer(nats_url, JWT_SECRET, wrapped)
     server.start()
     client = SecretSecondaryAdapterNATSClient(
-        nats_url=nats_url,
-        credentials=TEST_TOKENS.source("api"),
-        timeout_seconds=10.0,
+        nats_url=nats_url, credentials=TEST_TOKENS.source("api"), timeout_seconds=10.0
     )
     try:
-        assert client.get("NOPE") is None
-        assert client.get("NOPE", "fallback") == "fallback"
-        client.set("API_KEY", "sk-live-123")
-        assert client.get("API_KEY") == "sk-live-123"
-        assert client.list() == {"API_KEY": "sk-live-123"}
-        client.remove("API_KEY")
-        assert client.get("API_KEY") is None
+        for call in (
+            lambda: client.get("API_KEY"),
+            lambda: client.set("API_KEY", "other"),
+            lambda: client.remove("API_KEY"),
+        ):
+            with pytest.raises(PermissionDeniedError):
+                call()
+        assert client.list() == {}
+        assert wrapped.secrets == {"API_KEY": "value"}
     finally:
         client.close()
         server.stop()

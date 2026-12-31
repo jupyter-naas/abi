@@ -1439,7 +1439,9 @@ attachment per scope.
   cancels its turn as `work`, after its own check on the task (`work:GetTask`,
   `work:StopRun`); the `agent_session` service lets it cancel a session it does not own
   (`CANCELS_FOR_OWNERS`, in process only), and close one: the Master of a person who left, whose own account
-  may no longer act. It is not a first-party account: it vouches for no user.
+  may no longer act. It is not a first-party account: it vouches for no user. Its reads of a forge (the open
+  pull requests, for no one) carry its own token over NATS too (`engine/nats_credentials.py`,
+  `WorkAccountSource`): `source_control` decides with this policy there, never with the engine's reach.
 - **Built-in account names are reserved.** `create_service_account` refuses each name of
   `roles.SERVICE_ACCOUNTS`. IAM makes a built-in account with a fixed id
   (`roles.builtin_account_id(name)`, the same in every engine), so two engines that boot at

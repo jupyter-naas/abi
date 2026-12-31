@@ -12,6 +12,8 @@ import pytest
 from naas_abi_core.engine.call_context import CallContext, use_call_context
 from naas_abi_core.engine.call_context_types import user
 from naas_abi_core.engine.nats_test_tokens import TEST_TOKENS
+from naas_abi_core.services.iam.tests.authorization_contract import contract_iam, wire
+from naas_abi_core.services.iam.tests.iam_harness import IAMHarness
 from naas_abi_core.services.source_control.adapters.secondary.InMemoryAdapter import (
     InMemoryAdapter,
 )
@@ -25,6 +27,7 @@ from naas_abi_core.services.source_control.adapters.secondary.SourceControlSecon
 from naas_abi_core.services.source_control.SourceControlPorts import (
     FileWrite,
     RepoNotFoundError,
+    ValidationError,
 )
 from naas_abi_core.services.source_control.SourceControlService import (
     SourceControlService,
@@ -33,6 +36,7 @@ from naas_abi_core.services.source_control.tests.source_control__secondary_adapt
     CollaboratorContract,
     ConditionalWriteContract,
     GenericSourceControlSecondaryAdapterTest,
+    GitTokenContract,
 )
 
 pytestmark = pytest.mark.integration
@@ -221,3 +225,58 @@ class TestConditionalWritesOverNATS(ConditionalWriteContract):
         client, _ = remote
         client.ensure_repo(owner="alice", name="proj")
         return client, "alice/proj", "main"
+
+
+class TestGitTokensOverNATS(GitTokenContract):
+    """No request names a user: the owner's service, on its IAM, mints, lists and
+    revokes for the forge user of the verified caller."""
+
+    @pytest.fixture
+    def people(self) -> IAMHarness:
+        return IAMHarness(contract_iam())
+
+    @pytest.fixture
+    def forge(self) -> InMemoryAdapter:
+        return InMemoryAdapter()
+
+    @pytest.fixture
+    def git_token_adapter(self, nats_url, forge, people):
+        service = wire(SourceControlService(forge), people.iam)
+        server = _PrimaryAdapterServer(nats_url, JWT_SECRET, service)
+        server.start()
+        client = SourceControlSecondaryAdapterNATSClient(
+            nats_url=nats_url,
+            credentials=TEST_TOKENS.source("api"),
+            timeout_seconds=10.0,
+        )
+        yield client
+        client.close()
+        server.stop()
+
+    @pytest.fixture
+    def forge_user(self, git_token_adapter, people):
+        with people.as_(people.user("alice")):
+            SourceControlService(git_token_adapter).ensure_user(
+                email="alice@example.com", username="alice"
+            )
+            yield "alice"
+
+    @pytest.fixture(autouse=True)
+    def _the_forge(self, forge) -> None:
+        self._forge = forge
+
+    def token_names(self, adapter, user: str) -> list[str]:
+        return self._forge.git_token_names(user)
+
+    def test_another_caller_reaches_no_token_of_this_one(
+        self, git_token_adapter, forge_user, people
+    ):
+        """The user that the call names is not read: bob has no forge user."""
+        minted = git_token_adapter.mint_revocable_git_token(user_id=forge_user)
+        with people.as_(people.user("bob")):
+            assert git_token_adapter.list_git_tokens(user_id=forge_user) == []
+            with pytest.raises(ValidationError):
+                git_token_adapter.mint_revocable_git_token(user_id=forge_user)
+            with pytest.raises(ValidationError):
+                git_token_adapter.revoke_git_token(user_id=forge_user, name=minted.name)
+        assert minted.name in self.token_names(git_token_adapter, forge_user)

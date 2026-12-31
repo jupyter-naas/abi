@@ -27,7 +27,7 @@ notification/
 │   ├── NotificationMemoryStore.py     # tests, one process
 │   ├── NotificationEngineAdapters.py  # bus publisher, email sender, VAPID key store
 │   └── NotificationSecondaryAdapterNATSClient.py
-└── tests/                     # store contract, IAM (in process and over NATS)
+└── tests/                     # domain contract, store contract, IAM (in process and over NATS)
 ```
 
 Wire contract: `libs/naas-abi-proto/naas_abi_proto/notification/v1/notification.proto`.
@@ -326,7 +326,8 @@ uv run pytest libs/naas-abi-core/naas_abi_core/services/notification/Notificatio
 uv run pytest libs/naas-abi-core/naas_abi_core/services/notification/webpush_test.py
 # Memory and SQLite documents; PostgreSQL documents with DOCUMENT_TEST_POSTGRES_DSN set:
 uv run pytest libs/naas-abi-core/naas_abi_core/services/notification/tests/notification_store__generic_test.py
-# In process and over NATS (needs nats-server on PATH):
+# In process and over NATS (needs nats-server on PATH): the contract of the domain, then who may do what:
+uv run pytest libs/naas-abi-core/naas_abi_core/services/notification/tests/notification__domain__generic_test.py --import-mode=importlib
 uv run pytest libs/naas-abi-core/naas_abi_core/services/notification/tests/notification_authorization_test.py --import-mode=importlib
 uv run pytest libs/naas-abi-core/naas_abi_core/services/notification/tests/notification_events_test.py
 uv run pytest libs/naas-abi-sdk/tests/test_notification.py
