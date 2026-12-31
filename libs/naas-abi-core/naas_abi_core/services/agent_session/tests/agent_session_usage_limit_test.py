@@ -18,7 +18,7 @@ import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -32,6 +32,7 @@ from naas_abi_core.services.agent_session.adapters.secondary.session_codec impor
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     EventKind,
+    NoGitIdentityError,
     SessionEvent,
     SessionState,
     UsageWait,
@@ -39,6 +40,9 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
 from naas_abi_core.services.agent_session.AgentSessionRunner import (
     CONTINUE_PROMPT,
     RunnerSettings,
+)
+from naas_abi_core.services.agent_session.git_identity import (
+    GitIdentity,
 )
 from naas_abi_core.services.agent_session.LoginPorts import (
     CLAUDE_CODE_TOKEN,
@@ -622,6 +626,131 @@ def test_a_first_start_that_waits_starts_at_the_reset_with_its_prompt(rig):
     texts = [m["content"][0]["text"] for m in _messages(rig, session.id)]
     assert texts == ["hello there", "hello there"]
     assert "source" not in _messages(rig, session.id)[-1]
+
+
+def _names(rig: Rig, answer: GitIdentity | Exception) -> list[str]:
+    """What each read of a person's git name gives from now on, with one try; the
+    reads."""
+    asked: list[str] = []
+
+    def read(person: str) -> GitIdentity:
+        asked.append(person)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    runner = rig.service.runner
+    runner.settings = replace(runner.settings, git_identity_waits=())
+    runner.git_identity = read
+    return asked
+
+
+ALICE = GitIdentity("Alice", "alice@example.com")
+
+
+@pytest.mark.parametrize("first_start", [False, True], ids=["a turn", "a first start"])
+def test_a_wait_whose_start_cannot_read_the_name_waits_again_with_its_prompt(
+    rig, first_start
+):
+    """After the reset, IAM does not answer: the session keeps its wait and its
+    prompt, as often as it takes, then goes on by itself, once."""
+    login = rig.world.add(rig.world.alice, "Only", fake_token("o"))
+    clock, runner, store = rig.world.clock, rig.service.runner, rig.service.store
+    if first_start:
+        logins = rig.service.logins.store
+        until = clock.now() + timedelta(hours=1)
+        logins.put_login(
+            logins.get_login(login.id).but(state=LoginState.OUT, out_until=until)
+        )
+        session = rig.start(prompt="hello there")
+    else:
+        session = rig.started(credential=login.id)
+        _full(rig, hours=1)
+        _prompt(rig, session.id, "limit")
+    waited = _waiting(rig, session.id).usage_wait
+    messages = _messages(rig, session.id)
+    clock.advance(3601)
+    _low(rig)
+
+    _names(rig, ConnectionError("IAM did not answer"))
+    for tries in (1, 2):
+        assert runner.continue_waits() == [session.id]
+        wait_for(lambda n=tries: len(rig.errors(session.id)) == 1 + n, what="an error")
+        stored = _waiting(rig, session.id)
+        assert stored.usage_wait == replace(
+            waited, until=clock.now() + timedelta(seconds=60)
+        )
+        error = rig.errors(session.id)[-1]
+        assert error["code"] == "git_identity_not_read"
+        assert error["continues_at"] == stored.usage_wait.until.isoformat()
+        assert _messages(rig, session.id) == messages  # its prompt is not sent
+        wait_for(lambda: runner.live_count() == 0, what="its place")
+        assert runner.continue_waits() == []  # not before the delay
+        clock.advance(61)
+
+    _names(rig, ALICE)
+    assert runner.continue_waits() == [session.id]
+    after = _idle_after(rig, session.id, 2)
+    assert after.usage_wait is None and after.credential == login.id
+    sent = _messages(rig, session.id)[len(messages) :]
+    assert [m["content"][0]["text"] for m in sent] == [
+        "hello there" if first_start else CONTINUE_PROMPT
+    ]
+    assert runner.continue_waits() == []
+    assert store.get_session(session.id).state == SessionState.IDLE
+
+
+def test_a_wait_of_a_person_with_no_email_ends(rig):
+    """An answer, not a failed read: the start fails and nothing tries again."""
+    login = rig.world.add(rig.world.alice, "Only", fake_token("o"))
+    session = rig.started(credential=login.id)
+    _full(rig, hours=1)
+    _prompt(rig, session.id, "limit")
+    _waiting(rig, session.id)
+    rig.world.clock.advance(3601)
+    _low(rig)
+    _names(rig, NoGitIdentityError("no email"))
+    assert rig.service.runner.continue_waits() == [session.id]
+    wait_for(lambda: rig.errors(session.id)[-1]["code"] == "resume_failed")
+    wait_for(lambda: rig.service.runner.live_count() == 0)
+    stored = rig.service.store.get_session(session.id)
+    assert stored.state == SessionState.STOPPED and stored.usage_wait is None
+
+
+def test_an_early_prompt_that_cannot_read_the_name_waits_for_the_reset(rig):
+    """The person prompts before the reset and IAM does not answer: the session
+    keeps the reset it waits for, now with the person's own prompt."""
+    login = rig.world.add(rig.world.alice, "Only", fake_token("o"))
+    session = rig.started(credential=login.id)
+    resets = _full(rig, hours=1)
+    _prompt(rig, session.id, "limit")
+    _waiting(rig, session.id)
+    _names(rig, ConnectionError("IAM did not answer"))
+    _prompt(rig, session.id, "mine")
+    wait_for(lambda: rig.errors(session.id)[-1]["code"] == "git_identity_not_read")
+    wait = _waiting(rig, session.id).usage_wait
+    assert wait.until == resets and wait.resend_turn and not wait.continue_turn
+    _names(rig, ALICE)
+    rig.world.clock.advance(3601)
+    _low(rig)
+    wait_for(lambda: rig.service.runner.live_count() == 0)
+    assert rig.service.runner.continue_waits() == [session.id]
+    _idle_after(rig, session.id, 3)
+    assert _messages(rig, session.id)[-1]["content"][0]["text"] == "mine"
+
+
+def test_a_move_to_another_login_whose_read_fails_continues_the_turn(rig):
+    """The runner stopped the agent to move it: it keeps the name it had."""
+    first, second = _two_logins(rig)
+    _names(rig, ALICE)
+    session = rig.started()
+    _full(rig)
+    asked = _names(rig, ConnectionError("IAM did not answer"))
+    _prompt(rig, session.id, "limit")
+    after = _idle_after(rig, session.id, 2)
+    assert asked == [session.owner]
+    assert after.credential == second.id != first.id
+    assert _ends(rig, session.id) == ["error", "end_turn"]
 
 
 def test_after_a_switch_the_persons_next_prompt_is_the_persons(rig):

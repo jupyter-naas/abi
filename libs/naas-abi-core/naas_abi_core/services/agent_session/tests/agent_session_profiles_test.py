@@ -5,6 +5,7 @@ of a profile; and the workspace profiles' operations with a real IAM."""
 from __future__ import annotations
 
 import json
+import shlex
 import threading
 from dataclasses import replace
 from pathlib import Path
@@ -535,6 +536,40 @@ def test_a_run_s_session_gets_the_task_tools_meta_of_its_program(
     assert profile is not None
     session: Any = SimpleNamespace(container=container, machine_id=machine_id)
     assert _prompt_meta(profile, session) == ({"of": given} if given else {})
+
+
+@pytest.mark.parametrize(
+    "container, tools",
+    [(WORKSPACE, ()), (PROJECT, ("ask_agent",)), (PROJECT, ("coordinator",))],
+    ids=["a session", "a run", "a work agent"],
+)
+def test_every_session_of_claude_code_adds_no_co_author_line(container, tools):
+    """Under the options that allow ABI's tools, which stay as they are."""
+    program = program_of(
+        FAKE,
+        session_meta=CLAUDE_CODE["session_meta"],
+        tools_meta=CLAUDE_CODE["tools_meta"],
+        task_tools_meta=CLAUDE_CODE["task_tools_meta"],
+    )
+    check_program(program)
+    catalog = ProfileCatalog(
+        programs=[program], builtins=[("p", spec_of(FAKE, tools=tools))]
+    )
+    session: Any = SimpleNamespace(container=container, machine_id=None)
+    meta = _prompt_meta(catalog.resolve("p", "ws-1"), session)
+
+    options = meta["claudeCode"]["options"]
+    assert options.pop("settings") == {"attribution": {"commit": "", "pr": ""}}
+    given = {(): None, ("ask_agent",): "task_tools_meta"}.get(tools, "tools_meta")
+    assert options == (CLAUDE_CODE[given]["claudeCode"]["options"] if given else {})
+    # The configuration itself is never changed by a session.
+    assert "settings" not in CLAUDE_CODE["tools_meta"]["claudeCode"]["options"]
+
+
+def test_the_terminal_of_claude_code_adds_no_co_author_line():
+    script = CLAUDE_CODE["terminal"][2]
+    _, settings = shlex.split(script.split("&& exec ")[1])[-2:]
+    assert json.loads(settings) == {"attribution": {"commit": "", "pr": ""}}
 
 
 def test_claude_code_allows_the_task_tools_and_no_other_tool_of_abi():

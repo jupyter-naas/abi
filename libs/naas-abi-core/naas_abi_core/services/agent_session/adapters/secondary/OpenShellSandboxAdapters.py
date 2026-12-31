@@ -57,6 +57,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionSandboxes,
     TerminalSize,
 )
+from naas_abi_core.services.agent_session.git_identity import GitIdentity
 from naas_abi_core.services.agent_session.paste_files import (
     FILE_CHUNK_BYTES,
     PASTES_FOLDER,
@@ -264,6 +265,24 @@ class SessionSandboxesOpenShellAdapter(_CodingEnvironment, SessionSandboxes):
             workdir=self.workdir(session),
             created_at=status.created_at,
         )
+
+    def set_git_identity(self, session: Session, identity: GitIdentity) -> None:
+        """In the global git configuration of the sandbox, for the processes
+        that do not get the launch's environment. One that git refuses (the
+        agent broke the file) is a warning: the launch still names the owner."""
+        if not session.environment_id:
+            raise SandboxUnavailableError(f"Session {session.id} has no sandbox")
+        with use_call_context(acting_for(session)):
+            written = self.service.set_git_identity(
+                workspace_id=session.environment_id,
+                name=identity.name,
+                email=identity.email,
+            )
+        if not written:
+            logger.warning(
+                f"agent_session {session.id}: git refused its owner's name in the "
+                "sandbox's configuration: only the agent's environment has it"
+            )
 
     def delete(self, session: Session) -> None:
         """The session's sandbox: by its recorded id, or, when the session has

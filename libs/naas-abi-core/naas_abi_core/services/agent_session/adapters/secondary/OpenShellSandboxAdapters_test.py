@@ -8,6 +8,7 @@ import asyncio
 import json
 import os
 import secrets
+import subprocess
 import sys
 import tempfile
 import threading
@@ -49,6 +50,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionState,
 )
 from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
+from naas_abi_core.services.agent_session.git_identity import identity_in_iam
 from naas_abi_core.services.agent_session.McpKeyPorts import mcp_resource
 from naas_abi_core.services.agent_session.tests.agent_session_transport__generic_test import (
     GenericAgentTransportTest,
@@ -413,6 +415,56 @@ def test_a_session_runs_in_its_own_sandbox_with_placeholders_only(
     for value in (world.value, *running.keys):
         assert value not in texts
         assert not any(value in line for line in caplog_lines)
+
+
+def test_git_in_the_sandbox_names_the_owner_from_iam_at_each_start(world, running):
+    """In the agent's environment, and in the sandbox's configuration for a
+    process that does not get it; again after a resume, whatever the agent
+    wrote there."""
+    service = running.service
+    service.runner.git_identity = lambda person: identity_in_iam(world.h.iam, person)
+    alice = _owner(world)
+    with as_service_account("engine"):
+        world.h.iam.ensure_user(
+            alice.issuer,
+            alice.subject,
+            display_name="Alice O'Neil",
+            email="alice@example.com",
+        )
+    session = _start(world, running, alice)
+    wait_state(service, session.id, "idle")
+    root = world.state.roots[
+        _split(service.store.get_session(session.id).environment_id)
+    ]
+
+    def git(*argv: str) -> str:
+        return subprocess.run(
+            ["git", *argv],
+            cwd=root,
+            env={"PATH": os.environ["PATH"], "HOME": root, "GIT_CONFIG_NOSYSTEM": "1"},
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+
+    def committed() -> str:
+        git("commit", "-q", "--allow-empty", "-m", "work")
+        return git("log", "-1", "--format=%an|%ae|%cn|%ce").strip()
+
+    names = {
+        f"GIT_{who}_{what}"
+        for who in ("AUTHOR", "COMMITTER")
+        for what in ("NAME", "EMAIL")
+    }
+    alices = "Alice O'Neil|alice@example.com|Alice O'Neil|alice@example.com"
+    git("init", "-q")
+    assert committed() == alices
+    with world.h.as_(actor="api", on_behalf_of=alice):
+        assert names <= set(_said(service, session.id, "env")["env"])
+        git("config", "--global", "user.name", "abiadmin")
+        service.stop(session.id)
+        assert names <= set(_said(service, session.id, "env")["env"])
+    assert committed() == alices
 
 
 def test_a_new_key_reaches_the_sandbox_under_the_same_placeholder(world, running):

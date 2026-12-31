@@ -431,12 +431,19 @@ def since_round(head: str | None) -> str:
     )
 
 
+# What each brief that leads to a commit says of it. git in the sandbox names the task's person already.
+COMMIT_AS_ME = (
+    "Your commits carry my name and email, which git is set to use: don't change git's user, and never copy a name from "
+    "the repository's history. Add no co-author line, and don't mention an AI tool in a commit message or a pull "
+    "request."
+)
+
 # What a builder of a project with a repository does with its work: the next agents and the landing have clones of their
 # own, made from the branch on the forge.
 PUSH_ASK = (
     "Commit your work on this branch, then push the branch (`git push -u origin HEAD`) before you move the task: its "
     "reviewers and its landing read the branch as you pushed it, never this checkout. After a rebase, push it with "
-    "`--force-with-lease`."
+    f"`--force-with-lease`. {COMMIT_AS_ME}"
 )
 
 
@@ -555,7 +562,7 @@ def folder_build_brief(
 
 {description}{_attached(task)}{_secrets(task)}{_context(links)}{_then(notes)}
 
-Don't switch branches. Leave your changes uncommitted for me to review unless I ask you to commit.
+Don't switch branches. Leave your changes uncommitted for me to review unless I ask you to commit. {COMMIT_AS_ME}
 
 {_summary_ask(task)}{_new_tasks(Role.BUILDS)}{_prompt(prompt)}
 
@@ -578,7 +585,7 @@ def build_brief(
 
 {description}{_attached(task)}{_secrets(task)}{_context(family)}{_then(notes)}
 
-{PUSH_ASK if stay.clone else "Commit your work on this branch."}{round_head(head)}{_context(late_subtasks(stay))}
+{PUSH_ASK if stay.clone else f"Commit your work on this branch. {COMMIT_AS_ME}"}{round_head(head)}{_context(late_subtasks(stay))}
 
 {_summary_ask(task)}{_new_tasks(Role.BUILDS)}{_prompt(prompt)}
 
@@ -1713,6 +1720,7 @@ How you work:
 - Use `master_api`, the routes the web app uses, so the work service's listeners run as they do for me (agents start and stop, open pages refresh).
 - Stop the affected sessions (through their route) before you change what they work on.
 - Never print a secret's value. git's configuration can hold one: a token in a remote's URL or in `http.extraheader`. Read the keys you need with `config --get`, rather than `config --list`, and never print a token you find.
+- git names me as the author of what an approved `master_git` commits: never pass another author, a co-author line or the name of an AI tool.
 - Never edit or commit files, here or anywhere. When a repair shows a gap in the web app, propose a task for it: describe the gap and what the web app should offer, then create the task with `master_api(method="POST", path="/api/work/projects/{project_id}/tasks", body={{"title": "...", "description": "..."}}, why="...")`, which I approve.{rules}"""
 
 

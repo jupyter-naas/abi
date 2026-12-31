@@ -13,6 +13,7 @@ again at the adoption, in the home project.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import threading
 import time
@@ -66,6 +67,7 @@ from naas_abi_core.services.work.coordinators.adapters.secondary.document_coordi
     DocumentCoordinatorSessions,
 )
 from naas_abi_core.services.work.coordinators.domain.models import (
+    ChatKey,
     CoordinatorKey,
     CoordinatorSession,
     Opener,
@@ -357,13 +359,16 @@ def test_a_wait_on_a_persons_run_starts_their_coordinator_as_its_account(world):
     # Routed to Mia's chain alone.
     assert all(k.person == mia for k in org.routing.held())
     assert not any(k.person == max_ for k in org.routing.held())
-    # Its start is recorded with its account and its person.
-    starts = [
-        attrs
-        for _, action, attrs in world.history.records
-        if action == "coordinator_started"
-    ]
-    assert starts and starts[0]["person"] == mia
+    # Its start is recorded with its account and its person, a moment after its session is there.
+    starts = wait_for(
+        lambda: [
+            attrs
+            for _, action, attrs in world.history.records
+            if action == "coordinator_started"
+        ],
+        what="the coordinator's start to be recorded",
+    )
+    assert starts[0]["person"] == mia
     assert account in (starts[0]["account"], starts[0]["account_id"]) or (
         starts[0]["account_id"] == account_id
     )
@@ -563,8 +568,17 @@ def test_a_suspended_persons_coordinator_and_its_threads_agents_all_stop(world):
         return stop(session_id, *args, **kwargs)
 
     world.agent.stop = stopping  # type: ignore[method-assign]
-    with as_service_account("engine"):
-        world.h.iam.suspend_principal(mia)
+
+    async def suspend() -> None:
+        # Between two reads of each session: one that began as the account of an active person and ends after the
+        # suspension finds no session, and the coordinator then takes the session for gone.
+        async with contextlib.AsyncExitStack() as looks:
+            for chat in (ChatKey(key), *org.coordinators._thread_chats(key)):
+                await looks.enter_async_context(org.coordinators._runtime(chat).lock)
+            with as_service_account("engine"):
+                world.h.iam.suspend_principal(mia)
+
+    world.on_loop(suspend)
     world.on_loop(org.check_rights)
 
     # Halted with the reason, and every session of it stopped: its account could no longer act, the system did.

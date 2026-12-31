@@ -561,6 +561,13 @@ class ISandboxAdapter(ICodingEnvironmentAdapter, ISandboxProcessAdapter):
         attached credential's): what a process puts where the value goes."""
 
     @abstractmethod
+    def set_git_identity(self, *, workspace_id: str, name: str, email: str) -> bool:
+        """Set git's ``user.name`` and ``user.email`` in the global git
+        configuration of the sandbox's user, in place of what it holds. The
+        values go as arguments, never in a script's text. False when git
+        refused (its file is broken, or the image has no git)."""
+
+    @abstractmethod
     def use_mcp_endpoint(self, url: str) -> None:
         """ABI's MCP endpoint as a sandbox reaches it (``http(s)://host[:port]/...``):
         new sandboxes may reach it, and its provider profile (``abi-mcp``) is

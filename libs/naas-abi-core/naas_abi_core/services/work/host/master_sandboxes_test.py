@@ -16,11 +16,16 @@ from naas_abi_core.engine.call_context import (
     user,
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    NoGitIdentityError,
     SessionNotFoundError,
+)
+from naas_abi_core.services.agent_session.git_identity import (
+    GitIdentity,
 )
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.iam.roles import WORK_ACCOUNT
 from naas_abi_core.services.work.actor import Actor
+from naas_abi_core.services.work.host import master_sandboxes
 from naas_abi_core.services.work.host.master_sandboxes import (
     MASTER_GONE,
     NO_CHECKOUT,
@@ -137,6 +142,7 @@ def sandboxes(
     environments: Environments | None = None,
     home: tuple[str, int] | None = HOME,
     masters: tuple[str, ...] = ("m-ada",),
+    person: Any = lambda person: GitIdentity("Ada Lovelace", "ada@example.com"),
 ) -> AgentSessionSandboxes:
     work = Work(
         tasks={
@@ -163,6 +169,7 @@ def sandboxes(
         lambda: dict.fromkeys(masters, object()),
         sessions,
         lambda: environments,
+        person,
     )
 
 
@@ -332,6 +339,41 @@ async def test_a_sandbox_that_can_t_run_git_says_why(environments, raised):
         )
     if environments is None:
         assert str(caught.value) == NO_SANDBOXES
+
+
+async def test_git_names_the_sandbox_s_owner(monkeypatch):
+    monkeypatch.setattr(master_sandboxes, "IDENTITY_WAITS", (0, 0))
+    asked: list[str] = []
+    answers: list[Any] = [
+        ConnectionError("IAM did not answer"),
+        GitIdentity("Ada Lovelace", "ada@example.com"),
+    ]
+
+    def person(owner: str) -> Any:
+        asked.append(owner)
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    places = sandboxes(Sessions(SESSIONS), person=person)
+    found = Sandbox("env-44", "/sandbox/api", "usr_ada")
+
+    assert await places.identity(found) == {
+        "GIT_AUTHOR_NAME": "Ada Lovelace",
+        "GIT_AUTHOR_EMAIL": "ada@example.com",
+        "GIT_COMMITTER_NAME": "Ada Lovelace",
+        "GIT_COMMITTER_EMAIL": "ada@example.com",
+    }
+    assert asked == ["usr_ada", "usr_ada"]
+    answers[:] = [ConnectionError("IAM did not answer")] * 3
+    with pytest.raises(GitUnavailable):
+        await places.identity(found)
+    answers[:] = [NoGitIdentityError("no email")]
+    with pytest.raises(PlaceRefused, match="no email"):
+        await places.identity(found)
+    answers[:] = [None]  # no IAM: nobody to name
+    assert await places.identity(found) == {}
 
 
 def test_the_work_service_binds_the_masters_git_to_the_sandboxes():
