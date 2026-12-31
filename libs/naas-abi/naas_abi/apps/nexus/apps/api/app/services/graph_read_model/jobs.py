@@ -65,7 +65,7 @@ async def run_rebuild_job(payload: dict[str, Any] | None) -> dict[str, Any]:
     from sqlalchemy.ext.asyncio import create_async_engine
     from sqlalchemy.pool import NullPool
 
-    engine = create_async_engine(settings.database_url, poolclass=NullPool)
+    engine = create_async_engine(settings.database_url, poolclass=NullPool, hide_parameters=True)
     try:
         service = build_graph_read_model("sql", lambda: engine)
         service.bind_sources(process.graph_source, process.ontology_source)

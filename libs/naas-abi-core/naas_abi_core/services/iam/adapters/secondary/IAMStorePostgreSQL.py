@@ -41,6 +41,8 @@ class IAMStorePostgreSQL(IAMStoreSQL):
             pool_size=pool_size,
             max_overflow=max_overflow,
             pool_pre_ping=True,
+            # Never the values of a statement in the text of an error.
+            hide_parameters=True,
             connect_args={
                 "connect_timeout": connect_timeout,
                 "options": f"-c statement_timeout={int(statement_timeout_ms)}",

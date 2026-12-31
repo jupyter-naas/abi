@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
+from pathlib import Path
 
+import naas_abi
 from naas_abi.apps.nexus.apps.api.app.core.config import Settings
 from naas_abi.apps.nexus.apps.api.app.core.database import engine_options
 from sqlalchemy import text
@@ -48,6 +51,37 @@ def test_sqlite_takes_no_pool_options(monkeypatch, tmp_path) -> None:
         "pool_pre_ping": True,
         "hide_parameters": True,
     }
+
+
+def test_each_engine_hides_the_values_of_its_statements() -> None:
+    """Also those that a tool or a job makes for itself: a value can be a hash of a
+    token, a name or an email, and the text of an error goes to a log."""
+    root = Path(naas_abi.__file__).parent
+    shown = [
+        f"{path.relative_to(root)}:{call.lineno}"
+        for path in root.rglob("*.py")
+        if not path.name.endswith(("_test.py", "conftest.py", "benchmark.py"))
+        and not {"tests", "node_modules"} & set(path.parts)
+        for call in _engine_calls(path)
+        if not any(
+            k.arg == "hide_parameters" or (k.arg is None and "engine_options" in ast.dump(k))
+            for k in call.keywords
+        )
+    ]
+    assert not shown
+
+
+def _engine_calls(path: Path) -> list[ast.Call]:
+    source = path.read_text(encoding="utf-8")
+    if "create_engine(" not in source and "create_async_engine(" not in source:
+        return []
+    return [
+        node
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id in ("create_engine", "create_async_engine")
+    ]
 
 
 def test_the_text_of_a_database_error_has_no_values(tmp_path) -> None:

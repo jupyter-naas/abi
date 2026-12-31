@@ -530,7 +530,7 @@ async def migrate_from_cli(database_url: str, iam: Any, *, settings: Any = None)
         from naas_abi.apps.nexus.apps.api.app.core.feature_flags import enabled_feature_catalog
 
         features = tuple(enabled_feature_catalog(flags))
-    engine = create_async_engine(database_url)
+    engine = create_async_engine(database_url, hide_parameters=True)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     try:
         async with sessions() as db:

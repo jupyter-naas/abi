@@ -340,7 +340,7 @@ async def _legacy_users(database_url: str) -> list[Any]:
         f"{_NEXUS_OIDC}.adapters.secondary.postgres"
     ).OidcSessionSecondaryAdapterPostgres
 
-    engine = create_async_engine(database_url)
+    engine = create_async_engine(database_url, hide_parameters=True)
     try:
         async with AsyncSession(engine) as db:
             return await adapter(db).list_legacy_users()

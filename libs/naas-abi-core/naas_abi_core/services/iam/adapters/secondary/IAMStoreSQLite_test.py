@@ -8,6 +8,8 @@ from naas_abi_core.services.iam.tests.iam__secondary_adapter__generic_test impor
     run_a_container_registered_meanwhile_by_another_process,
     user,
 )
+from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 
 
 class TestIAMStoreSQLite(IAMStoreContract):
@@ -16,6 +18,19 @@ class TestIAMStoreSQLite(IAMStoreContract):
         store = IAMStoreSQLite(str(tmp_path / "iam" / "iam.sqlite"))
         yield store
         store.close()
+
+
+@pytest.mark.parametrize("path", [":memory:", "iam.sqlite"])
+def test_an_error_does_not_show_the_values_of_its_statement(tmp_path, path):
+    """A store writes hashes of secrets, names and emails."""
+    store = IAMStoreSQLite(path if path == ":memory:" else str(tmp_path / path))
+    with (
+        pytest.raises(OperationalError) as error,
+        store._engine.connect() as connection,
+    ):
+        connection.execute(text("SELECT :value FROM nothing"), {"value": "s3cret"})
+    store.close()
+    assert "s3cret" not in str(error.value)
 
 
 def test_in_memory_database(tmp_path):
