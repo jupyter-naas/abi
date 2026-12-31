@@ -64,6 +64,7 @@ import { stateLabel, stateTone } from '@/lib/agent-sessions/list-model';
 import { compactCount as compact, formatCost } from '@/lib/agent-sessions/usage-format';
 import { terminalEndLabel } from '@/lib/agent-sessions/terminal-socket';
 import type { AgentSession, AnswerInput, SessionState } from '@/lib/agent-sessions/types';
+import { pullTitle } from '@/lib/agent-sessions/work-branch';
 import type { SessionAccessRights } from '@/lib/agent-sessions/sandbox-policy';
 import type { SendAccessAnswer } from './request-cards';
 import { AgentSettingsLine } from './agent-settings-line';
@@ -616,7 +617,13 @@ export function AgentSessionView({
       </header>
       {/* Its links are pages of Code. */}
       {session?.repository && codeOffered && (
-        <SessionBranch session={session} state={state} api={api} title={title} readOnly={viewOnly} />
+        <SessionBranch
+          session={session}
+          state={state}
+          api={api}
+          title={pullTitle(session.title, view.turns, session.branch ?? '')}
+          readOnly={viewOnly}
+        />
       )}
 
       {!viewOnly && takenOver && session && (

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 
@@ -187,7 +188,7 @@ class GenericSessionStoreTest:
         assert [s.id for s in rest.items] == ["a1"] and rest.cursor is None
 
     def test_a_list_of_one_repository_and_one_branch(self, store: SessionStore):
-        web = {"repository": "acme/web"}
+        web: dict[str, Any] = {"repository": "acme/web"}
         store.create_session(a_session("w1", minute=1, branch="main", **web))
         store.create_session(a_session("w2", minute=2, branch="feat/x", **web))
         store.create_session(a_session("w3", minute=3, **web))
@@ -199,7 +200,11 @@ class GenericSessionStoreTest:
         def ids(**filters) -> list[str]:
             return [s.id for s in store.list_sessions(**filters).items]
 
-        mine = {"owner": "alice", "workspace_id": "ws-1", "repository": "acme/web"}
+        mine: dict[str, Any] = {
+            "owner": "alice",
+            "workspace_id": "ws-1",
+            "repository": "acme/web",
+        }
         assert ids(**mine) == ["w3", "w2", "w1"]
         assert ids(**mine, branch="feat/x") == ["w2"]
         assert ids(**mine, state=SessionState.STOPPED) == []
