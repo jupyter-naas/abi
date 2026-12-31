@@ -1400,7 +1400,14 @@ class SourceControlPrimaryAdapterNATS(ServicePrimary):
     def _call_revoke_git_token(
         self, req: source_control_pb2.RevokeGitTokenRequest
     ) -> source_control_pb2.RevokeGitTokenResponse:
-        self._adapter.revoke_git_token(user_id="", name=req.name)
+        holder = req.holder or None
+        if isinstance(self._adapter, SourceControlService):
+            # The engine's own account alone names a holder: the service checks it.
+            self._adapter.revoke_git_token(name=req.name, holder=holder)
+        else:
+            self._adapter.revoke_git_token(
+                user_id="", name=req.name, external_id=holder
+            )
         return source_control_pb2.RevokeGitTokenResponse()
 
     async def _handle_list_git_tokens(self, request: Request) -> None:
