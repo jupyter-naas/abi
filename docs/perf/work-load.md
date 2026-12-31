@@ -15,10 +15,10 @@ command runs it again: `uv run work_perf.py all`
 | Save of a feature offer or an access policy ≤ 10 s | 1.2 to 1.9 s | 5.9 s | met |
 
 Before the corrections below, no board opened with 20 people: each call ended at the 30 s limit
-of the client. They make each call 4 to 16 times faster, and Work now serves the 20 people. They
-do not reach the targets of the board and the move under that load, for one reason: **the API is one process, so one processor
-core**, and each read of the whole board takes about 0.9 s of it. "What is left" says what
-the cure needs.
+of the client. They make each call 4 to 16 times faster, and Work now serves the 20 people.
+They do not reach the targets of the board and the move under that load, for one reason: **the
+API is one process, so one processor core**, and each read of the whole board takes about 0.9 s
+of it. "What is left" says what the cure needs.
 
 ## What ran
 
@@ -43,7 +43,7 @@ One caller, nobody else (median):
 |---|---:|---:|---:|
 | The whole board, 1,000 tasks | 11.6 s | 0.73 s | 8.1 s → 0.9 s |
 | The card of one task, after a change | 0.78 s | 0.16 s | 0.69 s → 0.08 s |
-| The page of a task | 1.16 s | @OPEN@ s | 0.89 s → @OPENCPU@ s |
+| The page of a task | 1.16 s | 0.23 s | 0.89 s → 0.13 s |
 | A move | 2.5 s | 0.52 s | 1.8 s → 0.40 s |
 
 20 people at the pace above, no agents (median / 95 %):
