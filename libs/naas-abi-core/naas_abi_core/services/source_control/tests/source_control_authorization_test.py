@@ -272,6 +272,54 @@ def test_only_the_platform_ends_the_token_of_another_person():
         assert sc.end_git_token(**ended) is False
 
 
+def test_nobody_takes_the_id_of_another_principal_as_a_name():
+    """Such an account is that principal's when the forge does not tell its binding, and
+    the owner of its email could claim it."""
+    sc, h, adapter = _service()
+    alice, bob = h.user("alice"), h.user("bob")
+    made = h.service_account("ci-nightly")
+    with h.as_(actor="api", on_behalf_of=alice):
+        for name in (bob.id, bob.id.upper(), made.id):
+            with pytest.raises(AccessDeniedError, match="belongs to another"):
+                sc.ensure_user(email="alice@example.com", username=name)
+        assert adapter.find_user(external_id=alice.id) is None
+        sc.ensure_user(email="alice@example.com", username=alice.id)
+    assert adapter.find_user(external_id=alice.id) == alice.id
+
+
+def test_a_token_given_as_a_name_is_not_in_the_error():
+    sc, h, _ = _service()
+    alice = h.user("alice")
+    given = "not a name " + "s3cret" * 3
+    with h.as_(actor="api", on_behalf_of=alice):
+        sc.ensure_user(email="alice@example.com", username="alice")
+        with pytest.raises(ValidationError) as error:
+            sc.revoke_git_token(name=given)
+    assert "s3cret" not in str(error.value)
+
+
+def test_only_the_platform_takes_a_repository_from_its_owner():
+    """In process, with ``RemoveCollaborator`` on the repository, as the sweep has it."""
+    sc, h, adapter = _service()
+    alice, bob = h.user("alice"), h.user("bob")
+    with h.as_(actor="api", on_behalf_of=bob):
+        sc.ensure_user(email="bob@example.com", username="bob")
+    adapter.ensure_repo(owner="bob", name="app")
+    (repo,) = adapter.list_repos()
+    taken = {"repo": repo, "person": bob.id, "reason": "no_right"}
+    with (
+        h.as_(actor="api", on_behalf_of=alice),
+        pytest.raises(
+            (PermissionDeniedError, ResourceNotFoundError, RepoNotFoundError)
+        ),
+    ):
+        sc.take_repository(**taken)
+    assert [r.owner for r in adapter.list_repos()] == ["bob"]
+    with as_service_account("api"):
+        sc.take_repository(**taken)
+    assert [r.owner for r in adapter.list_repos()] != ["bob"]
+
+
 def test_minting_needs_a_forge_user_of_ones_own():
     sc, h, _ = _service()
     carol = h.user("carol")

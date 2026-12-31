@@ -5,11 +5,12 @@ from collections.abc import Callable, Mapping
 from dataclasses import replace
 from functools import partial
 from types import MappingProxyType
-from typing import Any, Protocol, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeVar, cast
 
 from naas_abi_core import logger
 from naas_abi_core.engine.call_context import (
     ANONYMOUS_PRINCIPAL,
+    Principal,
     as_service_account,
     call_subject,
     current_call_context,
@@ -96,6 +97,9 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     WorkflowRun,
 )
 
+if TYPE_CHECKING:
+    from naas_abi_core.services.iam.IAMService import IAMService
+
 T = TypeVar("T")
 # The review events that approve nothing. Any other one counts as an approval.
 _NO_APPROVAL = frozenset({REVIEW_CHANGES_REQUESTED, "request_changes", REVIEW_COMMENT})
@@ -162,8 +166,9 @@ _TOKEN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 
 
 def _check_token_name(name: str) -> None:
+    """Not in the error: it can be a token, given where its name goes."""
     if not isinstance(name, str) or not _TOKEN_NAME.fullmatch(name):
-        raise _invalid("token name", name)
+        raise ValidationError("Invalid token name")
 
 
 def _repo_missing(repo_id: str):
@@ -482,6 +487,7 @@ class SourceControlService(ServiceBase):
             )
         principal = self._principal()
         self._guard.require("EnsureUser", "forge_user", principal)
+        self._check_not_anothers_id(username, principal)
         return self._adapter.ensure_user(
             external_id=principal,
             email=email,
@@ -490,6 +496,26 @@ class SourceControlService(ServiceBase):
             # account that predates the binding.
             vouched_email=vouched_by_first_party(),
         )
+
+    def _check_not_anothers_id(self, username: str, principal: str) -> None:
+        """An account whose name is the id of a principal is that principal's, when the
+        forge does not tell its binding (``forge_access``): nobody else takes the name."""
+        # Only a service that checks asks, and its engine holds IAM itself.
+        iam = cast("IAMService", self._guard.iam)
+        if username.lower() == principal.lower():
+            return
+        kinds: tuple[Literal["user", "service_account"], ...]
+        kinds = ("user", "service_account")
+        for kind in kinds:
+            # By the id only: an account of ABI can have a person's name.
+            found = iam.resolve_principal(Principal(id=username.lower(), kind=kind))
+            if found is not None and username.lower() in (
+                found.id.lower(),
+                iam.user_name(found).lower(),
+            ):
+                raise AccessDeniedError(
+                    f"Forge user {username} belongs to another principal"
+                )
 
     def own_forge_user(self) -> str | None:
         """The forge username bound to the call's principal now (``ensure_user``
@@ -702,8 +728,8 @@ class SourceControlService(ServiceBase):
     ) -> bool:
         """Whether IAM lets the person write to the repository (``repo_access``: their
         own rights, never those of an account that acts for them). Their forge user
-        then gets write access, unless it has that or more: an administrator of the
-        repository stays one."""
+        then gets write access, unless it has that or more now: the next sweep lowers
+        what IAM does not give (``forge_access``)."""
         from naas_abi_core.services.source_control.repo_access import (
             WRITE,
             RepositoryAccessRefused,
@@ -1080,6 +1106,23 @@ class SourceControlService(ServiceBase):
         self.__repo_changed(
             "add_collaborator", repo_id, collaborator=username, permission=permission
         )
+
+    def take_repository(self, *, repo: Repo, person: str, reason: str) -> str:
+        """Take a repository of the default forge from the forge user who owns it, for
+        whom IAM gives no right to it (``forge_access``): the forge's own account is its
+        owner then, and nobody else has access. Checked as ``remove_collaborator``, and
+        recorded with the person and the reason. In process only, as ``reduce_access``."""
+        repo_id = full_repo_id(repo)
+        self._listed_repo("RemoveCollaborator", repo_id)
+        taken = self._adapter.take_repo(repo=repo)
+        self.__repo_changed(
+            "take_repository",
+            repo_id,
+            collaborator=repo.owner,
+            person=person or None,
+            reason=reason,
+        )
+        return taken
 
     def _listed_repo(self, action: str, repo_id: str) -> None:
         """The check of ``action`` on a repository of the default forge that the

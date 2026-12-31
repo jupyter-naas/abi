@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from typing import Any, cast
 
@@ -14,7 +15,11 @@ from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.engine.IEngine import IEngine
 from naas_abi_core.services.iam.names import PLATFORM, encode_segment
 from naas_abi_core.services.iam.tests.authorization_contract import contract_iam
-from naas_abi_core.services.iam.tests.iam_harness import IAMHarness, statement
+from naas_abi_core.services.iam.tests.iam_harness import (
+    IAMHarness,
+    statement,
+    workspace,
+)
 from naas_abi_core.services.source_control.adapters.secondary.InMemoryAdapter import (
     InMemoryAdapter,
 )
@@ -26,6 +31,7 @@ from naas_abi_core.services.source_control.forge_access import (
     REMOVED,
     REVOKE,
     SUSPENDED,
+    TAKE,
     UNUSED,
     ForgeAccess,
 )
@@ -44,6 +50,7 @@ from naas_abi_core.services.source_control.repo_access import (
 from naas_abi_core.services.source_control.SourceControlPorts import (
     Collaborator,
     ForgeUser,
+    Repo,
     RepoNotFoundError,
 )
 from naas_abi_core.services.source_control.SourceControlService import (
@@ -97,7 +104,12 @@ class Forge(InMemoryAdapter):
         held = {c.username: c for c in super().list_collaborators(repo_id=repo_id)}
         for team, repos in self.teams.items():
             for name in self.members.get(team, ()) if repo_id in repos else ():
-                own = held.get(name, Collaborator(name, repos[repo_id]))
+                own = held.get(
+                    name,
+                    Collaborator(
+                        name, repos[repo_id], user_id=self._users.get(name, "")
+                    ),
+                )
                 best = max(own.permission, repos[repo_id], key=["read", "write"].index)
                 code = max(
                     # What a user has as a collaborator is on the code.
@@ -132,6 +144,27 @@ class Forge(InMemoryAdapter):
     def revoke_git_token(self, **kwargs) -> bool:
         self._call("revoke_git_token")
         return super().revoke_git_token(**kwargs)
+
+    def take_repo(self, *, repo: Repo) -> str:
+        self._call("take_repo")
+        return super().take_repo(repo=repo)
+
+    def rename(self, old: str, new: str) -> None:
+        """The account ``old`` has the name ``new`` from now on, everywhere."""
+        principal = self._owners.pop(old)
+        self._owners[new], self._forge_users[principal] = principal, new
+        self._users[new] = self._users.pop(old)
+        self._git_tokens[new] = self._git_tokens.pop(old, {})
+        for repo in self._repos.values():
+            held = repo.get("collaborators", {})
+            if old in held:
+                held[new] = held.pop(old)
+
+    @contextmanager
+    def name_held(self, user: ForgeUser) -> Iterator[str]:
+        self._call("name_held")
+        names = {number: name for name, number in self._users.items()}
+        yield names.get(user.id, user.username)
 
     def access(self, repo_id: str, username: str) -> str | None:
         """What the user may do on the forge now, however they have it."""
@@ -341,7 +374,7 @@ def test_a_person_who_is_suspended_or_removed_loses_all(
     w.h.admin(call, alice.id)
     report = w.access.check()
 
-    assert report.counts() == {REMOVE: 2, LOWER: 0, REVOKE: 2}
+    assert report.counts() == {REMOVE: 2, LOWER: 0, REVOKE: 2, TAKE: 0}
     assert {c.reason for c in report.changes} == {reason}
     assert w.forge.access(APP, "alice") is w.forge.access(DOCS, "alice") is None
     assert w.tokens("alice") == []
@@ -623,6 +656,213 @@ def test_one_question_gives_the_access_that_each_clone_gives(w: World) -> None:
             assert repository_access(w.iam, repo_id) == found.get(repo_id)
 
 
+@pytest.mark.parametrize("name", ["acme", "usr"])
+def test_an_account_of_abi_with_a_persons_name_is_not_that_person(
+    w: World, name: str
+) -> None:
+    """Who may make a service account gives and takes nothing by the name of it: the
+    account on the forge without a binding stays the person's with its email."""
+    dana = w.h.user("dana", email="dana@example.com")
+    w.may(dana, WRITES, APP)
+    w.forge.unbound = {name: "dana@example.com", f"{name}-2": "gone@example.com"}
+    w.gives(name, "write", APP)
+    w.gives(f"{name}-2", "write", APP)
+    for account in (name, f"{name}-2"):
+        made = w.h.admin("create_service_account", account)
+        w.may(made, WRITES, DOCS)
+    w.may(made, WRITES, APP)
+
+    assert kinds(w.access.sweep()) == [(REMOVE, f"{name}-2", NO_RIGHT)]
+    assert w.forge.access(APP, name) == "write"
+
+
+# -- a person who changes the name of their account -------------------------------------
+
+
+@pytest.mark.parametrize("when", [f"list_collaborators {APP}", "name_held"])
+def test_a_person_who_renames_their_account_during_the_pass_loses_the_access(
+    w: World, when: str
+) -> None:
+    alice = w.person("alice")
+    policy = w.may(alice, WRITES, APP)
+    w.gives("alice", "write", APP)
+    w.uses.names = {w.token("alice")}
+    w.access.sweep()
+    w.lose(policy, alice)
+    w.forge.before[when] = lambda: w.forge.rename("alice", "alice2")
+
+    report = w.access.check()
+
+    assert report.complete
+    assert [(c.kind, c.reason) for c in report.changes] == [
+        (REMOVE, NO_RIGHT),
+        (REVOKE, NO_RIGHT),
+    ]
+    assert w.forge.access(APP, "alice2") is None
+    assert w.tokens("alice2") == []
+
+
+def test_a_name_that_another_person_has_now_takes_nothing_from_them(w: World) -> None:
+    """Alice lost her right and frees her name, and Bob takes it."""
+    alice, bob = w.person("alice"), w.person("bob")
+    policy = w.may(alice, WRITES, APP)
+    w.may(bob, WRITES, APP)
+    w.gives("alice", "write", APP)
+    w.gives("bob", "write", APP)
+    w.uses.names = {w.token("alice"), w.token("bob")}
+    w.access.sweep()
+    w.lose(policy, alice)
+
+    def swap() -> None:
+        w.forge.rename("alice", "alice2")
+        w.forge.rename("bob", "alice")
+
+    w.forge.before["name_held"] = swap
+    w.access.check()
+
+    assert w.forge.access(APP, "alice2") is None and w.tokens("alice2") == []
+    assert w.forge.access(APP, "alice") == "write" and len(w.tokens("alice")) == 1
+
+
+# -- a repository that a person owns ----------------------------------------------------
+
+
+def _fork(w: World, owner: str = "alice") -> str:
+    InMemoryAdapter.ensure_repo(w.forge, owner=owner, name="app")
+    return f"{owner}/app"
+
+
+@pytest.mark.parametrize("right", [True, False])
+def test_a_fork_is_taken_from_its_owner(w: World, right: bool) -> None:
+    """Also while the person has the right to the repository it came from: IAM gives them
+    none to the fork, which goes on receiving the commits after that right ended."""
+    alice = w.person("alice")
+    if right:
+        w.may(alice, READS, APP)
+    fork = _fork(w)
+    w.person("bob")
+    w.gives("bob", "write", fork)
+
+    report = w.access.sweep()
+
+    (change,) = report.changes
+    assert report.complete
+    assert (change.kind, change.username, change.repo_id) == (TAKE, "alice", fork)
+    assert (change.before, change.after, change.reason) == ("owner", "", NO_RIGHT)
+    assert {r.owner for r in w.forge.list_repos()} == {"acme", "in-memory"}
+    (event,) = w.events.published
+    assert (event.operation, event.repo_id, event.collaborator) == (
+        "take_repository",
+        fork,
+        "alice",
+    )
+    assert (event.person, event.reason) == (w.iam.user_name(alice), NO_RIGHT)
+    assert not w.access.sweep().changes
+
+
+def test_a_repository_that_iam_gives_its_owner_stays(w: World) -> None:
+    alice = w.person("alice")
+    fork = _fork(w)
+    policy = w.may(alice, WRITES, fork)
+    assert not w.access.sweep().changes
+    w.lose(policy, alice)
+    assert [c.kind for c in w.access.sweep().changes] == [TAKE]
+
+
+def test_a_repository_of_a_person_that_a_container_holds_is_reported(w: World) -> None:
+    """Other people use it by its name, so an administrator decides."""
+    w.person("alice")
+    fork = _fork(w)
+    with as_service_account("api"):
+        w.iam.put_placement("source_control", encode_segment(fork), workspace())
+
+    report = w.access.sweep()
+
+    assert report.complete and not report.changes
+    assert report.owned == [f"alice owns {fork}"]
+    assert "take_repo" not in w.forge.calls
+
+
+def test_a_repository_of_an_account_that_abi_did_not_make_stays(w: World) -> None:
+    _fork(w, "human")
+    assert not w.access.sweep().changes
+
+
+def test_a_repository_that_could_not_be_taken_is_tried_again(w: World) -> None:
+    w.person("alice")
+    _fork(w)
+    w.forge.broken = {"take_repo"}
+    first = w.access.sweep()
+    assert not first.complete and not first.changes
+    w.forge.broken = set()
+    assert [c.kind for c in w.access.sweep().changes] == [TAKE]
+
+
+def test_a_repository_that_was_taken_but_not_closed_is_finished(
+    w: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The new owner is there, then the forge stops: the pass does not find it by its
+    owner any more."""
+    w.person("alice")
+    _fork(w)
+    calls: list[str] = []
+
+    def take(*, repo: Repo) -> str:
+        calls.append(repo.id)
+        if len(calls) == 1:
+            InMemoryAdapter.take_repo(w.forge, repo=repo)
+            raise ConnectionError("no answer")
+        return "in-memory/app"
+
+    monkeypatch.setattr(w.forge, "take_repo", take)
+    assert not w.access.sweep().complete
+    assert [c.kind for c in w.access.sweep().changes] == [TAKE]
+    assert len(set(calls)) == 1 and len(calls) == 2
+    assert not w.access.sweep().changes and len(calls) == 2
+
+
+def test_a_take_that_failed_goes_on_only_when_iam_says_so_again(
+    w: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It failed before the owner changed: the repository is the person's still, and
+    their rights are not read in the next pass."""
+    alice = w.person("alice")
+    fork = _fork(w)
+    w.forge.broken = {"take_repo"}
+    assert not w.access.sweep().complete
+    w.forge.broken = set()
+    w.forge.calls.clear()
+
+    def fails(*_args, **_kwargs):
+        raise ConnectionError("no database")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(w.access, "_rights", fails)
+        assert not w.access.sweep().complete
+    with monkeypatch.context() as patch:
+        patch.setattr(w.iam, "placement_of", fails)
+        assert not w.access.sweep().complete
+    assert "take_repo" not in w.forge.calls
+
+    w.may(alice, WRITES, fork)
+    assert w.access.sweep().complete
+    assert "take_repo" not in w.forge.calls
+
+
+def test_an_iam_that_does_not_answer_takes_no_repository(
+    w: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    w.person("alice")
+    _fork(w)
+
+    def fails(*_args, **_kwargs):
+        raise ConnectionError("no database")
+
+    monkeypatch.setattr(w.iam, "filter", fails)
+    assert not w.access.sweep().complete
+    assert "take_repo" not in w.forge.calls
+
+
 # -- tokens -----------------------------------------------------------------------------
 
 
@@ -837,11 +1077,11 @@ def test_a_dry_run_names_what_the_sweep_takes_and_takes_nothing(w: World) -> Non
     report = w.access.sweep(dry_run=True)
 
     assert report.complete
-    assert report.counts() == {REMOVE: 1, LOWER: 0, REVOKE: 2}
+    assert report.counts() == {REMOVE: 1, LOWER: 0, REVOKE: 2, TAKE: 0}
     assert _untouched(w) and len(w.tokens("bob")) == 1
     assert not w.events.published
     # Nothing is remembered either: the next real sweep does it.
-    assert w.access.sweep().counts() == {REMOVE: 1, LOWER: 0, REVOKE: 1}
+    assert w.access.sweep().counts() == {REMOVE: 1, LOWER: 0, REVOKE: 1, TAKE: 0}
 
 
 # -- the host ---------------------------------------------------------------------------
@@ -880,7 +1120,7 @@ def test_the_host_follows_a_change_of_iam(w: World, host) -> None:
     w.gives("alice", "write", APP)
     w.uses.names = {w.token("alice")}
     running = host()
-    _until(lambda: "alice" in running.access._settled)
+    _until(lambda: w.forge._users["alice"] in running.access._settled)
 
     w.lose(policy, alice)
 
@@ -893,7 +1133,7 @@ def test_the_host_sees_a_change_that_another_process_made(w: World, host) -> Non
     policy = w.may(alice, WRITES, APP)
     w.gives("alice", "write", APP)
     running = host()
-    _until(lambda: "alice" in running.access._settled)
+    _until(lambda: w.forge._users["alice"] in running.access._settled)
     w.iam.remove_change_listener(running._on_change)
 
     w.lose(policy, alice)

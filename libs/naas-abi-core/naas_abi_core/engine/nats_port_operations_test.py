@@ -137,8 +137,10 @@ IN_PROCESS: dict[str, dict[str, str]] = {
         "find_user": "names a principal: the client has `own_forge_user`, for the verified caller only",
         "leave_teams": OWNER_READS_FORGE,
         "list_forge_users": OWNER_READS_FORGE,
+        "name_held": OWNER_READS_FORGE,
         "opened_by": "the owner's check of a proposal, with a person's forge account",
         "permission_of": "the owner's check before it acts with a person's forge account",
+        "take_repo": OWNER_READS_FORGE,
     },
     "document": {"close": CONNECTION},
     "object_storage": {
@@ -231,6 +233,7 @@ FACADE: dict[str, tuple[str, dict[str, str]]] = {
             "keep_access": FORGE_ACCESS,
             "record_reduced_access": FORGE_ACCESS,
             "reduce_access": FORGE_ACCESS,
+            "take_repository": FORGE_ACCESS,
             "iam_listers": LISTERS,
         },
     ),

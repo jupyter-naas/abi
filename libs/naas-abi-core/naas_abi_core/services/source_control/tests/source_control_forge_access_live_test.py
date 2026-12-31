@@ -500,13 +500,97 @@ def test_a_live_clone_works_during_and_after_the_sweeps(live: Live) -> None:
     assert alice.clones(live.app)
 
 
+def test_a_person_who_goes_on_renaming_their_account_loses_the_access(
+    live: Live,
+) -> None:
+    access = live.by_request()
+    alice, bob = Person(live, "alice"), Person(live, "bob")
+    policy = alice.may(WRITES, live.app)
+    bobs = bob.may(WRITES, live.app)
+    alice.starts(live.app)
+    bob.starts(live.app)
+    alice.may(READS, live.docs)
+    assert access.sweep().complete and alice.clones(live.app)
+    done = threading.Event()
+    names: list[str] = []
+
+    def rename() -> None:
+        while not done.is_set():
+            names.append(f"a{len(names)}-{live.run}")
+            with alice.on_nats():
+                live.remote.ensure_user(
+                    email=f"{alice.username}@example.com", username=names[-1]
+                )
+
+    other = threading.Thread(target=rename)
+    other.start()
+    try:
+        until(lambda: len(names) > 3)
+        alice.loses(policy)
+        bob.loses(bobs)
+        report = access.sweep()
+    finally:
+        done.set()
+        other.join(60)
+    alice.username = names[-1]
+
+    assert report.complete, report.failures
+    assert not alice.clones(live.app)
+    assert not bob.clones(live.app)  # nobody else keeps theirs for it either
+
+
+def test_a_fork_does_not_bring_the_commits_after_the_right_ended(live: Live) -> None:
+    access = live.by_request()
+    alice = Person(live, "alice")
+    policy = alice.may(READS, live.app)
+    alice.may(READS, live.docs)  # so that the token stays
+    alice.starts(live.app, live.docs)
+    own: Any = {"headers": {"Authorization": f"token {alice.token}"}, "timeout": 30}
+    api = f"{live.url}/api/v1/repos"
+    forked = requests.post(f"{api}/{live.app}/forks", json={}, **own)
+    if forked.status_code == 404:
+        pytest.skip("this forge has no forks (DISABLE_FORKS)")
+    assert forked.status_code == 202, forked.text
+    fork, number = forked.json()["full_name"], forked.json()["id"]
+    until(lambda: alice.clones(fork))
+    head = f"{live.org}:main"
+    until(
+        lambda: (
+            requests.post(
+                f"{api}/{fork}/pulls",
+                json={"title": "follow", "head": head, "base": "main"},
+                **own,
+            ).ok
+        )
+    )
+
+    alice.loses(policy)
+    report = access.sweep()
+
+    assert report.complete, report.failures
+    assert {(c.kind, c.repo_id) for c in report.changes} == {
+        ("remove_access", live.app),
+        ("take_repository", fork),
+    }
+    now = live.api("GET", f"/repositories/{number}").json()["full_name"]
+    try:
+        assert not alice.clones(fork) and not alice.clones(now)
+        assert alice.clones(live.docs)
+        for what in ("collaborators", "keys", "hooks", "push_mirrors"):
+            assert not live.api("GET", f"/repos/{now}/{what}").json()
+        assert not access.sweep().changes
+    finally:
+        live.api("DELETE", f"/repos/{now}")
+
+
 def test_a_forge_or_an_iam_that_does_not_answer_takes_nothing(
     live: Live, monkeypatch
 ) -> None:
     alice = Person(live, "alice")
     policy = alice.may(WRITES, live.app)
     alice.starts(live.app)
-    until(lambda: alice.username in live.access._settled)
+    account = str(live.api("GET", f"/users/{alice.username}").json()["id"])
+    until(lambda: account in live.access._settled)
 
     def fails(*_args: Any, **_kwargs: Any) -> Any:
         raise ConnectionError("no answer")

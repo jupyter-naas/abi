@@ -464,7 +464,17 @@ tokens that ABI minted:
   tokens of ABI are revoked too, also one that a sandbox holds. The engine does this as
   itself: over NATS nobody can act for a suspended or deleted person, since IAM gives
   no service token for them;
+- a repository that the forge user **owns** and IAM does not give them: taken by the
+  forge's own account. A git token can fork a repository, and a proposal in the fork goes
+  on receiving the commits of the repository it came from, also after the access there
+  ended. The repository gets the name `<name>-<number>`; its collaborators, keys,
+  webhooks and mirrors are deleted, and its content stays. One that IAM places in a
+  container is only reported (a warning in the log): other people use it by its name, so
+  an administrator changes its owner;
 - a git token of ABI (`abi-…`) that nothing uses: revoked after a time of grace.
+
+The Compose files of ABI also start Forgejo without forks (`DISABLE_FORKS`). Set it on a
+forge of your own.
 
 It never gives anything: a clone does, and a proposal that a person opens or merges
 (`grant_repository_access`). It never touches a
@@ -474,6 +484,12 @@ token with another name. On Forgejo, ABI's users are the local accounts with a
 its own name belongs to the principal with that id. When IAM has none, the account
 predates the binding: it belongs to the IAM user with its email, and with no such user
 nobody has a right through it. The email never decides first: a module can have said it.
+A service account's *name* never decides: only its id does. Nobody takes the id of
+another principal as a username (`ensure_user` refuses it).
+
+**An account is known by the forge's number of it, not by its name.** A person changes
+the name of their own account at will (`ensure_user`). The adapter gives no account a new
+name while the sweep reads a list, or acts on a name (`name_held`).
 
 **One forge belongs to one ABI.** The IAM of a second installation does not know the
 people of the first one, and would end their access. A copy of an installation (a
@@ -529,8 +545,8 @@ page, and when it was gone already. A deletion holds no transaction while the ba
 works: the tokens first get an end in 30 days, which a deletion that fails takes back
 (`git_tokens.ending`).
 
-**Recorded.** `RepoChange` (`remove_collaborator`, or `add_collaborator` with the lower
-permission) and `GitTokenRevoked` hold the person, the repository and the reason
+**Recorded.** `RepoChange` (`remove_collaborator`, `add_collaborator` with the lower
+permission, or `take_repository`) and `GitTokenRevoked` hold the person, the repository and the reason
 (`no_right`, `read_only`, `suspended`, `removed`, `unused`), never the token. A
 token that ends for more than one repository names none. The actions are `api`'s.
 
@@ -550,8 +566,11 @@ environment that Nexus made before this version, on Coder or in a local director
 Nexus gives it no new one, so make the environment again. An OpenShell sandbox names
 its token itself, and keeps it.
 
-**Limits.** An owner of a repository on the forge keeps it (ABI's repositories belong
-to an organization), and so does the last member of the forge's own team of owners.
+**Limits.** The last member of the forge's own team of owners stays in it. The sweep does
+not know who made a deploy key, a webhook or a mirror of a repository that it does not
+take: a person whom somebody made its administrator by hand can leave one. Look at them
+on the forge when such a person leaves. A repository that somebody renames or moves on
+the forge itself keeps its rights under the old name in IAM: rename it through ABI only.
 Forgejo lists tokens with BASIC auth as the user only, so
 the token sweep sets a throwaway password for each ABI user after each start of the
 engine: with a mailer, Forgejo tells the user by email. The named forges have no user

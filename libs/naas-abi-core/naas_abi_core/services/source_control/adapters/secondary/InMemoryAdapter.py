@@ -424,11 +424,21 @@ class InMemoryAdapter(ISourceControlAdapter):
 
     def list_collaborators(self, *, repo_id: str) -> list[Collaborator]:
         held = self._repo(repo_id).get("collaborators", {})
-        return [Collaborator(name, held[name]) for name in sorted(held)]
+        return [
+            Collaborator(name, held[name], user_id=self._users.get(name, ""))
+            for name in sorted(held)
+        ]
+
+    def take_repo(self, *, repo: Repo) -> str:
+        name = f"{repo.name}-{repo.id}"
+        record = self._repos.pop(f"{repo.owner}/{repo.name}")
+        record.update(owner="in-memory", name=name, collaborators={})
+        self._repos[f"in-memory/{name}"] = record
+        return f"in-memory/{name}"
 
     def list_forge_users(self) -> list[ForgeUser]:
         return [
-            ForgeUser(username=name, external_id=self._owners[name])
+            ForgeUser(name, external_id=self._owners[name], id=self._users[name])
             for name in sorted(self._owners)
         ]
 
@@ -447,8 +457,7 @@ class InMemoryAdapter(ISourceControlAdapter):
             return "admin"
         return repo.get("collaborators", {}).get(username)
 
-    @staticmethod
-    def _to_repo(record: dict) -> Repo:
+    def _to_repo(self, record: dict) -> Repo:
         repo_id = f"{record['owner']}/{record['name']}"
         return Repo(
             id=record["id"],
@@ -459,6 +468,7 @@ class InMemoryAdapter(ISourceControlAdapter):
             html_url=f"https://forge.local/{repo_id}",
             private=bool(record.get("private", True)),
             empty=bool(record.get("empty", False)),
+            owner_id=self._users.get(record["owner"], ""),
         )
 
     def list_branches(self, *, repo_id: str) -> list[Branch]:

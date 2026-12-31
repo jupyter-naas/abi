@@ -9,7 +9,7 @@ import re
 import secrets
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
@@ -115,6 +115,8 @@ _CONFLICT_PATHS_SHOWN = 5
 # stays well below the NATS client's merge deadline (``MERGE_TIMEOUT_SECONDS``).
 CONFLICT_READ_BUDGET = 15.0
 MAX_CONFLICT_LINE_MERGES = 20
+# How often ``take_repo`` asks for a transfer that another one holds up.
+TRANSFER_TRIES = 10
 _UPSERT_RETRY_MARKERS = (
     "pushrejected",
     "cannot lock ref",
@@ -286,6 +288,9 @@ class ForgejoAdapter(ISourceControlAdapter):
         self._password_locks: dict[str, threading.Lock] = {}
         self._passwords_guard = threading.Lock()
         self._login: str | None = None
+        # Held by each rename of an account, and by what must not meet one: a person
+        # can ask for another name at any moment, and Forgejo's API takes names.
+        self._renames = threading.RLock()
 
     # -- HTTP plumbing ------------------------------------------------------
 
@@ -434,11 +439,12 @@ class ForgejoAdapter(ISourceControlAdapter):
         own = self.find_user(external_id=external_id)
         if own is not None:
             # One account per principal: follow a new username by renaming.
-            self._request(
-                "POST",
-                f"/admin/users/{_seg(own)}/rename",
-                json={"new_username": username},
-            )
+            with self._renames:
+                self._request(
+                    "POST",
+                    f"/admin/users/{_seg(own)}/rename",
+                    json={"new_username": username},
+                )
             renamed = self._user(username)
             if renamed is None:
                 raise SourceControlError(f"Renaming forge user {own} failed")
@@ -458,6 +464,21 @@ class ForgejoAdapter(ISourceControlAdapter):
             },
         )
         return str(created["id"])
+
+    @contextlib.contextmanager
+    def name_held(self, user: ForgeUser) -> Iterator[str]:
+        with self._renames:
+            name = user.username
+            if user.id:
+                found = self._request("GET", f"/users/search?uid={int(user.id)}")
+                accounts = found.get("data") if isinstance(found, dict) else None
+                if not isinstance(accounts, list):
+                    raise SourceControlError("Forgejo did not answer with its users")
+                # None: the account was deleted. Its old name then has no access.
+                for account in accounts:
+                    if str(account.get("id")) == user.id:
+                        name = str(account.get("login") or name)
+            yield name
 
     def _user(self, username: str) -> dict | None:
         try:
@@ -642,7 +663,101 @@ class ForgejoAdapter(ISourceControlAdapter):
         units = team.get("units")
         return level if units is None or "repo.code" in units else "none"
 
+    def take_repo(self, *, repo: Repo) -> str:
+        number, own = int(repo.id), self._own_login()
+        with self._renames:
+            owner, owner_id, name = self._owner_and_name(number)
+            if not _same(owner, own):
+                if owner_id != repo.owner_id:
+                    raise RepoNotFoundError(f"{owner}/{name} has another owner now")
+                # Before the transfer too: when it fails after that, the next call
+                # still finds the repository with its owner.
+                self._close(f"{owner}/{name}")
+                free = f"-{number}"  # the names of the forge's own account
+                if not name.endswith(free):
+                    self._request(
+                        "PATCH",
+                        self._repo(f"{owner}/{name}"),
+                        json={"name": f"{name[:60]}{free}"},
+                    )
+                    owner, _id, name = self._owner_and_name(number)
+                self._transfer(number, f"{owner}/{name}", own)
+                owner, _id, name = self._owner_and_name(number)
+                if not _same(owner, own):
+                    raise SourceControlError(f"Forgejo did not transfer {owner}/{name}")
+            # What the owner opened again until the transfer.
+            self._close(f"{owner}/{name}")
+        return f"{owner}/{name}"
+
+    def _transfer(self, number: int, repo_id: str, to: str) -> None:
+        """Forgejo refuses (409) while a transfer that the owner began waits for its
+        recipient. That one is refused first, and also when the owner begins the next
+        one meanwhile."""
+        for left in reversed(range(TRANSFER_TRIES)):
+            self._refuse_transfer(number, repo_id)
+            try:
+                self._request(
+                    "POST", self._repo(repo_id, "/transfer"), json={"new_owner": to}
+                )
+                return
+            except BranchNameConflictError:  # 409
+                if not left:
+                    raise
+
+    def _refuse_transfer(self, number: int, repo_id: str) -> None:
+        """Refuse the transfer that waits, as its recipient: an administrator may not.
+        For an organization, the forge's own account does it, as one of its owners."""
+        waits = self._request("GET", f"/repositories/{number}").get("repo_transfer")
+        recipient = str(((waits or {}).get("recipient") or {}).get("login") or "")
+        if not recipient:
+            return
+        path = self._repo(repo_id, "/transfer/reject")
+        try:
+            self._request("POST", path)
+        except AccessDeniedError:
+            # Who may not read the repository may not refuse it: closed after this.
+            self.add_collaborator(
+                repo_id=repo_id, username=recipient, permission="read"
+            )
+            with contextlib.suppress(RepoNotFoundError):  # it does not wait any more
+                self._request("POST", path, extra_headers={"Sudo": recipient})
+
+    def _owner_and_name(self, number: int) -> tuple[str, str, str]:
+        """The owner, their id and the name of a repository by its number: neither a
+        rename nor a transfer changes that."""
+        repo = self._to_repo(self._request("GET", f"/repositories/{number}"))
+        if not repo.owner or not repo.name:
+            raise SourceControlError(f"Forgejo did not name the repository {number}")
+        return repo.owner, repo.owner_id, repo.name
+
+    def _close(self, repo_id: str) -> None:
+        """End each access that an owner can give, and each copy that leaves."""
+        opened = (
+            ("/collaborators", "login"),
+            ("/keys", "id"),
+            ("/hooks", "id"),
+            ("/push_mirrors", "remote_name"),
+        )
+        for tail, key in opened:
+            try:
+                found = self._all(self._repo(repo_id, tail))
+            except SourceControlError as exc:
+                if tail == "/push_mirrors" and exc.status == 400:
+                    continue  # the server has no mirrors
+                raise
+            for one in found:
+                self._request(
+                    "DELETE", self._repo(repo_id, f"{tail}/{_seg(one.get(key))}")
+                )
+
     def list_collaborators(self, *, repo_id: str) -> list[Collaborator]:
+        # Whole, or not at all: with a rename in the middle, an account would be in it
+        # under a name that Forgejo does not answer for any more.
+        with self._renames:
+            return self._collaborators(repo_id)
+
+    def _collaborators(self, repo_id: str) -> list[Collaborator]:
+        ids: dict[str, str] = {}  # username -> the account's id
         teams: dict[str, list[str]] = {}  # username -> the teams that open it
         through: dict[str, list[str]] = {}  # username -> what these teams give
         code: dict[str, list[str]] = {}  # username -> what they give on the code
@@ -650,13 +765,15 @@ class ForgejoAdapter(ISourceControlAdapter):
             access, on_code = self._team_access(team), self._team_code(team)
             for member in self._all(f"/teams/{int(team['id'])}/members"):
                 name = str(member.get("login") or "")
+                ids[name] = str(self._account_id(member))
                 teams.setdefault(name, []).append(str(team.get("name") or team["id"]))
                 through.setdefault(name, []).append(access)
                 code.setdefault(name, []).append(on_code)
-        direct = {
-            str(user.get("login") or "")
-            for user in self._all(self._repo(repo_id, "/collaborators"))
-        }
+        direct = set()
+        for user in self._all(self._repo(repo_id, "/collaborators")):
+            name = str(user.get("login") or "")
+            direct.add(name)
+            ids[name] = str(self._account_id(user))
         found = []
         for name in sorted((direct | set(teams)) - {""}):
             # The list has no permission. This answer is not always the most that
@@ -686,6 +803,7 @@ class ForgejoAdapter(ISourceControlAdapter):
                         self._level(permission),
                         tuple(teams.get(name, ())),
                         self._level(on_code) if name in teams else "",
+                        ids[name],
                     )
                 )
         return found
@@ -701,7 +819,10 @@ class ForgejoAdapter(ISourceControlAdapter):
         # account looks like one whose name is its principal's id.
         # Forgejo leaves it empty for an account that someone made on the forge.
         users = []
-        for user in self._all("/admin/users"):
+        # Forgejo sorts them by name: a rename between two pages could hide one.
+        with self._renames:
+            accounts = self._all("/admin/users")
+        for user in accounts:
             name = str(user.get("login") or "")
             bound = str(user.get("login_name") or "")
             if (
@@ -716,6 +837,7 @@ class ForgejoAdapter(ISourceControlAdapter):
                     username=name,
                     external_id="" if bound == name else bound,
                     email=str(user.get("email") or ""),
+                    id=str(self._account_id(user)),
                 )
             )
         return users
@@ -2136,7 +2258,8 @@ class ForgejoAdapter(ISourceControlAdapter):
 
     @staticmethod
     def _to_repo(repo: dict) -> Repo:
-        owner = (repo.get("owner", {}) or {}).get("login", "")
+        account = repo.get("owner", {}) or {}
+        owner = account.get("login", "")
         return Repo(
             id=str(repo.get("id", "")),
             name=repo.get("name", ""),
@@ -2148,6 +2271,7 @@ class ForgejoAdapter(ISourceControlAdapter):
             private=bool(repo.get("private", True)),
             empty=bool(repo.get("empty", False)),
             updated_at=repo.get("updated_at"),
+            owner_id=str(account.get("id") or ""),
         )
 
     @staticmethod

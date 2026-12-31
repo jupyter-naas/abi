@@ -5,6 +5,7 @@ import contextlib
 import fnmatch
 import re
 import sys
+import threading
 from typing import Any
 from urllib.parse import unquote
 
@@ -31,6 +32,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     ProposalHeadChangedError,
     ProposalMergedError,
     ProposalNotFoundError,
+    Repo,
     RepoExistsError,
     RepoNotFoundError,
     SourceControlError,
@@ -194,7 +196,7 @@ def test_list_repos_maps_search_results() -> None:
                         ],
                     },
                 ),
-            )
+            ),
         ]
     )
     repos = _adapter(session).list_repos()
@@ -1104,6 +1106,19 @@ def test_the_token_list_leaves_out_what_abi_did_not_mint() -> None:
 # -- collaborators, teams and forge users ---------------------------------------------
 
 
+def _number(name: str) -> int:
+    """The id of an account of ``FakeAccessForge``."""
+    return sum(ord(letter) for letter in name)
+
+
+def _account(name: str) -> dict:
+    return {"login": name, "id": _number(name)}
+
+
+def _holds(name: str, access: str, teams: tuple = (), code: str = "") -> Collaborator:
+    return Collaborator(name, access, teams, code, user_id=str(_number(name)))
+
+
 class FakeAccessForge:
     """Forgejo's collaborators and teams of ``acme/app``, one item on each page."""
 
@@ -1129,7 +1144,7 @@ class FakeAccessForge:
             return FakeResponse(200, items[page - 1 : page])
 
         if route == "/admin/users":
-            return listed(self.users)
+            return listed([{**_account(u["login"]), **u} for u in self.users])
         if found := re.fullmatch(r"/users/(\w+)", route):
             for user in self.users:
                 if user["login"] == found[1]:
@@ -1139,7 +1154,7 @@ class FakeAccessForge:
             if method == "DELETE":
                 members.remove(found[2])
                 return FakeResponse(204)
-            return listed([{"login": name} for name in members])
+            return listed([_account(name) for name in members])
         if not route.startswith("/repos/acme/app/"):
             return FakeResponse(404, {"message": "not found"}, "not found")
         rest = route.removeprefix("/repos/acme/app")
@@ -1159,7 +1174,7 @@ class FakeAccessForge:
                 ],
             )
         if rest == "/collaborators":
-            return listed([{"login": name} for name in self.held])
+            return listed([_account(name) for name in self.held])
         name = rest.split("/")[2]
         if rest.endswith("/permission"):
             access = [self.held.get(name, "none")]
@@ -1188,8 +1203,8 @@ def test_the_collaborators_have_the_access_of_the_teams_too() -> None:
     adapter = _adapter(forge)  # type: ignore[arg-type]
 
     assert adapter.list_collaborators(repo_id="acme/app") == [
-        Collaborator("alice", "write", ("devs",), "write"),
-        Collaborator("bob", "write", ("devs", "ops"), "write"),
+        _holds("alice", "write", ("devs",), "write"),
+        _holds("bob", "write", ("devs", "ops"), "write"),
     ]
     adapter.leave_teams(repo_id="acme/app", username="bob")
     assert [c.username for c in adapter.list_collaborators(repo_id="acme/app")] == [
@@ -1220,7 +1235,7 @@ def test_the_most_that_a_team_gives_counts_whatever_the_permission_says(
     forge.teams = {7: ("devs", permission, ["alice"])}
     forge.units = {7: units}  # type: ignore[dict-item]
     (alice,) = _adapter(forge).list_collaborators(repo_id="acme/app")  # type: ignore[arg-type]
-    assert alice == Collaborator("alice", expected, ("devs",), on_code)
+    assert alice == _holds("alice", expected, ("devs",), on_code)
 
 
 def test_a_team_without_a_known_access_is_an_error() -> None:
@@ -1237,7 +1252,7 @@ def test_a_direct_removal_leaves_the_teams_alone() -> None:
     adapter = _adapter(forge)  # type: ignore[arg-type]
     adapter.remove_collaborator(repo_id="acme/app", username="alice")
     assert adapter.list_collaborators(repo_id="acme/app") == [
-        Collaborator("alice", "write", ("devs",), "write")
+        _holds("alice", "write", ("devs",), "write")
     ]
 
 
@@ -1246,9 +1261,7 @@ def test_a_repository_of_a_user_has_no_teams() -> None:
     forge.owned_by_a_user = True
     forge.held = {"alice": "owner"}
     adapter = _adapter(forge)  # type: ignore[arg-type]
-    assert adapter.list_collaborators(repo_id="acme/app") == [
-        Collaborator("alice", "admin")
-    ]
+    assert adapter.list_collaborators(repo_id="acme/app") == [_holds("alice", "admin")]
 
 
 def test_the_removal_of_a_user_that_forgejo_does_not_have_does_nothing() -> None:
@@ -1275,9 +1288,186 @@ def test_the_forge_users_are_those_that_abi_made() -> None:
         {"login": "ldap", "login_name": "uid=ldap", "source_id": 3},
     ]
     assert _adapter(forge).list_forge_users() == [  # type: ignore[arg-type]
-        ForgeUser("alice", external_id="usr_1", email="a@example.com"),
-        ForgeUser("old", email="o@example.com"),
+        ForgeUser("alice", "usr_1", "a@example.com", id=str(_number("alice"))),
+        ForgeUser("old", email="o@example.com", id=str(_number("old"))),
     ]
+
+
+# -- what a person can do with the name and the repositories of their account --------
+
+
+class FakeOwnedForge:
+    """One repository that alice (4) owns, with all that an owner can open. ``bob`` (5)
+    is the recipient of a transfer; ``root`` (1) has the adapter's token."""
+
+    IDS = {"root": 1, "alice": 4, "bob": 5}
+
+    def __init__(self) -> None:
+        self.owner, self.name = "alice", "app"
+        self.collaborators, self.waits_for = ["bob"], ""
+        self.lists: dict[str, list[dict]] = {
+            "keys": [{"id": 11}],
+            "hooks": [{"id": 12}],
+            "push_mirrors": [{"remote_name": "m1"}],
+        }
+        self.mirrors_off = False
+        self.fails: list[str] = []  # the ends of paths whose next call fails
+        self.after_transfer: list[dict] = []  # keys that alice adds meanwhile
+
+    def request(self, method, url, headers=None, json=None, timeout=None):
+        path = url.split("/api/v1", 1)[1].partition("?")
+        route, first = path[0], "page=" not in path[2] or path[2].endswith("page=1")
+        for end in self.fails:
+            if route.endswith(end):
+                self.fails.remove(end)
+                return FakeResponse(500, {"message": "error"}, "error")
+        ok = FakeResponse(204)
+        if route == "/user":
+            return FakeResponse(200, {"login": "root"})
+        if route == "/repositories/7":
+            waits = {"recipient": {"login": self.waits_for}} if self.waits_for else None
+            owner = {"login": self.owner, "id": self.IDS[self.owner]}
+            return FakeResponse(
+                200,
+                {"id": 7, "name": self.name, "owner": owner, "repo_transfer": waits},
+            )
+        base = f"/repos/{self.owner}/{self.name}"
+        if not route.startswith(base):
+            return FakeResponse(404, {"message": "not found"}, "not found")
+        rest = route.removeprefix(base).strip("/").split("/")
+        if rest == [""]:
+            self.name = json["name"]
+            return FakeResponse(200, {"id": 7})
+        if rest == ["transfer"]:
+            if self.waits_for:
+                return FakeResponse(409, {"message": "in progress"}, "in progress")
+            self.owner = json["new_owner"]
+            self.lists["keys"] += self.after_transfer
+            return FakeResponse(202, {"id": 7})
+        if rest == ["transfer", "reject"]:
+            who = (headers or {}).get("Sudo")
+            if who != self.waits_for:
+                return FakeResponse(403, {"message": "no"}, "no")
+            if who not in self.collaborators:
+                return FakeResponse(404, {"message": "no"}, "no")
+            self.waits_for = ""
+            return FakeResponse(200, {"id": 7})
+        if rest[0] == "collaborators":
+            if method == "PUT":
+                self.collaborators.append(rest[1])
+                return ok
+            if method == "DELETE":
+                self.collaborators.remove(rest[1])
+                return ok
+            return FakeResponse(
+                200, [{"login": n} for n in self.collaborators if first]
+            )
+        if rest[0] == "push_mirrors" and self.mirrors_off:
+            return FakeResponse(400, {"message": "no mirrors"}, "no mirrors")
+        held = self.lists[rest[0]]
+        if method == "DELETE":
+            held[:] = [one for one in held if rest[1] not in map(str, one.values())]
+            return ok
+        return FakeResponse(200, list(held) if first else [])
+
+    @property
+    def closed(self) -> bool:
+        return not self.collaborators and not any(self.lists.values())
+
+
+_OWNED = Repo(
+    id="7",
+    name="app",
+    owner="alice",
+    default_branch="main",
+    clone_url="",
+    html_url="",
+    owner_id="4",
+)
+
+
+@pytest.mark.parametrize("waits_for", ["", "bob"])
+def test_a_repository_that_a_person_owns_is_taken_and_closed(waits_for: str) -> None:
+    """Also while a transfer that the owner began holds it up, and with a key that the
+    owner adds until the last moment."""
+    forge = FakeOwnedForge()
+    forge.waits_for = waits_for
+    forge.collaborators = []  # the recipient must be able to read it first
+    forge.after_transfer = [{"id": 13}]
+
+    assert _adapter(forge).take_repo(repo=_OWNED) == "root/app-7"  # type: ignore[arg-type]
+
+    assert (forge.owner, forge.name) == ("root", "app-7")
+    assert forge.closed
+
+
+def test_a_server_without_mirrors_has_none_to_close() -> None:
+    forge = FakeOwnedForge()
+    forge.mirrors_off, forge.lists["push_mirrors"] = True, []
+    _adapter(forge).take_repo(repo=_OWNED)  # type: ignore[arg-type]
+    assert forge.owner == "root" and forge.closed
+
+
+def test_a_repository_that_was_taken_but_not_closed_is_finished() -> None:
+    forge = FakeOwnedForge()
+    forge.after_transfer = [{"id": 13}]
+    forge.fails = ["/keys/13"]
+    adapter = _adapter(forge)  # type: ignore[arg-type]
+    with pytest.raises(SourceControlError):
+        adapter.take_repo(repo=_OWNED)
+    assert forge.owner == "root" and not forge.closed
+
+    assert adapter.take_repo(repo=_OWNED) == "root/app-7"
+    assert forge.closed
+
+
+def test_a_repository_that_somebody_else_owns_now_is_not_taken() -> None:
+    forge = FakeOwnedForge()
+    forge.owner = "bob"
+    with pytest.raises(RepoNotFoundError):
+        _adapter(forge).take_repo(repo=_OWNED)  # type: ignore[arg-type]
+    assert forge.owner == "bob" and not forge.closed
+
+
+class FakeNames:
+    """An account (id 4, bound to p-1) that can be renamed."""
+
+    def __init__(self) -> None:
+        self.login = "alice"
+
+    def request(self, method, url, headers=None, json=None, timeout=None):
+        path = url.split("/api/v1", 1)[1]
+        account = {"id": 4, "login": self.login, "login_name": "p-1"}
+        if path == "/users/search?uid=4":
+            return FakeResponse(200, {"data": [account]})
+        if path.startswith("/admin/users?"):
+            return FakeResponse(200, [account])
+        if path == f"/admin/users/{self.login}/rename":
+            self.login = json["new_username"]
+            return FakeResponse(204)
+        if path == f"/users/{self.login}":
+            return FakeResponse(200, account)
+        return FakeResponse(404, {"message": "not found"}, "not found")
+
+
+def test_no_rename_comes_between_the_name_and_what_is_done_with_it() -> None:
+    forge = FakeNames()
+    adapter = _adapter(forge)  # type: ignore[arg-type]
+    seen = ForgeUser("old-name", external_id="p-1", id="4")
+
+    def rename() -> None:
+        adapter.ensure_user(external_id="p-1", email="", username="alice2")
+
+    with adapter.name_held(seen) as name:
+        assert name == "alice"  # by the id, whatever it was before
+        other = threading.Thread(target=rename)
+        other.start()
+        other.join(0.2)
+        assert other.is_alive() and forge.login == "alice"
+    other.join(10)
+    assert forge.login == "alice2"
+    with adapter.name_held(seen) as name:
+        assert name == "alice2"
 
 
 # -- update_proposal: PATCH /repos/{owner}/{repo}/pulls/{number} --------------------

@@ -63,7 +63,9 @@ def test_the_forge_users_are_those_bound_to_a_principal() -> None:
     adapter.ensure_user(external_id="p-1", email="a@example.com", username="alice")
     adapter.ensure_repo(owner="acme", name="app")
     adapter.add_collaborator(repo_id="acme/app", username="by-hand")
-    assert adapter.list_forge_users() == [ForgeUser("alice", external_id="p-1")]
+    assert adapter.list_forge_users() == [
+        ForgeUser("alice", external_id="p-1", id="user-1")
+    ]
 
 
 class TestInMemoryGitTokens(GitTokenContract):
