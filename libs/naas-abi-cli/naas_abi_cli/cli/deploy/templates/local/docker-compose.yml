@@ -826,6 +826,9 @@ services:
       FORGEJO__server__ROOT_URL: "https://git.${PUBLIC_WEB_HOST:-localhost}/"
       FORGEJO__server__HTTP_PORT: "3000"
       FORGEJO__service__DISABLE_REGISTRATION: "true"
+      # A fork is its maker's own: it would go on receiving the commits of the
+      # repository after their access to that one ended.
+      FORGEJO__repository__DISABLE_FORKS: "true"
       FORGEJO__security__INSTALL_LOCK: "true"
     volumes:
       - forgejo_data:/data
