@@ -306,7 +306,10 @@ def public(cls: type) -> set[str]:
 def value(hint: Any, names: Mapping[str, Any], depth: int = 0) -> Any:
     """A small valid value for an annotation: the required fields of a dataclass, one item in a list."""
     if isinstance(hint, str):
-        hint = eval(hint, dict(names))
+        holder = type("Holder", (), {"__annotations__": {"hint": hint}})
+        hint = typing.get_type_hints(holder, dict(names), {}, include_extras=True)[
+            "hint"
+        ]
     if hint in (inspect.Parameter.empty, Any, str):
         return "x"
     if isinstance(hint, typing.TypeVar):
