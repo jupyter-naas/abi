@@ -966,10 +966,12 @@ class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapt
     def revoke_git_token(
         self, *, user_id: str = "", name: str, external_id: str | None = None
     ) -> None:
-        # The owner revokes a token of the call's user only.
-        del user_id, external_id
+        # The owner knows the call's user. Another principal's token
+        # (``external_id``) is for the engine's own account: the owner checks it.
+        del user_id
+        holder = external_id if external_id != call_subject() else None
         request = source_control_pb2.RevokeGitTokenRequest(
-            context=self._context(), name=name
+            context=self._context(), name=name, holder=holder or ""
         )
         response = self._call(
             f"{SUBJECT_PREFIX}.revoke_git_token",

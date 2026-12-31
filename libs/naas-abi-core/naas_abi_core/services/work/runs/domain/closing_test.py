@@ -22,6 +22,7 @@ from naas_abi_core.services.work.runs.domain.closing import (
 from naas_abi_core.services.work.runs.domain.models import (
     NO_REPOSITORY,
     Kept,
+    KeysStay,
     LandingStatus,
     Origin,
     Role,
@@ -728,6 +729,23 @@ async def test_a_take_over_that_fails_changes_nothing_and_the_keys_go_at_the_nex
     w.boxes.fails.clear()
     await w.closing.check_people([10])
     assert (await w.runs.get(build.id)).stripped
+    await w.closing.take_over(12, ADMIN)
+
+
+async def test_a_take_over_says_which_credential_could_not_be_taken_away():
+    w = await world()
+    build = await left_behind(w)
+    await w.service.to_strip(build.id)
+    w.boxes.fails["strip"] = KeysStay("the git token `abi-ada-1` still works")
+    await w.closing.check_people([10])
+    assert not (await w.runs.get(build.id)).stripped
+    with pytest.raises(TakeOverRefused, match="`abi-ada-1` still works.*tries again"):
+        await w.closing.take_over(12, ADMIN)
+    w.boxes.fails["strip"] = SandboxUnread("down")
+    with pytest.raises(TakeOverRefused, match="can't be read now"):
+        await w.closing.take_over(12, ADMIN)
+    w.boxes.fails.clear()
+    await w.closing.check_people([10])
     await w.closing.take_over(12, ADMIN)
 
 

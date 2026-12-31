@@ -15,6 +15,7 @@ from naas_abi_core.engine.call_context import (
     user,
 )
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+    GitTokenStaysError,
     InvalidRequestError,
     ProvisionFailedError,
     WorkspaceNotFoundError,
@@ -98,7 +99,7 @@ def test_a_revoke_that_fails_at_the_forge_leaves_the_sandbox_without_it_and_is_f
         lambda **_kw: (_ for _ in ()).throw(ConnectionError("the forge is down")),
     )
     with as_service_account("engine"):
-        with pytest.raises(ConnectionError):
+        with pytest.raises(GitTokenStaysError, match="the forge is down"):
             world.ce.revoke_git_credential(workspace_id=env)
         assert world.ce.git_credential_held(workspace_id=env)  # still to finish
     workspace, sandbox = env.split(".")

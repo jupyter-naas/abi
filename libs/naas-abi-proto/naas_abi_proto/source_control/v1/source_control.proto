@@ -851,6 +851,9 @@ message MintRevocableGitTokenResponse {
 message RevokeGitTokenRequest {
   abi.common.v1.CallContext context = 1;
   string name = 2;
+  // The principal whose token it is, when it is not the caller's. For the
+  // engine's own account alone; any other caller is refused.
+  string holder = 3;
 }
 message RevokeGitTokenResponse {
   optional abi.common.v1.CallError error = 1;

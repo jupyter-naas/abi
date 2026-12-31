@@ -57,12 +57,14 @@ from naas_abi_core.engine.call_context import (
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import LIVE_STATES
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+    GitTokenStaysError,
     NotAloneError,
     WorkspaceNotFoundError,
     repository_folder,
 )
 from naas_abi_core.services.iam.roles import WORK_ACCOUNT
 from naas_abi_core.services.work.runs.domain.models import (
+    KeysStay,
     Look,
     PushUnsafe,
     SandboxUnread,
@@ -309,6 +311,7 @@ exit 6
 ENTRIES = r"""cd "$1" && find . -mindepth 1 -maxdepth 1 -printf '%f\0'"""
 PACK = r"""cd "$1" && shift && exec tar --create --gzip --sort=name --file=- -- "$@" """
 
+TOKEN_STAYS = "the git token `{name}` still works at the forge"
 NOT_HERE = "this engine runs no sandboxes"
 TOO_LARGE = (
     "Its work is over {limit} MB, so it does not fit in the files of the task. The sandbox stays, and nothing is lost: "
@@ -785,7 +788,8 @@ class EngineRunSandboxes:
 
     async def _call(self, session: Any, call: Callable[[Any], Any]) -> Any:
         """`call` on the `coding_environment` service, as the engine alone. No sandbox is WorkspaceNotFoundError, one
-        that can't be held NotAloneError, any other failure SandboxUnread."""
+        that can't be held NotAloneError, a git token that the forge did not revoke KeysStay, any other failure
+        SandboxUnread."""
         service = self._environments()
         if service is None:
             raise SandboxUnread(NOT_HERE)
@@ -803,6 +807,8 @@ class EngineRunSandboxes:
             log.warning(
                 "work: the sandbox of %s did not answer", session.id, exc_info=True
             )
+            if isinstance(error, GitTokenStaysError):
+                raise KeysStay(TOKEN_STAYS.format(name=error.name)) from error
             raise SandboxUnread(str(error) or type(error).__name__) from error
 
     async def _run(

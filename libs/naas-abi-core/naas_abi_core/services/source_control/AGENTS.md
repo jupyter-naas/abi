@@ -361,11 +361,14 @@ Actions by resource (the NATS subject is the operation under
 - **Git tokens that are revoked.** `mint_revocable_git_token` mints as
   `mint_git_token` and also returns the token's name (`GitToken`; its `repr`
   hides the value). `revoke_git_token(name=...)` revokes a token of the call's
-  own forge user only, so a name of another user's token reaches nothing. A
-  token that is gone already is not an error. Forgejo deletes it by name, with
-  BASIC auth as the user, as it mints (a throwaway password set by the admin);
-  LocalGit has no token to revoke; InMemory keeps the names
-  (`git_token_names`). The token crosses NATS only in the reply to its caller.
+  own forge user only, so a name of another user's token reaches nothing. With
+  `holder` it is a token of that principal's forge user: for the engine's own
+  account, for nobody, alone; an administrator, a module and a call for a person
+  are refused, whatever their policies say. The holder is not asked: they can be
+  suspended or deleted. A token that is gone already is not an error. Forgejo
+  deletes it by name, with BASIC auth as the user, as it mints (a throwaway
+  password set by the admin); LocalGit has no token to revoke; InMemory keeps
+  the names (`git_token_names`). The token crosses NATS only in the reply to its caller.
   A sandbox that holds a token revokes it when the sandbox is deleted
   (`coding_environment`). `mint_git_token` gives no name back: nobody can say
   that its token is in use, so the engine revokes it once the time of grace is over
