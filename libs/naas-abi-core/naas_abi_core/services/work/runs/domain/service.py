@@ -1626,11 +1626,11 @@ class RunService:
 
     async def stop(self, run_id: str) -> Run:
         """Ends a live session, keeping its history: its agent gives its place back at once. A run that waits for a
-        place stops waiting: a first start is then gone, a resume is the ended run it was. Raises RunRefused,
-        RunNotFound."""
-        return await self._stop(run_id, "you stopped it")
+        place stops waiting: a first start is then gone, a resume is the ended run it was; no agent was stopped, so
+        only the other stop is recorded (`_audited`). Raises RunRefused, RunNotFound."""
+        return await self._stop(run_id, "you stopped it", audited=True)
 
-    async def _stop(self, run_id: str, reason: str) -> Run:
+    async def _stop(self, run_id: str, reason: str, *, audited: bool = False) -> Run:
         run = await self._get(run_id)
         if run.wait is not None:
             # A try in progress ends first: it may have started the agent, which then stops as any other.
@@ -1669,6 +1669,8 @@ class RunService:
             )
         finally:
             self._stopping.discard(run_id)
+        if audited:
+            self._audited("stop_run", stopped, session=stopped.session_id)
         self.place_free()
         await self._unlink(stopped)
         return stopped
@@ -2769,9 +2771,9 @@ class RunService:
         )
         if latest is not None and _over_for_good(latest) is not None:
             latest = None  # its session never resumes: a new one starts
+        no_clone = latest is not None and await self._lacks_its_clone(latest, task)
         if latest is not None and self._anothers(latest):
             latest = None  # only its person resumes it: a new one starts, for who moved the task
-        no_clone = latest is not None and await self._lacks_its_clone(latest, task)
         if (
             latest is not None
             and not no_clone

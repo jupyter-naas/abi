@@ -6,11 +6,13 @@ organisation's key, and nobody asks for it."""
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Iterator
 from typing import Any
 
 import pytest
 
+from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
 from naas_abi_core.services.agent_session.tests.own_logins import ORG_KEY, add_login
 from naas_abi_core.services.event.EventService import stamp
 from naas_abi_core.services.iam import action_log
@@ -69,7 +71,25 @@ def recorded() -> Iterator[Recorded]:
 
 
 @pytest.fixture
-def world(work_store, object_storage, tmp_path, recorded) -> Iterator[World]:
+def engine(work_store, object_storage, tmp_path, recorded):
+    """`with engine(places) as world`: an engine that runs `places` agents at most."""
+
+    def made(places: int):
+        return _engine(work_store, object_storage, tmp_path, recorded, places)
+
+    return made
+
+
+@pytest.fixture
+def world(engine) -> Iterator[World]:
+    with engine(8) as world:
+        yield world
+
+
+@contextlib.contextmanager
+def _engine(
+    work_store, object_storage, tmp_path, recorded, places: int
+) -> Iterator[World]:
     forges = SourceControlWorld()
     with landing_world(
         work_store,
@@ -80,6 +100,7 @@ def world(work_store, object_storage, tmp_path, recorded) -> Iterator[World]:
         given={ORG_KEY: VALUE},
         logins=True,
         events=recorded,
+        settings=RunnerSettings(max_live_agents=places, idle_stop_seconds=900),
     ) as world:
         with world.as_ada():
             add_login(world.agent)
@@ -305,3 +326,158 @@ def test_a_move_to_done_over_a_gate_records_the_approval_with_the_move(
             ("WorkTaskMoved", operation, grace, "qa", "done"),
             ("WorkStageApproved", operation, grace, "qa", "done"),
         ]
+
+
+def runs_of(recorded: Recorded, task_id: int) -> list[tuple[str, str, str, str]]:
+    """The starts and the stops of the task's runs: the type, the operation, the person and the run."""
+    return [
+        (type(e).__name__, e.operation, e.user, e.run_id)
+        for e in recorded.named("WorkRunStarted", "WorkRunStopped")
+        if e.task_id == str(task_id)
+    ]
+
+
+def _live(world: World, task_id: int, agent: str = "build") -> Any:
+    def found() -> Any:
+        run = world.run_of(task_id, agent)
+        return run if run is not None and run.status in ("running", "needs_you") else 0
+
+    return world.wait(found, f"the {agent} agent of #{task_id} to work")
+
+
+def _waiting(world: World, task_id: int, agent: str = "build") -> Any:
+    def found() -> Any:
+        run = world.run_of(task_id, agent)
+        return run if run is not None and run.status == "waiting" else None
+
+    return world.wait(found, f"the {agent} agent of #{task_id} to wait")
+
+
+def test_a_start_that_waited_is_one_start_of_the_person_who_asked_for_it(
+    engine, recorded: Recorded
+):
+    """`ada`'s agent holds the only place. `grace` moves her task: nothing runs yet, and `ada` gives the place back."""
+    with engine(1) as world:
+        project_id = project_on(world, REPOSITORY)
+        ada, grace = world.people["ada"].id, world.people["grace"].id
+        with world.as_ada():
+            first = world.work.create_task(project_id, NewTask("One", stage="ready")).id
+            world.work.move_task(first, "in_progress")
+        holder = _live(world, first)
+        with world.h.as_(world.people["grace"]):
+            second = world.work.create_task(
+                project_id, NewTask("Two", stage="ready")
+            ).id
+            world.work.move_task(second, "in_progress")
+        waited = _waiting(world, second)
+        world.host.run_settled()
+        assert runs_of(recorded, second) == []
+
+        with world.as_ada():
+            world.work.stop_run(first, holder.id)
+        assert _live(world, second).id == waited.id
+        world.host.run_settled()
+
+        assert runs_of(recorded, second) == [
+            ("WorkRunStarted", "start_run", grace, waited.id)
+        ]
+        assert runs_of(recorded, first) == [
+            ("WorkRunStarted", "start_run", ada, holder.id),
+            ("WorkRunStopped", "stop_run", ada, holder.id),
+        ]
+
+
+def test_a_stop_of_what_only_waited_stops_no_agent(engine, recorded: Recorded):
+    """A first start and a second round, each stopped while it waits for a place: no agent ran, so none was stopped."""
+    with engine(1) as world:
+        project_id = project_on(world, REPOSITORY)
+        ada = world.people["ada"].id
+        with world.as_ada():
+            first, second = (
+                world.work.create_task(project_id, NewTask(title, stage="ready")).id
+                for title in ("One", "Two")
+            )
+            world.work.move_task(first, "in_progress")
+            before = _live(world, first)
+            world.work.stop_run(first, before.id)
+            world.work.move_task(second, "in_progress")
+            holder = _live(world, second)
+            world.work.move_task(first, "ready")
+            world.work.move_task(first, "in_progress")
+            again = _waiting(world, first)
+            assert again.session_id == before.session_id
+            world.work.stop_run(first, again.id)
+            third = world.work.create_task(
+                project_id, NewTask("Three", stage="ready")
+            ).id
+            world.work.move_task(third, "in_progress")
+            world.work.stop_run(third, _waiting(world, third).id)
+        world.host.run_settled()
+
+        assert runs_of(recorded, first) == [
+            ("WorkRunStarted", "start_run", ada, before.id),
+            ("WorkRunStopped", "stop_run", ada, before.id),
+        ]
+        assert runs_of(recorded, second) == [
+            ("WorkRunStarted", "start_run", ada, holder.id)
+        ]
+        assert runs_of(recorded, third) == []
+        assert world.run_of(third) is None
+
+
+@pytest.mark.parametrize("lost", ["the sandbox", "the session"])
+def test_a_build_whose_sandbox_was_lost_is_one_more_start(
+    world: World, recorded: Recorded, lost: str
+):
+    """`ada` sends her task back after the sandbox of its build went. The session goes on in a sandbox made again; when
+    the session is closed too, a new build starts in its place. One record in each case, never two."""
+    project_id = project_on(world, REPOSITORY)
+    ada = world.people["ada"].id
+    with world.as_ada():
+        task_id = world.work.create_task(
+            project_id, NewTask(world.title, stage="ready")
+        ).id
+    world.move(task_id, "in_progress")
+    session = world.working(task_id)
+    first = world.run_of(task_id, "build")
+    assert first is not None
+    with world.as_ada():
+        branch = world.work.get_changes(task_id).branch
+    assert branch
+    world.push(REPOSITORY, branch, FIRST, "Check the password")
+    world.agent_calls(session, "move", stage="review")
+    world.release(session)
+    world.quiet(task_id, "review")
+    world.wait(lambda: world.state(session) == "stopped", "the stop of the build")
+    if lost == "the session":
+        with world.as_ada():
+            world.agent.close(session)
+    else:
+        del world.sandboxes.clones[session]
+    with world.as_ada():
+        world.work.send_back(task_id, SendBack("Compare the password."))
+    second = _live(world, task_id)
+    world.host.run_settled()
+
+    builds = [r for r in runs_of(recorded, task_id) if r[3] in (first.id, second.id)]
+    begun = ("WorkRunStarted", "start_run", ada, first.id)
+    if lost == "the session":
+        assert second.id != first.id
+        assert builds == [begun, ("WorkRunStarted", "start_run", ada, second.id)]
+    else:
+        assert second.session_id == session and session in world.sandboxes.clones
+        assert builds == [begun, ("WorkRunStarted", "resume_run", ada, first.id)]
+    assert denials(recorded) == []
+
+
+def test_another_place_in_the_same_column_is_no_move(world: World, recorded: Recorded):
+    project_id = project_on(world, REPOSITORY)
+    with world.as_ada():
+        first, second = (
+            world.work.create_task(project_id, NewTask(title, stage="ready")).id
+            for title in ("One", "Two")
+        )
+        world.work.move_task(second, "ready", before=first)
+        places = {t: world.work.get_task(t).task.rank for t in (first, second)}
+    assert places[second] < places[first]
+    assert [row[0] for row in recorded.of_work(second)] == ["WorkTaskCreated"]

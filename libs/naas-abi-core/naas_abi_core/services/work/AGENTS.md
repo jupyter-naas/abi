@@ -273,13 +273,18 @@ content or a tool's arguments. A refused call emits nothing, and an event that f
   `WorkService._audit_run`): once the session of a new start exists (`start_run`), once a session goes on (`resume_run`), and once
   a session that stopped by itself goes on for its person's message. So a direct start, a start by a move, one that
   waited for a place and a new one after a lost sandbox each give one event, by the person whose call caused it; a
-  work agent's call gives `coordinator_…` (with its key or its thread) or `master_…`. A start that fails, or never
+  work agent's call gives `coordinator_…` (with its key or its thread) or `master_…`. A start that is refused, or never
   gets its place, gives none; so does one whose answer never came, as nobody knows then. The history has the request.
+  A session that was made, or that took its resume, and whose agent then does not start keeps its record: its own
+  events and its run say why.
   A start that takes the task from Ready into its column also gives that move (`start_move`).
+- **A stop** (`WorkRunStopped`) is recorded in the same way, once an agent was stopped (`RunService.stop`). A stop of a
+  start or a resume that only waited for a place stops no agent: the history alone has it.
 - **A move over a gate** that needs `ApproveStage` gives two events, `WorkTaskMoved` and `WorkStageApproved`, whatever
   the operation (a move, an approval, a start, a step of a request); a task made past a gate gives
   `WorkStageApproved` beside `WorkTaskCreated`. A move that lands the task on the right to land alone approves nothing.
-- **What did not take place** gives none: an agent's vote that moves nothing yet, a create sent again with its key.
+- **What did not take place** gives none: an agent's vote that moves nothing yet, a create sent again with its key,
+  another place in the same column (the history has it).
 - **No request that can only be refused**: only its person prompts a session. When another person moves the task, its
   helper is stopped without the request to clean up, and a task sent back gets a new session, not a resume.
 Tests: `tests/work_audit_records_test.py` (one task from Ready to Done, exactly its records and no refusal) and

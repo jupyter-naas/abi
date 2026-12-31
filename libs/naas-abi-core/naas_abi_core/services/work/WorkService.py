@@ -1730,15 +1730,19 @@ class WorkService(CoordinatorOperations, ServiceBase):
             ),
             lambda: self._task_version(task_id),
         )
-        self._record(
-            "move_task",
-            workspace,
-            project=card.project_id,
-            task=task_id,
-            source=current,
-            target=stage,
-            approves=crosses,
-        )
+        ids = {"project": card.project_id, "task": task_id}
+        if current == stage:
+            # Another place in its column: the task is where it was.
+            self._remember("move_task", workspace, **ids, source=current, target=stage)
+        else:
+            self._record(
+                "move_task",
+                workspace,
+                **ids,
+                source=current,
+                target=stage,
+                approves=crosses,
+            )
         return self._shown(moved, workspace)
 
     def approve_stage(self, task_id: int, stage: str | None = None) -> Task:
@@ -2391,7 +2395,8 @@ class WorkService(CoordinatorOperations, ServiceBase):
             return await work.runs.stop(run_id)
 
         stopped = self._in(workspace, stop)
-        self._record(
+        # The history alone: the run service records the event, when an agent was stopped (`RunService.stop`).
+        self._remember(
             "stop_run", workspace, project=card.project_id, task=task_id, run=run_id
         )
         return _run(stopped)

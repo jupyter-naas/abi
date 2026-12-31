@@ -484,19 +484,25 @@ class CredentialDeliveryOpenShellAdapter(_CodingEnvironment, CredentialDelivery)
     def _take_all(service: Any, environment: str) -> None:
         """Detach and delete each grant of the sandbox. Every grant is tried,
         then a failure is raised: a refusal of the caller's right before any
-        other, so that ``revoke`` goes on as the engine with what is left."""
+        other, so that ``revoke`` goes on as the engine with what is left. So is
+        a sandbox that a person does not find. For the engine alone it is gone,
+        and never hides a real failure."""
         refused: Exception | None = None
         failed: Exception | None = None
+        gone: Exception | None = None
         for grant in service.credential_grants(workspace_id=environment):
             try:
                 service.revoke_credential(
                     workspace_id=environment, provider=grant.provider
                 )
-            except (PermissionDeniedError, WorkspaceNotFoundError) as exc:
+            except PermissionDeniedError as exc:
                 refused = exc
+            except WorkspaceNotFoundError as exc:
+                gone = exc
             except Exception as exc:  # noqa: BLE001 - every grant is tried
                 failed = exc
-        error = refused or failed
+        engine_alone = current_call_context().on_behalf_of is None
+        error = refused or (failed or gone if engine_alone else gone or failed)
         if error is not None:
             raise error
 

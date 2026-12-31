@@ -812,6 +812,23 @@ def test_a_sandbox_that_is_gone_is_no_failed_revocation(
     assert not any(REVOKE_FAILED in line for line in caplog_lines)
 
 
+@pytest.mark.parametrize("gone_first", [True, False])
+def test_a_sandbox_that_goes_meanwhile_hides_no_failed_revocation(gone_first):
+    """One grant really fails, and the sandbox is gone before the next one: the failure is raised."""
+
+    class Service:
+        def credential_grants(self, *, workspace_id: str) -> list[Any]:
+            return [SimpleNamespace(provider=p) for p in ("a", "b")]
+
+        def revoke_credential(self, *, workspace_id: str, provider: str) -> None:
+            if (provider == "a") is gone_first:
+                raise WorkspaceNotFoundError("gone")
+            raise RuntimeError("the gateway failed")
+
+    with as_service_account("engine"), pytest.raises(RuntimeError):
+        CredentialDeliveryOpenShellAdapter._take_all(Service(), "w.s")
+
+
 def test_after_a_failed_revoke_the_first_mcp_call_has_the_current_key(
     world, running, caplog_lines, monkeypatch
 ):

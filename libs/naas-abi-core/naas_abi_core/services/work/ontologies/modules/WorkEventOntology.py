@@ -438,6 +438,8 @@ OPERATION_EVENTS: dict[str, type[_WorkEvent]] = {
     "master_resume_run": WorkRunStarted,
     "coordinator_remind": WorkRunReminded,
     "stop_run": WorkRunStopped,
+    "coordinator_stop_run": WorkRunStopped,
+    "master_stop_run": WorkRunStopped,
     "create_workflow": WorkWorkflowCreated,
     "update_workflow": WorkWorkflowUpdated,
     "set_default_workflow": WorkWorkflowUpdated,
