@@ -2197,7 +2197,14 @@ make test-work-core-parallel WORK_TESTS=tests      # tests/ only; `others`: all 
   when it fails.
 - `tests/work_contract.py` is the generic contract of `Work`: `tests/work__service__generic_test.py` binds it to the
   service in process and to the NATS client over a local `nats-server` (skipped without one; CI's job "Work service
-  over real NATS" runs it, and fails a skip). `tests/work_nats_test.py` checks the error
+  over real NATS" runs it, and fails a skip).
+- What the work service asks of the others, over NATS as a serving engine wires it (`tests/nats_engine.py`: the real
+  loader and dependencies, tokens signed by IAM): `tests/work_calls_nats_test.py` (a Master's read of a task's changes,
+  the check of a project's repository, the refresh of a pull request as `work`, a secret that only the upstream has, an
+  inbox item's `container` and its close by its recipient), `tests/work_landing_nats_test.py` (a landing with IAM: the
+  review round, a leaked secret, a named forge, a moved head, a split task) and `tests/work_store_nats_test.py` (each
+  contract that builds on `work_store`, on the document client: a new document adapter must have one).
+- `tests/work_nats_test.py` checks the error
   codes, the caller, IAM and a workspace's cap over NATS; `tests/work_sdk_test.py` the SDK's `services.work`, its
   schedules too. The contract has the schedules' operations (a run now and `WorkBusy`, a conflict with the stored
   version, a file's bytes, a preview); `tests/work_schedules_nats_test.py` checks over NATS each schedule refusal's code

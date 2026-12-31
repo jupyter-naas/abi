@@ -616,12 +616,16 @@ def landing_world(
         idle_check_seconds=0, idle_stop_seconds=600, max_live_agents=16
     ),
     logins: bool = False,
+    over: Callable[
+        [IEngine.Services], contextlib.AbstractContextManager[IEngine.Services]
+    ] = contextlib.nullcontext,
 ) -> Iterator[World]:
     """The world on `sc` (its forges unbound to IAM yet), with `forge` beside it. `given`: the secrets (name to value)
     that the agents' profile names, in a secret service on the same IAM: each agent gets those its person may `Use`,
     and the landing scans as `WorkService.landing_binding` binds it. None: no secret, and a scan that finds none.
     `settings`: the agents' runner's, with how many may be live. `logins`: the agents run on the organisation's key, or on
-    a login of their person's own."""
+    a login of their person's own. `over`: what the work service reaches of the services it is given (`nats_engine`: their
+    facades, over a broker); the services themselves by default. `World.sc` is the owner of the forges either way."""
     iam = IAMService(IAMStoreMemory())
     iam.bootstrap()
     for catalog in (
@@ -689,57 +693,60 @@ def landing_world(
         assert binding is not None and binding.scan is not None
         return binding.scan(workspace, runs)
 
-    host = WorkHost(
-        work_store,
-        object_storage,
-        sessions=runs,
-        lease_seconds=10.0,  # one host: a short lease is lost on a loaded machine, and nothing here takes it over
-        sweep_seconds=times.sweep_every,
-        heads=SourceControlBranchHeads(sc),
-        delegation=AgentAccounts(iam, None).delegation,
-        landing=LandingBinding(
-            sc,
-            scan=scan,
-            acting=CallActing(),
-            refresh_every=times.refresh_every,
-            check_every=times.check_every,
-            head_every=times.head_every,
-            head_tries=times.head_tries,
-            checks_grace=times.checks_grace,
-            stop_wait=times.stop_wait,
-            poll=times.poll,
-        ),
-    )
     # As the engine's: the name of the fake agent's profile is the one `runs` starts.
-    work = WorkService(host, InMemoryHistory(), profiles={"claude": FAKE.id})
+    work = WorkService(history=InMemoryHistory(), profiles={"claude": FAKE.id})
     holder.append(work)
-    work.set_services(
-        IEngine.Services(iam=iam, source_control=sc, agent_session=agent, **services)
+    owners = IEngine.Services(
+        iam=iam, source_control=sc, agent_session=agent, work=work, **services
     )
     sc.set_services(IEngine.Services(iam=iam, work=work))
-    AgentSessionRunEvents(bus).follow(host.session_reported, freed=host.place_free)
-    host.start()  # with its own short sweep (`Times.sweep_every`), which tries a missed stop again
-    wait_for(lambda: host.serving, what="the work lease")
-    try:
-        world = World(
-            h,
-            work,
-            host,
-            agent,
-            sc,
-            forge,
-            sandboxes,
-            people,
-            tmp_path / "agents",
-            times,
-            title,
-            path,
+    with over(owners) as reached:
+        work.set_services(reached)
+        host = WorkHost(
+            work_store,
+            object_storage,
+            sessions=runs,
+            lease_seconds=10.0,  # one host: a short lease is lost on a loaded machine, and nothing here takes it over
+            sweep_seconds=times.sweep_every,
+            heads=SourceControlBranchHeads(reached.source_control),
+            delegation=AgentAccounts(iam, None).delegation,
+            landing=LandingBinding(
+                reached.source_control,
+                scan=scan,
+                acting=CallActing(),
+                refresh_every=times.refresh_every,
+                check_every=times.check_every,
+                head_every=times.head_every,
+                head_tries=times.head_tries,
+                checks_grace=times.checks_grace,
+                stop_wait=times.stop_wait,
+                poll=times.poll,
+            ),
         )
-        sandboxes.branches = forge.branches
-        yield world
-    finally:
-        host.stop()
-        agent.stop_runner()
+        work._host = host
+        AgentSessionRunEvents(bus).follow(host.session_reported, freed=host.place_free)
+        host.start()  # with its own short sweep (`Times.sweep_every`), which tries a missed stop again
+        wait_for(lambda: host.serving, what="the work lease")
+        try:
+            world = World(
+                h,
+                work,
+                host,
+                agent,
+                sc,
+                forge,
+                sandboxes,
+                people,
+                tmp_path / "agents",
+                times,
+                title,
+                path,
+            )
+            sandboxes.branches = forge.branches
+            yield world
+        finally:
+            host.stop()
+            agent.stop_runner()
 
 
 def _for_the_fake_agent(work: WorkService) -> None:
