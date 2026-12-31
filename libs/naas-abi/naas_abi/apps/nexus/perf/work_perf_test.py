@@ -190,7 +190,7 @@ def test_a_person_reads_the_board_then_what_changed():
         person = work.PersonAtBoard(
             api(handle, record),
             place,
-            SCENARIO,
+            {**SCENARIO, "think": [0.01, 9]},
             work.Moves(),
             [7],
             random.Random(1),
@@ -356,3 +356,14 @@ def test_the_report_says_each_target_and_each_error():
     assert "| People and agents | board | 500 | 1 | 120 | 120 | 120 | 0 | met |" in text
     assert "| move | 300 | 1 | 700 | 700 | 700 | 1 | **not met** |" in text
     assert "- error: `task.move` 500, 1 times" in text
+
+
+def test_the_pace_of_the_people_is_an_option():
+    chosen = work.chosen(
+        SCENARIO, work.parser().parse_args(["load", "--think", "5-15"])
+    )
+    assert chosen["think"] == [5, 15]
+    assert SCENARIO["think"] == [20, 60]
+    assert work.seconds_between("30") == [30, 30]
+    with pytest.raises(SystemExit):
+        work.parser().parse_args(["load", "--think", "9-3"])

@@ -203,6 +203,7 @@ uv run work_perf.py all                    # sign in, seed, load, saves, report
 uv run work_perf.py all --saves-every 10   # and one more part: an admin saves during the load
 uv run work_perf.py load --seconds 60      # the people and the agents again (or: seed, saves)
 uv run work_perf.py load --agents 0        # with no agent
+uv run work_perf.py load --think 5-15      # the same people, in a great hurry
 uv run work_perf.py clean                  # close the agents' sessions
 ```
 
@@ -211,12 +212,14 @@ when one is not, 2 when the run could not be made.
 
 **What it does** (`scenario.work.json` has the numbers):
 
-- **Each person** opens the board as the page does: the stream of its changes, the projects
-  and the workflows, then the whole board. After each change that the stream tells, it reads
-  the tasks named within 250 ms again (`GET /board?task_id=`). Every 5 to 15 s the person
-  opens a task, moves one, writes a note or opens the board again.
+- **Each person** comes at a moment of their own and opens the board as the page does: the
+  stream of its changes, the projects and the workflows, then the whole board. After each
+  change that the stream tells, it reads the tasks named within 250 ms again (`GET
+  /board?task_id=`). Every 20 to 60 s (`think`) the person opens a task, moves one, writes
+  a note or opens the board again. Each move and note makes every open board read again,
+  so the pace of the people counts more than their number.
 - **Each live agent** calls the tools of its task over MCP (`task_show`, `task_note`,
-  `task_family`, `task_files`), turn after turn. It is the test agent of `agent_session`, so
+  `task_files`), turn after turn. It is the test agent of `agent_session`, so
   no model is called. It says the time of each call (`FAKE_ACP_TIMES=1`).
 - **Each round of saves** takes a feature back and offers it again at the workspace, the
   organization and the platform, changes the policy "Member access" and puts it back, then
@@ -233,6 +236,8 @@ when one is not, 2 when the run could not be made.
 - `rate_limit_enabled: false` in the `nexus_config` of the module `naas_abi`: one person may
   send 5 invitations in 5 minutes, and the seed makes 20 people. With the limit on, the seed
   waits.
+- `LOG_LEVEL=INFO`, as a server has it. At `DEBUG` (the default of `abi dev up`) each
+  internal call writes a line, and the API is slower.
 - A fresh store gives Members the feature `work` only when the level policies name it
   (`feature_flags.level_features`), and after a second start of the API.
 

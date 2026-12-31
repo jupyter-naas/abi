@@ -619,6 +619,9 @@ class PersonAtBoard:
         self.board = f"/api/work/workspaces/{place.workspace}/board"
 
     async def run(self) -> None:
+        # People do not all come in the same second.
+        if await self.stopped(self.rng.uniform(0, self.scenario["think"][0])):
+            return
         stream = asyncio.create_task(self.follow())
         try:
             await self.open_shell()
@@ -1066,6 +1069,7 @@ def render(result: dict[str, Any]) -> str:
         "",
         f"- {spec['people']} people with a board open, {spec['tasks']} tasks, "
         + f"{spec['agents']} live agents",
+        "- Each person does something every {:g} to {:g} s".format(*spec["think"]),
         f"- Access store: {result['store']['policies']} policies, "
         + f"{result['store']['attachments']} attachments, "
         + f"{result['store']['containers']} containers",
@@ -1114,7 +1118,7 @@ def chosen(scenario: dict[str, Any], args: argparse.Namespace) -> dict[str, Any]
     """The scenario with the numbers of the command line."""
     given = {
         k: getattr(args, k)
-        for k in ("people", "agents", "tasks", "seconds", "saves")
+        for k in ("people", "agents", "tasks", "seconds", "think", "saves")
         if getattr(args, k, None) is not None
     }
     return {**scenario, **given}
@@ -1361,6 +1365,15 @@ async def clean(admin: Api, scenario: dict[str, Any], place: Place) -> int:
     return 0
 
 
+def seconds_between(text: str) -> list[float]:
+    """``20-60``: from 20 to 60 s. ``30``: 30 s each time."""
+    low, _, high = text.partition("-")
+    between = [float(low), float(high or low)]
+    if not 0 < between[0] <= between[1]:
+        raise ValueError(text)
+    return between
+
+
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -1371,6 +1384,9 @@ def parser() -> argparse.ArgumentParser:
     root.add_argument("--agents", type=int, help="live agents (0: none)")
     root.add_argument("--tasks", type=int)
     root.add_argument("--seconds", type=float, help="of each part with the people")
+    root.add_argument(
+        "--think", type=seconds_between, help="of a person between two acts: 20-60"
+    )
     root.add_argument("--saves", type=int, help="rounds of saves, one of each kind")
     root.add_argument(
         "--saves-every",
