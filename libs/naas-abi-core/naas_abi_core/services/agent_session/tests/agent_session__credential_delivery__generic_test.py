@@ -41,6 +41,7 @@ from naas_abi_core.services.agent_session.tests.port_support import WORKSPACE, a
 from naas_abi_core.services.agent_session.tests.support import FAKE
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     AccessDeniedError,
+    SecretNotGivenError,
 )
 from naas_abi_core.services.iam.names import anywhere
 from naas_abi_core.services.iam.tests.authorization_contract import contract_iam, wire
@@ -336,4 +337,32 @@ class TestCredentialDeliveryOpenShell(GenericCredentialDeliveryTest):
                 }
 
             place.held = held  # type: ignore[method-assign]
+            self.sandboxes = service._adapter
             yield place
+
+    @pytest.mark.parametrize("code", ["UNAUTHENTICATED", "PERMISSION_DENIED"])
+    @pytest.mark.parametrize("beside_a_login", [False, True])
+    def test_a_refusal_of_the_gateway_is_not_a_missing_secret(
+        self, place, monkeypatch, code, beside_a_login
+    ):
+        """Its own reason comes through: a new secret would not help."""
+        from naas_abi_sdk.openshell.client import OpenShellError
+
+        from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellAdapter import (
+            _port_error_of,
+        )
+
+        def refused(**_: Any) -> None:
+            raise _port_error_of(OpenShellError(f"{code}: not this caller", code))
+
+        monkeypatch.setattr(self.sandboxes, "grant_credential", refused)
+        asked = profile(MODEL_KEY, MODEL_KEY)
+        with (
+            self.calling(place),
+            pytest.raises(AccessDeniedError, match=code) as said,
+        ):
+            if beside_a_login:
+                place.delivery.launch_login(place.session, asked, self.login(place))
+            else:
+                place.delivery.launch(place.session, asked)
+        assert not isinstance(said.value, SecretNotGivenError)

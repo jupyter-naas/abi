@@ -79,7 +79,7 @@ from naas_abi_core.services.agent_session.sandbox_files import (
     under,
 )
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
-    AccessDeniedError,
+    SecretNotGivenError,
     WorkspaceNotFoundError,
     repository_folder,
 )
@@ -441,12 +441,13 @@ class CredentialDeliveryOpenShellAdapter(_CodingEnvironment, CredentialDelivery)
     ) -> None:
         """One slot's secret. One with no value, or that the owner may not
         ``Use`` (they may see it or not): ``SecretNotAvailableError``, with the
-        key's name. A refusal of the environment itself stays as it is."""
+        key's name. A refusal of the environment or of the sandbox gateway stays
+        as it is: the secret is not its reason."""
         try:
             service.grant_secret(
                 workspace_id=environment, key=key, profile=provider, env_var=env
             )
-        except AccessDeniedError as exc:
+        except SecretNotGivenError as exc:
             raise SecretNotAvailableError(key) from exc
         except PermissionDeniedError as exc:
             if exc.action != SECRET_USE:
