@@ -119,8 +119,10 @@ def read_terminal_control(data: bytes) -> dict[str, Any] | None:
 
 
 # Refusals a caller can try again later: no runner here, no room for an agent, or
-# an offer that could not be read.
-RETRYABLE = frozenset({"CAPACITY", "UNAVAILABLE", "OFFER_NOT_READ"})
+# an offer or a git name that could not be read.
+RETRYABLE = frozenset(
+    {"CAPACITY", "UNAVAILABLE", "OFFER_NOT_READ", "GIT_IDENTITY_NOT_READ"}
+)
 
 
 def raise_for_error(code: str, message: str, session_id: str | None) -> None:

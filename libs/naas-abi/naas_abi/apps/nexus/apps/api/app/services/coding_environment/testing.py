@@ -37,7 +37,6 @@ from naas_abi_core.services.coding_environment.adapters.secondary.InMemoryAdapte
 from naas_abi_core.services.coding_environment.CodingEnvironmentService import (
     CodingEnvironmentService,
 )
-from naas_abi_core.services.iam.IAMService import LEGACY_NEXUS_ISSUER
 from naas_abi_core.services.iam.names import encode_segment
 from naas_abi_core.services.source_control.adapters.secondary.InMemoryAdapter import (
     InMemoryAdapter as SourceControlInMemoryAdapter,
@@ -80,8 +79,7 @@ def code_iam(*, without_code: tuple[str, ...] = ()) -> Iterator[NexusIam]:
 
 def principal_of(nexus: NexusIam, user_id: str) -> str:
     """The IAM principal of a Nexus user: what a verified session names."""
-    with as_service_account("api"):
-        return str(nexus.iam.ensure_user(LEGACY_NEXUS_ISSUER, user_id, provider="nexus").id)
+    return str(nexus.principal(user_id))
 
 
 class AsUser:

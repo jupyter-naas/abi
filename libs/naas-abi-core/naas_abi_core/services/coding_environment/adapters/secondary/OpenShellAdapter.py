@@ -216,6 +216,13 @@ if [ -n "$5" ]; then
 fi
 """
 
+# The person git names in the sandbox ($1: the name, $2: the email), in the
+# global configuration. After ``--`` no value is read as an option.
+_GIT_IDENTITY_SCRIPT = (
+    'git config --global --replace-all -- user.name "$1" && '
+    'git config --global --replace-all -- user.email "$2"'
+)
+
 _PHASES = {
     "SANDBOX_PHASE_READY": PHASE_RUNNING,
     "SANDBOX_PHASE_ERROR": PHASE_ERROR,
@@ -1346,6 +1353,18 @@ class OpenShellAdapter(ISandboxAdapter):
                 f"The sandbox {workspace_id} has no placeholder in {env_var}"
             )
         return shown
+
+    def set_git_identity(self, *, workspace_id: str, name: str, email: str) -> bool:
+        workspace, sandbox = self._parse(workspace_id)
+        with _ported():
+            code, _out, _err = self._client.exec(
+                workspace,
+                sandbox,
+                ["sh", "-c", _GIT_IDENTITY_SCRIPT, "abi-git-identity", name, email],
+                env=DEFAULT_PROCESS_ENVIRONMENT,
+                timeout=30,
+            )
+        return bool(code == 0)
 
     def git_token_names(self, *, workspace_id: str) -> list[str]:
         try:

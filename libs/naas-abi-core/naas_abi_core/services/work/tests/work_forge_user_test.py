@@ -121,7 +121,7 @@ def test_a_person_s_forge_user_is_made_with_their_email_and_name_for_them_once()
 
 def test_with_no_email_or_no_forge_answer_the_start_says_why():
     work, h = _work(Forge())
-    nameless = h.user("nemo")
+    nameless = h.user("nemo", email=None)
     with pytest.raises(WorkInvalid, match="email"):
         work._ensure_forge_user(nameless.id, REPO)
 

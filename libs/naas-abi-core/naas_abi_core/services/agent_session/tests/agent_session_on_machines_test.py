@@ -471,6 +471,10 @@ def _stopped_direct_session(rig: Rig) -> Any:
     session = rig.start(direct=True)
     assert session.direct is True
     wait_state(rig.service, session.id, "idle")
+    # As the person on their machine: their own git settings name them.
+    assert rig.node is not None
+    opened = rig.node.opens[-1]
+    assert not [name for name in opened.env if name.startswith("GIT_")]
     rig.lose_node()
     wait_state(rig.service, session.id, "stopped", timeout=30)
     return session
@@ -653,8 +657,15 @@ def test_no_key_and_no_secret_go_to_the_node(rig):
     session = rig.start()
     wait_state(rig.service, session.id, "idle")
     opened = rig.node.opens[-1]
-    # The profile's, and its model: no more.
-    assert dict(opened.env) == {"AGENT_SETTING": "on", "FAKE_MODEL": "fake-own-model"}
+    # The profile's, its model, and whom its commits name: no more.
+    assert dict(opened.env) == {
+        "AGENT_SETTING": "on",
+        "FAKE_MODEL": "fake-own-model",
+        "GIT_AUTHOR_NAME": "alice",
+        "GIT_AUTHOR_EMAIL": "alice@example.com",
+        "GIT_COMMITTER_NAME": "alice",
+        "GIT_COMMITTER_EMAIL": "alice@example.com",
+    }
     assert list(opened.credentials) == []
     assert b"abi_sk_" not in opened.SerializeToString()
 

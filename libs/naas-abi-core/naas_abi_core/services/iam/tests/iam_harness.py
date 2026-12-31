@@ -131,6 +131,8 @@ class IAMHarness:
         self.iam = service
 
     def user(self, subject: str = "bob", **profile) -> PrincipalRecord:
+        """A person, with an email as each real one: their agent's commits need it."""
+        profile.setdefault("email", f"{subject}@example.com")
         with as_service_account("engine"):
             return self.iam.ensure_user("https://idp.example", subject, **profile)
 
