@@ -339,6 +339,11 @@ COMPETENCY_QUESTIONS: dict[str, tuple[CompetencyQuestion, ...]] = {
             ("repo",),
         ),
         _q(
+            "In Nexus Code, what is in the README of the open repository?",
+            "operate",
+            ("read_repository_file",),
+        ),
+        _q(
             "Why is Nexus Code hidden for members by default?",
             "other",
             terms=("opt-in", "feature flag", "feature_flags"),
