@@ -219,11 +219,10 @@ slowest call. The parts with the people take 5 minutes each (`seconds`).
   stream of its changes, the projects and the workflows, then the whole board. After each
   change that the stream tells, it reads the tasks named within 250 ms again (`GET
   /board?task_id=`). Every 20 to 60 s (`think`) the person opens a task, moves one, writes
-  a note or opens the board again. Each move and note makes every open board read again,
-  so the pace of the people counts more than their number.
+  a note or opens the board again. Each move makes every open board read the card again, so
+  the pace of the people counts more than their number. A note does not: no card shows it.
 - **Each live agent** calls the tools of its task over MCP (`task_show`, `task_note`,
-  `task_files`), one turn a minute (`agent_pause`): a note changes the board for
-  everybody, as a move does. It is the test agent of `agent_session`, so no model is
+  `task_files`), one turn a minute (`agent_pause`). It is the test agent of `agent_session`, so no model is
   called. It says the time of each call (`FAKE_ACP_TIMES=1`).
 - **Each round of saves** takes a feature back and offers it again at the workspace, the
   organization and the platform, changes the policy "Member access" and puts it back, then
