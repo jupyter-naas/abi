@@ -162,6 +162,15 @@ def test_get_file_decodes_base64() -> None:
     assert f.data == b"# Hello\n"
 
 
+def test_a_submodule_is_no_empty_file() -> None:
+    answer = {"name": "vendor", "path": "vendor", "type": "submodule", "size": 0}
+    session = FakeSession(
+        [("GET", "/repos/abi/monorepo/contents/vendor", FakeResponse(200, answer))]
+    )
+    with pytest.raises(ValidationError, match="vendor is a submodule"):
+        _adapter(session).get_file(repo_id="abi/monorepo", path="vendor")
+
+
 def test_list_repos_reads_until_a_page_is_empty() -> None:
     """The server's own limit can be smaller than the page that is asked for: a
     short page is not the last one."""

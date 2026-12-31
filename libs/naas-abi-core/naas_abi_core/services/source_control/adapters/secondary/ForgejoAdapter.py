@@ -762,6 +762,11 @@ class ForgejoAdapter(ISourceControlAdapter):
     ) -> FileContent:
         query = f"?ref={quote(ref, safe='')}" if ref else ""
         result = self._request("GET", self._contents(repo_id, path, query))
+        if result.get("type") == "submodule":  # else it reads as an empty file
+            raise ValidationError(
+                f"{path} is a submodule: its files are in another repository",
+                status=422,
+            )
         raw = result.get("content") or ""
         text: str | None = None
         is_binary = False
