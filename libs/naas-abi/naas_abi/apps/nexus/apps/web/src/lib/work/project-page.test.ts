@@ -5,6 +5,7 @@ import { translate } from '@/i18n/message';
 import { registerTestCatalog } from '@/i18n/testing';
 import {
   chooseRepository,
+  forgeSilent,
   landingBranch,
   projectChanges,
   projectForm,
@@ -99,6 +100,15 @@ describe('refusedField', () => {
   });
 });
 
+describe('forgeSilent', () => {
+  it("is only the repository's own forge", () => {
+    const list = { available: true, items: [], unanswered: [{ forge: 'github', label: 'github' }] };
+    expect(forgeSilent(list, 'GitHub:acme/app')).toBe(true);
+    expect(forgeSilent(list, 'acme/web')).toBe(false);
+    expect(forgeSilent({ ...list, unanswered: [{ forge: '', label: '' }] }, 'acme/web')).toBe(true);
+  });
+});
+
 describe('landingBranch', () => {
   it("is the project's, else the repository's default, else not known", () => {
     expect(landingBranch(PROJECT, LOADING)).toBe('release');
@@ -165,7 +175,13 @@ describe('readyLines', () => {
   it('a read that failed decides nothing: its lines say so, and none is missing', () => {
     const all = readyLines(input({ repositories: FAILED, branches: FAILED, allowed: FAILED }));
     expect(states(all)).toEqual(['unknown', 'unknown', 'unknown', 'unknown', 'unknown']);
-    for (const l of all) expect(translate(l.text)).toBe('Can’t check now.');
+    expect(all.map((l) => translate(l.text))).toEqual([
+      'Can’t check the forge now.',
+      'Can’t check the repository now.',
+      'Can’t check the branch now.',
+      'Can’t check your right to land now.',
+      'Can’t check the protection of the branch now.',
+    ]);
     expect(states(readyLines(input({ branches: FAILED })))).toEqual(['met', 'met', 'unknown', 'met', 'unknown']);
     expect(states(readyLines(input({ repositories: FAILED })))).toEqual(['unknown', 'met', 'met', 'met', 'met']);
     expect(states(readyLines(input({ allowed: GONE })))[3]).toBe('unknown');

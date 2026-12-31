@@ -13399,7 +13399,7 @@
         "missing": "Manquant",
         "unknown": "Inconnu",
         "waits": "En attente",
-        "cantCheck": "Vérification impossible pour l’instant.",
+        "cantCheck": "Impossible de vérifier {what, select, forge {la forge} repository {le dépôt} branch {la branche} right {votre droit d’intégrer} other {la protection de la branche}} pour l’instant.",
         "checking": "Vérification…",
         "forge": "Une forge est configurée",
         "noForge": "Cette plateforme n’a pas de gestion de code source. Un administrateur de la plateforme configure une forge.",

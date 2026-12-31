@@ -13399,7 +13399,7 @@
         "missing": "Missing",
         "unknown": "Not known",
         "waits": "Waits",
-        "cantCheck": "Can’t check now.",
+        "cantCheck": "Can’t check {what, select, forge {the forge} repository {the repository} branch {the branch} right {your right to land} other {the protection of the branch}} now.",
         "checking": "Checking…",
         "forge": "A forge is set up",
         "noForge": "This platform has no source control. A platform administrator sets up a forge.",

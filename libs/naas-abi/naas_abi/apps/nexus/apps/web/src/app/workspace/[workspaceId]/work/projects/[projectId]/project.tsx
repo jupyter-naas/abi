@@ -38,6 +38,7 @@ import { errorMessage, isWorkError } from '@/lib/work/api';
 import { readsOf } from '@/lib/work/changes';
 import {
   chooseRepository,
+  forgeSilent,
   projectChanges,
   projectForm,
   readyLines,
@@ -500,7 +501,7 @@ function RepositorySection({
           <option value="">{t('noRepositoryLands')}</option>
           {form.repository !== '' && !listed && (
             <option value={form.repository}>
-              {list ? t('notListed', { repository: form.repository }) : form.repository}
+              {list && !forgeSilent(list, form.repository) ? t('notListed', { repository: form.repository }) : form.repository}
             </option>
           )}
           {own.length > 0 && <optgroup label={t('ofWorkspace')}>{own.map(option)}</optgroup>}
@@ -636,7 +637,7 @@ function ReadySheet({ lines, onAgain }: { lines: ReadyLine[]; onAgain: () => voi
               {line.said && <p dir="auto">{line.said}</p>}
               {line.href ? <RepositoryName text={text(line.text)} url={line.href} /> : <p>{text(line.text)}</p>}
               {line.state === 'unknown' && (
-                <Button variant="link" size="sm" onClick={onAgain}>
+                <Button variant="link" size="sm" className="px-0" onClick={onAgain}>
                   {tCommon('tryAgain')}
                 </Button>
               )}

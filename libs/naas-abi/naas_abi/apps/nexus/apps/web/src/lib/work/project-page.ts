@@ -98,6 +98,12 @@ export function repositoryOf(repositories: Read<RepositoryList>, id: string): Re
   return repositories.value.items.find((item) => sameRepository(item.id, id)) ?? null;
 }
 
+/** The forge that holds the repository did not answer: its absence from the list says nothing. */
+export function forgeSilent(list: RepositoryList, id: string): boolean {
+  const forge = id.includes(':') ? id.slice(0, id.indexOf(':')).toLowerCase() : '';
+  return list.unanswered.some((silent) => silent.forge === forge);
+}
+
 // -- ready to land ---------------------------------------------------------------------
 
 export type ReadyId = 'forge' | 'repository' | 'branch' | 'right' | 'protection';
@@ -128,19 +134,20 @@ export interface ReadyInput {
   allowed: Read<readonly string[]>;
 }
 
-const CANT_CHECK = msg('work.projects.ready.cantCheck');
+/** Each line names what can't be checked: more than one can fail at a time. */
+const cantCheck = (what: ReadyId) => msg('work.projects.ready.cantCheck', { what });
 const CHECKING = msg('work.projects.ready.checking');
 
 /** A read that gave no answer, as a line; null when it gave one. */
 function noAnswer(id: ReadyId, read: Read<unknown>): ReadyLine | null {
   if (read.state === 'loading') return { id, state: 'loading', text: CHECKING };
-  if (read.state === 'failed') return { id, state: 'unknown', text: CANT_CHECK };
+  if (read.state === 'failed') return { id, state: 'unknown', text: cantCheck(id) };
   return null;
 }
 
 function forgeLine({ repositories }: ReadyInput): ReadyLine {
   const id = 'forge';
-  if (repositories.state !== 'read') return noAnswer(id, repositories) ?? { id, state: 'unknown', text: CANT_CHECK };
+  if (repositories.state !== 'read') return noAnswer(id, repositories) ?? { id, state: 'unknown', text: cantCheck(id) };
   return repositories.value.available
     ? { id, state: 'met', text: msg('work.projects.ready.forge') }
     : { id, state: 'missing', text: msg('work.projects.ready.noForge') };
@@ -158,7 +165,7 @@ function repositoryLine({ project, editor, repositories, branches }: ReadyInput)
   if (branches.state === 'read' || listed) {
     return { id, state: 'met', text: msg('work.projects.ready.repository', { repository }), href: listed?.url ?? null };
   }
-  return noAnswer(id, branches) ?? { id, state: 'unknown', text: CANT_CHECK };
+  return noAnswer(id, branches) ?? { id, state: 'unknown', text: cantCheck(id) };
 }
 
 /** The branch the project's tasks land on; null when the forge's default is not known. */
@@ -173,7 +180,7 @@ function branchLine({ project, branches }: ReadyInput): ReadyLine {
   const names = branches.value.items.map((branch) => branch.name);
   if (names.length === 0) return { id, state: 'missing', text: msg('work.projects.ready.noBranch', { repository }) };
   const branch = landingBranch(project, branches);
-  if (branch === null) return { id, state: 'unknown', text: CANT_CHECK };
+  if (branch === null) return { id, state: 'unknown', text: cantCheck(id) };
   return names.includes(branch)
     ? { id, state: 'met', text: msg('work.projects.ready.branch', { branch }) }
     : { id, state: 'missing', text: msg('work.projects.ready.goneBranch', { branch, repository }) };
@@ -182,7 +189,7 @@ function branchLine({ project, branches }: ReadyInput): ReadyLine {
 function rightLine({ project, allowed }: ReadyInput): ReadyLine {
   const id = 'right';
   const repository = project.repository ?? '';
-  if (allowed.state !== 'read') return noAnswer(id, allowed) ?? { id, state: 'unknown', text: CANT_CHECK };
+  if (allowed.state !== 'read') return noAnswer(id, allowed) ?? { id, state: 'unknown', text: cantCheck(id) };
   return allowed.value.includes('LandTask')
     ? { id, state: 'met', text: msg('work.projects.ready.right', { repository }) }
     : { id, state: 'missing', text: msg('work.projects.ready.noRight', { repository }) };
@@ -196,7 +203,7 @@ function protectionLine(input: ReadyInput, branch: ReadyLine): ReadyLine {
   if (branch.state !== 'met') {
     return branch.state === 'missing' || branch.state === 'waits'
       ? { id, state: 'waits', text: msg('work.projects.ready.protectionWaits') }
-      : { id, state: branch.state, text: branch.text };
+      : { id, state: branch.state, text: branch.state === 'unknown' ? cantCheck(id) : branch.text };
   }
   return { id, state: 'met', text: msg('work.projects.ready.protection', { branch: landingBranch(project, branches) ?? '' }) };
 }
