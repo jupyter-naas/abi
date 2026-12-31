@@ -120,6 +120,9 @@ MAX_CONFLICT_LINE_MERGES = 20
 # and how often it looks whether all of it is closed.
 TAKE_TRIES = 10
 CLOSE_TRIES = 5
+# After so many tries in a row with no transfer that waits, and a 409 for a transfer that
+# does: nobody can end that one. An owner who begins them in a loop shows one that waits.
+STUCK_TRIES = 3
 _UPSERT_RETRY_MARKERS = (
     "pushrejected",
     "cannot lock ref",
@@ -132,6 +135,14 @@ _UPSERT_RETRY_MARKERS = (
 # The end (``time.monotonic()``) of the current thread's read budget, if any:
 # ``_request`` refuses to start a request after it, and waits no longer.
 _read_budget = threading.local()
+
+
+class _TransferWaits(BranchNameConflictError):
+    """409: Forgejo has a transfer of the repository that did not end."""
+
+
+class _TransferStuck(SourceControlError):
+    """That transfer waits for nobody, and Forgejo has no call that ends it."""
 
 
 class _ReadBudgetSpent(Exception):
@@ -605,15 +616,21 @@ class ForgejoAdapter(ISourceControlAdapter):
             json={"permission": permission},
         )
 
-    def _all(self, path: str, key: str = "") -> list[dict]:
+    def _all(self, path: str, key: str = "", as_user: str = "") -> list[dict]:
         """Every item of a list endpoint, until a page is empty: never cut
         short, whatever the server's page size is (MAX_RESPONSE_ITEMS). ``key``:
-        where the answer has the list, when it is not the list itself."""
+        where the answer has the list, when it is not the list itself. ``as_user``: the
+        forge user whose list it is."""
         found: list[dict] = []
         joiner = "&" if "?" in path else "?"
+        sent = {"Sudo": as_user} if as_user else None
         page = 1
         while True:
-            items = self._request("GET", f"{path}{joiner}limit={PAGE_SIZE}&page={page}")
+            items = self._request(
+                "GET",
+                f"{path}{joiner}limit={PAGE_SIZE}&page={page}",
+                extra_headers=sent,
+            )
             if key and isinstance(items, dict):
                 items = items.get(key, [])
             if not isinstance(items, list):
@@ -681,9 +698,9 @@ class ForgejoAdapter(ISourceControlAdapter):
                 return self._take(number, own, repo)
             except RepoNotFoundError:
                 raise
-            except SourceControlError:
+            except (SourceControlError, OSError) as error:  # OSError: no answer
                 try:
-                    self._end_flow(number, repo)
+                    self._end_flow(number, repo, isinstance(error, _TransferStuck))
                 except (SourceControlError, OSError) as exc:
                     logger.warning(
                         f"Forgejo repository {number} may still receive commits from "
@@ -692,6 +709,7 @@ class ForgejoAdapter(ISourceControlAdapter):
                 raise
 
     def _take(self, number: int, own: str, repo: Repo) -> str:
+        stuck = 0  # the last tries in a row that found the transfer stuck
         for left in reversed(range(TAKE_TRIES)):
             owner, owner_id, name = self._owner_and_name(number)
             if _same(owner, own):
@@ -707,38 +725,59 @@ class ForgejoAdapter(ISourceControlAdapter):
             try:
                 if not name.endswith(self._taking(number)):
                     name = self._mark(number, f"{owner}/{name}", name)
-                self._refuse_transfer(number, f"{owner}/{name}")
+                waited = self._refuse_transfer(number, f"{owner}/{name}")
                 try:
                     self._transfer(f"{owner}/{name}", own)
                 except ValidationError:  # the forge's own account has this name
                     name = self._mark(number, f"{owner}/{name}", name, other=True)
                     self._transfer(f"{owner}/{name}", own)
+            except _TransferWaits as exc:
+                # Another one began meanwhile, or Forgejo cannot end the last one.
+                stuck = 0 if waited else stuck + 1
+                if not left and stuck >= STUCK_TRIES:
+                    raise _TransferStuck(
+                        f"Forgejo cannot end the transfer of {owner}/{name}"
+                    ) from exc
+                if not left:
+                    raise self._always_changed(owner, name) from exc
             except (RepoNotFoundError, BranchNameConflictError) as exc:
                 # The repository is there: its owner changed something meanwhile. Never
                 # the error that says it is gone.
+                stuck = 0
                 if not left:
-                    raise SourceControlError(
-                        f"{owner}/{name} changed each time it was taken"
-                    ) from exc
+                    raise self._always_changed(owner, name) from exc
         raise SourceControlError(f"Forgejo did not transfer {repo.owner}/{repo.name}")
 
-    def _end_flow(self, number: int, repo: Repo) -> None:
-        """For a repository that cannot be taken now: nothing new comes to it from the
-        one that it was forked from. Its owner can open a closed proposal again, with
-        no right there any more, and it receives the commits again. One that is deleted
-        they cannot make again."""
+    @staticmethod
+    def _always_changed(owner: str, name: str) -> SourceControlError:
+        return SourceControlError(f"{owner}/{name} changed each time it was taken")
+
+    def _end_flow(self, number: int, repo: Repo, stuck: bool) -> None:
+        """For a repository that stays with its owner now: nothing new comes to it from
+        the one that it was forked from. The proposals that bring it are closed: the
+        owner can open them again, and the next pass takes the repository or closes them
+        again. ``stuck``: no pass can take it. They are deleted then, for ever: the
+        owner cannot make them again without the right to read their source."""
         owner, owner_id, name = self._owner_and_name(number)
         if owner_id != repo.owner_id or _same(owner, self._own_login()):
-            return  # taken, and private: its last owner opens nothing there
+            return  # taken: the next pass closes the rest
         repo_id = f"{owner}/{name}"
         self._request("PATCH", self._repo(repo_id), json={"has_pull_requests": True})
-        for proposal in self._proposals(repo_id, "all"):
+        refused: SourceControlError | None = None
+        for proposal in self._proposals(repo_id, "all" if stuck else "open"):
             source = (proposal.get("head") or {}).get("repo_id")
-            if not proposal.get("merged") and source != number:
-                self._delete_proposal(repo_id, int(proposal["number"]))
-
-    def _delete_proposal(self, repo_id: str, number: int) -> None:
-        self._unless_gone("DELETE", self._repo(repo_id, f"/issues/{number}"))
+            if proposal.get("merged") or source == number:
+                continue
+            try:
+                if stuck:
+                    path = self._repo(repo_id, f"/issues/{proposal['number']}")
+                    self._unless_gone("DELETE", path)
+                else:
+                    self._close_proposal(repo_id, proposal)
+            except SourceControlError as exc:  # the others all the same
+                refused = exc
+        if refused:
+            raise refused
 
     def find_repo(self, *, repo: Repo) -> Repo | None:
         try:
@@ -799,29 +838,36 @@ class ForgejoAdapter(ISourceControlAdapter):
         return f"{own}/{now['name']}"
 
     def _transfer(self, repo_id: str, to: str) -> None:
-        self._request("POST", self._repo(repo_id, "/transfer"), json={"new_owner": to})
+        path = self._repo(repo_id, "/transfer")
+        try:
+            self._request("POST", path, json={"new_owner": to})
+        except BranchNameConflictError as exc:
+            if "already being transferred" not in str(exc):
+                raise
+            raise _TransferWaits(str(exc), status=exc.status) from exc
 
-    def _refuse_transfer(self, number: int, repo_id: str) -> None:
+    def _refuse_transfer(self, number: int, repo_id: str) -> bool:
         """End the transfer that the owner began and that waits for its recipient:
         Forgejo refuses another one meanwhile (409). An administrator may not do it, and
-        the recipient may only when they can read the repository."""
+        the recipient may only when they can read the repository. False: none waits."""
         waits = self._request("GET", f"/repositories/{number}").get("repo_transfer")
         recipient = str(((waits or {}).get("recipient") or {}).get("login") or "")
         if not recipient:
-            return
+            return False
         path = self._repo(repo_id, "/transfer/reject")
         try:
             self._unless_gone("POST", path)  # it waits for the forge's own account
-            return
+            return True
         except AccessDeniedError:
             pass
         teams = self._org_teams(recipient)
         if teams is not None:
             with self._among_owners(recipient, teams):
                 self._unless_gone("POST", path)
-            return
+            return True
         with self._able_to_act(recipient), self._reading(repo_id, recipient):
             self._unless_gone("POST", path, extra_headers={"Sudo": recipient})
+        return True
 
     def _org_teams(self, name: str) -> list[dict] | None:
         """The teams of an organization. None: the account is a person's."""
@@ -839,11 +885,29 @@ class ForgejoAdapter(ISourceControlAdapter):
         if not owners:
             raise SourceControlError(f"Forgejo named no owners of {org}")
         path = f"/teams/{owners[0]}/members/{_seg(self._own_login())}"
-        self._request("PUT", path)
         try:
+            self._request("PUT", path)
             yield
         finally:
-            self._unless_gone("DELETE", path)
+            self._put_back(
+                f"The forge's own account can still be an owner of {org} on Forgejo: "
+                "take it out of that team",
+                ("DELETE", path, {}),
+            )
+
+    def _put_back(self, left: str, *calls: tuple[str, str, dict[str, Any]]) -> None:
+        """Undo a change of a moment, each call two times when the first one fails. The
+        change itself can be there without its answer, so this runs also then.
+        ``left``: what an administrator must look at when it fails."""
+        for method, path, sent in calls:
+            for last in (False, True):
+                try:
+                    self._unless_gone(method, path, **sent)
+                    break
+                except (SourceControlError, OSError):
+                    if last:
+                        logger.warning(left)
+                        raise
 
     @contextlib.contextmanager
     def _able_to_act(self, username: str) -> Iterator[None]:
@@ -856,41 +920,56 @@ class ForgejoAdapter(ISourceControlAdapter):
         path = f"/admin/users/{_seg(username)}"
         # Forgejo takes these for changed when they are missing.
         bound = {k: user.get(k) or v for k, v in (("login_name", ""), ("source_id", 0))}
-        self._request(
-            "PATCH", path, json={**bound, "active": True, "prohibit_login": True}
-        )
+        before = bool(user.get("prohibit_login"))
         try:
+            self._request(
+                "PATCH", path, json={**bound, "active": True, "prohibit_login": True}
+            )
             yield
         finally:
-            try:
-                self._request("PATCH", path, json={**bound, "active": False})
-                before = bool(user.get("prohibit_login"))
-                self._request("PATCH", path, json={**bound, "prohibit_login": before})
-            except (SourceControlError, OSError):
-                logger.warning(
-                    f"The Forgejo account {username} was not active, and is not as it "
-                    "was: look at 'active' and 'prohibit_login'. It cannot sign in"
-                )
-                raise
+            self._put_back(
+                f"The Forgejo account {username} was not active, and is not as it was: "
+                "look at 'active' and 'prohibit_login'",
+                ("PATCH", path, {"json": {**bound, "active": False}}),
+                ("PATCH", path, {"json": {**bound, "prohibit_login": before}}),
+            )
 
     @contextlib.contextmanager
     def _reading(self, repo_id: str, username: str) -> Iterator[None]:
         """They may read the repository, until it is closed."""
+        owner = repo_id.partition("/")[0]
         try:
             self.add_collaborator(repo_id=repo_id, username=username, permission="read")
-            blocked = False
         except AccessDeniedError:  # the owner blocked them after the transfer began
-            blocked = True
-        if not blocked:
-            yield
+            if not self._blocks(owner, username):
+                raise
+            with self._not_blocking(owner, username):
+                self.add_collaborator(
+                    repo_id=repo_id, username=username, permission="read"
+                )
+                yield
             return
-        as_owner, who = {"Sudo": repo_id.partition("/")[0]}, _seg(username)
-        self._request("PUT", f"/user/unblock/{who}", extra_headers=as_owner)
+        yield
+
+    def _blocks(self, who: str, username: str) -> bool:
+        """Whether ``who`` blocked this account: the list has the numbers only."""
+        number = self._account_id(self._user(username) or {})
+        held = self._all("/user/list_blocked", as_user=who)
+        return any(str(one.get("block_id")) == str(number) for one in held)
+
+    @contextlib.contextmanager
+    def _not_blocking(self, who: str, username: str) -> Iterator[None]:
+        """``who`` has a block of this account, and does not have it for a moment."""
+        name = _seg(username)
+        as_them: dict[str, Any] = {"extra_headers": {"Sudo": who}}
         try:
-            self.add_collaborator(repo_id=repo_id, username=username, permission="read")
+            self._request("PUT", f"/user/unblock/{name}", **as_them)
             yield
         finally:
-            self._request("PUT", f"/user/block/{who}", extra_headers=as_owner)
+            self._put_back(
+                f"{who} blocked {username} on Forgejo, and may not any more",
+                ("PUT", f"/user/block/{name}", as_them),
+            )
 
     def _unless_gone(self, method: str, path: str, **sent: Any) -> None:
         """A 404 is no error: what the call would end is not there any more."""
@@ -919,7 +998,9 @@ class ForgejoAdapter(ISourceControlAdapter):
         Actions run starts after this; Forgejo has no call to remove a runner. What the
         forge refuses, a list too, does not keep the rest open: it is the error at the
         end. One lost connection neither; at the second one the forge does not answer,
-        and the next pass goes on. Whether there was something to end."""
+        and the next pass goes on. So the accesses come first: what arrives in a private
+        repository that nobody may read reaches nobody. Whether there was something to
+        end."""
         refused: list[Exception] = []
         found = False
         lost = 0
@@ -937,22 +1018,15 @@ class ForgejoAdapter(ISourceControlAdapter):
                     raise
                 refused.append(exc)
 
-        # What brings new content comes first. With the proposals turned off, Forgejo
-        # does not list them, and an open one still receives the commits.
         repo: dict[str, Any] = {}
         path = self._repo(repo_id)
+        with going_on():  # who may read a public one is everybody, its last owner too
+            repo = self._request("PATCH", path, json={"private": True})
         with going_on():
+            # With the proposals turned off, Forgejo does not list them, and an open one
+            # still receives the commits.
             units = {"has_actions": False, "has_pull_requests": True}
             repo = self._request("PATCH", path, json=units)
-        with going_on():
-            for proposal in self._proposals(repo_id, "open"):
-                found = True
-                with going_on():
-                    self._close_proposal(repo_id, int(proposal["number"]))
-        with going_on():  # means nothing for what is no mirror
-            self._request("PATCH", path, json={"mirror_interval": "0"})
-        with going_on():  # who may read a public one is everybody, its last owner too
-            self._request("PATCH", path, json={"private": True})
         if repo.get("archived"):
             # Forgejo deletes no push mirror of an archived repository (423).
             with going_on():
@@ -973,17 +1047,33 @@ class ForgejoAdapter(ISourceControlAdapter):
                             "DELETE",
                             self._repo(repo_id, f"{tail}/{_seg(item.get(key))}"),
                         )
+        with going_on():  # means nothing for what is no mirror
+            self._request("PATCH", path, json={"mirror_interval": "0"})
+        with going_on():
+            for proposal in self._proposals(repo_id, "open"):
+                found = True
+                with going_on():
+                    self._close_proposal(repo_id, proposal)
         if refused:
             raise refused[0]
         return found
 
-    def _close_proposal(self, repo_id: str, number: int) -> None:
-        path = self._repo(repo_id, f"/pulls/{number}")
+    def _close_proposal(self, repo_id: str, proposal: dict) -> None:
+        path = self._repo(repo_id, f"/pulls/{int(proposal['number'])}")
         try:
             self._unless_gone("PATCH", path, json={"state": "closed"})
         except SourceControlError:
-            # Its author blocked the forge's own account: Forgejo closes it for nobody.
-            self._delete_proposal(repo_id, number)
+            # Forgejo 11 closes it for nobody whom its author or the owner blocked.
+            own = self._own_login()
+            author = str((proposal.get("user") or {}).get("login") or own)
+            people = {author, repo_id.partition("/")[0]}
+            blocking = [w for w in people if not _same(w, own) and self._blocks(w, own)]
+            if not blocking:
+                raise
+            with contextlib.ExitStack() as blocks:
+                for who in blocking:
+                    blocks.enter_context(self._not_blocking(who, own))
+                self._unless_gone("PATCH", path, json={"state": "closed"})
 
     def _proposals(self, repo_id: str, state: str) -> list[dict]:
         """Forgejo has none (404) in an empty repository, in a mirror, or on a server

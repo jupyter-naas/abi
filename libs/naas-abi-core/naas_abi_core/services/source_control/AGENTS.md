@@ -587,17 +587,33 @@ not, is a failure of each pass. Turn proposals on until the next sweep. Forgejo 
 the fork of a public repository public and answers 200 to the change: the take ends,
 with a warning in the log, and everybody can still read what it has.
 
+**A take that fails** leaves the person the owner until the next pass. The proposals
+that bring commits from another repository are closed there meanwhile, also after a
+timeout. The person can open one again, and it receives commits until the next pass
+(after 10 s, then after longer waits, at most 5 minutes). When the forge refuses or
+times out each time, look at that repository on the forge.
+
 **A transfer that waits** (Forgejo permits no other one meanwhile) is refused first, as
 its recipient. The recipient gets `read` for that, which ends with the close. An account
-that is not active is active for a moment, with its sign-in off, so nobody can use it;
-when the way back fails, its sign-in stays off and the log says so. A recipient that the
+that is not active is active for a moment, with its sign-in off, so nobody can use it. A recipient that the
 owner blocked is not blocked for a moment. For an organization, the forge's own account
 is one of its owners for a moment; the organization stays in the list of collaborators,
 because Forgejo cannot remove it, and opens nothing to its members. When the recipient
 was deleted, Forgejo has no call to end the transfer: the person stays the owner, and
 each pass is a failure. The proposals that bring commits from another repository are
-deleted then (as for each take that the forge refuses), so nothing new arrives, and the
-owner cannot make one again. An administrator deletes that repository on the forge.
+deleted then, with their reviews and comments, so nothing new arrives, and the
+owner cannot make one again. No other error deletes a proposal. An administrator deletes
+that repository on the forge.
+
+Each change of a moment is put back, also when the answer to it was lost, and tried two
+times. When that fails, a warning in the log says what to look at: an account that has
+its sign-in off, an owner too many in an organization, or a block that is missing.
+
+**"Nothing was read" in each pass**, with an error 500 of the forge, means that no
+access ends for anybody. Forgejo 9 and 11 answer 500 to each list that has a repository
+which is marked as "being transferred" and has no transfer. No call of the forge mends
+or deletes that repository: an administrator sets its state back in the database of the
+forge. Watch the log for it.
 
 The tokens of a forge user that ABI made and that is not active cannot be read: each
 sweep of the tokens says so. They open nothing while the account is not active. The last member of the forge's own team of

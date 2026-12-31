@@ -50,6 +50,7 @@ from naas_abi_core.services.source_control.adapters.secondary.SourceControlSecon
 )
 from naas_abi_core.services.source_control.forge_access import ForgeAccess
 from naas_abi_core.services.source_control.repo_access import grant_repository_access
+from naas_abi_core.services.source_control.SourceControlPorts import SourceControlError
 from naas_abi_core.services.source_control.SourceControlService import (
     SourceControlService,
 )
@@ -744,6 +745,37 @@ def test_a_fork_that_cannot_be_taken_receives_nothing_new(
         opened = fork.owner("PATCH", "/pulls/1", json={"state": "open"})
         proposal = {"title": "again", "head": f"{live.org}:main", "base": "main"}
         assert not opened.ok and not fork.owner("POST", "/pulls", json=proposal).ok
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(requests.ReadTimeout("no answer in time"), id="no answer"),
+        pytest.param(SourceControlError("error", status=500), id="refused"),
+    ],
+)
+def test_a_take_that_fails_once_shuts_the_way_in_and_deletes_nothing(
+    live: Live, fork: Fork, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    """The person is still the owner: the proposal is closed, not deleted, and the next
+    pass takes the repository."""
+    assert fork.follows()
+
+    def fails(repo_id: str, to: str) -> None:
+        raise error
+
+    with monkeypatch.context() as patch:
+        patch.setattr(fork.access.adapter, "_transfer", fails)
+        assert not fork.access.sweep().complete
+    assert fork.name.partition("/")[0] == fork.alice.username
+    assert live.api("GET", f"/repos/{fork.name}/pulls/1").json()["state"] == "closed"
+    assert not fork.follows()
+
+    report = fork.access.sweep()
+
+    assert report.complete, report.failures
+    fork.assert_closed()
+    assert live.api("GET", f"/repos/{fork.name}/pulls/1").ok
 
 
 def test_an_empty_repository_and_a_mirror_are_taken(live: Live) -> None:
