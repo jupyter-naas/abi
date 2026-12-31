@@ -1077,7 +1077,8 @@ does it, and `fate` there is the one rule (`closing_test.py` has a test for each
 **A person who left the workspace** (no role left in it: each workspace on its own). The host checks the people of the
 runs every `rights_every` (60 s). Their agent stops, then the engine takes away each key, login and git token of the
 sandbox and revokes the token at the forge (`RunSandboxes.strip`), again at each check until all are gone
-(`Run.stripped`). Each run ends by itself, so a sandbox that does not answer holds up no other person, and what becomes
+(`Run.stripped`). It does so as itself, not for the person: IAM gives no identity to one who is suspended or deleted. A
+git token that the forge did not revoke is named in the log and in the refusal of a take-over (`KeysStay`). Each run ends by itself, so a sandbox that does not answer holds up no other person, and what becomes
 of the sandboxes is settled after, in the background. The sandbox goes by the table; not settled, it stays. Its runs start and resume for nobody. A person
 who comes back has their runs back. The threads of their coordinators are marked closed in `coordinator_threads`, also
 those of a person who left before the records said it.

@@ -24,6 +24,7 @@ from naas_abi_core.engine.call_context import (
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     PHASE_RUNNING,
     PHASE_STOPPED,
+    GitTokenStaysError,
     NotAloneError,
     WorkspaceNotFoundError,
 )
@@ -42,6 +43,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.source_control_heads im
     SourceControlBranchHeads,
 )
 from naas_abi_core.services.work.runs.domain.models import (
+    KeysStay,
     Look,
     PushUnsafe,
     SandboxUnread,
@@ -586,6 +588,15 @@ async def test_a_credential_that_does_not_go_is_said(box, what):
         await box.sandboxes.strip("s1")
     await box.sandboxes.strip("s1")
     assert not box.environments.grants and box.environments.git is None
+
+
+async def test_a_git_token_that_stays_at_the_forge_is_named(box, monkeypatch):
+    def stays(**_kw: Any) -> None:
+        raise GitTokenStaysError("abi-ada-1", "e1", ConnectionError("no answer"))
+
+    monkeypatch.setattr(box.environments, "revoke_git_credential", stays)
+    with pytest.raises(KeysStay, match="`abi-ada-1` still works at the forge"):
+        await box.sandboxes.strip("s1")
 
 
 async def test_no_sandbox_holds_no_credential(box):

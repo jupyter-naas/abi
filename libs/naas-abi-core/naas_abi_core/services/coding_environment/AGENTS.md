@@ -439,6 +439,14 @@ coding_environment_adapter:
   took it meanwhile (`provision`, `start`) or `idle()` says no. One lock for
   each sandbox: a resume that comes during that stop waits, then starts the
   sandbox again. In this process only, so `idle` asks the session's state too.
+- **The engine alone revokes the git token of another person.** It names the
+  token and its holder, as the gateway keeps them for this sandbox
+  (`git_token_names`, `git_token_principals`), and `source_control` takes that
+  from the engine's own account only (`revoke_git_token(name=, holder=)`). It
+  never asks for the holder: over NATS that needs a token of IAM, and there is
+  none for a person who is suspended or deleted. A token that is not revoked is
+  `GitTokenStaysError`, with its name: the sandbox and its git provider stay,
+  and the next try finds them.
 - **Limit: a delete by another principal** (an administrator, not the engine)
   cannot revoke the owner's tokens: `revoke_git_token` reaches the caller's own tokens only. The
   sandbox and its git provider are deleted, and the token names are only in a

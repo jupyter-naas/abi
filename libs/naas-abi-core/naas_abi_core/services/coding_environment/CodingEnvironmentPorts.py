@@ -106,6 +106,18 @@ class NotAloneError(CodingEnvironmentError):
     the credential of another person."""
 
 
+class GitTokenStaysError(CodingEnvironmentError):
+    """A git token of a sandbox could not be revoked: it is still good at its
+    forge, and the sandbox still names it. To try again."""
+
+    def __init__(self, name: str, workspace_id: str, why: Exception) -> None:
+        super().__init__(
+            f"The git token {name} of environment {workspace_id} is not revoked at "
+            f"its forge: {str(why) or type(why).__name__}"
+        )
+        self.name = name
+
+
 class QuotaExceededError(CodingEnvironmentError):
     """The user/organization workspace quota is exhausted."""
 
