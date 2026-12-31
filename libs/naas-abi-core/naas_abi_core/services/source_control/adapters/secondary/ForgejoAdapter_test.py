@@ -1316,7 +1316,12 @@ class FakeOwnedForge:
         }
         self.proposals = {1: "open", 2: "closed", 3: "open"}
         self.units = {"has_actions": True, "has_pull_requests": True}
+        # Of the repository. Forgejo has no proposals in an empty one, or in a mirror.
+        self.kind = {"empty": False, "mirror": False}
+        self.mirror_interval = "8h0m0s"
         self.missing: dict[str, int] = {}  # a list that the server does not have
+        self.why = "none"  # what it says then
+        self.kept: set[int] = set()  # proposals that the forge does not close
         self.fails: list[str] = []  # the ends of paths whose next call fails
         self.after_transfer: list[dict] = []  # keys that alice adds meanwhile
         self.names_taken: set[str] = set()  # other repositories of alice
@@ -1345,10 +1350,13 @@ class FakeOwnedForge:
                 {"id": 7, "name": self.name, "owner": owner, "repo_transfer": waits},
             )
         base = f"/repos/{self.owner}/{self.name}"
-        if not route.startswith(base):
+        if not f"{route}/".startswith(f"{base}/"):
             return gone
         rest = route.removeprefix(base).strip("/")
+        if rest == "" and method == "GET":
+            return FakeResponse(200, {"id": 7, "name": self.name, **self.kind})
         if rest == "":
+            self.mirror_interval = json.get("mirror_interval", self.mirror_interval)
             if json.get("name") in self.names_taken:
                 return FakeResponse(409, {"message": "exists"}, "exists")
             self.name = json.get("name", self.name)
@@ -1371,10 +1379,13 @@ class FakeOwnedForge:
             self.waits_for = ""
             return FakeResponse(200, {"id": 7})
         if rest.startswith("pulls"):
-            if not self.units["has_pull_requests"]:
+            if not self.units["has_pull_requests"] or any(self.kind.values()):
                 return gone
             if method == "PATCH":
-                self.proposals[int(rest.split("/")[1])] = json["state"]
+                number = int(rest.split("/")[1])
+                if number in self.kept:
+                    return FakeResponse(500, {"message": "error"}, "error")
+                self.proposals[number] = json["state"]
                 return FakeResponse(201, {})
             assert "state=open" in query
             opened = [{"number": n} for n, s in self.proposals.items() if s == "open"]
@@ -1392,7 +1403,7 @@ class FakeOwnedForge:
             )
         kind = next(kind for kind in self.lists if rest.startswith(kind))
         if kind in self.missing:
-            return FakeResponse(self.missing[kind], {"message": "none"}, "none")
+            return FakeResponse(self.missing[kind], {"message": self.why}, self.why)
         held = self.lists[kind]
         if method == "DELETE":
             left = [o for o in held if rest.split("/")[-1] not in map(str, o.values())]
@@ -1409,6 +1420,7 @@ class FakeOwnedForge:
             and not any(self.lists.values())
             and "open" not in self.proposals.values()
             and not self.units["has_actions"]
+            and (not self.kind["mirror"] or self.mirror_interval == "0")
         )
 
 
@@ -1458,6 +1470,88 @@ def test_a_server_without_mirrors_or_actions_has_none_to_close() -> None:
         forge.lists[kind] = []
     _adapter(forge).take_repo(repo=_OWNED)  # type: ignore[arg-type]
     assert forge.owner == "root" and forge.closed
+
+
+@pytest.mark.parametrize("kind", ["empty", "mirror"])
+def test_a_repository_that_has_no_proposals_is_taken(kind: str) -> None:
+    """Forgejo answers 404 for the proposals of these, whatever their settings are. A
+    mirror does not fetch its source any more."""
+    forge = FakeOwnedForge()
+    forge.kind[kind], forge.proposals = True, {}
+    assert _adapter(forge).take_repo(repo=_OWNED) == "root/app-7"  # type: ignore[arg-type]
+    assert forge.closed
+
+
+def test_a_server_that_turned_webhooks_off_has_none_to_close() -> None:
+    forge = FakeOwnedForge()
+    forge.missing, forge.lists["hooks"] = {"hooks": 403}, []
+    forge.why = "webhooks disabled by administrator"
+    assert _adapter(forge).take_repo(repo=_OWNED) == "root/app-7"  # type: ignore[arg-type]
+    assert forge.closed
+
+
+def test_webhooks_that_the_adapter_may_not_read_are_not_called_none() -> None:
+    forge = FakeOwnedForge()
+    forge.missing, forge.why = {"hooks": 403}, "token does not have the scope"
+    with pytest.raises(AccessDeniedError):
+        _adapter(forge).take_repo(repo=_OWNED)  # type: ignore[arg-type]
+
+
+def test_a_list_that_is_not_there_after_the_transfer_is_not_a_repository_gone() -> None:
+    """``RepoNotFoundError`` would say that nothing was taken."""
+    forge = FakeOwnedForge()
+    forge.missing = {"keys": 404}
+    adapter = _adapter(forge)  # type: ignore[arg-type]
+    with pytest.raises(SourceControlError) as error:
+        adapter.take_repo(repo=_OWNED)
+    assert not isinstance(error.value, RepoNotFoundError)
+    assert (forge.owner, forge.name) == ("root", "app-7-taking")
+
+    forge.before = {"GET /repos/root/app-7-taking/keys": lambda: _leaves(forge)}
+    with pytest.raises(RepoNotFoundError):
+        adapter.take_repo(repo=_OWNED)
+
+
+def _leaves(forge: FakeOwnedForge) -> None:
+    forge.owner = ""
+
+
+def test_a_proposal_that_stays_open_does_not_keep_the_others_open() -> None:
+    forge = FakeOwnedForge()
+    forge.kept = {1}
+    with pytest.raises(SourceControlError):
+        _adapter(forge).take_repo(repo=_OWNED)  # type: ignore[arg-type]
+    assert forge.proposals == {1: "open", 2: "closed", 3: "closed"}
+    assert forge.name == "app-7-taking"
+
+
+def test_the_owner_cannot_take_the_mark_off() -> None:
+    """The name of a repository that is closed, a moment before the transfer."""
+    forge = FakeOwnedForge()
+
+    def rename() -> None:
+        forge.name = "app-7"
+
+    forge.before = {"POST /repos/alice/app-7-taking/transfer": rename}
+    real = forge.request
+
+    def redirected(method, url, **kwargs):  # as Forgejo does for an old name
+        if url.endswith("/transfer") and forge.owner == "alice":
+            real(method, url, **kwargs)
+            url = url.replace("app-7-taking", forge.name)
+        return real(method, url, **kwargs)
+
+    forge.request = redirected  # type: ignore[method-assign, assignment]
+    forge.fails = ["/keys/11"]
+    with pytest.raises(SourceControlError):
+        _adapter(forge).take_repo(repo=_OWNED)  # type: ignore[arg-type]
+    assert (forge.owner, forge.name) == ("root", "app-7-taking")
+
+
+def test_a_second_call_does_not_change_the_name() -> None:
+    forge = FakeOwnedForge()
+    adapter = _adapter(forge)  # type: ignore[arg-type]
+    assert adapter.take_repo(repo=_OWNED) == adapter.take_repo(repo=_OWNED)
 
 
 @pytest.mark.parametrize(

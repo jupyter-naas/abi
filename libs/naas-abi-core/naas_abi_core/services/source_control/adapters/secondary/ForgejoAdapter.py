@@ -674,7 +674,13 @@ class ForgejoAdapter(ISourceControlAdapter):
             for left in reversed(range(TAKE_TRIES)):
                 owner, owner_id, name = self._owner_and_name(number)
                 if _same(owner, own):
-                    return self._finish_take(number, own, name)
+                    try:
+                        return self._finish_take(number, own, name)
+                    except RepoNotFoundError as exc:
+                        self._owner_and_name(number)  # raises, when it is gone
+                        raise SourceControlError(
+                            f"{own}/{name} was taken, and is not closed"
+                        ) from exc
                 if owner_id != repo.owner_id:
                     raise RepoNotFoundError(f"{owner}/{name} has another owner now")
                 try:
@@ -708,8 +714,9 @@ class ForgejoAdapter(ISourceControlAdapter):
 
     def _mark(self, number: int, repo_id: str, name: str) -> str:
         # Another repository of the owner can have the first name, on purpose too.
+        first = name.removesuffix(f"-{number}")[:50]
         for unique in ("", f"-{secrets.token_hex(4)}"):
-            marked = f"{name[:50]}{unique}{self._taking(number)}"
+            marked = f"{first}{unique}{self._taking(number)}"
             try:
                 self._request("PATCH", self._repo(repo_id), json={"name": marked})
                 break
@@ -721,18 +728,16 @@ class ForgejoAdapter(ISourceControlAdapter):
     def _finish_take(self, number: int, own: str, name: str) -> str:
         """Close what the forge's own account owns now, then take the mark off."""
         mark = self._taking(number)
-        if not name.endswith((mark, f"-{number}")):  # the owner's last rename
+        if not name.endswith(mark):  # the owner's last rename, or a second call
             name = self._mark(number, f"{own}/{name}", name)
         for _ in range(CLOSE_TRIES):
             if not self._close(f"{own}/{name}"):
                 break
         else:
             raise SourceControlError(f"{own}/{name} is opened again each time")
-        if name.endswith(mark):
-            final = name.removesuffix("-taking")
-            self._request("PATCH", self._repo(f"{own}/{name}"), json={"name": final})
-            name = final
-        return f"{own}/{name}"
+        final = name.removesuffix("-taking")
+        self._request("PATCH", self._repo(f"{own}/{name}"), json={"name": final})
+        return f"{own}/{final}"
 
     def _transfer(self, number: int, repo_id: str, to: str) -> None:
         """Forgejo refuses (409) while a transfer that the owner began waits for its
@@ -777,9 +782,20 @@ class ForgejoAdapter(ISourceControlAdapter):
     def _close(self, repo_id: str) -> bool:
         """End each access that an owner can give, each copy that leaves, and each way
         in for new content: an open proposal from the repository that this one was
-        forked from goes on receiving its commits. No Actions run starts after this;
-        Forgejo has no call to remove a runner. Whether there was something to end."""
+        forked from goes on receiving its commits, and a mirror fetches its source. No
+        Actions run starts after this; Forgejo has no call to remove a runner. What the
+        forge refuses does not keep the rest open: it is the error at the end. Whether
+        there was something to end."""
+        repo = self._request("GET", self._repo(repo_id))
+        refused: list[SourceControlError] = []
         found = False
+
+        def end(method: str, tail: str, **sent: Any) -> None:
+            try:
+                self._unless_gone(method, self._repo(repo_id, tail), **sent)
+            except SourceControlError as exc:
+                refused.append(exc)
+
         for tail, key in (
             ("/collaborators", "login"),
             ("/keys", "id"),
@@ -788,35 +804,51 @@ class ForgejoAdapter(ISourceControlAdapter):
             ("/actions/secrets", "name"),
             ("/actions/variables", "name"),
         ):
-            try:
-                items = self._all(self._repo(repo_id, tail))
-            except SourceControlError as exc:
-                # A server without mirrors, or without Actions, has none.
-                if (tail, exc.status) == ("/push_mirrors", 400) or (
-                    tail.startswith("/actions/") and exc.status == 404
-                ):
-                    continue
-                raise
-            for item in items:
+            for item in self._opened(repo_id, tail):
                 found = True
-                self._unless_gone(
-                    "DELETE", self._repo(repo_id, f"{tail}/{_seg(item.get(key))}")
-                )
+                end("DELETE", f"{tail}/{_seg(item.get(key))}")
         # With the proposals turned off, Forgejo does not list them, and an open one
         # still receives the commits.
-        self._request(
-            "PATCH",
-            self._repo(repo_id),
-            json={"has_actions": False, "has_pull_requests": True},
-        )
-        for proposal in self._all(self._repo(repo_id, "/pulls?state=open")):
+        settings: dict[str, Any] = {"has_actions": False, "has_pull_requests": True}
+        if repo.get("mirror"):
+            settings["mirror_interval"] = "0"
+        self._request("PATCH", self._repo(repo_id), json=settings)
+        for number in self._open_proposals(repo_id):
             found = True
-            self._unless_gone(
-                "PATCH",
-                self._repo(repo_id, f"/pulls/{int(proposal['number'])}"),
-                json={"state": "closed"},
-            )
+            end("PATCH", f"/pulls/{number}", json={"state": "closed"})
+        if refused:
+            raise refused[0]
         return found
+
+    def _open_proposals(self, repo_id: str) -> list[int]:
+        """Forgejo has none (404) in an empty repository, or in a mirror. For any other
+        repository that answer is an error."""
+        try:
+            found = self._all(self._repo(repo_id, "/pulls?state=open"))
+        except RepoNotFoundError:
+            repo = self._request("GET", self._repo(repo_id))
+            if repo.get("empty") or repo.get("mirror"):
+                return []
+            raise
+        return [int(proposal["number"]) for proposal in found]
+
+    def _opened(self, repo_id: str, tail: str) -> list[dict]:
+        """What the list ``tail`` of a repository has. A server without mirrors, without
+        webhooks or without Actions has none."""
+        try:
+            return self._all(self._repo(repo_id, tail))
+        except SourceControlError as exc:
+            if (
+                (tail == "/push_mirrors" and exc.status == 400)
+                or (tail.startswith("/actions/") and exc.status == 404)
+                or (
+                    tail == "/hooks"
+                    and exc.status == 403
+                    and "disabled" in str(exc).lower()
+                )
+            ):
+                return []
+            raise
 
     def list_collaborators(self, *, repo_id: str) -> list[Collaborator]:
         # Whole, or not at all: with a rename in the middle, an account would be in it

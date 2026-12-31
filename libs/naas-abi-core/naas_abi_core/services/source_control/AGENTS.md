@@ -472,7 +472,8 @@ tokens that ABI minted:
   on receiving the commits of the repository it came from, also after the access there
   ended. The repository gets the name `<name>-<number>`; its collaborators, keys,
   webhooks, mirrors, and the secrets and variables of its Actions are deleted, its open
-  proposals are closed, and its Actions are off. Its content stays. Until all that is
+  proposals are closed, its Actions are off, and a pull mirror does not fetch its source
+  by itself any more. Its content stays. Until all that is
   done its name ends with `-<number>-taking`: the next pass finishes it, also of an
   engine that started again (its record then names no person). One that IAM places in a
   container is only reported (a warning in the log): other people use it by its name, so

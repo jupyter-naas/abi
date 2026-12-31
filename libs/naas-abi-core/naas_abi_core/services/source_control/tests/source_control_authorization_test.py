@@ -306,7 +306,7 @@ def test_only_the_platform_takes_a_repository_from_its_owner():
         sc.ensure_user(email="bob@example.com", username="bob")
     adapter.ensure_repo(owner="bob", name="app")
     (repo,) = adapter.list_repos()
-    taken = {"repo": repo, "person": bob.id, "reason": "no_right"}
+    taken = {"repo": repo, "owner": "bob", "person": bob.id, "reason": "no_right"}
     with (
         h.as_(actor="api", on_behalf_of=alice),
         pytest.raises(

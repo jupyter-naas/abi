@@ -8,8 +8,11 @@ Runs only with ``nats-server`` and these variables (else it is skipped):
 - ``SOURCE_CONTROL_LIVE_FORGEJO_ADMIN_TOKEN``: a token of its administrator, with every
   scope.
 
+The test of a mirror needs a forge that listens on port 3000 and has
+``FORGEJO__migrations__ALLOW_LOCALNETWORKS=true`` (else that part is skipped).
+
 It makes an organization, repositories and users of its own, and deletes them at the end.
-On Forgejo 9.0.3 all pass.
+On Forgejo 9.0.3 and 11.0.16 all pass.
 """
 
 from __future__ import annotations
@@ -54,6 +57,9 @@ pytestmark = pytest.mark.integration
 
 _URL = "SOURCE_CONTROL_LIVE_FORGEJO_URL"
 _TOKEN = "SOURCE_CONTROL_LIVE_FORGEJO_ADMIN_TOKEN"
+
+# The address that a Forgejo container has for itself.
+_SEEN_BY_ITSELF = "http://127.0.0.1:3000"
 
 READS = ["source_control:List*", "source_control:Get*"]
 WRITES = [*READS, "source_control:UpsertFile"]
@@ -657,6 +663,53 @@ def test_a_fork_does_not_bring_the_commits_after_the_right_ended(
     fork.assert_closed()
     assert fork.alice.clones(live.docs)
     assert not fork.access.sweep().changes
+
+
+def test_an_empty_repository_and_a_mirror_are_taken(live: Live) -> None:
+    """A person has them from a time when they could make them. Forgejo has no list of
+    proposals for these (404)."""
+    access = live.by_request()
+    alice = Person(live, "alice")
+    alice.may(READS, live.docs)
+    alice.starts(live.docs)
+    own = alice.username
+    made = live.api("POST", f"/admin/users/{own}/repos", json={"name": "empty"})
+    assert made.status_code == 201, made.text
+    source = {
+        "clone_addr": f"{_SEEN_BY_ITSELF}/{live.docs}.git",
+        "auth_token": live.session.headers["Authorization"].split()[1],
+        "service": "git",
+        "repo_owner": own,
+        "repo_name": "mirror",
+        "mirror": True,
+        "private": True,
+    }
+    names = {f"{own}/empty": made.json()["id"]}
+    mirror = live.api("POST", "/repos/migrate", json=source)
+    if mirror.status_code == 422 and "disallowed" in mirror.text:
+        source = {}  # a forge without FORGEJO__migrations__ALLOW_LOCALNETWORKS
+    else:
+        assert mirror.status_code == 201, mirror.text
+        names[f"{own}/mirror"] = mirror.json()["id"]
+    try:
+        report = access.sweep()
+
+        assert report.complete, report.failures
+        taken = {(c.kind, c.repo_id, c.username) for c in report.changes}
+        assert taken == {("take_repository", name, own) for name in names}
+        for number in names.values():
+            now = live.api("GET", f"/repositories/{number}").json()
+            assert now["owner"]["login"] != own
+            assert now["name"].endswith(f"-{number}")
+            assert not now["mirror"] or now["mirror_interval"] == "0s"
+        again = access.sweep()
+        assert again.complete and not again.changes, again.failures
+        if not source:
+            pytest.skip("this forge makes no mirror of itself (ALLOW_LOCALNETWORKS)")
+    finally:
+        for number in names.values():
+            now = live.api("GET", f"/repositories/{number}").json()
+            live.api("DELETE", f"/repos/{now['full_name']}")
 
 
 def test_a_fork_that_its_owner_changes_all_the_time_is_taken(

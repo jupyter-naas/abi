@@ -441,7 +441,9 @@ class ForgeAccess:
         if not report.dry_run:
             for number, (repo, change, user) in list(self._taking.items()):
                 owner = owner_of.get(number)
-                if owner != repo.owner_id:
+                if owner is None and self._not_to_take(user, change, groups, report):
+                    del self._taking[number]
+                elif owner != repo.owner_id:
                     begun = owner is not None
                     self._take(repo, change, user, groups, report, begun=begun)
         try:
@@ -458,6 +460,19 @@ class ForgeAccess:
                 user = ForgeUser(repo.owner, id=repo.owner_id)
                 self._take(repo, change, user, groups, report, begun=True)
                 self._taking.pop(repo.id, None)  # its name on the forge says it
+
+    def _not_to_take(
+        self, owner: ForgeUser, change: Change, groups: frozenset[str], report: Report
+    ) -> bool:
+        """Of a repository that the forge does not list any more: whether IAM gives its
+        name to the owner, or places it. It was deleted then, or a pass finds it again."""
+        try:
+            return not self._nobodys(owner, change.repo_id, groups)
+        except Exception as exc:  # noqa: BLE001 - the next pass asks again
+            report.failures.append(
+                f"the rights on {change.repo_id} were not read ({type(exc).__name__})"
+            )
+            return False
 
     def _nobodys(self, owner: ForgeUser, repo_id: str, groups: frozenset[str]) -> bool:
         """Whether IAM gives the owner on the forge no right to the repository, and
@@ -484,15 +499,18 @@ class ForgeAccess:
             self._taking[repo.id] = (repo, change, owner)
             try:
                 self._service.take_repository(
-                    repo=repo, person=change.person, reason=change.reason
+                    repo=repo,
+                    owner=change.username if change.before else None,
+                    person=change.person,
+                    reason=change.reason,
                 )
             except RepoNotFoundError:
                 # Deleted, or somebody else's now. Not when the forge still shows it as
-                # it was: then nothing was taken, and the pass must say so.
+                # it was, or taken and not closed: then the pass must say so.
+                now = [r for r in self.adapter.list_repos() if r.id == repo.id]
                 if any(
-                    (now.id, now.owner_id) == (repo.id, repo.owner_id)
-                    for now in self.adapter.list_repos()
-                ):
+                    r.owner_id == repo.owner_id for r in now
+                ) or self.adapter.half_taken(repos=now):
                     raise
                 del self._taking[repo.id]
                 return False

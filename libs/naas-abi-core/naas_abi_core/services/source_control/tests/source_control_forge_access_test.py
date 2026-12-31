@@ -883,7 +883,47 @@ def test_an_engine_that_starts_finishes_a_take_that_was_cut_off(w: World) -> Non
     (change,) = w.access.sweep().changes
 
     assert (change.kind, change.username, change.person) == (TAKE, "in-memory", "")
-    assert w.events.published[-1].person is None
+    event = w.events.published[-1]
+    assert (event.person, event.collaborator) == (None, None)
+
+
+def test_a_take_that_moved_and_did_not_close_is_a_failure(
+    w: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The adapter calls the repository gone, and the forge lists it as taken."""
+    alice = w.person("alice")
+    _fork(w)
+
+    def moved(*, repo: Repo) -> str:
+        InMemoryAdapter.take_repo(w.forge, repo=repo)
+        w.forge.half = {repo.id}
+        raise RepoNotFoundError("not found")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(w.forge, "take_repo", moved)
+        report = w.access.sweep()
+    assert not report.complete and not report.changes
+
+    monkeypatch.setattr(w.forge, "take_repo", lambda *, repo: "in-memory/app")
+    (change,) = w.access.sweep().changes
+    assert (change.kind, change.person) == (TAKE, w.iam.user_name(alice))
+
+
+def test_a_take_of_what_was_deleted_ends_when_iam_gives_its_name(w: World) -> None:
+    """The take failed, the repository was deleted, and the person has a right to its
+    name now: nothing is left to do, and no pass fails for it."""
+    alice = w.person("alice")
+    fork = _fork(w)
+    w.forge.broken = {"take_repo"}
+    assert not w.access.sweep().complete
+    w.forge.broken = set()
+    del w.forge._repos[fork]
+    w.may(alice, WRITES, fork)
+
+    first, second = w.access.sweep(), w.access.sweep()
+
+    assert first.complete and second.complete, first.failures
+    assert not w.access._taking
 
 
 def test_a_take_is_not_repeated_without_iam_when_the_list_misses_it(

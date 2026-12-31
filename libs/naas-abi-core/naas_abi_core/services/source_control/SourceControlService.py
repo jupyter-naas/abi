@@ -1132,18 +1132,21 @@ class SourceControlService(ServiceBase):
             "add_collaborator", repo_id, collaborator=username, permission=permission
         )
 
-    def take_repository(self, *, repo: Repo, person: str, reason: str) -> str:
+    def take_repository(
+        self, *, repo: Repo, owner: str | None, person: str, reason: str
+    ) -> str:
         """Take a repository of the default forge from the forge user who owns it, for
         whom IAM gives no right to it (``forge_access``): the forge's own account is its
         owner then, and nobody else has access. Checked as ``remove_collaborator``, and
-        recorded with the person and the reason. In process only, as ``reduce_access``."""
+        recorded with the person, the reason and ``owner``, the username that it is taken
+        from (None: not known any more). In process only, as ``reduce_access``."""
         repo_id = full_repo_id(repo)
         self._listed_repo("RemoveCollaborator", repo_id)
         taken = self._adapter.take_repo(repo=repo)
         self.__repo_changed(
             "take_repository",
             repo_id,
-            collaborator=repo.owner,
+            collaborator=owner,
             person=person or None,
             reason=reason,
         )
