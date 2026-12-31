@@ -22,7 +22,7 @@
   "think": [20, 60],
   "actions": { "open_task": 40, "move": 30, "note": 20, "open_board": 10 },
   "move_between": ["in_progress", "review"],
-  "agent_pause": [5, 10],
+  "agent_pause": [45, 75],
   "agent_calls": [
     ["task_show", {}],
     ["task_note", { "text": "Load test: one step is done." }],

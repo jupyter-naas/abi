@@ -219,8 +219,9 @@ when one is not, 2 when the run could not be made.
   a note or opens the board again. Each move and note makes every open board read again,
   so the pace of the people counts more than their number.
 - **Each live agent** calls the tools of its task over MCP (`task_show`, `task_note`,
-  `task_files`), turn after turn. It is the test agent of `agent_session`, so
-  no model is called. It says the time of each call (`FAKE_ACP_TIMES=1`).
+  `task_files`), one turn a minute (`agent_pause`): a note changes the board for
+  everybody, as a move does. It is the test agent of `agent_session`, so no model is
+  called. It says the time of each call (`FAKE_ACP_TIMES=1`).
 - **Each round of saves** takes a feature back and offers it again at the workspace, the
   organization and the platform, changes the policy "Member access" and puts it back, then
   makes a small policy and gives it to a person.
