@@ -170,6 +170,20 @@ def test_a_build_after_the_landing_ended_is_not_settled_by_it():
         assert fate(run, DONE, runs, a_landing(L.DISCARDED)) == stays(Kept.LANDING)
 
 
+def test_a_landing_does_not_settle_the_work_of_an_older_build_in_its_own_sandbox():
+    older = a_run()
+    review = a_run(id="r3", session_id="s3", role=Role.REVIEWS)
+    lands = a_run(id="r2", session_id="s2", started_at=T0 + HOUR)
+    runs = [review, lands, older]
+    assert fate(older, DONE, runs, a_landing(L.LANDED)) == LOOK
+    for run in (lands, review):
+        assert fate(run, DONE, runs, a_landing(L.LANDED)) == GOES
+    # A round before, in the session that landed, or work that was discarded: nothing to look for.
+    same = dataclasses.replace(older, session_id="s2")
+    assert fate(same, DONE, [lands, same], a_landing(L.LANDED)) == GOES
+    assert fate(older, DONE, runs, a_landing(L.DISCARDED)) == GOES
+
+
 # What applies it
 
 
@@ -327,6 +341,35 @@ async def test_work_that_is_not_on_the_forge_keeps_its_sandbox_until_it_lands():
     await settle(w)
     assert w.sessions.closed == [build.session_id]
     assert await w.closing.kept(12) == []
+
+
+@pytest.mark.parametrize("work", [("1 commit not pushed",), ()])
+async def test_what_an_older_build_did_not_push_stays_when_another_build_lands(work):
+    w = await world()
+    older = await built(w)
+    lands = await w.runs.save(
+        a_run(id="r2", session_id="s2", person="bob", started_at=T0 + HOUR)
+    )
+    w.sessions.sessions["s2"] = dataclasses.replace(
+        w.sessions.sessions[older.session_id]
+    )
+    w.sessions.still_open.add("s2")
+    if work:
+        w.boxes.work[older.session_id] = work
+    in_done(w)
+    await landed(w)
+
+    await settle(w)
+
+    assert (await w.runs.get(lands.id)).closed_at == T0
+    assert w.boxes.looks == [older.session_id]
+    kept = [(k.run.id, k.why) for k in await w.closing.kept(12)]
+    if work:
+        assert w.sessions.closed == ["s2"]
+        assert kept == [(older.id, Kept.UNPUSHED)]
+    else:
+        assert sorted(w.sessions.closed) == sorted(["s2", older.session_id])
+        assert kept == []
 
 
 async def test_a_look_that_fails_closes_nothing_and_is_tried_again():
