@@ -1481,7 +1481,7 @@ class ForgejoAdapter(ISourceControlAdapter):
         steps = proposal_update_steps(
             name=f"{repo_id}#{int(number)}",
             current=self._normalize_state(pull),
-            source_branch=(pull.get("head", {}) or {}).get("ref", ""),
+            source_branch=self._source_branch(pull),
             state=state,
             target_branch=target_branch,
         )
@@ -2185,7 +2185,7 @@ class ForgejoAdapter(ISourceControlAdapter):
             title=pull.get("title", ""),
             body=pull.get("body", "") or "",
             state=cls._normalize_state(pull),
-            source_branch=(pull.get("head", {}) or {}).get("ref", ""),
+            source_branch=cls._source_branch(pull),
             target_branch=(pull.get("base", {}) or {}).get("ref", ""),
             author=cls._actor(pull),
             mergeable=bool(pull.get("mergeable", False)),
@@ -2193,6 +2193,16 @@ class ForgejoAdapter(ISourceControlAdapter):
             html_url=pull.get("html_url", ""),
             head_sha=(pull.get("head", {}) or {}).get("sha") or None,
         )
+
+    @staticmethod
+    def _source_branch(pull: dict) -> str:
+        """The branch the pull request came from. Once that branch is deleted, ``ref`` is
+        ``refs/pull/<n>/head``: only ``label`` still has the name."""
+        head = pull.get("head") or {}
+        ref = str(head.get("ref") or "")
+        if ref.startswith("refs/pull/"):
+            return str(head.get("label") or "") or ref
+        return ref
 
     @staticmethod
     def _normalize_state(pull: dict) -> str:
