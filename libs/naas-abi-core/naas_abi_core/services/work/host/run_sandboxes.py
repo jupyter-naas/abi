@@ -164,12 +164,14 @@ index() {
 }
 """
 
-# One line for each thing found, `<kind> <count> <path>`; `end` last, so that an answer cut short is never "nothing".
+# One record for each thing found, `<kind> <count> <path>`, ended by a NUL, as a path can hold any other byte; `end`
+# last, so that an answer cut short is never "nothing".
 # $1 the clone; $2 a new folder; $3 the commit of the clone that is on the forge already, with its files ("" for none).
 LOOK = (
     READ
     + r"""clone=$1 own=$2 saved=$3
-[ -e "$clone/.git" ] || { echo "none 0 ."; echo end; exit 0; }
+found() { printf '%s %s %s\0' "$1" "$2" "$3"; }
+[ -e "$clone/.git" ] || { found none 0 .; printf 'end\0'; exit 0; }
 mkdir -m 700 "$own"; trap 'rm -rf "$own"' EXIT
 n=0
 files() {
@@ -181,7 +183,7 @@ files() {
     if [ -n "$head" ]; then git diff-index --cached --name-only "$head" --; else git ls-files; fi > "$at/changed"
   )
   count=$(wc -l < "$at/changed")
-  [ "$count" -eq 0 ] || echo "files $count $1"
+  [ "$count" -eq 0 ] || found files "$count" "$1"
 }
 commits() {
   # The branches, and the head of each work tree: a tree whose folder is gone still has its head here.
@@ -193,9 +195,9 @@ commits() {
   )
   if [ -n "$tips" ]; then
     count=$(cd "$1" && safe rev-list --count $tips --not --remotes $2)
-    [ "$count" -eq 0 ] || echo "commits $count $1"
+    [ "$count" -eq 0 ] || found commits "$count" "$1"
   fi
-  if (cd "$1" && safe rev-parse --quiet --verify refs/stash > /dev/null); then echo "stash 1 $1"; fi
+  if (cd "$1" && safe rev-parse --quiet --verify refs/stash > /dev/null); then found stash 1 "$1"; fi
 }
 trees() {
   (cd "$1" && safe worktree list --porcelain) | sed -n 's/^worktree //p' > "$own/trees"
@@ -209,11 +211,11 @@ trees "$clone"
 find "$clone" -mindepth 2 -name .git -not -path "$clone/.git/*" -prune > "$own/nested"
 while IFS= read -r inner; do
   inner=${inner%/.git}
-  (cd "$inner" && safe rev-parse --git-dir > /dev/null 2>&1) || { echo "nested 1 $inner"; continue; }
+  (cd "$inner" && safe rev-parse --git-dir > /dev/null 2>&1) || { found nested 1 "$inner"; continue; }
   files "$inner"
   commits "$inner" ""
 done < "$own/nested"
-echo end
+printf 'end\0'
 """
 )
 
@@ -694,18 +696,21 @@ class EngineRunSandboxes:
         code, out, said, cut = await self._run(
             session, LOOK, clone, _new_folder(), saved
         )
-        lines = out.decode("utf-8", "replace").splitlines()
-        if code != 0 or cut or not lines or lines[-1] != "end":
+        records = out.decode("utf-8", "replace").split("\0")
+        if code != 0 or cut or records[-2:] != ["end", ""]:
             log.warning(
                 "work: the look into %s ended with %s: %s", session.id, code, said
             )
             raise SandboxUnread("the look into it did not end")
         work = []
-        for line in lines[:-1]:
-            kind, count, path = line.split(" ", 2)
-            if kind == "none":
-                return Look(("its work folder",), clone=False)
-            one, many = WORDS[kind]
+        for record in records[:-2]:
+            try:
+                kind, count, path = record.split(" ", 2)
+                if kind == "none":
+                    return Look(("its work folder",), clone=False)
+                one, many = WORDS[kind]
+            except (ValueError, KeyError) as error:
+                raise SandboxUnread("the look into it has no clear answer") from error
             words = (one if count == "1" else many).format(n=count)
             # In the clone, or (a work tree) at a place of its own.
             inner = "" if path == clone else path.removeprefix(f"{clone}/")

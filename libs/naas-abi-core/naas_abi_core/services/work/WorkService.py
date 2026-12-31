@@ -78,7 +78,11 @@ from naas_abi_core.engine.call_context import (
     user,
     vouched_by_first_party,
 )
-from naas_abi_core.services.agent_session.git_identity import identity_in_iam
+from naas_abi_core.services.agent_session.AgentSessionPorts import NoGitIdentityError
+from naas_abi_core.services.agent_session.git_identity import (
+    git_identity,
+    identity_in_iam,
+)
 from naas_abi_core.services.document.DocumentPort import VersionConflict
 from naas_abi_core.services.iam import agent_accounts as iam_agent_accounts
 from naas_abi_core.services.iam.guard import NEW_ID, ServiceGuard
@@ -91,6 +95,7 @@ from naas_abi_core.services.iam.names import (
     parse_container,
     resource_name,
 )
+from naas_abi_core.services.iam.person_name import without_emails
 from naas_abi_core.services.ServiceBase import ServiceBase
 from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.board.domain import models as board_models
@@ -2134,8 +2139,8 @@ class WorkService(CoordinatorOperations, ServiceBase):
         )
 
     def _taker(self) -> run_models.Taker:
-        """The caller, as the commit of what they take over names them: a person, with the name and the email that
-        IAM has for them."""
+        """The caller, as the commit of what they take over names them: a person, by the rule of the commits of their
+        own agents (`git_identity`), so with no email in the name, which the note on the task shows too."""
         person = call_subject()
         iam = self._iam()
         if person is None or iam is None:
@@ -2144,9 +2149,13 @@ class WorkService(CoordinatorOperations, ServiceBase):
             record = person_record(iam, person)
         if record.kind != "user":
             raise WorkInvalid("Only a person can take work over.")
-        email = (record.email or "").strip()
-        name = (record.display_name or "").strip() or email.split("@")[0] or person
-        return run_models.Taker(person, name, email)
+        try:
+            who = git_identity(record.display_name, record.email)
+        except NoGitIdentityError:
+            # Only a push needs an email, and it says so: a work folder is taken over with none.
+            name = " ".join(without_emails(record.display_name).split())
+            return run_models.Taker(person, name or person, "")
+        return run_models.Taker(person, who.name, who.email)
 
     def _require_landing(
         self,

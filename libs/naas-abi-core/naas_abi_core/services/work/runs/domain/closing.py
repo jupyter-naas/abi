@@ -7,6 +7,7 @@ the work of its task is settled, or once its task is archived or deleted. `fate`
 |---|---|
 | Archived or deleted | Goes |
 | Landed, or discarded | Goes |
+| Landed, by another build than the run's own, in another sandbox | Goes once a look finds nothing in it that is not on the forge |
 | Nothing to land, in a project with a repository | Goes once a look finds nothing in it that is not on the forge |
 | Nothing to land, as the project has no repository | Stays: it is the only copy |
 | Landing failed, in conflict, turned off, or in progress | Stays |
@@ -175,7 +176,9 @@ def fate(
         return LOOK
     # A task lands once: what was built after that lands no more. And the work of a person who left may have gone on
     # without them, in a new build: theirs is what an admin takes over.
-    return LOOK if anew or run.left_at is not None else GOES
+    if anew or run.left_at is not None:
+        return LOOK
+    return LOOK if _another_build(run, runs) else GOES
 
 
 def _ended(run: Run) -> bool:
@@ -197,6 +200,15 @@ def _built_since(landing: TaskLanding, runs: Iterable[Run]) -> bool:
     return end is not None and any(
         r.role is Role.BUILDS and r.session_id and (r.asked_at or r.started_at) > end
         for r in runs
+    )
+
+
+def _another_build(run: Run, runs: Sequence[Run]) -> bool:
+    """Whether the run is a build in another sandbox than the one whose work landed: the task went on in a new session,
+    from what was pushed, so the landing says nothing of what this one did not push."""
+    lands = build_to_land(runs)
+    return run.role is Role.BUILDS and (
+        lands is None or run.session_id != lands.session_id
     )
 
 
