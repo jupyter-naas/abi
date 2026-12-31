@@ -23,7 +23,7 @@ class BusyDetail(_message.Message):
     def __init__(self, task_id: _Optional[int] = ...) -> None: ...
 
 class Project(_message.Message):
-    __slots__ = ("id", "workspace_id", "name", "instructions", "setup", "use_workspace", "use_organisation", "workflow_id", "pull_requests", "issues", "default_branch", "version", "repository")
+    __slots__ = ("id", "workspace_id", "name", "instructions", "setup", "use_workspace", "use_organisation", "workflow_id", "pull_requests", "issues", "default_branch", "version", "repository", "unprotected")
     ID_FIELD_NUMBER: _ClassVar[int]
     WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
@@ -37,6 +37,7 @@ class Project(_message.Message):
     DEFAULT_BRANCH_FIELD_NUMBER: _ClassVar[int]
     VERSION_FIELD_NUMBER: _ClassVar[int]
     REPOSITORY_FIELD_NUMBER: _ClassVar[int]
+    UNPROTECTED_FIELD_NUMBER: _ClassVar[int]
     id: int
     workspace_id: str
     name: str
@@ -50,7 +51,8 @@ class Project(_message.Message):
     default_branch: str
     version: int
     repository: str
-    def __init__(self, id: _Optional[int] = ..., workspace_id: _Optional[str] = ..., name: _Optional[str] = ..., instructions: _Optional[str] = ..., setup: _Optional[str] = ..., use_workspace: bool = ..., use_organisation: bool = ..., workflow_id: _Optional[int] = ..., pull_requests: bool = ..., issues: bool = ..., default_branch: _Optional[str] = ..., version: _Optional[int] = ..., repository: _Optional[str] = ...) -> None: ...
+    unprotected: str
+    def __init__(self, id: _Optional[int] = ..., workspace_id: _Optional[str] = ..., name: _Optional[str] = ..., instructions: _Optional[str] = ..., setup: _Optional[str] = ..., use_workspace: bool = ..., use_organisation: bool = ..., workflow_id: _Optional[int] = ..., pull_requests: bool = ..., issues: bool = ..., default_branch: _Optional[str] = ..., version: _Optional[int] = ..., repository: _Optional[str] = ..., unprotected: _Optional[str] = ...) -> None: ...
 
 class NewProject(_message.Message):
     __slots__ = ("name", "instructions", "setup", "use_workspace", "use_organisation", "pull_requests", "default_branch", "repository")
@@ -97,7 +99,7 @@ class ProjectChanges(_message.Message):
     def __init__(self, name: _Optional[str] = ..., instructions: _Optional[str] = ..., setup: _Optional[str] = ..., use_workspace: bool = ..., use_organisation: bool = ..., workflow_id: _Optional[int] = ..., pull_requests: bool = ..., issues: bool = ..., default_branch: _Optional[str] = ..., repository: _Optional[str] = ...) -> None: ...
 
 class Task(_message.Message):
-    __slots__ = ("id", "project_id", "workspace_id", "title", "description", "stage", "rank", "created_at", "updated_at", "workflow_id", "parent_id", "subtask_ids", "agents", "archived_at", "owner_id", "summary", "links", "idempotency_key", "version", "edits")
+    __slots__ = ("id", "project_id", "workspace_id", "title", "description", "stage", "rank", "created_at", "updated_at", "workflow_id", "parent_id", "subtask_ids", "agents", "archived_at", "owner_id", "summary", "links", "idempotency_key", "version", "edits", "lands")
     class EditsEntry(_message.Message):
         __slots__ = ("key", "value")
         KEY_FIELD_NUMBER: _ClassVar[int]
@@ -125,6 +127,7 @@ class Task(_message.Message):
     IDEMPOTENCY_KEY_FIELD_NUMBER: _ClassVar[int]
     VERSION_FIELD_NUMBER: _ClassVar[int]
     EDITS_FIELD_NUMBER: _ClassVar[int]
+    LANDS_FIELD_NUMBER: _ClassVar[int]
     id: int
     project_id: int
     workspace_id: str
@@ -145,7 +148,8 @@ class Task(_message.Message):
     idempotency_key: str
     version: int
     edits: _containers.ScalarMap[str, int]
-    def __init__(self, id: _Optional[int] = ..., project_id: _Optional[int] = ..., workspace_id: _Optional[str] = ..., title: _Optional[str] = ..., description: _Optional[str] = ..., stage: _Optional[str] = ..., rank: _Optional[float] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., workflow_id: _Optional[int] = ..., parent_id: _Optional[int] = ..., subtask_ids: _Optional[_Iterable[int]] = ..., agents: _Optional[_Iterable[str]] = ..., archived_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., owner_id: _Optional[str] = ..., summary: _Optional[str] = ..., links: _Optional[_Iterable[str]] = ..., idempotency_key: _Optional[str] = ..., version: _Optional[int] = ..., edits: _Optional[_Mapping[str, int]] = ...) -> None: ...
+    lands: bool
+    def __init__(self, id: _Optional[int] = ..., project_id: _Optional[int] = ..., workspace_id: _Optional[str] = ..., title: _Optional[str] = ..., description: _Optional[str] = ..., stage: _Optional[str] = ..., rank: _Optional[float] = ..., created_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., updated_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., workflow_id: _Optional[int] = ..., parent_id: _Optional[int] = ..., subtask_ids: _Optional[_Iterable[int]] = ..., agents: _Optional[_Iterable[str]] = ..., archived_at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., owner_id: _Optional[str] = ..., summary: _Optional[str] = ..., links: _Optional[_Iterable[str]] = ..., idempotency_key: _Optional[str] = ..., version: _Optional[int] = ..., edits: _Optional[_Mapping[str, int]] = ..., lands: bool = ...) -> None: ...
 
 class NewTask(_message.Message):
     __slots__ = ("title", "description", "stage", "links", "workflow_id", "idempotency_key")
@@ -335,20 +339,56 @@ class TaskState(_message.Message):
     def __init__(self, task_id: _Optional[int] = ..., held: _Optional[str] = ..., after: _Optional[_Iterable[int]] = ..., after_hold: _Optional[str] = ..., runs: _Optional[_Iterable[_Union[TaskRun, _Mapping]]] = ...) -> None: ...
 
 class TaskDetail(_message.Message):
-    __slots__ = ("task", "notes", "files", "links", "history", "runs")
+    __slots__ = ("task", "notes", "files", "links", "history", "runs", "kept")
     TASK_FIELD_NUMBER: _ClassVar[int]
     NOTES_FIELD_NUMBER: _ClassVar[int]
     FILES_FIELD_NUMBER: _ClassVar[int]
     LINKS_FIELD_NUMBER: _ClassVar[int]
     HISTORY_FIELD_NUMBER: _ClassVar[int]
     RUNS_FIELD_NUMBER: _ClassVar[int]
+    KEPT_FIELD_NUMBER: _ClassVar[int]
     task: Task
     notes: _containers.RepeatedCompositeFieldContainer[TaskNote]
     files: _containers.RepeatedCompositeFieldContainer[TaskFile]
     links: _containers.RepeatedCompositeFieldContainer[TaskLink]
     history: _containers.RepeatedCompositeFieldContainer[TaskEvent]
     runs: _containers.RepeatedCompositeFieldContainer[TaskRun]
-    def __init__(self, task: _Optional[_Union[Task, _Mapping]] = ..., notes: _Optional[_Iterable[_Union[TaskNote, _Mapping]]] = ..., files: _Optional[_Iterable[_Union[TaskFile, _Mapping]]] = ..., links: _Optional[_Iterable[_Union[TaskLink, _Mapping]]] = ..., history: _Optional[_Iterable[_Union[TaskEvent, _Mapping]]] = ..., runs: _Optional[_Iterable[_Union[TaskRun, _Mapping]]] = ...) -> None: ...
+    kept: _containers.RepeatedCompositeFieldContainer[KeptSandbox]
+    def __init__(self, task: _Optional[_Union[Task, _Mapping]] = ..., notes: _Optional[_Iterable[_Union[TaskNote, _Mapping]]] = ..., files: _Optional[_Iterable[_Union[TaskFile, _Mapping]]] = ..., links: _Optional[_Iterable[_Union[TaskLink, _Mapping]]] = ..., history: _Optional[_Iterable[_Union[TaskEvent, _Mapping]]] = ..., runs: _Optional[_Iterable[_Union[TaskRun, _Mapping]]] = ..., kept: _Optional[_Iterable[_Union[KeptSandbox, _Mapping]]] = ...) -> None: ...
+
+class KeptSandbox(_message.Message):
+    __slots__ = ("run_id", "agent", "why", "left", "taking", "refused", "only_copy")
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    AGENT_FIELD_NUMBER: _ClassVar[int]
+    WHY_FIELD_NUMBER: _ClassVar[int]
+    LEFT_FIELD_NUMBER: _ClassVar[int]
+    TAKING_FIELD_NUMBER: _ClassVar[int]
+    REFUSED_FIELD_NUMBER: _ClassVar[int]
+    ONLY_COPY_FIELD_NUMBER: _ClassVar[int]
+    run_id: str
+    agent: str
+    why: str
+    left: bool
+    taking: bool
+    refused: str
+    only_copy: bool
+    def __init__(self, run_id: _Optional[str] = ..., agent: _Optional[str] = ..., why: _Optional[str] = ..., left: bool = ..., taking: bool = ..., refused: _Optional[str] = ..., only_copy: bool = ...) -> None: ...
+
+class TakeOver(_message.Message):
+    __slots__ = ("task_id", "running", "branch", "commit", "file", "left")
+    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    RUNNING_FIELD_NUMBER: _ClassVar[int]
+    BRANCH_FIELD_NUMBER: _ClassVar[int]
+    COMMIT_FIELD_NUMBER: _ClassVar[int]
+    FILE_FIELD_NUMBER: _ClassVar[int]
+    LEFT_FIELD_NUMBER: _ClassVar[int]
+    task_id: int
+    running: bool
+    branch: str
+    commit: str
+    file: str
+    left: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, task_id: _Optional[int] = ..., running: bool = ..., branch: _Optional[str] = ..., commit: _Optional[str] = ..., file: _Optional[str] = ..., left: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class Landing(_message.Message):
     __slots__ = ("task_id", "status", "branch", "started_at", "base", "commit", "error", "ended_at", "git_refused", "pull_request", "pull_number", "waiting", "branch_note", "version", "nothing")
@@ -1053,6 +1093,42 @@ class DiscardLandingResponse(_message.Message):
     landing: Landing
     conflict_detail: ConflictDetail
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., landing: _Optional[_Union[Landing, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class CheckSandboxesRequest(_message.Message):
+    __slots__ = ("context", "task_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    task_id: int
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., task_id: _Optional[int] = ...) -> None: ...
+
+class CheckSandboxesResponse(_message.Message):
+    __slots__ = ("error", "sandboxes", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    SANDBOXES_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    sandboxes: _containers.RepeatedCompositeFieldContainer[KeptSandbox]
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., sandboxes: _Optional[_Iterable[_Union[KeptSandbox, _Mapping]]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
+
+class TakeOverWorkRequest(_message.Message):
+    __slots__ = ("context", "task_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    TASK_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    task_id: int
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., task_id: _Optional[int] = ...) -> None: ...
+
+class TakeOverWorkResponse(_message.Message):
+    __slots__ = ("error", "taken", "conflict_detail")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    TAKEN_FIELD_NUMBER: _ClassVar[int]
+    CONFLICT_DETAIL_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    taken: TakeOver
+    conflict_detail: ConflictDetail
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., taken: _Optional[_Union[TakeOver, _Mapping]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
 
 class OpenPullRequestRequest(_message.Message):
     __slots__ = ("context", "task_id")

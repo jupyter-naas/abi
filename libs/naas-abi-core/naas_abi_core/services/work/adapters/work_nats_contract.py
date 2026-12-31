@@ -105,6 +105,8 @@ OPERATIONS = (
     "land_task",
     "discard_landing",
     "open_pull_request",
+    "check_sandboxes",
+    "take_over_work",
     "list_workflows",
     "get_workflow",
     "create_workflow",

@@ -104,6 +104,12 @@ work:WorkLandingChanged a owl:Class ;
     rdfs:label "Work Landing Changed"@en ;
     rdfs:comment "A person, or a coordinator for its person, landed a task's branch, retried or discarded its landing, or opened its pull request again."@en .
 
+work:WorkTaskTakenOver a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/work/TakeOverWork> ;
+    rdfs:label "Work Task Taken Over"@en ;
+    rdfs:comment "An administrator took over the work of a person who left the workspace: the task is theirs now."@en .
+
 work:WorkRunStarted a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
     abi:realizesAction <http://ontology.naas.ai/abi/action/work/StartRun> ;

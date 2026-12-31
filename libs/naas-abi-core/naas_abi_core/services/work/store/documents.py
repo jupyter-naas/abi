@@ -358,6 +358,12 @@ class WorkStore:
         """Every matching document, read page by page."""
         return await asyncio.to_thread(self._all, collection, tuple(where), order_by)
 
+    def read_all(
+        self, collection: Collection, where: Sequence[Predicate] = ()
+    ) -> list[Stored]:
+        """`all`, in the caller's own thread: for a sync service that asks the work service (`source_control`)."""
+        return self._all(collection, tuple(where), None)
+
     async def count(
         self, collection: Collection, where: Sequence[Predicate] = ()
     ) -> int:

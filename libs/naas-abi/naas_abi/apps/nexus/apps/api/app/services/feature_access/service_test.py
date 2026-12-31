@@ -217,6 +217,19 @@ async def test_everyone_and_nobody_are_what_the_workspaces_access_policy_offers(
 
 
 @pytest.mark.asyncio
+async def test_each_feature_names_the_levels_that_get_it(nexus, acme, service):
+    """Offered or not, a feature says whose level has it: what a deployment gives its
+    Members and Viewers, every one for a workspace admin."""
+    rows = _rows(await service.read("olivia", "alpha"))
+    assert rows["chat"]["levels"] == ["admin", "member", "external_viewer"]
+    await service.save("olivia", "alpha", [FeatureChange("chat", "nobody")])
+    nexus.flags.level_features = {"member": ["apps"], "viewer": ["chat"]}
+    rows = _rows(await service.read("olivia", "alpha"))
+    assert rows["chat"]["choice"] == "nobody"
+    assert rows["chat"]["levels"] == ["admin", "viewer", "external_viewer"]
+
+
+@pytest.mark.asyncio
 async def test_a_feature_given_brings_its_naas_abi_agent_and_takes_it_back(nexus, acme, service):
     """Access › Features: a feature given (Everyone) offers its Naas Abi agent with it (Files:
     the Files agent), taken back with it (Nobody)."""

@@ -580,6 +580,50 @@ def test_a_wait_on_a_task_with_no_owner_goes_to_the_request_approvers(world, app
     assert _items(world, "mia") == [] and _items(world, "max") == []
 
 
+@pytest.mark.parametrize("approver", ["ada", "sue"])
+def test_a_task_its_person_may_not_finish_waits_on_the_administrators_too(
+    world, approver
+):
+    """Mia's task waits in QA, in a project with no repository: Done takes an administrator's approval. The item is
+    hers and the administrator's, and not Max's, a Member as she is. The administrator's approval closes it for both."""
+    _admins(world, approver)
+    project = _project(world)
+    with world.as_("mia"):
+        task = world.work.create_task(project.id, NewTask("Fix it", stage="ready"))
+        world.work.move_task(task.id, "in_progress")
+        for agent, onward in (("build", "qa"), ("qa", None)):
+            session = wait_for(
+                lambda agent=agent: next(
+                    (
+                        r.session_id
+                        for r in world.work.get_task(task.id).runs
+                        if r.agent == agent
+                    ),
+                    None,
+                ),
+                what=f"the session of {agent}",
+            )
+            if onward is not None:
+                world.work.move_task(task.id, onward)
+        # The fake agent holds its turn at a word of its brief: once that ends, the task waits for its approval.
+        wait_for(lambda: world.agent.cancel(session), what="the end of the turn")
+    said = "\nIts person may not land it: it also went to the people who may."
+
+    def landing(who: str) -> list[Notification]:
+        return [i for i in _items(world, who) if i.body.endswith(said)]
+
+    for who in ("mia", approver):
+        [item] = wait_for(lambda who=who: landing(who), what=f"{who}'s item")
+        assert item.title == f"Task {task.id} waits on you"
+    assert _items(world, "max") == []
+
+    with world.as_(approver):
+        world.work.approve_stage(task.id)
+    for who in ("mia", approver):
+        _closed(world, who, item.key)
+    assert _items(world, "max", "recent") == []
+
+
 def _held_follow(
     monkeypatch: Any, until: Any, reads: bool = True, then: float = 0.2
 ) -> None:

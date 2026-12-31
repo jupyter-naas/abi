@@ -156,6 +156,20 @@ class WorkClient:
             "abi.svc.work.v1.discard_landing", request, pb.DiscardLandingResponse
         )
 
+    async def check_sandboxes(
+        self, request: pb.CheckSandboxesRequest
+    ) -> pb.CheckSandboxesResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.check_sandboxes", request, pb.CheckSandboxesResponse
+        )
+
+    async def take_over_work(
+        self, request: pb.TakeOverWorkRequest
+    ) -> pb.TakeOverWorkResponse:
+        return await self._transport.call(
+            "abi.svc.work.v1.take_over_work", request, pb.TakeOverWorkResponse
+        )
+
     async def open_pull_request(
         self, request: pb.OpenPullRequestRequest
     ) -> pb.OpenPullRequestResponse:

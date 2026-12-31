@@ -19,7 +19,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from '@/components/ui/toast';
 import { AgentSessionApiError, type AgentSessionsApi } from '@/lib/agent-sessions/api';
 import type { AgentRequest, PermissionRequest, SessionView, ToolStep } from '@/lib/agent-sessions/reducer';
-import { columnOf, crossesGate, type NeedsYou } from '@/lib/work/board-model';
+import { columnOf, crossesGate, mayTake, type NeedsYou } from '@/lib/work/board-model';
 import { safeLink } from '@/lib/work/landing';
 import { canSendBack } from '@/lib/work/task-changes';
 import { agentLabel, columnLabel, runsInOrder } from '@/lib/work/task-panel';
@@ -218,8 +218,7 @@ export function NextStep({
   const ways = yours.flatMap((edge) => {
     const to = columnLabel(definition, edge.to);
     const gate = crossesGate(definition, task.stage, edge.to);
-    const allowedTo = gate ? may(allowed, 'ApproveStage') : may(allowed, 'MoveTask');
-    if (!allowedTo) return [];
+    if (!mayTake(allowed, definition, task, edge.to)) return [];
     const take = () =>
       gate ? go(() => api.approveStage(task.id, edge.to), tTask('notApproved')) : go(() => api.moveTask(task.id, edge.to), tTask('notMoved'));
     return [

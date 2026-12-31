@@ -16,17 +16,19 @@ import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/dialogs';
 import { Input } from '@/components/ui/input';
 import { Menu, type MenuEntry } from '@/components/ui/menu';
+import { Spinner } from '@/components/ui/spinner';
 import { StageLine } from '@/components/ui/stage-progress';
 import { onlyCopyLines, readOnlyCopies, warns, type OnlyCopies } from '@/lib/work/only-copy';
 import { stageSteps, type TaskSign } from '@/lib/work/board-model';
 import { may, type Project } from '@/lib/work/types';
+import { moveChoices } from '@/components/work/board/move-dialog';
 import { useOnlyCopies } from '@/components/work/use-only-copies';
 import { workPath, workTaskBackPath, workTaskPath } from '@/app/workspace/[workspaceId]/work/lib/work-route';
 import { StaleEditNotice } from './stale-edit-notice';
 import type { PanelState } from './panel-state';
 import type { TextEdit } from './use-text-edit';
 
-/** Move to…: the columns of the task's workflow. */
+/** Move to…: the columns of the task's workflow. As in the board's dialog, one that the caller may not reach says why, and moves nothing. */
 export function MoveMenu({ panel, open, onOpenChange }: { panel: PanelState; open: boolean; onOpenChange: (open: boolean) => void }) {
   const t = useTranslations('work.task');
   const { api, task, definition, allowed } = panel;
@@ -43,12 +45,13 @@ export function MoveMenu({ panel, open, onOpenChange }: { panel: PanelState; ope
       setBusy(false);
     }
   };
-  const items: MenuEntry[] = (definition?.columns ?? []).map((target) => ({
-    id: target.id,
-    label: target.label,
-    checked: target.id === task.stage,
-    disabled: target.id === task.stage || busy,
-    onSelect: () => void move(target.id),
+  const items: MenuEntry[] = moveChoices(task, definition, allowed).map((choice) => ({
+    id: choice.id,
+    label: choice.label,
+    title: choice.refused ?? undefined,
+    checked: choice.here,
+    disabled: choice.here || Boolean(choice.refused) || busy,
+    onSelect: () => void move(choice.id),
   }));
   return (
     <Menu
@@ -90,10 +93,12 @@ export function TaskBar({
   const tBoard = useTranslations('work.board');
   const { api, task, allowed, workspaceId, onOpen } = panel;
   const [busy, setBusy] = useState(false);
+  // Archive looks into the sandboxes first, and one that is stopped must start: some seconds.
+  const [checking, setChecking] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   // The archive that waits for the person's answer, for the task it was asked for.
   const [archiving, setArchiving] = useState<{ taskId: number; copies: OnlyCopies } | null>(null);
-  const lost = useOnlyCopies(api, confirmDelete ? task : null);
+  const lost = useOnlyCopies(api, confirmDelete ? task : null, 'delete');
   const shown = useRef(task.id);
   useEffect(() => {
     shown.current = task.id;
@@ -119,7 +124,9 @@ export function TaskBar({
   };
   const askArchive = async () => {
     setBusy(true);
-    const copies = await readOnlyCopies(api, task);
+    setChecking(true);
+    const copies = await readOnlyCopies(api, task, 'archive');
+    setChecking(false);
     setBusy(false);
     if (shown.current !== task.id) return; // another task opened meanwhile: nothing was confirmed for this one
     if (warns(copies)) setArchiving({ taskId: task.id, copies });
@@ -192,6 +199,12 @@ export function TaskBar({
         </span>
       )}
       {move}
+      {checking && (
+        <span role="status" className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground" data-testid="work-archive-checking">
+          <Spinner size={12} />
+          {t('checkingArchive')}
+        </span>
+      )}
       {items.length > 0 && (
         <Menu
           align="end"
@@ -227,7 +240,7 @@ export function TaskBar({
       <ConfirmDialog
         open={confirmDelete}
         title={t('deleteTitle', { id: task.id })}
-        description={[lost && !warns(lost) ? t('deleteDetail') : t('deleteAll'), ...onlyCopyLines(lost)].join('\n')}
+        description={[t('deleteDetail'), ...onlyCopyLines(lost)].join('\n')}
         confirmLabel={tCommon('delete')}
         confirmText={String(task.id)}
         busy={busy || lost === null}

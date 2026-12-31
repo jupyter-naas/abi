@@ -104,7 +104,7 @@ describe('Where a policy is attached', () => {
     });
     await mounted.flush();
     await mounted.flush();
-    expect(document.querySelector('[data-held-bound]')?.textContent).toContain('Everyone in Sales workspace reaches what is offered here');
+    expect(document.querySelector('[data-held-bound]')?.textContent).toContain('This is what Sales workspace offers.');
     expect(document.querySelectorAll('[data-attached]').length).toBeGreaterThan(0);
     expect(document.querySelector('[aria-label^="Detach from"]')).toBeNull();
     expect(document.querySelector('[data-action="attach"]')).toBeNull();

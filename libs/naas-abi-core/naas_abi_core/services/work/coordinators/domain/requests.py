@@ -48,6 +48,7 @@ from naas_abi_core.services.work.approvers import (
     RequestApprovers,
     approvers_of,
     lacking,
+    right_named,
 )
 from naas_abi_core.services.work.coordinators.domain.conversations import (
     Conversations,
@@ -719,7 +720,9 @@ class Requests:
             task.id,
         )
         return (
-            None if right is None else LACKS.format(who=by.name or by.id, right=right)
+            None
+            if right is None
+            else LACKS.format(who=by.name or by.id, right=right_named(right))
         )
 
     async def _step(

@@ -24,6 +24,7 @@ export type WorkAction =
   | 'StartRun'
   | 'StopRun'
   | 'LandTask'
+  | 'TakeOverWork'
   | 'DeleteTask'
   | 'ApproveStage'
   | 'GetWorkflow'
@@ -48,6 +49,8 @@ export interface Project {
   issues: boolean;
   default_branch: string | null;
   version: number;
+  /** Why a branch its tasks land on is not protected on the forge; none: each one is. Absent from an older server. */
+  unprotected?: string | null;
   allowed: string[];
 }
 
@@ -105,6 +108,11 @@ export interface Task {
   version: number;
   /** How many times each text field was edited: what an edit of it starts from. */
   edits: Record<string, number>;
+  /**
+   * A move into the column that lands lands it: its landing is on, it has not landed, and its
+   * project names a repository. null, or left out: the engine does not say.
+   */
+  lands?: boolean | null;
   /**
    * The caller's actions on it, from its own read (`GET` a task); null on the board (see
    * `Board.allowed`) and in the answer of a write.
@@ -215,6 +223,37 @@ export interface Run {
   ahead?: number | null;
 }
 
+/** Why a sandbox stays. A newer server may say another word. */
+export type KeptWhy = 'only_copy' | 'unpushed' | 'unread' | 'landing' | 'failed' | 'conflict' | 'not_landed' | 'in_work';
+
+/** The sandbox of a run that stays once its task finished, or once its person left the workspace. */
+export interface KeptSandbox {
+  run_id: string;
+  agent: string;
+  /** Null: not looked into yet. */
+  why: KeptWhy | (string & {}) | null;
+  /** Its person has no role in the workspace any more. */
+  left: boolean;
+  /** Its work is being taken over now. */
+  taking: boolean;
+  /** Why the last take-over did not end. */
+  refused: string | null;
+  /** Whether it holds work that is nowhere else: only `checkSandboxes` says it. Null: not known. */
+  only_copy: boolean | null;
+}
+
+/** What a take-over saved: a commit on a branch, or a file of the task. */
+export interface TakeOver {
+  task_id: number;
+  /** It goes on in the background: the task's `kept` follows it. */
+  running: boolean;
+  branch: string | null;
+  commit: string | null;
+  file: string | null;
+  /** What stays only in the old sandbox, which is then kept. */
+  left: string[];
+}
+
 /** The task panel's read. */
 export interface TaskDetail {
   task: Task;
@@ -223,6 +262,8 @@ export interface TaskDetail {
   links: TaskLink[];
   history: TaskEvent[];
   runs: Run[];
+  /** The sandboxes that stay, and why. An older server gives none. */
+  kept?: KeptSandbox[];
   /** The caller's id as a task's `owner_id` and an agent session's `owner` give it (not the Nexus user id). */
   you?: string | null;
 }

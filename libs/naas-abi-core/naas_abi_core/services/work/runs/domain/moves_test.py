@@ -131,7 +131,7 @@ def test_landing_again_is_for_the_column_that_lands():
     assert (
         landing_again(Stay(STANDARD, "done"))
         == "When the way is clear, write a note that says so with `task.note`, then stop: I land the task again with "
-        "Retry, or a workspace administrator does when I may not."
+        "Retry, or somebody who may merge into the repository does when I may not."
     )
     assert landing_again(Stay(STANDARD, "qa")) == ""
     assert "write what you found for the builder" in send_backs(Stay(STANDARD, "done"))

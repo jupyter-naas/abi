@@ -207,7 +207,7 @@ export function TaskChanges({
   const choices = roundChoices(roundList);
   const target = buildColumn(definition);
   const sendable = canSendBack(allowed, definition, task.stage);
-  const gates = approvingEdges(allowed, definition, task.stage);
+  const gates = approvingEdges(allowed, definition, task);
   const sentence = pullSentence(landing.value);
 
   const fileList = files.length > 0 && (

@@ -57,7 +57,7 @@ import {
   columnKeyOf,
   columnOf,
   countedSubtasks,
-  crossesGate,
+  moveLacks,
   filterTasks,
   isFinalStage,
   listRows,
@@ -427,9 +427,10 @@ export default function WorkBoardRoute() {
         toast.error(t('mayNotMove', { id: task.id }));
         return;
       }
-      if (crossesGate(definition, task.stage, stage) && !may(actions, 'ApproveStage')) {
+      const lacks = moveLacks(actions, definition, task, stage);
+      if (lacks) {
         const label = columnOf(definition, stage)?.label ?? stage;
-        toast.error(t('notMoved', { id: task.id }), t('approvesStage', { label }));
+        toast.error(t('notMoved', { id: task.id }), t(lacks === 'LandTask' ? 'landsTask' : 'approvesStage', { label }));
         return;
       }
       const plan = planMove(tasksNow.current, task.id, stage, before, ++seq.current);

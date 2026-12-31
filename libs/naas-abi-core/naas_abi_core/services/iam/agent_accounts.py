@@ -90,6 +90,7 @@ NEVER_ACTIONS = (
     "work:ApproveStage",
     "work:ApproveRequest",
     "work:LandTask",
+    "work:TakeOverWork",
     "work:ConfigureCoordinator",
     "agent_session:ApproveAccess",
     "iam:*",

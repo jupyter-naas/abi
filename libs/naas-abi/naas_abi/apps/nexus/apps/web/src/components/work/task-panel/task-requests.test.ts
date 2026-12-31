@@ -218,6 +218,26 @@ describe('the next step of the task', () => {
     expect($('work-approve')).toBeNull();
   });
 
+  it('gives the way that lands the task to who may land it, and to no one else', async () => {
+    const waits: NeedsYou = { kind: 'approve', text: 'Waits.' };
+    const at = async (allowed: string[], lands: boolean) => {
+      const approveStage = vi.fn(async () => fakeTask(7));
+      const panel = panelOf('qa', { approveStage }, { allowed: ['GetTask', ...allowed] });
+      const columns = FAKE_DEFINITION.columns.map((column) => ({ ...column, lands: column.id === 'done' }));
+      await render({ ...panel, definition: { ...FAKE_DEFINITION, columns }, task: { ...panel.task, lands } }, waits);
+      const way = $('work-approve');
+      if (way) await mounted!.click(way);
+      await mounted!.unmount();
+      return approveStage.mock.calls;
+    };
+    // The right to merge is `LandTask` in `allowed`; the approval of a stage does not stand for it.
+    expect(await at(['MoveTask', 'LandTask'], true)).toEqual([[7, 'done']]);
+    expect(await at(['MoveTask', 'ApproveStage'], true)).toEqual([]);
+    // Nothing merges: an approval as any other.
+    expect(await at(['MoveTask', 'LandTask'], false)).toEqual([]);
+    expect(await at(['MoveTask', 'ApproveStage'], false)).toEqual([[7, 'done']]);
+  });
+
   it('is nothing when the task waits for no one, or for an answer (its own card)', async () => {
     await render(panelOf('review'), null);
     expect($('work-next-step')).toBeNull();

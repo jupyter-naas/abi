@@ -1,6 +1,8 @@
 """The bindings of coordinators and Masters to the platform: the right each request step needs, the offer of the
 organisation's workspaces, and secrets that never give a value."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from naas_abi_core.services.work.coordinators.domain.models import (
@@ -9,6 +11,7 @@ from naas_abi_core.services.work.coordinators.domain.models import (
 )
 from naas_abi_core.services.work.coordinators.domain.secret_models import SecretsScope
 from naas_abi_core.services.work.host.coordinator_bindings import (
+    IamRequestApprovers,
     NamedCoordinatorSecrets,
     OfferCoordinatorModels,
     OfferMasterModels,
@@ -41,6 +44,9 @@ pytestmark = pytest.mark.anyio
         ("api:POST /api/work/tasks/4/runs/r1/stop", "work:StopRun"),
         ("api:PATCH /api/work/tasks/4", "work:UpdateTask"),
         ("git:push", "work:LandTask"),
+        ("api:POST /api/work/tasks/4/land", "work:LandTask"),
+        ("api:POST /api/work/tasks/4/landing/discard", "work:LandTask"),
+        ("api:POST /api/work/tasks/4/pull-request", "work:LandTask"),
     ],
 )
 def test_each_step_needs_its_right(step, action):
@@ -151,22 +157,86 @@ async def test_an_action_is_asked_on_the_task_s_own_resource_or_a_new_one_of_the
     ]
 
 
-def test_a_step_on_no_project_is_asked_on_the_organisation_s_new_task_never_a_task_id_there():
-    """No task lives in the organisation's own container: a step with no project is checked on its new task
-    (`task/-`), whatever task it names."""
-    from naas_abi_core.services.work.host.coordinator_bindings import (
-        IamRequestApprovers,
-    )
+class Holds:
+    """An authorizer: what the person holds, as (action, resource); an action alone holds on each resource."""
 
-    approvers = IamRequestApprovers(
-        authorizer=None,
+    def __init__(self, *held) -> None:
+        self.held = set(held)
+        self.asked: list[tuple[str, str]] = []
+
+    def check(self, _context, action, resource):
+        self.asked.append((action, resource))
+        return SimpleNamespace(
+            allowed=action in self.held or (action, resource) in self.held
+        )
+
+
+def approvers_on(authorizer, lands_in):
+    return IamRequestApprovers(
+        authorizer=authorizer,
         project_container=lambda project: (
             f"abi:nexus:workspace/w1/work:project/{project}"
         ),
         organisation_container=lambda: "abi:nexus:organization/o1",
         members=lambda containers: set(),
         workspace_containers=lambda project: [],
+        lands_in=lands_in,
+        merge_resource=lambda repository, number: f"{repository}#{number or '-'}",
     )
+
+
+async def in_acme(project_id, task_id):
+    return ("acme/web", 12 if task_id is not None else None)
+
+
+LANDING_STEPS = (
+    "land",
+    "landing:on",
+    "landing:off",
+    "git:push",
+    "api:POST /api/work/tasks/44/land",
+)
+
+
+@pytest.mark.parametrize("step", LANDING_STEPS)
+async def test_a_step_that_lands_needs_the_right_to_merge(step):
+    both = Holds("work:LandTask", ("source_control:Merge", "acme/web#12"))
+    assert await approvers_on(both, in_acme).may("ann", 7, step, 44)
+    # Neither right stands for the other, and an approval of stages stands for none.
+    assert not await approvers_on(
+        Holds("work:LandTask", "work:ApproveStage"), in_acme
+    ).may("ann", 7, step, 44)
+    assert not await approvers_on(Holds("source_control:Merge"), in_acme).may(
+        "ann", 7, step, 44
+    )
+
+
+@pytest.mark.parametrize("step", LANDING_STEPS)
+async def test_a_step_that_lands_a_task_of_no_repository_needs_the_approval(step):
+    async def nowhere(project_id, task_id):
+        return (None, None)
+
+    may_merge = Holds("work:LandTask", "source_control:Merge")
+    assert not await approvers_on(may_merge, nowhere).may("ann", 7, step, 44)
+    approves = Holds("work:LandTask", "work:ApproveStage")
+    assert await approvers_on(approves, nowhere).may("ann", 7, step, 44)
+
+
+async def test_where_a_step_lands_is_read_for_a_landing_only_and_a_failed_read_decides_nothing():
+    async def unread(project_id, task_id):
+        raise ConnectionError("no answer")
+
+    holds = Holds("work:LandTask", "work:MoveTask", "source_control:Merge")
+    approvers = approvers_on(holds, unread)
+    assert await approvers.may("ann", 7, "move:review", 44)
+    with pytest.raises(ConnectionError):
+        await approvers.may("ann", 7, "land", 44)
+
+
+def test_a_step_on_no_project_is_asked_on_the_organisation_s_new_task_never_a_task_id_there():
+    """No task lives in the organisation's own container: a step with no project is checked on its new task
+    (`task/-`), whatever task it names."""
+    approvers = approvers_on(None, in_acme)
 
     assert approvers._task_resource(None, 44) == (
         "abi:nexus:organization/o1/work:task/-"
@@ -174,3 +244,53 @@ def test_a_step_on_no_project_is_asked_on_the_organisation_s_new_task_never_a_ta
     assert approvers._task_resource(7, 44) == (
         "abi:nexus:workspace/w1/work:project/7/work:task/44"
     )
+
+
+ON_44 = "abi:nexus:workspace/w1/work:project/7/work:task/44"
+
+
+async def test_who_may_land_a_task_sees_it_and_holds_each_right():
+    """The members of the project, its workspace and the organisation, each asked on the task: none who doesn't see
+    it, none who may not merge where it lands, whatever else they hold."""
+    held = {
+        "ada": {"work:GetTask", "work:MoveTask", "work:LandTask"},
+        "blind": {"work:MoveTask", "work:LandTask"},
+        "max": {"work:GetTask", "work:MoveTask", "work:LandTask", "work:ApproveStage"},
+        "vic": {"work:GetTask"},
+    }
+    merges = {("ada", "acme/web#12"), ("blind", "acme/web#12"), ("vic", "acme/web#12")}
+    asked: list[list[str]] = []
+
+    class Rights:
+        def check(self, context, action, resource):
+            who = context.principal.id
+            if action == "source_control:Merge":
+                return SimpleNamespace(allowed=(who, resource) in merges)
+            assert resource == ON_44
+            return SimpleNamespace(allowed=action in held[who])
+
+    async def nowhere(project_id, task_id):
+        return (None, None)
+
+    def on(lands_in):
+        approvers = approvers_on(Rights(), lands_in)
+        approvers._members = lambda containers: asked.append(containers) or set(held)
+        approvers._workspace_containers = lambda project: ["abi:nexus:workspace/w1"]
+        return approvers
+
+    steps = ("move:done", "land")
+    assert await on(in_acme).able(7, steps, 44) == {"ada"}
+    assert asked[0] == [
+        "abi:nexus:workspace/w1/work:project/7",
+        "abi:nexus:workspace/w1",
+        "abi:nexus:organization/o1",
+    ]
+    # With no repository, the approval of the stage: an administrator's.
+    assert await on(nowhere).able(7, steps, 44) == {"max"}
+    assert await on(nowhere).able(7, ("move:done", "approve:done"), 44) == {"max"}
+
+    async def unread(project_id, task_id):
+        raise ConnectionError("no answer")
+
+    with pytest.raises(ConnectionError):
+        await on(unread).able(7, steps, 44)

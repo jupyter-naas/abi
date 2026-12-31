@@ -68,6 +68,8 @@ class InMemoryAdapter(ISourceControlAdapter):
     tokens are random fakes, recorded until revoked.
     """
 
+    acts_as_users = True
+
     def __init__(self) -> None:
         self._users: dict[str, str] = {}  # username -> user id
         self._owners: dict[str, str] = {}  # username -> external id
@@ -247,7 +249,7 @@ class InMemoryAdapter(ISourceControlAdapter):
                 "default_branch": "main" if auto_init else "",
                 "branches": branches,
                 "proposals": [],
-                "protection": {},  # branch -> {required_approvals, required_checks}
+                "protection": {},  # branch -> {required_approvals, required_checks, service_only}
                 "private": private,
                 "empty": not auto_init,
                 "files": {"README.md": f"# {name}\n"} if auto_init else {},
@@ -415,6 +417,21 @@ class InMemoryAdapter(ISourceControlAdapter):
     ) -> None:
         self._repo(repo_id).setdefault("collaborators", {})[username] = permission
 
+    def _require_writer(self, repo_id: str, as_user: str | None) -> None:
+        """A user who opens or merges a proposal writes to the repository, as its
+        owner or a collaborator; None is the forge's own account."""
+        repo = self._repo(repo_id)
+        if as_user is None or as_user == repo["owner"]:
+            return
+        if repo.get("collaborators", {}).get(as_user) not in ("write", "admin"):
+            raise AccessDeniedError(f"{as_user} may not write to {repo_id}", status=404)
+
+    def permission_of(self, *, repo_id: str, username: str) -> str | None:
+        repo = self._repo(repo_id)
+        if username == repo["owner"]:
+            return "admin"
+        return repo.get("collaborators", {}).get(username)
+
     @staticmethod
     def _to_repo(record: dict) -> Repo:
         repo_id = f"{record['owner']}/{record['name']}"
@@ -476,8 +493,10 @@ class InMemoryAdapter(ISourceControlAdapter):
         source_branch: str,
         target_branch: str,
         reviewers: list[str] | None = None,
+        as_user: str | None = None,
     ) -> Proposal:
         repo = self._repo(repo_id)
+        self._require_writer(repo_id, as_user)
         number = len(repo["proposals"]) + 1
         record = {
             "id": self._next_id("pr"),
@@ -487,7 +506,7 @@ class InMemoryAdapter(ISourceControlAdapter):
             "state": PROPOSAL_OPEN,
             "source_branch": source_branch,
             "target_branch": target_branch,
-            "author": "in-memory",
+            "author": as_user or "in-memory",
             "comments": [],
             "reviews": [],
             "merge_sha": None,
@@ -536,6 +555,11 @@ class InMemoryAdapter(ISourceControlAdapter):
 
     def get_proposal(self, *, repo_id: str, number: int) -> Proposal:
         return self._to_proposal(repo_id, self._proposal(repo_id, number))
+
+    def opened_by(self, *, repo_id: str, number: int, external_id: str) -> bool:
+        # A name keeps its principal here, also after a new one was bound.
+        author = self.get_proposal(repo_id=repo_id, number=number).author
+        return self._owners.get(author) == external_id
 
     def update_proposal(
         self,
@@ -704,13 +728,23 @@ class InMemoryAdapter(ISourceControlAdapter):
         *,
         repo_id: str,
         branch: str,
-        required_approvals: int,
-        required_checks: list[str],
+        required_approvals: int | None = None,
+        required_checks: list[str] | None = None,
+        service_only: bool = False,
     ) -> None:
         repo = self._repo(repo_id)
+        kept = repo["protection"].get(
+            branch,
+            {"required_approvals": 0, "required_checks": [], "service_only": False},
+        )
         repo["protection"][branch] = {
-            "required_approvals": required_approvals,
-            "required_checks": list(required_checks),
+            "required_approvals": kept["required_approvals"]
+            if required_approvals is None
+            else required_approvals,
+            "required_checks": list(
+                kept["required_checks"] if required_checks is None else required_checks
+            ),
+            "service_only": service_only or kept["service_only"],
         }
 
     def merge(
@@ -720,8 +754,10 @@ class InMemoryAdapter(ISourceControlAdapter):
         number: int,
         method: str = "merge",
         head_sha: str | None = None,
+        as_user: str | None = None,
     ) -> MergeResult:
         repo = self._repo(repo_id)
+        self._require_writer(repo_id, as_user)
         record = self._proposal(repo_id, number)
         if record["state"] != PROPOSAL_OPEN:
             # As a forge does: a merged or closed proposal merges no more.
@@ -733,6 +769,10 @@ class InMemoryAdapter(ISourceControlAdapter):
             )
         protection = repo["protection"].get(record["target_branch"])
         if protection is not None:
+            if protection["service_only"] and as_user is not None:
+                # As Forgejo: only the adapter's own account merges there, also for
+                # an administrator of the repository.
+                raise AccessDeniedError("User not allowed to merge PR", status=405)
             required = protection["required_approvals"]
             approvals = sum(
                 1 for r in record["reviews"] if r["state"] == REVIEW_APPROVED
@@ -748,7 +788,7 @@ class InMemoryAdapter(ISourceControlAdapter):
                 parents=tuple(sha for sha in (base, head) if sha),
                 changes={},
                 message=f"Merge #{number}",
-                author="in-memory",
+                author=as_user or "in-memory",
             )
             repo["branches"][target]["commit_sha"] = merged.sha
             repo.setdefault("commits", []).insert(0, {"ref": target, "commit": merged})

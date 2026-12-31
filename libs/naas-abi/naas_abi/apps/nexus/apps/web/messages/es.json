@@ -6346,8 +6346,15 @@
         "columns": {
           "feature": "Función",
           "access": "Acceso",
+          "who": "Quién la obtiene",
           "key": "Clave",
           "offeredHere": "Se ofrece aquí"
+        },
+        "who": {
+          "admin": "Administradores del espacio de trabajo",
+          "member": "Miembros",
+          "viewer": "Lectores",
+          "external_viewer": "Lectores externos"
         },
         "search": {
           "notOffered": "no ofrecida",
@@ -6356,8 +6363,8 @@
         "choices": {
           "offer": {
             "everyone": {
-              "label": "Todos",
-              "hint": "La ofrece el espacio de trabajo: a todos sus miembros, incluidos los nuevos."
+              "label": "Ofrecida",
+              "hint": "La ofrece el espacio de trabajo: a cada persona cuyo nivel la incluye, también a las nuevas."
             },
             "nobody": {
               "label": "Nadie",
@@ -10920,7 +10927,7 @@
       "offerItem": "Ofrecer {label}",
       "aria": "Oferta del espacio de trabajo",
       "title": "Lo que ofrece este espacio de trabajo",
-      "intro": "Todas las personas de {who} acceden a lo que está activado aquí; su nivel (Lector, Miembro, Administrador del espacio de trabajo) decide lo que pueden hacer con ello. También es el límite máximo del espacio de trabajo: nada de lo que se conceda aquí va más allá. Un módulo añadido a la plataforma no se ofrece en ningún sitio hasta que se activa aquí.",
+      "intro": "Lo que está activado aquí se ofrece en {who}. El nivel de cada persona (Lector, Miembro, Administrador del espacio de trabajo) decide qué funciones obtiene y qué puede hacer con lo demás. También es el límite máximo del espacio de trabajo: nada de lo que se conceda aquí va más allá. Un módulo añadido a la plataforma no se ofrece en ningún sitio hasta que se activa aquí.",
       "readOnly": "Solo lectura: IAM no le permite cambiar {name}.",
       "noPolicy": "Este espacio de trabajo aún no tiene un permiso de acceso.",
       "features": {
@@ -11614,7 +11621,7 @@
         "title": "Lo tiene",
         "description": "Quién lo tiene, en todos los niveles que usted puede listar.",
         "region": "Quién lo tiene",
-        "bound": "Todas las personas de {name} acceden a lo que se ofrece aquí: es la oferta del espacio de trabajo, que se cambia en su configuración (Funciones, Archivos, Agentes, Aplicaciones, Flujos de trabajo, Modelos, Búsqueda, Grafos, Mapas, Ontologías). Solo lectura.",
+        "bound": "Esto es lo que ofrece {name}. El nivel de cada persona decide qué funciones obtiene. La oferta se cambia en la configuración del espacio de trabajo (Funciones, Archivos, Agentes, Aplicaciones, Flujos de trabajo, Modelos, Búsqueda, Grafos, Mapas, Ontologías). Solo lectura.",
         "none": "No está asignado en ningún lugar que usted pueda listar.",
         "columns": {
           "scopeHint": "Dónde se aplica"

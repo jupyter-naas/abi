@@ -91,6 +91,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     ChangesPlace,
     Column,
     FileInfo,
+    Kept,
     LandingStatus,
     NoPlace,
     NotAsked,
@@ -159,6 +160,8 @@ log = logging.getLogger(__name__)
 ARCHIVED = "This task is archived: unarchive it first."
 UPDATE_ATTEMPTS = 10  # CAS attempts of a change to one run
 NOT_STARTED = "Its agent did not start."
+CLOSED = "Its session is closed for good, and its sandbox is gone: start a new one."
+PERSON_LEFT = "Its person has no role in this workspace any more."
 NO_ANSWER = "The agent session service did not answer."
 ASKER_NOT_READ = "The work service could not read who asks for this start, so it started no agent: try again."
 CALLER_NOT_READ = "The work service could not read the rights of who asked for this start, so it started no agent: start it again."
@@ -1888,6 +1891,8 @@ class RunService:
         """Why an ended session can't be resumed right now, or None. `ignoring`: as for a start's checks."""
         if run.status is RunStatus.FAILED:
             return "This session failed to start."
+        if over := _over_for_good(run):
+            return over
         provider = provider_of(run.preset.provider, self._profiles)
         if provider is None:
             return f"The work service can't resume {run.preset.provider} agents."
@@ -2724,6 +2729,8 @@ class RunService:
             ),
             None,
         )
+        if latest is not None and _over_for_good(latest) is not None:
+            latest = None  # its session never resumes: a new one starts
         no_clone = latest is not None and await self._lacks_its_clone(latest, task)
         if (
             latest is not None
@@ -2822,6 +2829,105 @@ class RunService:
     async def _forget(self, run: Run) -> None:
         await self._runs.delete(run.id)
         self._changed()
+
+    # Sessions that close for good (`domain.closing`)
+
+    async def close_session(
+        self, run_id: str, still: Callable[[], Awaitable[bool]]
+    ) -> bool:
+        """Closes the session of an ended run, and its sandbox with it: it never resumes. Whether nothing is left to
+        close. `still`: asked under the task's lock, so that no resume of the run starts between the answer and the
+        close. An agent still live ends first: False. Raises SessionFailed when the close did, with nothing recorded:
+        it is asked again."""
+        run = await self._get(run_id)
+        async with self._task_lock(run.task_id):
+            run = await self._get(run_id)
+            if not run.closes:
+                return True
+            if run.live:
+                return False
+            if not await still():
+                return True
+            assert run.session_id is not None
+            await self._sessions.close(run.session_id)
+            await self._update(
+                run_id,
+                lambda r: dataclasses.replace(r, closed_at=self._clock(), kept=None),
+            )
+        self.away.pop(run.session_id, None)
+        return True
+
+    async def note_kept(self, run_id: str, kept: Kept | None) -> Run:
+        """What the last look into the run's sandbox found."""
+        return await self._update(run_id, lambda r: dataclasses.replace(r, kept=kept))
+
+    async def name_person(self, run_id: str, person: str) -> Run:
+        """Whom the session of a run runs for, when the run was stored before that was recorded."""
+        return await self._update(
+            run_id,
+            lambda r: dataclasses.replace(r, person=person) if r.person is None else r,
+        )
+
+    async def person_left(self, run_id: str) -> Run:
+        """The run's person has no role left in the workspace: it never starts or resumes again for them."""
+        run = await self._get(run_id)
+        async with self._task_lock(run.task_id):  # a resume that starts now is seen
+            left = await self._update(
+                run_id,
+                lambda r: (
+                    r
+                    if r.left_at is not None
+                    else dataclasses.replace(r, left_at=self._clock(), stripped=False)
+                ),
+            )
+        if left.session_id is not None:
+            self.away.pop(left.session_id, None)
+        return left
+
+    async def person_back(self, run_id: str) -> Run:
+        """They have a role again: the run is theirs as it was, and its next resume gives its sandbox their keys."""
+        return await self._update(
+            run_id, lambda r: dataclasses.replace(r, left_at=None, stripped=False)
+        )
+
+    async def stop_for_good(self, run_id: str, reason: str) -> bool:
+        """Stops the agent of a run whose person left, whatever it does. Whether it is not live any more."""
+        try:
+            await self._stop(run_id, reason)
+        except RunNotFound:
+            return True  # a first start that waited: it is gone
+        except (RunRefused, SessionFailed) as refusal:
+            log.info("did not stop %s yet (%s): %s", run_id, reason, refusal)
+            run = await self._runs.get(run_id)
+            return run is None or not run.live
+        return True
+
+    async def stripped(self, run_id: str) -> Run:
+        """The run's sandbox holds no key, login or git token of its person any more."""
+        return await self._update(
+            run_id,
+            lambda r: (
+                dataclasses.replace(r, stripped=True) if r.left_at is not None else r
+            ),
+        )
+
+    async def not_taken(self, run_id: str, why: str | None) -> Run:
+        """Why a take-over of the run's work did not end; None: one starts, or ended. The page of the task hears it."""
+        return await self._update(
+            run_id, lambda r: dataclasses.replace(r, not_taken=why)
+        )
+
+    async def to_strip(self, run_id: str) -> Run:
+        """The run's sandbox may hold a credential again: the next check of its person takes it away."""
+        return await self._update(
+            run_id, lambda r: dataclasses.replace(r, stripped=False)
+        )
+
+    async def work_saved(self, run_id: str, where: str) -> Run:
+        """All that the run's sandbox held was saved elsewhere: a take-over."""
+        return await self._update(
+            run_id, lambda r: dataclasses.replace(r, saved=where, not_taken=None)
+        )
 
     async def mark_real(self, task_id: int, entries: Sequence[str]) -> None:
         """Marks real the runs of these `stage_ops` entries (`<op>@<version>`) of the task: the board calls it before an
@@ -3665,12 +3771,23 @@ def _same_stay(run: Run, task: TaskInfo) -> bool:
     )
 
 
+def _over_for_good(run: Run) -> str | None:
+    """Why a run's session never resumes (`domain.closing`), or None."""
+    if run.closed_at is not None or run.saved is not None:
+        return CLOSED
+    if run.left_at is not None:
+        return PERSON_LEFT
+    return None
+
+
 def _why_not_back(run: Run, task: TaskInfo, sessions: Sequence[Run]) -> str | None:
     """Why an agent whose run ended has no task any more, in words for the agent; None when it has: its session ended by
     itself, its task is still in the same stay on a workflow with this agent, and no other agent took its place.
     `sessions`: the task's."""
     start = "Tell your person: to go on, they start an agent on the task."
     label = task.workflow.label
+    if over := _over_for_good(run):
+        return f"{over} You no longer work on #{task.id}."
     if task.archived:
         return f"#{task.id} is archived: you no longer work on it."
     if task.landed:

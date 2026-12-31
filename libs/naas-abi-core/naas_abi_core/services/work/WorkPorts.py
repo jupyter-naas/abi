@@ -121,6 +121,9 @@ class Project:
     # The `source_control` id of the repository its tasks land in (`acme/app` on the default forge, `github:acme/app`
     # on a named forge); None: it names none, and nothing of it lands.
     repository: str | None = None
+    # Why a branch its tasks land on is not protected on the forge: who may write to the repository there may push to
+    # it. The work service tries again. None: each one is protected, or it names no repository.
+    unprotected: str | None = None
 
 
 @dataclass(frozen=True)
@@ -182,6 +185,9 @@ class Task:
     version: int = 0
     # How many times each text field was edited: the version an edit of it starts from (`TaskChanges.versions`).
     edits: dict[str, int] = field(default_factory=dict)
+    # A move into the column that lands lands it: its landing is on, it has not landed, and its project names a
+    # repository. None: an older engine, or one that could not read its project, does not say.
+    lands: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -306,6 +312,39 @@ class Run:
 
 
 @dataclass(frozen=True)
+class KeptSandbox:
+    """The sandbox of a run that stays once its task finished, or once its person left the workspace.
+
+    `why`: `only_copy` (it has no clone of a repository: the work is nowhere else), `unpushed` (it holds work that is
+    not on the forge), `unread` (it could not be looked into yet), `landing`, `failed`, `conflict` or `not_landed` (what
+    became of the landing), `in_work` (its task is not finished); None: not looked into yet. `left`: its person has no
+    role in the workspace any more. `taking`: its work is being taken over now; `refused`: why the last take-over did
+    not end. `only_copy`: whether it holds work that is nowhere else: only `check_sandboxes` says it, and None is "not
+    known"."""
+
+    run_id: str
+    agent: str
+    why: str | None = None
+    left: bool = False
+    taking: bool = False
+    refused: str | None = None
+    only_copy: bool | None = None
+
+
+@dataclass(frozen=True)
+class TakeOver:
+    """What a take-over saved: `commit` on `branch`, or `file` in the task's files. `left`: what stays only in the old
+    sandbox, which is then kept. `running`: it goes on, and the task's `kept` follows it."""
+
+    task_id: int
+    running: bool = False
+    branch: str | None = None
+    commit: str | None = None
+    file: str | None = None
+    left: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class TaskDetail:
     task: Task
     notes: tuple[Note, ...] = ()
@@ -313,6 +352,7 @@ class TaskDetail:
     links: tuple[Link, ...] = ()  # the tasks it comes after
     history: tuple[Event, ...] = ()
     runs: tuple[Run, ...] = ()
+    kept: tuple[KeptSandbox, ...] = ()  # the sandboxes that stay, and why
 
 
 @dataclass(frozen=True)
@@ -679,7 +719,8 @@ class Work(Protocol):
     def update_task(self, task_id: int, changes: TaskChanges) -> Task: ...
     def move_task(self, task_id: int, stage: str, before: int | None = None) -> Task:
         """A move over a `you` edge at or after the first column that builds (QA to Done, on Standard) approves a
-        stage: it needs `ApproveStage` too. Ready to In progress starts the work: `MoveTask` is enough."""
+        stage: it needs `ApproveStage` too. Ready to In progress starts the work: `MoveTask` is enough. A move that
+        lands the task needs the right to land instead (`land_task`): who may merge approves by the move."""
         ...
 
     def archive_task(self, task_id: int) -> Task: ...
@@ -725,17 +766,30 @@ class Work(Protocol):
         """Land, or retry a landing, now (`LandTask`): it starts here and goes on in the background; `get_landing`
         and the change events follow it. `reopen` (Reopen and retry): the task's pull request, closed on the forge
         without being merged, is reopened first. The caller needs `source_control:Merge` on the project's
-        repository; each forge call is theirs."""
+        repository (`ApproveStage` in a project with none); each forge call is theirs."""
         ...
 
     def discard_landing(self, task_id: int) -> Landing:
-        """Throws the work of a task whose landing is off away (`LandTask`): its branch, and its pull request is
-        closed."""
+        """Throws the work of a task whose landing is off away (the rights of `land_task`): its branch, and its pull
+        request is closed."""
         ...
 
     def open_pull_request(self, task_id: int) -> TaskLanding:
-        """Opens, or updates, the task's pull request again, in the column that opens it (`LandTask`): it starts here
-        and goes on in the background (`opening`)."""
+        """Opens, or updates, the task's pull request again, in the column that opens it (the rights of `land_task`):
+        it starts here and goes on in the background (`opening`)."""
+        ...
+
+    # Sandboxes
+    def check_sandboxes(self, task_id: int) -> list[KeptSandbox]:
+        """Each sandbox of the task's runs, looked into now: what goes when the task is archived or deleted
+        (`ArchiveTask`). A sandbox that takes long to start is not known (`only_copy` None)."""
+        ...
+
+    def take_over_work(self, task_id: int) -> TakeOver:
+        """The caller, a workspace administrator (`TakeOverWork`), takes the work over that a person who left the
+        workspace has in a sandbox: it is saved on the task's branch, as the caller, or with no repository in the
+        task's files. The task is theirs then, and the old sandbox goes. It goes on in the background when it takes
+        long. Never the session, its chat or its logins."""
         ...
 
     # Runs

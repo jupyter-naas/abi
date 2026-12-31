@@ -12,6 +12,7 @@ again at the adoption, in the home project.
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import threading
 import time
@@ -459,6 +460,58 @@ def test_a_coordinator_with_no_login_of_its_person_fails_once_and_starts_again_w
     )
     assert len(running) == 1
     wait_for(lambda: world.on_loop(lambda: org.coordinators.state(key)).live)
+
+
+def test_a_start_refused_before_its_session_is_saved_is_read_at_once(
+    world, monkeypatch
+):
+    """The service refuses the session and reports it before the coordinator has saved whose it is: that report is no
+    one's. The state says why all the same, with no look of the sweep."""
+    from naas_abi_core.services.agent_session.AgentSessionPorts import (
+        SessionState as AgentState,
+    )
+    from naas_abi_core.services.agent_session.tests.machine_support import as_user
+
+    with world.as_("ada"):
+        project = world.work.create_project(WS, NewProject("web"))
+    mia = world.people["mia"]
+    with as_user(mia):
+        for login in world.agent.logins.list_logins().logins:
+            world.agent.logins.remove_login(login.id)
+    key = project_key(project.id, mia.id)
+    _switch_on(world, key, "mia")
+    org = world.on_loop(lambda: world.host.organisation(ORG))
+    launch = org.launcher.launch
+
+    async def late(asked: Any) -> Any:
+        launched = await launch(asked)
+        await asyncio.to_thread(
+            wait_for,
+            lambda: (
+                world.agent.store.get_session(launched.session_id).state
+                is AgentState.FAILED
+            ),
+        )
+        await asyncio.sleep(0.5)  # its report came and went
+        return launched
+
+    monkeypatch.setattr(org.launcher, "launch", late)
+
+    async def wake() -> Any:
+        return await org.coordinators.wake(key, "Look at the board")
+
+    world.on_loop(wake)
+    state = wait_for(
+        lambda: (
+            st
+            if (st := world.on_loop(lambda: org.coordinators.state(key))).error
+            and not st.live
+            else None
+        ),
+        seconds=10.0,
+        what="the reason in its state",
+    )
+    assert "login" in state.error
 
 
 def _live(world: World, session_ids: set[str]) -> set[str]:

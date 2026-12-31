@@ -12,12 +12,19 @@ from naas_abi_core.services.work.runs.domain.models import (
     NO_REPOSITORY,
     LandingStatus,
 )
+from naas_abi_core.services.work.runs.ports import RunRepository
 
 
 class LandingArchiveRules:
-    def __init__(self, landings: Callable[[], LandingService]) -> None:
-        """`landings` gives the landing service when asked: it reads the board, so the board is built first."""
+    def __init__(
+        self,
+        landings: Callable[[], LandingService],
+        runs: RunRepository | None = None,
+    ) -> None:
+        """`landings` gives the landing service when asked: it reads the board, so the board is built first. `runs`:
+        the runs of the tasks, whose sandboxes an archive takes away; None: none has one."""
         self._landings = landings
+        self._runs = runs
 
     async def refusal(self, task_id: int) -> str | None:
         landing = await self._landings().landing(task_id)
@@ -33,7 +40,12 @@ class LandingArchiveRules:
             return False
         landing = await self._landings().landing(task_id)
         # With no repository, the only copy of the work is in its sandbox and files: a person archives it.
-        return landing is None or landing.nothing != NO_REPOSITORY
+        if landing is not None and landing.nothing == NO_REPOSITORY:
+            return False
+        # A sandbox that is still there may hold work that is nowhere else: the archive would take it away unasked.
+        return self._runs is None or not any(
+            run.closes for run in await self._runs.of_task(task_id)
+        )
 
     async def finished(self, task_id: int) -> bool:
         if self._landings().landing_starting(task_id):

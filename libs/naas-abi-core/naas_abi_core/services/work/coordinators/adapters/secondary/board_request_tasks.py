@@ -79,6 +79,15 @@ class BoardRequestTasks:
             for c in workflow.columns
         )
         held = hold_reason(task, workflow) if not task.archived else None
+
+        def gates(lands: bool) -> frozenset[tuple[str, str]]:
+            return frozenset(
+                (source.id, target.id)
+                for source in workflow.columns
+                for target in workflow.columns
+                if crosses_a_gate(workflow, source.id, target.id, lands=lands)
+            )
+
         return RequestTask(
             task.id,
             task.project_id,
@@ -89,12 +98,8 @@ class BoardRequestTasks:
             held,
             task.lands,
             task.owner_id,
-            frozenset(
-                (source.id, target.id)
-                for source in workflow.columns
-                for target in workflow.columns
-                if crosses_a_gate(workflow, source.id, target.id)
-            ),
+            gates(lands=False),
+            gates(lands=True),
             await self._landable(task) if self._landable is not None else True,
         )
 

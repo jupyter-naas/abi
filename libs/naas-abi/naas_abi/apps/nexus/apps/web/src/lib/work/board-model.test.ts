@@ -18,6 +18,7 @@ import {
   mergeTask,
   mergedColumns,
   mergeTasks,
+  moveLacks,
   needsYou,
   parseBoardQuery,
   queryToRemember,
@@ -287,6 +288,38 @@ describe('needsYou', () => {
     expect(needsYou(task(1, { stage: 'qa' }), STANDARD)).toEqual({ kind: 'approve', text: 'Waits for your approval' });
     expect(needsYou(task(1, { stage: 'qa' }), STANDARD, { allowed: ['MoveTask', 'ApproveStage'] })?.kind).toBe('approve');
     expect(needsYou(task(1, { stage: 'qa' }), STANDARD, { allowed: ['MoveTask'] })).toBeNull();
+  });
+
+  it('asks who may land for the approval of the column before Done, when Done lands', () => {
+    const landing: WorkflowDefinition = {
+      ...STANDARD,
+      columns: STANDARD.columns.map((c) => (c.id === 'done' ? { ...c, lands: true } : c)),
+    };
+    const kind = (allowed: string[], lands: boolean) =>
+      needsYou({ ...task(1, { stage: 'qa' }), lands }, landing, { allowed })?.kind ?? null;
+    expect(kind(['MoveTask', 'LandTask'], true)).toBe('approve');
+    expect(kind(['MoveTask', 'ApproveStage'], true)).toBeNull();
+    expect(kind(['LandTask'], true)).toBeNull(); // no button either: the way there is a move
+    expect(kind(['MoveTask', 'ApproveStage'], false)).toBe('approve');
+    expect(kind(['MoveTask', 'LandTask'], false)).toBeNull();
+
+    const lacks = (allowed: string[], stage: string, lands = true) => moveLacks(allowed, landing, { stage, lands }, 'done');
+    expect(lacks(['LandTask'], 'qa')).toBeNull();
+    expect(lacks(['ApproveStage'], 'qa')).toBe('LandTask');
+    // From before the build it goes over no other gate of a person; with its landing off it is one.
+    expect(lacks(['LandTask'], 'review')).toBeNull();
+    expect(lacks(['LandTask'], 'qa', false)).toBe('ApproveStage');
+  });
+
+  it('asks for no right to merge where the task lands nothing, over an edge of agents into Done', () => {
+    const agents: WorkflowDefinition = {
+      ...STANDARD,
+      columns: STANDARD.columns.map((c) => (c.id === 'done' ? { ...c, lands: true } : c)),
+      edges: STANDARD.edges.map((e) => (e.to === 'done' ? { ...e, by: 'agents' as const } : e)),
+    };
+    // `lands` is false in a project that names no repository.
+    expect(moveLacks(['MoveTask'], agents, { stage: 'qa', lands: false }, 'done')).toBeNull();
+    expect(moveLacks(['MoveTask'], agents, { stage: 'qa', lands: true }, 'done')).toBe('LandTask');
   });
 
   it('waits for you in a column with no agent, or at an edge of you before the build', () => {

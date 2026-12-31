@@ -303,6 +303,7 @@ class _StubAdapter(ISourceControlAdapter):
         source_branch: str,
         target_branch: str,
         reviewers: list[str] | None = None,
+        as_user: str | None = None,
     ) -> Proposal:
         repo = self._repo(repo_id)
         number = repo["next_pr_number"]
@@ -407,13 +408,15 @@ class _StubAdapter(ISourceControlAdapter):
         *,
         repo_id: str,
         branch: str,
-        required_approvals: int,
-        required_checks: list[str],
+        required_approvals: int | None = None,
+        required_checks: list[str] | None = None,
+        service_only: bool = False,
     ) -> None:
         repo = self._repo(repo_id)
         repo["protection"][branch] = {
             "required_approvals": required_approvals,
-            "required_checks": list(required_checks),
+            "required_checks": required_checks,
+            "service_only": service_only,
         }
 
     def merge(
@@ -423,6 +426,7 @@ class _StubAdapter(ISourceControlAdapter):
         number: int,
         method: str = "merge",
         head_sha: str | None = None,
+        as_user: str | None = None,
     ) -> MergeResult:
         repo = self._repo(repo_id)
         record = self._proposal(repo_id, number)
@@ -1073,7 +1077,35 @@ def test_set_branch_protection_succeeds():
         source_control_pb2.SetBranchProtectionResponse,
     )
     assert not response.HasField("error")
-    assert stub.repos["alice/proj"]["protection"]["main"]["required_approvals"] == 1
+    # What a client from before `service_only` sends keeps its meaning.
+    assert stub.repos["alice/proj"]["protection"]["main"] == {
+        "required_approvals": 1,
+        "required_checks": ["ci"],
+        "service_only": False,
+    }
+
+
+def test_set_branch_protection_for_the_service_only_keeps_the_rest():
+    stub = _StubAdapter()
+    stub.ensure_repo(owner="alice", name="proj")
+    response = _call(
+        SourceControlPrimaryAdapterNATS(stub, SECRET),
+        "set_branch_protection",
+        source_control_pb2.SetBranchProtectionRequest(
+            repo_id="alice/proj",
+            branch="main",
+            service_only=True,
+            keep_approvals=True,
+            keep_checks=True,
+        ),
+        source_control_pb2.SetBranchProtectionResponse,
+    )
+    assert not response.HasField("error")
+    assert stub.repos["alice/proj"]["protection"]["main"] == {
+        "required_approvals": None,
+        "required_checks": None,
+        "service_only": True,
+    }
 
 
 def test_list_workflow_runs_returns_runs():
@@ -1216,6 +1248,7 @@ def test_merge_conflict_maps_to_call_error_with_status():
             number: int,
             method: str = "merge",
             head_sha: str | None = None,
+            as_user: str | None = None,
         ) -> MergeResult:
             raise MergeConflictError("conflicting changes", status=409)
 
@@ -1287,6 +1320,7 @@ def test_merge_without_head_sha_passes_none():
             number: int,
             method: str = "merge",
             head_sha: str | None = None,
+            as_user: str | None = None,
         ) -> MergeResult:
             seen.append(head_sha)
             return MergeResult(merged=True)
@@ -1294,7 +1328,9 @@ def test_merge_without_head_sha_passes_none():
     adapter = SourceControlPrimaryAdapterNATS(_Adapter(), SECRET)
     for request in (
         source_control_pb2.MergeRequest(repo_id="alice/proj", number=1),
-        source_control_pb2.MergeRequest(repo_id="alice/proj", number=1, head_sha="b" * 40),
+        source_control_pb2.MergeRequest(
+            repo_id="alice/proj", number=1, head_sha="b" * 40
+        ),
     ):
         response = _call(adapter, "merge", request, source_control_pb2.MergeResponse)
         assert response.merge_result.merged is True
@@ -1476,6 +1512,7 @@ def test_merge_blocked_maps_to_call_error_with_status():
             number: int,
             method: str = "merge",
             head_sha: str | None = None,
+            as_user: str | None = None,
         ) -> MergeResult:
             raise MergeBlockedError("not enough approvals", status=423)
 
@@ -1606,13 +1643,13 @@ def test_create_repo_maps_repo_exists_both_ways():
 def test_unexpected_exception_maps_to_internal_and_does_not_leak_message():
     class _BoomAdapter(_StubAdapter):
         def ensure_user(
-        self,
-        *,
-        external_id: str,
-        email: str,
-        username: str,
-        vouched_email: bool = False,
-    ) -> str:
+            self,
+            *,
+            external_id: str,
+            email: str,
+            username: str,
+            vouched_email: bool = False,
+        ) -> str:
             raise RuntimeError("some sensitive internal detail")
 
     adapter = SourceControlPrimaryAdapterNATS(_BoomAdapter(), SECRET)

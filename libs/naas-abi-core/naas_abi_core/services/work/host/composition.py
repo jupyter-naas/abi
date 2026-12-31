@@ -18,6 +18,8 @@ What a domain hears from another:
   lands the task (`LandingService`, through `PullLanding`), a change of a started task's branch is checked on the forge
   and moves its pull request (`RunsRetargets`), and the board archives what landed (`LandingArchiveRules`). The landing
   tells the stage engine when it starts and when git refuses it, and the links when a task landed.
+- with it too, the protection of the branches where tasks land (`LandingBranches`): it hears each project saved, and each
+  task that chooses a branch to land on.
 - the operations of a run's agent on its own task (`AgentTaskOps`, which `WorkService.agent_task` calls) go through the
   board, take its files through `AgentUploads`, read the links (`TaskOrder`) and where the work stands
   (`RunsLandingStatus`), and land nothing: landing is not an agent's operation yet (`RefusingLandings`).
@@ -28,10 +30,11 @@ The ports of later phases stay on in-memory or refusing adapters (the work servi
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from naas_abi_core.services.object_storage.ObjectStorageService import (
@@ -81,9 +84,11 @@ from naas_abi_core.services.work.board.adapters.secondary.runs_target_rules impo
 )
 from naas_abi_core.services.work.board.domain.agent_ops import AgentTaskOps
 from naas_abi_core.services.work.board.domain.board import TaskBoard
+from naas_abi_core.services.work.board.domain.files import MAX_FILE_SIZE
 from naas_abi_core.services.work.board.domain.models import (
     AfterKind,
     AgentLink,
+    FileUpload,
     InvalidTask,
     Task,
     TaskLink,
@@ -101,6 +106,17 @@ from naas_abi_core.services.work.projects.adapters.secondary.source_control_bran
     SourceControlBranchLister,
 )
 from naas_abi_core.services.work.projects.domain.catalog import ProjectCatalog
+from naas_abi_core.services.work.protection.adapters.secondary.board_project_places import (
+    BoardProjectPlaces,
+    branch_chosen,
+)
+from naas_abi_core.services.work.protection.adapters.secondary.document_landing_branches import (
+    DocumentLandingBranches,
+)
+from naas_abi_core.services.work.protection.adapters.secondary.source_control_branch_protection import (
+    SourceControlBranchProtection,
+)
+from naas_abi_core.services.work.protection.domain.service import LandingBranches
 from naas_abi_core.services.work.runs.adapters.secondary.board_rounds import BoardRounds
 from naas_abi_core.services.work.runs.adapters.secondary.catalog_run_workflows import (
     CatalogRunWorkflows,
@@ -126,6 +142,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.sources import (
     BoardTasks,
     CatalogProjects,
 )
+from naas_abi_core.services.work.runs.domain.closing import LOOK_AGAIN, SOON, Closing
 from naas_abi_core.services.work.runs.domain.landing import LandingService
 from naas_abi_core.services.work.runs.domain.places import StartQueue
 from naas_abi_core.services.work.runs.domain.providers import PROVIDERS as AGENTS
@@ -148,6 +165,7 @@ from naas_abi_core.services.work.runs.ports import (
     OfferedModels,
     RunRepository,
     Runs,
+    RunSandboxes,
     SecretScan,
 )
 from naas_abi_core.services.work.schedules.adapters.secondary.board_task_maker import (
@@ -245,6 +263,19 @@ class RefusingLandings:
 
 
 @dataclass(frozen=True)
+class ClosingBinding:
+    """How the sessions of finished runs close. `sandboxes`: the look into a sandbox (`EngineRunSandboxes`); None on an
+    engine with none. `member(organisation, workspace, person)`: whether the person has a role there (sync; it raises
+    when IAM can't tell); None where nobody can tell: no one is then found to have left. `soon`, `look_again`: as
+    `Closing`'s."""
+
+    sandboxes: RunSandboxes | None = None
+    member: Callable[[str, str, str], bool] | None = None
+    soon: Sequence[float] = SOON
+    look_again: timedelta = LOOK_AGAIN
+
+
+@dataclass(frozen=True)
 class LandingBinding:
     """How the workspaces' tasks land: forge only, on `source_control` (the engine's sync `SourceControlService`, or a
     stand-in with its methods). Each call runs with the `CallContext` of the work operation.
@@ -294,6 +325,10 @@ class WorkspaceWork:
     landings: LandingRepository | None = None
     # The operations of the agents of the workspace's runs on their own tasks (`WorkService.agent_task`).
     agent_ops: AgentTaskOps | None = None
+    # The branches where its tasks land, and their protection on the forge, with a `LandingBinding`.
+    branches: LandingBranches | None = None
+    # Closes the sessions of finished runs, and their sandboxes (`runs.domain.closing`).
+    closing: Closing | None = None
     _project_locks: dict[int, asyncio.Lock] = field(default_factory=dict)
     # The adapters that join this board to the coordinators, the waits and the Masters of its organisation, made at
     # their first use (`organisation_adapters.py`).
@@ -328,6 +363,8 @@ class WorkspaceWork:
             await self.pulls.stop()
         if self.landing is not None:
             await self.landing.stop_waiting()
+        if self.closing is not None:
+            self.closing.stop()
 
     async def sweep(self, now: datetime) -> int:
         """The sweep rules of the workspace's projects: what stopped writes left in the cards, bodies and
@@ -357,6 +394,16 @@ class WorkspaceWork:
                 )
         return live, complete
 
+    async def close_finished(self) -> None:
+        """The sessions of the runs whose task is settled close, in the background (`Closing.sweep`)."""
+        if self.closing is not None:
+            self.closing.sweep(await self.board.project_ids())
+
+    async def check_people(self) -> None:
+        """The runs of the people with no role left in the workspace (`Closing.check_people`)."""
+        if self.closing is not None:
+            await self.closing.check_people(await self.board.project_ids())
+
     async def settled(self) -> None:
         """Waits for the work the domains started in the background (tests, shutdown)."""
         for _ in range(
@@ -368,6 +415,10 @@ class WorkspaceWork:
                 await self.pulls.settled()
             if self.landing is not None:
                 await self.landing.settled()
+            if self.branches is not None:
+                await self.branches.settled()
+            if self.closing is not None:
+                await self.closing.settled()
 
 
 def compose(
@@ -384,6 +435,7 @@ def compose(
     heads: BranchHeads | None = None,
     places: StartQueue | None = None,
     acting: Acting | None = None,
+    closing: ClosingBinding | None = None,
 ) -> WorkspaceWork:
     """`sessions`: the agent sessions runs start (`AgentSessionRuns`, or `RefusingRuns` without the `agent_session`
     service).
@@ -393,7 +445,8 @@ def compose(
     `landing`: how tasks land (`source_control`); None: no task lands, and a final task archives. `heads`: the
     branches of the projects' repositories (`SourceControlBranchHeads`), for the head of each review round; None:
     rounds record no head. `places`: the queue of the starts that wait for a free place, one for every workspace of the
-    host. `acting`: whom each start is for (`CallActing`), so that one that waited acts for that person."""
+    host. `acting`: whom each start is for (`CallActing`), so that one that waited acts for that person. `closing`: what
+    closes the sessions of finished runs; None: no look into a sandbox, and no one is found to have left."""
     recipes = recipes or RecipeBinding()
     workflow_catalog: list[
         WorkflowCatalog
@@ -423,7 +476,7 @@ def compose(
         tasks,
         DocumentTaskNoteRepository(store),
         CatalogProjectDirectory(projects),
-        LandingArchiveRules(lambda: landed[0][0])
+        LandingArchiveRules(lambda: landed[0][0], run_repository)
         if landing is not None
         else InMemoryArchiveRules(),
         DocumentBoardSettings(store, workspace),
@@ -492,8 +545,16 @@ def compose(
     _follow(board, order, engine)
     landing_service: LandingService | None = None
     pull_requests: PullRequestService | None = None
+    branches: LandingBranches | None = None
     if landing is not None:
         source_control = landing.source_control
+        branches = LandingBranches(
+            DocumentLandingBranches(store, workspace),
+            SourceControlBranchProtection(source_control),
+            BoardProjectPlaces(projects, board),
+            clock,
+        )
+        _follow_branches(board, projects, branches)
         scan = (
             landing.scan(workspace, run_repository)
             if landing.scan is not None
@@ -541,6 +602,48 @@ def compose(
         )
         landed.append((landing_service, pull_requests, retarget))
         _follow_landing(board, order, engine, landing_service, pull_requests)
+    closing = closing or ClosingBinding()
+    member = closing.member
+
+    async def has_role(person: str) -> bool:
+        assert member is not None
+        return await asyncio.to_thread(member, organisation, workspace, person)
+
+    async def add_archive(task_id: int, name: str, data: bytes) -> str:
+        """The name of the file: of the one that is there already, when a take-over that did not end added it."""
+        digest = hashlib.sha256(data).hexdigest()
+        for file in await board.files(task_id):
+            if file.sha256 == digest and file.size == len(data):
+                return file.name
+        [added] = await board.add_files(
+            task_id,
+            [
+                FileUpload(
+                    name,
+                    "application/x-git-bundle"
+                    if name.endswith(".bundle")
+                    else "application/gzip",
+                    data,
+                )
+            ],
+        )
+        return added.name
+
+    closes = Closing(
+        engine,
+        board_tasks,
+        run_repository,
+        landings if landing is not None else None,
+        closing.sandboxes,
+        has_role if member is not None else None,
+        board.hand_over,
+        add_archive,
+        MAX_FILE_SIZE,
+        clock=clock,
+        soon=closing.soon,
+        look_again=closing.look_again,
+    )
+    _follow_closing(board, landing_service, closes)
     agent_ops = AgentTaskOps(
         board,
         RefusingLandings(),
@@ -566,7 +669,21 @@ def compose(
         pull_requests,
         landings,
         agent_ops,
+        branches,
+        closes,
     )
+
+
+def _follow_closing(
+    board: TaskBoard, landing: LandingService | None, closing: Closing
+) -> None:
+    """What settles a task: its move (into the column that lands, with nothing ever built), its landing or discard, its
+    archive, its delete. The first check of each reads what it became."""
+    board.on_move(lambda task, before: closing.task_settled(task.id))
+    board.on_archive(lambda task: closing.task_settled(task.id))
+    board.on_delete(lambda task: closing.task_settled(task.id))
+    if landing is not None:
+        landing.on_settled(closing.task_settled)
 
 
 def _follow(board: TaskBoard, order: TaskOrder, engine: RunService) -> None:
@@ -605,6 +722,22 @@ def _follow(board: TaskBoard, order: TaskOrder, engine: RunService) -> None:
     board.on_change(engine.board_changed)
     order.on_change(engine.board_changed)
     order.on_lift(lifted)
+
+
+def _follow_branches(
+    board: TaskBoard, projects: ProjectCatalog, branches: LandingBranches
+) -> None:
+    """The protection of the landing branches hears the projects and each branch a task chooses."""
+
+    def chosen(task: Task) -> None:
+        if (branch := branch_chosen(task)) is not None:
+            branches.lands_on(task.project_id, branch)
+
+    projects.on_change(branches.projects_changed)
+    board.on_create(chosen)
+    board.on_target(chosen)
+    board.on_landing_choice(chosen)
+    board.on_unarchive(chosen)
 
 
 def _follow_landing(

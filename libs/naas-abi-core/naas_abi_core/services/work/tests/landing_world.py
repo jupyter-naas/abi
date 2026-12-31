@@ -15,6 +15,7 @@ import dataclasses
 import re
 import threading
 import time
+import uuid
 from collections.abc import Callable, Collection, Iterator, Mapping
 from datetime import UTC, datetime
 from functools import partial
@@ -71,6 +72,9 @@ from naas_abi_core.services.iam.tests.iam_harness import NEXUS, IAMHarness, stat
 from naas_abi_core.services.secret.iam_catalog import CATALOG as SECRET_CATALOG
 from naas_abi_core.services.secret.Secret import Secret
 from naas_abi_core.services.secret.Secret_authorization_test import MemorySecrets
+from naas_abi_core.services.source_control.adapters.secondary.ForgejoAdapter import (
+    ForgejoAdapter,
+)
 from naas_abi_core.services.source_control.iam_catalog import CATALOG as SC_CATALOG
 from naas_abi_core.services.source_control.SourceControlPorts import (
     PROPOSAL_CLOSED,
@@ -117,6 +121,7 @@ from naas_abi_core.services.work.WorkPorts import (
     ProjectChanges,
     Run,
     SendBack,
+    TaskChanges,
     WorkInvalid,
 )
 from naas_abi_core.services.work.WorkService import WorkService, _usable_by
@@ -153,6 +158,13 @@ class Forge(Protocol):
 
     def file(self, repository: str, branch: str, path: str) -> str | None: ...
 
+    def mergers(self, repository: str, number: int) -> set[str]:
+        """Each account that a merged pull request shows as the one who merged it, its merge commit's author and
+        committer too."""
+
+    def own_account(self, repository: str) -> str:
+        """The account of the adapter on the repository's forge."""
+
     def clean(self, repository: str, branch: str) -> None:
         """No open pull request from `branch`, and no `branch` (what an earlier run left)."""
 
@@ -174,6 +186,14 @@ class InMemoryForge:
 
     def file(self, repository: str, branch: str, path: str) -> str | None:
         return self.world.file(repository, branch, path)
+
+    def mergers(self, repository: str, number: int) -> set[str]:
+        double, repo = self.world.double(repository)
+        merged = double._proposal(repo, number)["merge_sha"]
+        return {double._repo(repo)["graph"][merged]["commit"].author}
+
+    def own_account(self, repository: str) -> str:
+        return "in-memory"
 
     def clean(self, repository: str, branch: str) -> None:
         return None
@@ -211,6 +231,21 @@ class LiveForge:
             return adapter.get_file(repo_id=repo, path=path, ref=branch).text
         except (RepoNotFoundError, BranchNotFoundError):
             return None
+
+    def mergers(self, repository: str, number: int) -> set[str]:
+        adapter, repo = self._on(repository)
+        assert isinstance(adapter, ForgejoAdapter), "only read on Forgejo"
+        pull = adapter._request("GET", f"/repos/{repo}/pulls/{number}")
+        commit = adapter._request(
+            "GET", f"/repos/{repo}/git/commits/{pull['merge_commit_sha']}"
+        )["commit"]
+        names = (commit["author"]["name"], commit["committer"]["name"])
+        return {pull["merged_by"]["login"], *names}
+
+    def own_account(self, repository: str) -> str:
+        adapter, _ = self._on(repository)
+        assert isinstance(adapter, ForgejoAdapter), "only read on Forgejo"
+        return adapter._own_login()
 
     def clean(self, repository: str, branch: str) -> None:
         adapter, repo = self._on(repository)
@@ -599,7 +634,7 @@ def landing_world(
         iam._register_catalog(catalog)
     h = IAMHarness(iam)
     workspace = h.register(WS)
-    people = {"ada": h.user("ada")}
+    people = {"ada": h.user("ada", email="ada@example.com", display_name="Ada Byron")}
     h.attach("builtin.admin", people["ada"].id, workspace)
     uses_the_features(h, people["ada"].id, workspace)
     sc.set_services(IEngine.Services(iam=iam))
@@ -681,6 +716,7 @@ def landing_world(
     work.set_services(
         IEngine.Services(iam=iam, source_control=sc, agent_session=agent, **services)
     )
+    sc.set_services(IEngine.Services(iam=iam, work=work))
     AgentSessionRunEvents(bus).follow(host.session_reported, freed=host.place_free)
     host.start()  # with its own short sweep (`Times.sweep_every`), which tries a missed stop again
     wait_for(lambda: host.serving, what="the work lease")
@@ -961,6 +997,58 @@ def lands_after_a_review_round(world: World, repository: str) -> None:
             "the branch's delete",
         )
         assert world.stage(task_id) == "done"
+    finally:
+        world.forge.clean(repository, branch)
+
+
+def the_forge_shows_who_opened_and_who_merged_it(
+    world: World, repository: str, forge_user: bool
+) -> None:
+    """The pull request opened at QA is ada's on the forge, when it has user accounts and she has one (`forge_user`).
+    Else the forge's own account opens it, and the text names her, also once the text followed a change of the task.
+    The forge's own account merges it for her in each case: the project's branch is protected, so that nobody else
+    merges there. The task's history names her."""
+    username = f"ada-{uuid.uuid4().hex[:10]}"
+    if forge_user:
+        with world.h.as_(actor="api", on_behalf_of=world.people["ada"]):
+            world.sc.ensure_user(email=f"{username}@example.com", username=username)
+    hers = forge_user and ":" not in repository  # only the default forge has users
+    ends = "" if hers else "\n\nOpened for Ada Byron."
+    project_id = project_on(world, repository)
+    task_id, branch, _ = built(world, project_id, repository)
+    try:
+        number = in_qa(world, task_id)
+        opened = world.forge.proposal(repository, number)
+        assert (opened.author == username) is hers
+        assert opened.body == f"Task #{task_id}{ends}"
+
+        # Back in QA, its text is the task's as it is then.
+        with world.as_ada():
+            world.work.update_task(task_id, TaskChanges(description="Check it."))
+        world.move(task_id, "review")
+        assert in_qa(world, task_id) == number
+        updated = world.wait(
+            lambda: (
+                found
+                if (found := world.forge.proposal(repository, number)).body
+                != opened.body
+                else None
+            ),
+            "the pull request's new text",
+        )
+        assert updated.body == f"Check it.\n\nTask #{task_id}{ends}"
+        assert updated.author == opened.author
+
+        world.move(task_id, "done")
+        assert ended(world, task_id, "landed").pull_number == number
+        assert world.forge.proposal(repository, number).state == "merged"
+        if ":" not in repository:
+            own = world.forge.own_account(repository)
+            assert world.forge.mergers(repository, number) == {own}
+        with world.as_ada():
+            history = world.work.get_task(task_id).history
+        [to_done] = [event for event in history if event.target == "done"]
+        assert to_done.by_id == world.people["ada"].id
     finally:
         world.forge.clean(repository, branch)
 

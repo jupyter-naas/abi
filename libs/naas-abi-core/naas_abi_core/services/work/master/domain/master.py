@@ -32,11 +32,13 @@ from typing import Any
 from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.approvers import (
     LACKS,
+    LAND,
     Approvers,
     RequestApprovers,
     approve_right,
     approvers_of,
     lacking,
+    right_named,
 )
 from naas_abi_core.services.work.master.domain.agent import MasterAgent
 from naas_abi_core.services.work.master.domain.fitting import encoded_size, fit_text
@@ -505,21 +507,64 @@ class Master:
     async def _rights(self, request: MasterRequest) -> tuple[str, ...]:
         """The rights the write needs, as its person's own call would: its step (`api:<METHOD> <path>`,
         `git:<command>`), and `approve:<column>` for a move, a run start or a create that approves a stage. A gate
-        that can't be read now counts as one: the approvers settle it, and the write's own call checks it again."""
+        that can't be read now counts as one: the approvers settle it, and the write's own call checks it again.
+
+        A move, an approval or a run start that lands the task needs the right to land (`land`) in place of the
+        approval."""
         step = _step(request)
         match request.action:
             case ApiAction(method, path, body) if (
                 self._gates is not None and method.upper() == "POST"
             ):
+                landing = await self._landing(self._gates, path, body)
+                if landing is not None:
+                    if _ending(path) == "approve":
+                        step = f"move:{landing}"  # not `work:ApproveStage`
+                    gate = await self._stage_gate(self._gates, path, {"stage": landing})
+                    beside = () if gate is None else (approve_right(gate),)
+                    return (step, *beside, LAND)
                 gate = await self._stage_gate(self._gates, path, body)
                 if gate is not None:
                     return (step, approve_right(gate))
         return (step,)
 
     @staticmethod
+    async def _landing(gates: StageGates, path: str, body: Any) -> str | None:
+        """The column a POST moves a task to when that lands it: by a move, an approval, or a run start. None else, and
+        when it can't be read now: the write then needs the approval, which an administrator holds."""
+        body = body if isinstance(body, dict) else {}
+        named = _tasks_named(path, refuse=False)
+        ending = _ending(path)
+        if not named or ending not in ("move", "approve", "runs"):
+            return None
+        stage = body.get("stage") or body.get("column")
+        target = None if stage is None else str(stage)
+        try:
+            if ending == "runs":
+                agent = body.get("agent")
+                if agent is None:
+                    return None
+                return await gates.lands(named[0], agent=str(agent))
+            if ending == "approve":
+                target = await gates.approval(named[0], target)
+            if target is not None:
+                return await gates.lands(named[0], stage=target)
+        except asyncio.CancelledError:
+            raise
+        except (
+            Exception
+        ):  # one request's landing never fails another's list or approval
+            log.warning(
+                "Whether a Master's write to %s lands a task can't be read",
+                route_of(path),
+                exc_info=True,
+            )
+        return None
+
+    @staticmethod
     async def _stage_gate(gates: StageGates, path: str, body: Any) -> str | None:
-        """The column a POST approves, read as the API reads its body (`str(...)`): a move (`stage` or `column`), a run
-        start (`agent`), a create on a project (`stage`, in the workflow `workflow_id` names, else the project's). None
+        """The column a POST approves, read as the API reads its body (`str(...)`): a move (`stage` or `column`), an
+        approval of a named `stage`, a run start (`agent`), a create on a project (`stage`, in the workflow `workflow_id` names, else the project's). None
         when it approves none."""
         body = body if isinstance(body, dict) else {}
         stage = body.get("stage") or body.get("column")  # as the API's move reads it
@@ -527,7 +572,7 @@ class Master:
         route = route_of(path)
         created = PROJECT_TASKS.fullmatch(route)
         named = _tasks_named(path, refuse=False)
-        ending = route.rsplit("/", 1)[-1]
+        ending = _ending(path)
         try:
             if created is not None and stage is not None:
                 workflow = body.get("workflow_id")
@@ -536,7 +581,7 @@ class Master:
                     str(stage),
                     None if workflow is None else int(workflow),
                 )
-            if named and ending == "move" and stage is not None:
+            if named and ending in ("move", "approve") and stage is not None:
                 return await gates.gate(named[0], stage=str(stage))
             if named and ending == "runs" and agent is not None:
                 return await gates.gate(named[0], agent=str(agent))
@@ -564,7 +609,9 @@ class Master:
             _task_of_write(request),
         )
         return (
-            None if right is None else LACKS.format(who=by.name or by.id, right=right)
+            None
+            if right is None
+            else LACKS.format(who=by.name or by.id, right=right_named(right))
         )
 
     async def project_of(self, request: MasterRequest) -> int | None:
@@ -935,6 +982,11 @@ def _step(request: MasterRequest) -> str:
         case GitAction(_, argv):
             return f"git:{argv[0] if argv else ''}"
     return request.kind.value
+
+
+def _ending(path: str) -> str:
+    """The last segment of the route an API path reaches: `move`, `approve`, `land`."""
+    return route_of(path).rsplit("/", 1)[-1]
 
 
 def _task_of_write(request: MasterRequest) -> int | None:

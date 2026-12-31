@@ -27,6 +27,7 @@ from naas_abi_core.engine.call_context import (
     as_service_account,
 )
 from naas_abi_core.services.iam.names import resource_name
+from naas_abi_core.services.work.approvers import LANDING_ROUTES
 from naas_abi_core.services.work.coordinators.domain.models import (
     CoordinatorKey,
     Recipe,
@@ -136,23 +137,25 @@ class OfferMasterModels:
         return provider_label(provider)
 
 
-# The right each step of a request needs, on the project's tasks.
+LAND = "work:LandTask"
+# The right each step of a request needs, on the project's tasks. A step that needs `LAND` needs the right to merge into
+# the repository the task lands in too (`IamRequestApprovers.may`).
 STEP_ACTIONS = {
-    "land": "work:LandTask",
+    "land": LAND,
     "move": "work:MoveTask",
     "lift-hold": "work:StartRun",
     # Landing on or off decides whether the task lands, and off keeps a failed landing's work: a person's own choice of
     # it is a landing's (no direct operation turns it, and a discard needs `work:LandTask`).
-    "landing": "work:LandTask",
-    "git": "work:LandTask",
+    "landing": LAND,
+    "git": LAND,
     "approve": "work:ApproveStage",  # `approve:<column>`: a move over a gate (`approvers.APPROVE`)
 }
 API_ACTIONS = (
     # A Master's call of the work API, by its route, from the most precise.
+    *(("POST", route, LAND) for route in LANDING_ROUTES),
     ("POST", "/notes", "work:AddNote"),
     ("POST", "/move", "work:MoveTask"),
     ("POST", "/approve", "work:ApproveStage"),
-    ("POST", "/land", "work:LandTask"),
     ("POST", "/archive", "work:ArchiveTask"),
     ("POST", "/unarchive", "work:ArchiveTask"),
     ("POST", "/links", "work:LinkTasks"),
@@ -216,7 +219,12 @@ class IamActionRights:
 class IamRequestApprovers:
     """`approvers.RequestApprovers` on IAM. `project_container(project_id)`: the project's container, None for one IAM
     does not know. `organisation_container`: the organisation's. `members(containers)`: the members of those
-    containers, each by the id calls name them by (read as the engine). All sync: read in a worker thread."""
+    containers, each by the id calls name them by (read as the engine). All sync: read in a worker thread.
+
+    The right to merge is the right to land: a step that lands needs `work:LandTask`, and `source_control:Merge` where
+    the task lands. `lands_in(project_id, task_id)`: that repository and the task's pull request there (awaited; no
+    repository: `work:ApproveStage` decides, as for the person's own land). `merge_resource(repository, number)`: what
+    that merge is checked on."""
 
     def __init__(
         self,
@@ -226,6 +234,11 @@ class IamRequestApprovers:
         members: Callable[[Sequence[str]], set[str]],
         workspace_containers: Callable[[int | None], list[str]],
         service_accounts: frozenset[str] = frozenset(),
+        *,
+        lands_in: Callable[
+            [int | None, int | None], Awaitable[tuple[str | None, int | None]]
+        ],
+        merge_resource: Callable[[str, int | None], str],
     ) -> None:
         self._authorizer = authorizer
         self._project_container = project_container
@@ -233,6 +246,8 @@ class IamRequestApprovers:
         self._members = members
         self._workspace_containers = workspace_containers
         self._service_accounts = service_accounts
+        self._lands_in = lands_in
+        self._merge_resource = merge_resource
 
     def _allowed(self, person: str, action: str, resource: str) -> bool:
         context = CallContext(principal=owner_principal(person, self._service_accounts))
@@ -260,12 +275,47 @@ class IamRequestApprovers:
         action = step_action(step)
         if action is None:
             return True
+        # A read that fails raises: it decides nothing.
+        lands = await self._lands_in(project_id, task_id) if action == LAND else None
 
         def check() -> bool:
             resource = self._task_resource(project_id, task_id)
-            return resource is not None and self._allowed(person, action, resource)
+            return resource is not None and self._holds(person, action, resource, lands)
 
         return await asyncio.to_thread(check)
+
+    def _holds(
+        self,
+        person: str,
+        action: str,
+        resource: str,
+        lands: tuple[str | None, int | None] | None,
+    ) -> bool:
+        """Whether they hold `action` on the task; for a landing (`lands`: where), the right to merge there too."""
+        if not self._allowed(person, action, resource):
+            return False
+        if action != LAND or lands is None:
+            return True
+        repository, number = lands
+        if repository is None:
+            return self._allowed(person, "work:ApproveStage", resource)
+        return self._allowed(
+            person, "source_control:Merge", self._merge_resource(repository, number)
+        )
+
+    def _candidates(self, project_id: int | None) -> set[str]:
+        """The members of the project, of its workspace and of the organisation."""
+        containers = [
+            c
+            for c in (
+                self._project_container(project_id) if project_id is not None else None,
+                *self._workspace_containers(project_id),
+                self._organisation_container(),
+            )
+            if c is not None
+        ]
+        with as_service_account("engine"):
+            return self._members(containers)
 
     async def holders(self, project_id: int | None) -> frozenset[str]:
         def read() -> frozenset[str]:
@@ -278,21 +328,31 @@ class IamRequestApprovers:
                 resource = None
             if resource is None:
                 return frozenset()
-            containers = [
-                c
-                for c in (
-                    resource if project_id is not None else None,
-                    *self._workspace_containers(project_id),
-                    organisation,
-                )
-                if c is not None
-            ]
-            with as_service_account("engine"):
-                candidates = self._members(containers)
             return frozenset(
                 person
-                for person in candidates
+                for person in self._candidates(project_id)
                 if self._allowed(person, "work:ApproveRequest", resource)
+            )
+
+        return await asyncio.to_thread(read)
+
+    async def able(
+        self, project_id: int, steps: Iterable[str], task_id: int
+    ) -> frozenset[str]:
+        actions = [a for a in map(step_action, steps) if a is not None]
+        lands = await self._lands_in(project_id, task_id) if LAND in actions else None
+
+        def read() -> frozenset[str]:
+            resource = self._task_resource(project_id, task_id)
+            if resource is None:
+                return frozenset()
+            return frozenset(
+                person
+                for person in self._candidates(project_id)
+                if all(
+                    self._holds(person, action, resource, lands)
+                    for action in ("work:GetTask", *actions)
+                )
             )
 
         return await asyncio.to_thread(read)

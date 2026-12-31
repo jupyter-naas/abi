@@ -12,8 +12,9 @@
 
 .work-projects-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-4);
+  gap: var(--space-2) var(--space-4);
   min-height: 48px;
   padding: var(--space-2) var(--space-3);
 }
@@ -73,13 +74,16 @@
   color: var(--foreground-hex);
 }
 
+.work-projects-unprotected {
+  flex-basis: 100%;
+}
+
 .work-projects-dialog-notice {
   margin-top: var(--space-3);
 }
 
 @media (max-width: 767px) {
   .work-projects-row {
-    flex-wrap: wrap;
     gap: var(--space-2);
   }
 

@@ -6562,13 +6562,21 @@
         "agentNote": "Son agent {agent} l’accompagne, utilisé dès que Agents est au moins en Lecture.",
         "names": {
           "agents": "Agents",
-          "skills": "Compétences"
+          "skills": "Compétences",
+          "agent_session_logins": "Connexions personnelles"
         },
         "columns": {
           "feature": "Fonctionnalité",
           "access": "Accès",
+          "who": "Qui y a accès",
           "key": "Clé",
           "offeredHere": "Proposée ici"
+        },
+        "who": {
+          "admin": "Administrateurs de l’espace de travail",
+          "member": "Membres",
+          "viewer": "Lecteurs",
+          "external_viewer": "Lecteurs externes"
         },
         "search": {
           "notOffered": "non proposée",
@@ -6577,8 +6585,8 @@
         "choices": {
           "offer": {
             "everyone": {
-              "label": "Tout le monde",
-              "hint": "Proposée par l’espace de travail : tout le monde y a accès, nouveaux venus compris."
+              "label": "Proposée",
+              "hint": "Proposée par l’espace de travail : à chaque personne dont le niveau la comprend, nouveaux venus compris."
             },
             "nobody": {
               "label": "Personne",
@@ -11329,7 +11337,7 @@
       "offerItem": "Offrir {label}",
       "aria": "Offre de l’espace de travail",
       "title": "Ce qu’offre cet espace de travail",
-      "intro": "Toute personne de {who} accède à ce qui est activé ici ; son niveau (Lecteur, Membre, Administrateur de l’espace de travail) décide de ce qu’elle peut en faire. C’est aussi le plafond de l’espace de travail : rien de ce qui est donné ici ne va au-delà. Un module ajouté à la plateforme n’est offert nulle part tant qu’il n’est pas activé ici.",
+      "intro": "Ce qui est activé ici est proposé dans {who}. Le niveau de chaque personne (Lecteur, Membre, Administrateur de l’espace de travail) décide des fonctionnalités qu’elle obtient et de ce qu’elle peut faire du reste. C’est aussi le plafond de l’espace de travail : rien de ce qui est donné ici ne va au-delà. Un module ajouté à la plateforme n’est offert nulle part tant qu’il n’est pas activé ici.",
       "readOnly": "Lecture seule : IAM ne vous permet pas de modifier {name}.",
       "noPolicy": "Cet espace de travail n’a pas encore de permission d’accès.",
       "features": {
@@ -12029,7 +12037,7 @@
         "title": "Détenue par",
         "description": "Qui la détient, à chaque niveau que vous pouvez lister.",
         "region": "Qui la détient",
-        "bound": "Tous les membres de {name} ont accès à ce qui est proposé ici : c’est l’offre de l’espace de travail, modifiée dans ses paramètres (Fonctionnalités, Fichiers, Agents, Applications, Workflows, Modèles, Recherche, Graphes, Cartes, Ontologies). Lecture seule.",
+        "bound": "Voici ce que propose {name}. Le niveau de chaque personne décide des fonctionnalités qu’elle obtient. L’offre se modifie dans les paramètres de l’espace de travail (Fonctionnalités, Fichiers, Agents, Applications, Workflows, Modèles, Recherche, Graphes, Cartes, Ontologies). Lecture seule.",
         "none": "Attachée nulle part que vous puissiez lister.",
         "columns": {
           "scopeHint": "Où elle s’applique"
@@ -13248,6 +13256,7 @@
       "mayNotMove": "Vous ne pouvez pas déplacer #{id}",
       "notMoved": "#{id} n’a pas été déplacée",
       "approvesStage": "Un déplacement vers {label} approuve une étape : vous ne pouvez pas l’approuver.",
+      "landsTask": "Un déplacement vers {label} intègre la tâche : vous n’avez pas le droit de fusionner dans son dépôt. Un administrateur peut vous le donner.",
       "notTaken": "Cette colonne ne l’accepte pas",
       "notArchived": "#{id} n’a pas été archivée",
       "notFinal": "#{id} n’est pas dans une colonne finale",
@@ -13331,7 +13340,8 @@
       "made": "Projet créé",
       "renamed": "Projet renommé",
       "renameTitle": "Renommer le projet",
-      "make": "Créer le projet"
+      "make": "Créer le projet",
+      "unprotectedRetry": "La plateforme réessaie toutes les quelques minutes."
     },
     "workflows": {
       "next": "Workflow suivant",
@@ -13708,10 +13718,10 @@
       "notUnarchived": "La tâche n’a pas été remise",
       "notArchived": "La tâche n’a pas été archivée",
       "archiveTitle": "Archiver #{id} ?",
+      "checkingArchive": "Vérification du bac à sable…",
       "delete": "Supprimer la tâche",
       "deleteTitle": "Supprimer #{id} ?",
-      "deleteDetail": "La tâche, ses notes, ses fichiers et son historique disparaissent définitivement. Ses sessions d’agents restent.",
-      "deleteAll": "La tâche, ses notes, ses fichiers et son historique disparaissent définitivement.",
+      "deleteDetail": "La tâche, ses notes, ses fichiers et son historique disparaissent définitivement. Ses sessions d’agents sont fermées, et leurs bacs à sable sont supprimés.",
       "taskNumber": "Tâche #{id}",
       "where": "Où en est cette tâche",
       "previousKey": "Tâche précédente ([)",
@@ -14000,9 +14010,38 @@
       "base": "Vers",
       "opensAt": "S’ouvre à {column}"
     },
+    "kept": {
+      "only_copy": "Le bac à sable de cette tâche est conservé : il n’a pas de copie d’un dépôt, donc son travail n’est nulle part ailleurs. Il part quand la tâche est archivée ou supprimée.",
+      "nothingToLand": "Le bac à sable part quand la tâche est archivée ou supprimée.",
+      "unpushed": "Le bac à sable de cette tâche est conservé : il contient du travail qui n’est pas sur la forge. Il part quand la tâche est archivée ou supprimée.",
+      "unread": "Le bac à sable de cette tâche est conservé : impossible de vérifier s’il contient du travail qui n’est pas sur la forge. La vérification sera refaite.",
+      "landing": "Le bac à sable de cette tâche est conservé jusqu’à la fin de son intégration.",
+      "failed": "Le bac à sable de cette tâche est conservé : son intégration a échoué. Il part quand le travail est intégré ou abandonné, ou quand la tâche est archivée ou supprimée.",
+      "conflict": "Le bac à sable de cette tâche est conservé : son intégration est en conflit. Il part quand le travail est intégré ou abandonné, ou quand la tâche est archivée ou supprimée.",
+      "not_landed": "Le bac à sable de cette tâche est conservé : son travail n’est pas intégré. Il part quand le travail est intégré ou abandonné, ou quand la tâche est archivée ou supprimée.",
+      "in_work": "Le bac à sable de cette tâche est conservé : la tâche n’est pas terminée. Il part quand le travail est intégré ou abandonné, ou quand la tâche est archivée ou supprimée.",
+      "other": "Le bac à sable de cette tâche est conservé jusqu’à ce que le sort de son travail soit réglé.",
+      "left": "La personne dont l’agent y travaillait n’a plus de rôle dans cet espace de travail. L’agent est arrêté, et ses clés et ses connexions sont retirées.",
+      "leftTitle": "Le travail de cette tâche attend un administrateur",
+      "adminCan": "Un administrateur de l’espace de travail peut reprendre le travail.",
+      "takeOver": "Reprendre le travail",
+      "taking": "La reprise du travail est en cours…",
+      "refused": "Le travail n’a pas été repris : {reason}",
+      "confirm": {
+        "title": "Reprendre le travail de #{id} ?",
+        "detail": "Le travail du bac à sable est enregistré à votre nom : sur la branche de la tâche, ou dans les fichiers de la tâche s’il ne peut pas aller sur la branche. La tâche devient la vôtre. L’ancien bac à sable part quand tout son travail est enregistré.\nVous n’obtenez ni la conversation ni les connexions de la personne qui est partie."
+      },
+      "took": "Vous avez repris le travail",
+      "takingLong": "La reprise du travail est encore en cours. Cette page indique quand elle se termine.",
+      "onBranch": "Il est sur la branche {branch}. La prochaine exécution part de là.",
+      "inFile": "Il est dans les fichiers de la tâche : {file}.",
+      "allThere": "La forge a déjà tout son dernier commit : il n’y avait rien à enregistrer.",
+      "stays": "Seul l’ancien bac à sable contient encore : {rest}. Ce bac à sable est conservé."
+    },
     "onlyCopy": {
       "checking": "Vérification : la seule copie de son travail part-elle aussi…",
       "own": "Rien de cette tâche n’a été intégré, car le projet n’indiquait aucun dépôt. La seule copie de son travail, dans son bac à sable et ses fichiers, part aussi.",
+      "unpushed": "Un bac à sable de cette tâche contient du travail qui n’est pas sur la forge : des commits non poussés ou des fichiers non validés. Ce travail part aussi. Vous ne pourrez pas le récupérer.",
       "subtasks": "{count, plural, one {La seule copie du travail de # sous-tâche part aussi.} other {La seule copie du travail de # sous-tâches part aussi.}}",
       "unread": "Impossible de vérifier si la seule copie de son travail part aussi. Regardez d’abord la tâche."
     },
@@ -14224,6 +14263,7 @@
     "move": {
       "mayNot": "Vous ne pouvez pas déplacer cette tâche.",
       "approves": "Ce déplacement approuve une étape : vous ne pouvez pas l’approuver.",
+      "lands": "Ce déplacement intègre la tâche : vous n’avez pas le droit de fusionner dans son dépôt. Un administrateur peut vous le donner.",
       "title": "Déplacer #{id} vers…",
       "here": "Ici"
     },

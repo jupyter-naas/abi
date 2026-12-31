@@ -384,6 +384,48 @@ class PlaceWait:
     caller: Caller | None = None
 
 
+class Kept(StrEnum):
+    """Why the sandbox of a run stays once its task is finished, or once its person left."""
+
+    ONLY_COPY = "only_copy"  # it has no clone: the work is nowhere else
+    UNPUSHED = "unpushed"  # it holds work that is not on the forge
+    UNREAD = "unread"  # it could not be looked into yet: it is tried again
+    LANDING = "landing"
+    FAILED = "failed"
+    CONFLICT = "conflict"
+    NOT_LANDED = "not_landed"
+    IN_WORK = "in_work"  # its task is not finished
+
+
+@dataclass(frozen=True)
+class Look:
+    """What a look into a run's sandbox found. `work`: what is not on the forge, in a few words each; empty when all
+    of it is, or when there is no sandbox any more. `clone`: False when no clone of a repository is there."""
+
+    work: tuple[str, ...] = ()
+    clone: bool = True
+
+
+@dataclass(frozen=True)
+class Taker:
+    """The workspace admin who takes a run's work over: their principal id, and how their commit names them."""
+
+    person: str
+    name: str
+    email: str
+
+
+@dataclass(frozen=True)
+class Taken:
+    """What a take-over saved. `commit` on the task's branch, or the bytes of an `archive`: of the work folder, or of a
+    clone. Neither: the forge has all of it already.
+    `left`: what of the sandbox it could not save, in a few words each: the sandbox then stays."""
+
+    commit: str | None = None
+    archive: bytes | None = None
+    left: tuple[str, ...] = ()
+
+
 @dataclass(frozen=True)
 class Run:
     """One agent session on a task, by one agent of the task's workflow, for its column. Live, or kept as history once
@@ -448,6 +490,22 @@ class Run:
     # as `secret_keys` does: what the start would do from just before the start call, then what it did, and False once it
     # is refused. None: no start call was made, or a run stored before the field (`builds.cloned` reads it).
     cloned: bool | None = None
+    # Its agent session is closed for good, its sandbox with it, since then: it never resumes, and the next run of its
+    # agent starts a new session (`domain.closing`). None: it is not, or a linked run, whose session is its person's.
+    closed_at: datetime | None = None
+    # What the last look into its sandbox found, once its task has nothing to land (`Kept.UNPUSHED`, `Kept.UNREAD`);
+    # None: not looked at.
+    kept: Kept | None = None
+    # Since when its person has no role left in the workspace: its agent is stopped and never starts again for them.
+    # `stripped`: its sandbox holds none of their keys, logins and git tokens any more. A person who comes back clears
+    # both.
+    left_at: datetime | None = None
+    stripped: bool = False
+    # Where a workspace admin saved the work of its sandbox when they took it over (a commit, or the name of a file of
+    # the task): nothing of it is only there any more.
+    saved: str | None = None
+    # Why the last take-over of its work did not end, once its caller waited no more: the task page says it.
+    not_taken: str | None = None
     version: int = field(
         default=0, compare=False
     )  # the stored version it was read at; 0: never saved
@@ -455,6 +513,15 @@ class Run:
     @property
     def live(self) -> bool:
         return self.status.live
+
+    @property
+    def closes(self) -> bool:
+        """Whether it has an agent session that the work service started, and that is not closed yet."""
+        return (
+            self.origin is Origin.STARTED
+            and self.session_id is not None
+            and self.closed_at is None
+        )
 
     @property
     def shown(self) -> RunStatus:
@@ -1580,6 +1647,20 @@ class SessionFailure:
     def lasting(self) -> bool:
         """A retry cannot clear it: only a change does."""
         return self.code in LASTING_FAILURES
+
+
+class SandboxUnread(RunError):
+    """A run's sandbox could not be looked into, or a credential of it could not be taken away: nothing is known, and
+    nothing is decided. The next check tries again."""
+
+
+class TakeOverRefused(RunError, ValueError):
+    """A run's work can't be taken over now: the message says why. Its sandbox stays as it is."""
+
+
+class PushUnsafe(RunError):
+    """A run's work can't be pushed from its sandbox: programs of its person could run beside the credential of the
+    push. Nothing was done: its files can still be saved."""
 
 
 class SessionUnavailable(SessionFailed):
