@@ -498,8 +498,8 @@ class ISourceControlAdapter(ABC):
     @contextmanager
     def name_held(self, user: ForgeUser) -> Iterator[str]:
         """The username that ``user`` has now. Until the end, this adapter gives the
-        account no other one: what is done by the name is done to this account. In
-        process only."""
+        account no other one: what is done by the name is done to this account. An
+        error when the account is not there any more. In process only."""
         yield user.username
 
     @abstractmethod

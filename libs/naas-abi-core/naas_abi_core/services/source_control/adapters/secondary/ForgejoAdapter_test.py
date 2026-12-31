@@ -1438,8 +1438,9 @@ class FakeNames:
     def request(self, method, url, headers=None, json=None, timeout=None):
         path = url.split("/api/v1", 1)[1]
         account = {"id": 4, "login": self.login, "login_name": "p-1"}
-        if path == "/users/search?uid=4":
-            return FakeResponse(200, {"data": [account]})
+        if path.startswith("/users/search?uid="):
+            found = [account] if path.endswith("=4") else []
+            return FakeResponse(200, {"data": found})
         if path.startswith("/admin/users?"):
             return FakeResponse(200, [account])
         if path == f"/admin/users/{self.login}/rename":
@@ -1468,6 +1469,14 @@ def test_no_rename_comes_between_the_name_and_what_is_done_with_it() -> None:
     assert forge.login == "alice2"
     with adapter.name_held(seen) as name:
         assert name == "alice2"
+
+
+def test_an_account_that_is_gone_has_no_name_to_act_on() -> None:
+    """Another account can have its old name now."""
+    adapter = _adapter(FakeNames())  # type: ignore[arg-type]
+    gone = ForgeUser("alice", external_id="p-1", id="5")
+    with pytest.raises(SourceControlError), adapter.name_held(gone):
+        pass
 
 
 # -- update_proposal: PATCH /repos/{owner}/{repo}/pulls/{number} --------------------

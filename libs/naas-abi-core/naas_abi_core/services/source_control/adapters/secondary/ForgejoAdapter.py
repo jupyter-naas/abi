@@ -472,12 +472,15 @@ class ForgejoAdapter(ISourceControlAdapter):
             if user.id:
                 found = self._request("GET", f"/users/search?uid={int(user.id)}")
                 accounts = found.get("data") if isinstance(found, dict) else None
-                if not isinstance(accounts, list):
-                    raise SourceControlError("Forgejo did not answer with its users")
-                # None: the account was deleted. Its old name then has no access.
-                for account in accounts:
-                    if str(account.get("id")) == user.id:
-                        name = str(account.get("login") or name)
+                names = [
+                    str(account.get("login") or "")
+                    for account in accounts or []
+                    if str(account.get("id")) == user.id
+                ]
+                if len(names) != 1 or not names[0]:
+                    # Deleted, perhaps: another account can have its name now.
+                    raise SourceControlError(f"Forgejo did not name the user {user.id}")
+                name = names[0]
             yield name
 
     def _user(self, username: str) -> dict | None:
