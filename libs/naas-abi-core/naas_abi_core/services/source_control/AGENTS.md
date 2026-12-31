@@ -473,7 +473,8 @@ tokens that ABI minted:
   ended. The repository gets the name `<name>-<number>`; its collaborators, keys,
   webhooks, mirrors, and the secrets and variables of its Actions are deleted, its open
   proposals are closed, its Actions are off, and a pull mirror does not fetch its source
-  by itself any more. It is private then, and not archived. Its content stays. Until all that is
+  by itself any more. It is not archived then, and private; the fork of a public
+  repository stays public (see the limits). Its content stays. Until all that is
   done its name ends with `-<number>-taking`: the next pass finishes it, also of an
   engine that started again (its record then names no person). One that IAM places in a
   container is only reported (a warning in the log): other people use it by its name, so
@@ -581,8 +582,25 @@ the Actions of such a repository on again. The owner can take the mark `-taking`
 until the repository moves, and the next call puts it on again: when the engine stops
 between the two, no pass finishes that take. A server that has proposals turned off for
 all (`DISABLED_REPO_UNITS`) hides the open ones and does not close them, and they still
-receive commits: there, the take of a fork is a failure of each pass. Turn proposals on
-until the next sweep. The last member of the forge's own team of
+receive commits: there, the take of each repository that ever had a proposal, a fork or
+not, is a failure of each pass. Turn proposals on until the next sweep. Forgejo keeps
+the fork of a public repository public and answers 200 to the change: the take ends,
+with a warning in the log, and everybody can still read what it has.
+
+**A transfer that waits** (Forgejo permits no other one meanwhile) is refused first, as
+its recipient. The recipient gets `read` for that, which ends with the close. An account
+that is not active is active for a moment, with its sign-in off, so nobody can use it;
+when the way back fails, its sign-in stays off and the log says so. A recipient that the
+owner blocked is not blocked for a moment. For an organization, the forge's own account
+is one of its owners for a moment; the organization stays in the list of collaborators,
+because Forgejo cannot remove it, and opens nothing to its members. When the recipient
+was deleted, Forgejo has no call to end the transfer: the person stays the owner, and
+each pass is a failure. The proposals that bring commits from another repository are
+deleted then (as for each take that the forge refuses), so nothing new arrives, and the
+owner cannot make one again. An administrator deletes that repository on the forge.
+
+The tokens of a forge user that ABI made and that is not active cannot be read: each
+sweep of the tokens says so. They open nothing while the account is not active. The last member of the forge's own team of
 owners stays in it. The sweep does
 not know who made a deploy key, a webhook or a mirror of a repository that it does not
 take: a person whom somebody made its administrator by hand can leave one. Look at them

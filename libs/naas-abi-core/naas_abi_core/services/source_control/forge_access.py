@@ -395,18 +395,15 @@ class ForgeAccess:
         owners = {r.user.id: r for r in rights if r.user.id}
         done: set[str] = set()
         for repo in listed:
-            # A take that moved nothing: what IAM says now decides, from the start.
-            begun = self._taking.get(repo.id)
-            if begun is not None and begun[0].owner_id == repo.owner_id:
-                del self._taking[repo.id]
-        for repo in listed:
             person = owners.get(repo.owner_id) if repo.owner_id else None
             repo_id = full_repo_id(repo)
             if person is None:
                 continue
             if repo_id in person.access:
+                self._forget_take(repo, report)
                 continue
             if repo_id in person.possible:
+                self._forget_take(repo, report)
                 report.undecided.append(f"{person.user.username} on {repo_id}")
                 continue
             try:
@@ -417,6 +414,7 @@ class ForgeAccess:
                 )
                 continue
             if placed:
+                self._forget_take(repo, report)
                 if full:  # once for each sweep, not for each change of IAM
                     report.owned.append(f"{person.user.username} owns {repo_id}")
                 continue
@@ -433,6 +431,11 @@ class ForgeAccess:
                 done.add(repo_id)
         self._finish_takes(listed, report)
         return done
+
+    def _forget_take(self, repo: Repo, report: Report) -> None:
+        """IAM does not say to take it any more, and the take before moved nothing."""
+        if not report.dry_run:
+            self._taking.pop(repo.id, None)
 
     def _finish_takes(self, listed: list[Repo], report: Report) -> None:
         """What a call that raised began: the repository has its new owner, and the rest

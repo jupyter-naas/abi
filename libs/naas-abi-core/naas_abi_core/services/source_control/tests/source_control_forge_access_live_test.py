@@ -625,7 +625,29 @@ class Fork:
             time.sleep(0.5)
         return False
 
-    def assert_closed(self) -> None:
+    def transfers_to(self, kind: str) -> str:
+        """Begin a transfer that waits for another person, or for their organization."""
+        other = f"friend-{self.live.run}"
+        to = other
+        if kind == "organization":
+            to = f"group-{self.live.run}"
+            made = self.live.api(
+                "POST", "/orgs", json={"username": to}, headers={"Sudo": other}
+            )
+            assert made.status_code == 201, made.text
+        assert (
+            self.owner("POST", "/transfer", json={"new_owner": to}).status_code == 201
+        )
+        if kind == "inactive":
+            path = f"/admin/users/{other}"
+            assert self.live.api("PATCH", path, json={"active": False}).ok
+        if kind == "deleted":
+            path = f"/admin/users/{other}?purge=true"
+            assert self.live.api("DELETE", path).status_code == 204
+        return to
+
+    def assert_closed(self, but: str = "") -> None:
+        """``but``: an organization that Forgejo cannot remove. It opens nothing."""
         name = self.name
         assert name.partition("/")[0] != self.alice.username
         assert name.endswith(f"-{self.number}")
@@ -639,7 +661,10 @@ class Fork:
             "actions/variables",
             "pulls?state=open",
         ):
-            assert not self.live.api("GET", f"/repos/{name}/{what}").json(), what
+            found = self.live.api("GET", f"/repos/{name}/{what}").json()
+            assert [one for one in found if one.get("login") != (but or None)] == [], (
+                what
+            )
         now = self.now
         assert not now["has_actions"] and now["private"] and not now["archived"]
         assert not self.follows()
@@ -657,6 +682,7 @@ def fork(live: Live) -> Iterator[Fork]:
     alice.loses(policy)
     yield made
     live.api("DELETE", f"/repos/{made.name}")
+    live.api("DELETE", f"/orgs/group-{live.run}")
     live.api("DELETE", f"/admin/users/friend-{live.run}?purge=true")
 
 
@@ -681,6 +707,43 @@ def test_a_fork_does_not_bring_the_commits_after_the_right_ended(
     fork.assert_closed()
     assert fork.alice.clones(live.docs)
     assert not fork.access.sweep().changes
+
+
+@pytest.mark.parametrize("kind", ["inactive", "organization"])
+def test_a_transfer_that_waits_does_not_keep_the_fork(
+    live: Live, fork: Fork, kind: str
+) -> None:
+    """For an account that cannot act, and for an organization that the forge's own
+    account is no owner of. Both are as they were after it."""
+    to = fork.transfers_to(kind)
+    path = f"/orgs/{to}/members" if kind == "organization" else f"/users/{to}"
+    before = live.api("GET", path).json()
+
+    report = fork.access.sweep()
+
+    assert report.complete, report.failures
+    assert fork.first in [c.repo_id for c in report.changes]
+    fork.assert_closed(but=to if kind == "organization" else "")
+    assert live.api("GET", path).json() == before
+
+
+def test_a_fork_that_cannot_be_taken_receives_nothing_new(
+    live: Live, fork: Fork
+) -> None:
+    """Its transfer waits for an account that was deleted: Forgejo has no call to end
+    it, and refuses another one. The pass says so each time."""
+    assert fork.follows()
+    fork.transfers_to("deleted")
+
+    for _ in range(2):
+        report = fork.access.sweep()
+        assert not report.complete
+        assert fork.name.partition("/")[0] == fork.alice.username
+        assert not fork.follows()
+        fork.first = fork.name
+        opened = fork.owner("PATCH", "/pulls/1", json={"state": "open"})
+        proposal = {"title": "again", "head": f"{live.org}:main", "base": "main"}
+        assert not opened.ok and not fork.owner("POST", "/pulls", json=proposal).ok
 
 
 def test_an_empty_repository_and_a_mirror_are_taken(live: Live) -> None:

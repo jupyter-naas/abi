@@ -926,7 +926,7 @@ def test_a_take_of_what_was_deleted_ends_when_iam_gives_its_name(w: World) -> No
     assert not w.access._taking
 
 
-@pytest.mark.parametrize("then", ["placed", "possible", "not read"])
+@pytest.mark.parametrize("then", ["placed", "possible"])
 def test_a_take_that_moved_nothing_is_forgotten(
     w: World, monkeypatch: pytest.MonkeyPatch, then: str
 ) -> None:
@@ -941,8 +941,6 @@ def test_a_take_that_moved_nothing_is_forgotten(
     real = w.access._rights
 
     def rights(*args: Any, **kwargs: Any) -> Any:
-        if then == "not read":
-            raise ConnectionError("no database")
         return replace(real(*args, **kwargs), possible={fork: "read"})
 
     with monkeypatch.context() as patch:
@@ -958,6 +956,38 @@ def test_a_take_that_moved_nothing_is_forgotten(
 
     assert report.complete and not report.changes
     assert "take_repo" not in w.forge.calls
+
+
+@pytest.mark.parametrize("between", ["dry run", "not read"])
+def test_a_take_that_the_forge_ends_late_names_the_person(
+    w: World, monkeypatch: pytest.MonkeyPatch, between: str
+) -> None:
+    """The call was cut off, and the forge moved the repository after the next pass. That
+    one decided nothing, so it forgets nothing."""
+    alice = w.person("alice")
+    fork = _fork(w)
+    w.forge.broken = {"take_repo"}
+    assert not w.access.sweep().complete
+    w.forge.broken = set()
+
+    def fails(*_args: Any, **_kwargs: Any) -> Any:
+        raise ConnectionError("no database")
+
+    if between == "dry run":
+        policy = w.may(alice, WRITES, fork)
+        w.access.sweep(dry_run=True)
+        w.lose(policy, alice)
+    else:
+        with monkeypatch.context() as patch:
+            patch.setattr(w.access, "_rights", fails)
+            w.access.sweep()
+    (repo,) = [r for r in w.forge.list_repos() if r.owner == "alice"]
+    InMemoryAdapter.take_repo(w.forge, repo=repo)  # the late end
+    monkeypatch.setattr(w.forge, "take_repo", lambda *, repo: "in-memory/app")
+
+    (change,) = w.access.sweep().changes
+
+    assert (change.kind, change.person) == (TAKE, w.iam.user_name(alice))
 
 
 def test_a_take_that_moved_is_not_forgotten_when_the_list_misses_it(
