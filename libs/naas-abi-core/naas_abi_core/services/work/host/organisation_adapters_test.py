@@ -285,8 +285,7 @@ async def test_each_checked_write_of_a_coordinator_is_audited_by_its_ids(monkeyp
     await agents.link(44, 44, True, "usr_mia")
     await agents.unlink(44, 44, "usr_mia")
     assert audited == [
-        ("coordinator_restart", {"task": 44}),
-        ("coordinator_resume", {"task": 44, "run": "s44-1"}),
+        # A start and a resume are recorded by the run service, once the agent runs.
         ("coordinator_remind", {"task": 44, "run": "s44-1"}),
         ("coordinator_note", {"task": 44}),
         ("coordinator_subtask", {"task": 45, "other": 44}),

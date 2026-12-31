@@ -94,6 +94,10 @@ from naas_abi_core.services.iam.names import (
 from naas_abi_core.services.ServiceBase import ServiceBase
 from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.board.domain import models as board_models
+from naas_abi_core.services.work.board.domain.agent_ops import (
+    MOVED_ALONG,
+    AgentTaskOps,
+)
 from naas_abi_core.services.work.board.domain.comments import line_comments
 from naas_abi_core.services.work.board.domain.workflow import (
     approvals,
@@ -137,7 +141,9 @@ from naas_abi_core.services.work.iam_catalog import (
     TASK,
     WORKFLOW,
 )
-from naas_abi_core.services.work.ontologies.modules.WorkEventOntology import work_event
+from naas_abi_core.services.work.ontologies.modules.WorkEventOntology import (
+    work_events,
+)
 from naas_abi_core.services.work.projects.domain import models as project_models
 from naas_abi_core.services.work.projects.domain.models import repository_ok
 from naas_abi_core.services.work.runs.domain import models as run_models
@@ -217,7 +223,6 @@ if TYPE_CHECKING:
         SessionEventStream,
     )
     from naas_abi_core.services.iam.IAMPorts import IIAMService
-    from naas_abi_core.services.work.board.domain.agent_ops import AgentTaskOps
     from naas_abi_core.services.work.host.organisation import OrganisationBinding
 
 log = logging.getLogger(__name__)
@@ -378,6 +383,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
             self._history = ActivityLogHistory(services.activity_log)
         if self._host is not None:
             self._host.bind_access(self.owner_access(), self._revision())
+            self._host.bind_audit(self._audit_run)
 
     # Life
 
@@ -469,6 +475,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
             delegation=self._delegation,
             closing=self.closing_binding(heads),
         )
+        host.bind_audit(self._audit_run)
         if sessions is not None and services.bus_available():
             from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
                 AgentSessionRunEvents,
@@ -1663,15 +1670,20 @@ class WorkService(CoordinatorOperations, ServiceBase):
         # new task. The workflow it follows is read in the same host operation as the create.
         approves = new.stage is None or self._allowed("ApproveStage", new_task)
 
-        async def create(work: WorkspaceWork) -> board_models.Task:
+        async def create(work: WorkspaceWork) -> tuple[board_models.Task, bool, bool]:
             async with work.project_lock(project_id):
-                if not approves and new.stage is not None:
+                past = False
+                if new.stage is not None:
                     workflow = await work.board.new_workflow(
                         project_id, new.workflow_id
                     )
-                    if creates_past_a_gate(workflow, new.stage):
+                    past = creates_past_a_gate(workflow, new.stage)
+                    if past and not approves:
                         raise _NeedsApproval()
-                return await work.board.create(
+                repeated = (
+                    key is not None and await work.board.with_key(key) is not None
+                )
+                made = await work.board.create(
                     project_id,
                     new.title,
                     new.description,
@@ -1681,9 +1693,10 @@ class WorkService(CoordinatorOperations, ServiceBase):
                     owner_id=owner,
                     idempotency_key=key,
                 )
+                return made, past, repeated
 
         try:
-            created = self._in(workspace, create)
+            created, past, repeated = self._in(workspace, create)
         except _NeedsApproval:
             self._require("ApproveStage", new_task, f"No project {project_id}")
             raise WorkConflict(
@@ -1693,7 +1706,15 @@ class WorkService(CoordinatorOperations, ServiceBase):
             raise WorkConflict(
                 "The idempotency key names a task of another project: use another key."
             )
-        self._record("create_task", workspace, project=project_id, task=created.id)
+        if not repeated:  # a repeat did nothing to audit
+            self._record(
+                "create_task",
+                workspace,
+                project=project_id,
+                task=created.id,
+                approves=past,
+                **({"target": created.stage} if past else {}),
+            )
         return self._shown(created, workspace)
 
     def update_task(self, task_id: int, changes: TaskChanges) -> Task:
@@ -1745,14 +1766,19 @@ class WorkService(CoordinatorOperations, ServiceBase):
             ),
             lambda: self._task_version(task_id),
         )
-        self._record(
-            "move_task",
-            workspace,
-            project=card.project_id,
-            task=task_id,
-            source=current,
-            target=stage,
-        )
+        ids = {"project": card.project_id, "task": task_id}
+        if current == stage:
+            # Another place in its column: the task is where it was.
+            self._remember("move_task", workspace, **ids, source=current, target=stage)
+        else:
+            self._record(
+                "move_task",
+                workspace,
+                **ids,
+                source=current,
+                target=stage,
+                approves=crosses,
+            )
         return self._shown(moved, workspace)
 
     def approve_stage(self, task_id: int, stage: str | None = None) -> Task:
@@ -1808,7 +1834,8 @@ class WorkService(CoordinatorOperations, ServiceBase):
             project=card.project_id,
             task=task_id,
             source=source,
-            target=moved.stage,
+            target=target,
+            approves=crosses,
         )
         return self._shown(moved, workspace)
 
@@ -2331,16 +2358,22 @@ class WorkService(CoordinatorOperations, ServiceBase):
             task = await work.board.task(task_id)
             workflow = await work.board.workflow_of(task)
             column = _column_of(workflow, agent)
+            crosses = False
             if column is not None:
                 place = await _lands_on_entering(work, task, workflow, column)
-                if not approves and crosses_a_gate(
+                crosses = crosses_a_gate(
                     workflow, task.stage, column, lands=place is not None
-                ):
+                )
+                if crosses and not approves:
                     raise _NeedsApproval()
                 if place is not None and place not in allowed:
                     return _Lands(place)
             return await work.runs.start(
-                task_id, agent, by=actor, expect_stage=task.stage
+                task_id,
+                agent,
+                by=actor,
+                expect_stage=task.stage,
+                approves=crosses,
             )
 
         for _ in range(LANDING_CHECKS):
@@ -2359,7 +2392,9 @@ class WorkService(CoordinatorOperations, ServiceBase):
             raise WorkConflict(
                 f"Where #{card.id} lands changed while the run started: try again."
             )
-        self._record(
+        # Its event is recorded once the agent runs (`_audit_run`): a start that fails, or that waits for a place and
+        # never gets it, started nothing.
+        self._remember(
             "start_run",
             workspace,
             project=card.project_id,
@@ -2398,7 +2433,8 @@ class WorkService(CoordinatorOperations, ServiceBase):
             return await work.runs.stop(run_id)
 
         stopped = self._in(workspace, stop)
-        self._record(
+        # The history alone: the run service records the event, when an agent was stopped (`RunService.stop`).
+        self._remember(
             "stop_run", workspace, project=card.project_id, task=task_id, run=run_id
         )
         return _run(stopped)
@@ -2732,14 +2768,20 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 workspace,
                 lambda work: _agent_ops_of(work).handle(session_id, op, dict(args)),
             )
+        along = done.pop(MOVED_ALONG, None) if op in ("move", "approve") else None
         if changes:
-            self._record(
+            targets = _agent_task_targets(op, args, done)
+            if along is not None:
+                targets = {"source": along[0], "target": along[1]}
+            # A vote, or an approval of a held task, moved nothing: the history has it, and no event says a move.
+            moved = op not in ("move", "approve") or along is not None
+            (self._record if moved else self._remember)(
                 f"agent_{op}",
                 workspace,
                 project=project_id,
                 task=card.id,
                 session=session_id,
-                **_agent_task_targets(op, args, done),
+                **targets,
             )
         return _plain_json(done)
 
@@ -3053,12 +3095,15 @@ class WorkService(CoordinatorOperations, ServiceBase):
             lambda: self._schedule_in(workspace, project, schedule_id, change),
             lambda: self._schedule_version(workspace, schedule_id),
         )
+        left: dict[str, Any] = (
+            {"source": project} if updated.project_id != project else {}
+        )
         self._record(
             "update_schedule",
             workspace,
             project=updated.project_id,
             schedule=schedule_id,
-            **({"source": project} if updated.project_id != project else {}),
+            **left,
         )
         return updated
 
@@ -3551,22 +3596,46 @@ class WorkService(CoordinatorOperations, ServiceBase):
             else Link(view.other_id, view.kind.value, view.landed)
         )
 
-    def _record(self, action: str, workspace: str, **attributes: Any) -> None:
+    def _record(
+        self, action: str, workspace: str, *, approves: bool = False, **attributes: Any
+    ) -> None:
+        """The history and the audit events of an operation done. `approves`: it took the task over a gate that needs
+        `work:ApproveStage`, which is recorded with it."""
+        self._remember(action, workspace, **attributes)
+        self._audit(
+            action, {"workspace": workspace, **attributes, "approves": approves}
+        )
+
+    def _remember(self, action: str, workspace: str, **attributes: Any) -> None:
+        """The history alone, for an operation whose event is another one's, or none."""
         if self._history is not None:
             self._history.record(action, {"workspace": workspace, **attributes})
-        self._audit(action, {"workspace": workspace, **attributes})
+
+    def _audit_run(self, operation: str, ids: dict[str, Any]) -> None:
+        """The audit event of what took place on a run (`RunService`), named after the work agent whose call caused it:
+        `coordinator_<operation>` with the coordinator's key or its thread, `master_<operation>`."""
+        try:
+            name = iam_agent_accounts.principal_name(
+                current_call_context().principal, self._iam()
+            )
+        except Exception:  # noqa: BLE001 - a name that can't be read names no agent
+            name = None
+        account = iam_agent_accounts.parse_account(name)
+        if account is not None:
+            form = "master" if account.form == "master" else "coordinator"
+            named = {"coordinator": "coordinator", "thread": "thread"}.get(account.form)
+            operation = f"{form}_{operation}"
+            if named is not None:
+                ids = {**ids, named: account.key}
+        self._audit(operation, ids)
 
     def _audit(self, operation: str, attributes: dict[str, Any]) -> None:
         """The audit event of `operation` (`WorkEventOntology`): the ids of `attributes` only. Never raised: the
         operation is done."""
         try:
-            event = work_event(operation, attributes, call_subject())
-            if (
-                event is not None
-                and self.services_wired
-                and self.services.events_available()
-            ):
-                self.services.events.emit(event)
+            if self.services_wired and self.services.events_available():
+                for event in work_events(operation, attributes, call_subject()):
+                    self.services.events.emit(event)
         except Exception as exc:  # noqa: BLE001 - an audit never undoes the operation
             log.warning(
                 "work: the audit event of %s failed (%s)", operation, type(exc).__name__

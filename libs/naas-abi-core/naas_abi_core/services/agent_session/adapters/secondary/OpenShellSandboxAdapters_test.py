@@ -13,7 +13,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,7 +24,7 @@ from naas_abi_sdk.openshell.client import OpenShellError
 from naas_abi_sdk.openshell.fake_gateway import FakeState, fake_gateway
 
 from naas_abi_core import logger
-from naas_abi_core.engine.call_context import as_service_account
+from naas_abi_core.engine.call_context import as_service_account, current_call_context
 from naas_abi_core.services.agent_session.adapters.secondary.McpSessionKeyAdapters import (
     McpSessionKeyInMemoryAdapter,
 )
@@ -67,14 +67,19 @@ from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellAdapt
     _adapter,
 )
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
-    AccessDeniedError,
     ProvisionTimeoutError,
+    SecretNotGivenError,
     WorkspaceNotFoundError,
 )
 from naas_abi_core.services.coding_environment.CodingEnvironmentService import (
     CodingEnvironmentService,
 )
-from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+from naas_abi_core.services.iam import action_log
+from naas_abi_core.services.iam.IAMPorts import (
+    KeyRefusedError,
+    PermissionDeniedError,
+    PrincipalRecord,
+)
 from naas_abi_core.services.iam.names import anywhere
 from naas_abi_core.services.iam.tests.authorization_contract import contract_iam, wire
 from naas_abi_core.services.iam.tests.iam_harness import NEXUS, IAMHarness, statement
@@ -717,6 +722,111 @@ def test_an_owner_who_lost_the_right_leaves_no_grant_and_gets_the_tools_back(
         wait_state(running.service, session.id, "idle")
         assert _mcp_call(world, running, alice, session.id) == running.keys[-1]
     assert not any(REVOKE_FAILED in line for line in caplog_lines)
+
+
+def _suspend(world: World, alice: PrincipalRecord, monkeypatch) -> None:
+    world.h.admin("suspend_principal", alice.id)
+
+
+def _delete(world: World, alice: PrincipalRecord, monkeypatch) -> None:
+    world.h.admin("delete_principal", alice.id)
+
+
+def _refused_key(world: World, alice: PrincipalRecord, monkeypatch) -> None:
+    """The IAM of another process gives no key for a person who is not active."""
+    world.h.admin("suspend_principal", alice.id)
+    for name in ("require", "authorize"):
+        real = getattr(world.h.iam, name)
+
+        def asked(*args: Any, _real: Any = real, **kwargs: Any) -> Any:
+            person = current_call_context().on_behalf_of
+            if person is not None and person.id == alice.id:
+                raise KeyRefusedError()
+            return _real(*args, **kwargs)
+
+        monkeypatch.setattr(world.h.iam, name, asked)
+
+
+@pytest.fixture
+def denied() -> Iterator[Callable[[], list[tuple[str, str]]]]:
+    """IAM's action log is on: the refusals that it recorded."""
+    events: list[Any] = []
+    log = action_log.configure(action_log.ActionLogPolicy(), events.extend)
+    assert log is not None
+
+    def seen() -> list[tuple[str, str]]:
+        log.flush()
+        return [
+            (e.action_name, e.actor_id)
+            for e in events
+            if type(e).__name__ == "ActionDenied"
+        ]
+
+    try:
+        yield seen
+    finally:
+        action_log.close()
+
+
+@pytest.mark.parametrize("gone", [_suspend, _delete, _refused_key])
+def test_the_agent_of_a_person_who_was_removed_leaves_no_grant_and_no_refusal(
+    world, running, caplog_lines, monkeypatch, denied, gone
+):
+    """The engine takes the grants for itself: it asks first whether the person
+    may, so no refusal of a person who asked for nothing is logged."""
+    alice = _owner(world)
+    session = _start(world, running, alice)
+    wait_state(running.service, session.id, "idle")
+    environment = running.service.store.get_session(session.id).environment_id
+    gone(world, alice, monkeypatch)
+    _stop_idle(running, session.id)
+    assert _grants(world, environment) == []
+    assert not any(REVOKE_FAILED in line for line in caplog_lines)
+    assert [row for row in denied() if row[0].startswith("coding_environment:")] == []
+
+
+@pytest.mark.parametrize("providers", ["gone", "left"])
+def test_a_sandbox_that_is_gone_is_no_failed_revocation(
+    world, running, caplog_lines, monkeypatch, providers
+):
+    """It is deleted before its agent's credentials are taken away, with its
+    providers, or before them: none stays at the gateway."""
+    alice = _owner(world)
+    session = _start(world, running, alice)
+    wait_state(running.service, session.id, "idle")
+    environment = running.service.store.get_session(session.id).environment_id
+    stored = running.service.store.get_session(session.id)
+    workspace, sandbox = _split(environment)
+    del world.state.sandboxes[(workspace, sandbox)]
+    if providers == "gone":
+        for grant in _grants(world, environment):
+            del world.state.providers[(workspace, grant.metadata.name)]
+
+    def detach(*_args: Any) -> None:
+        raise OpenShellError("sandbox not found", "NOT_FOUND")
+
+    monkeypatch.setattr(cast(Any, world.ce._adapter)._client, "detach", detach)
+    running.credentials.revoke(stored)
+    assert _grants(world, environment) == []
+    _stop_idle(running, session.id)
+    assert not any(REVOKE_FAILED in line for line in caplog_lines)
+
+
+@pytest.mark.parametrize("gone_first", [True, False])
+def test_a_sandbox_that_goes_meanwhile_hides_no_failed_revocation(gone_first):
+    """One grant really fails, and the sandbox is gone before the next one: the failure is raised."""
+
+    class Service:
+        def credential_grants(self, *, workspace_id: str) -> list[Any]:
+            return [SimpleNamespace(provider=p) for p in ("a", "b")]
+
+        def revoke_credential(self, *, workspace_id: str, provider: str) -> None:
+            if (provider == "a") is gone_first:
+                raise WorkspaceNotFoundError("gone")
+            raise RuntimeError("the gateway failed")
+
+    with as_service_account("engine"), pytest.raises(RuntimeError):
+        CredentialDeliveryOpenShellAdapter._take_all(Service(), "w.s")
 
 
 def test_after_a_failed_revoke_the_first_mcp_call_has_the_current_key(
@@ -1739,7 +1849,7 @@ def test_a_secret_that_cannot_be_granted_is_named_as_not_available():
 
     class Refusing(_GrantRecorder):
         def grant_secret(self, **options: Any) -> Any:
-            raise AccessDeniedError(f"Secret {options['key']} is not available")
+            raise SecretNotGivenError(f"Secret {options['key']} is not available")
 
     credentials = CredentialDeliveryOpenShellAdapter()
     credentials.wire_services(_Services(Refusing()))

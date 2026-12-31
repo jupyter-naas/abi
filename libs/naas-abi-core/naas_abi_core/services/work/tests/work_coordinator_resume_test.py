@@ -162,9 +162,16 @@ def test_a_coordinator_resumes_an_ended_agent(world, project, how, swept):
 
     assert done["done"] == f"Resumed #{task_id}'s Build."
     _runs_again(world, task_id, run, session_id)
-    assert _audited(world, "coordinator_resume") == [
+    world.host.run_settled()
+    assert _audited(world, "coordinator_resume_run") == [
         (world.people["mia"].id, str(task_id), run.id)
     ]
+    # Named after the coordinator that asked, by its key.
+    [event] = [e for e in world.audit if e.operation == "coordinator_resume_run"]
+    assert (type(event).__name__, event.coordinator) == (
+        "WorkRunStarted",
+        f"project:{project.id}",
+    )
 
 
 @pytest.mark.parametrize("named", ["build", "Build", "session"])
@@ -196,6 +203,7 @@ def _refused(
         _tool(world, "mia", coordinator, f"coordinator_{op}", task=task_id, **args)
     world.host.run_settled()
     assert _audited(world, f"coordinator_{op}") == []
+    assert _audited(world, f"coordinator_{op}_run") == []
 
 
 def _still_ended(world: World, task_id: int, run: Run, session_id: str) -> None:
@@ -247,6 +255,7 @@ def test_a_run_of_another_task_is_refused(world, project, op):
     with pytest.raises(ActionRefused, match=f"#{other.id} has no run {run.id}"):
         world.on_loop(act, "mia")
     assert _audited(world, f"coordinator_{op}") == []
+    assert _audited(world, f"coordinator_{op}_run") == []
     _still_ended(world, task_id, run, session_id)
 
 

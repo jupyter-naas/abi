@@ -13,6 +13,7 @@ from typing import Any
 
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     ERRORS_BY_CODE,
+    AccessRequestNotFoundError,
     SessionNotFoundError,
 )
 from naas_abi_core.services.agent_session.LoginPorts import (
@@ -182,6 +183,17 @@ def raise_for_start_on_machine(code: str, message: str, machine_id: str | None) 
         error = MachineNotFoundError(machine_id)
         error.args = (message,)
         raise error
+    raise_for_error(code, message, None)
+
+
+def raise_for_access_error(code: str, message: str, request_id: str | None) -> None:
+    """As ``raise_for_error``, for an answer to an access request:
+    ``AccessRequestNotFoundError`` for the request's own ``NOT_FOUND`` (its
+    message), not for another one of the call."""
+    if code == "NOT_FOUND" and request_id:
+        error = AccessRequestNotFoundError(request_id)
+        if message == str(error):
+            raise error
     raise_for_error(code, message, None)
 
 

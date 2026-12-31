@@ -114,6 +114,11 @@ class AccessDeniedError(CodingEnvironmentError):
     """RBAC / scope denial (401/403)."""
 
 
+class SecretNotGivenError(AccessDeniedError):
+    """The secret service gives no value of this secret to the caller: it has none, or the caller may not know of it.
+    Apart from a refusal of the orchestrator, which is a plain ``AccessDeniedError``."""
+
+
 class InvalidRequestError(CodingEnvironmentError):
     """A request field is not acceptable: an environment name, a repository (422)."""
 

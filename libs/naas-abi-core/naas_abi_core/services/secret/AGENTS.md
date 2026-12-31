@@ -24,6 +24,7 @@ secret/
 │   ├── Base64Secret.py
 │   ├── NaasSecret.py
 │   └── DotenvSecretSecondaryAdaptor.py
+├── tests/secret__secondary_adapter__generic_test.py  # ISecretAdapter contract, bound in each adapter's test file
 └── ontologies/        # SecretSet, SecretRemoved, SecretError, SecretUsed, SecretScanned
 ```
 
@@ -125,8 +126,9 @@ Resource type: `secret/<key>` (`opaque`, so `/` is `%2F`), placed by key prefix.
 * **`usable` names the keys a first-party service may hand on for its user.**
   `Secret.usable(keys)`: those `use` would give a value for now (the
   first-party account and its user may `Use` them, and they hold a value), in
-  the order given. No value leaves the service. Another actor, or a call for no
-  user, gets none. `agent_session` asks it, as the session's owner, before a
+  the order given. No value leaves the service. It asks and uses nothing, so
+  IAM's action log records neither a use nor a refusal (`use` does). Another
+  actor, or a call for no user, gets none. `agent_session` asks it, as the session's owner, before a
   launch records and delivers keys; the work service asks it for the starter of
   a run whose session recorded none. Tests: `Secret_scan_test.py`.
 * **`Scan` finds a value in texts and gives keys only.**
@@ -203,6 +205,8 @@ uv run pytest libs/naas-abi-core/naas_abi_core/services/secret/Secret_scan_test.
 uv run pytest libs/naas-abi-core/naas_abi_core/services/secret/adaptors/secondary/Base64Secret_test.py
 uv run pytest libs/naas-abi-core/naas_abi_core/services/secret/adaptors/secondary/NaasSecret_test.py
 uv run pytest libs/naas-abi-core/naas_abi_core/services/secret/adaptors/secondary/dotenv_secret_secondaryadaptor_test.py
+# Over NATS (needs nats-server on PATH):
+uv run pytest libs/naas-abi-core/naas_abi_core/services/secret/adaptors/secondary/SecretSecondaryAdapterNATSClient_test.py --import-mode=importlib
 ```
 
 ## Adding a new adapter
@@ -210,7 +214,7 @@ uv run pytest libs/naas-abi-core/naas_abi_core/services/secret/adaptors/secondar
 1. Implement `ISecretAdapter` in `adaptors/secondary/<Name>.py`. All four methods.
 2. `remove` **must be idempotent** — never raise on missing keys.
 3. Raise `SecretAuthenticationError` for auth-related failures so callers can differentiate.
-4. Add `<Name>_test.py` and verify `list()` round-trips against `set()` / `remove()`.
+4. Add `<Name>_test.py` and bind `SecretAdapterContract` (`tests/secret__secondary_adapter__generic_test.py`) in it.
 
 ## NATS RPC adapters
 

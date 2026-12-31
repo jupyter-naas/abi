@@ -80,6 +80,8 @@ jobs:
             libs/naas-abi-core/naas_abi_core/engine/nats_rpc_test.py \
             libs/naas-abi-core/naas_abi_core/engine/nats_transfer_test.py \
             libs/naas-abi-core/naas_abi_core/engine/nats_test_server_test.py \
+            libs/naas-abi-core/naas_abi_core/engine/nats_credentials_test.py \
+            libs/naas-abi-core/naas_abi_core/engine/nats_port_operations_test.py \
             libs/naas-abi-core/naas_abi_core/services/object_storage/adapters/primary/object_storage__primary_adapter__NATS_test.py \
             libs/naas-abi-core/naas_abi_core/engine/engine_loaders/EngineNATSLoader_test.py \
             libs/naas-abi-core/naas_abi_core/engine/engine_loaders/EngineNATSDependencies_test.py \
@@ -147,6 +149,7 @@ jobs:
             libs/naas-abi-core/naas_abi_core/services/document/adapters \
             libs/naas-abi-core/naas_abi_core/services/event \
             libs/naas-abi-core/naas_abi_core/services/activity_log \
+            libs/naas-abi-core/naas_abi_core/services/notification \
             libs/naas-abi-core/naas_abi_core/services/vector_store \
             libs/naas-abi-core/naas_abi_core/services/triple_store/adapters \
             libs/naas-abi-core/naas_abi_core/engine/engine_loaders/EngineJobLoader_integration_test.py \
@@ -155,10 +158,17 @@ jobs:
             libs/naas-abi-core/naas_abi_core/services/cache/adapters/secondary/CacheSecondaryAdapterNATSClient_test.py \
             libs/naas-abi-core/naas_abi_core/services/keyvalue/adapters/secondary/KeyValueSecondaryAdapterNATSClient_test.py \
             libs/naas-abi-core/naas_abi_core/services/email/adapters/secondary/EmailSecondaryAdapterNATSClient_test.py \
+            libs/naas-abi-core/naas_abi_core/services/secret/adaptors/secondary/Base64Secret_test.py \
+            libs/naas-abi-core/naas_abi_core/services/secret/adaptors/secondary/NaasSecret_test.py \
+            libs/naas-abi-core/naas_abi_core/services/secret/adaptors/secondary/dotenv_secret_secondaryadaptor_test.py \
+            libs/naas-abi-core/naas_abi_core/services/secret/adaptors/secondary/SecretSecondaryAdapterNATSClient_test.py \
+            libs/naas-abi-core/naas_abi_core/services/iam/tests/iam__secrets__generic_test.py \
+            libs/naas-abi-core/naas_abi_core/services/object_storage/adapters/secondary/ObjectStorageSecondaryAdapterNATSClient_test.py \
             libs/naas-abi-core/naas_abi_core/services/source_control/adapters/secondary/SourceControlSecondaryAdapterNATSClient_broker_test.py \
             libs/naas-abi-core/naas_abi_core/services/source_control/tests/source_control_forges_test.py \
             libs/naas-abi-core/naas_abi_core/services/source_control/tests/source_control_as_person_test.py \
             libs/naas-abi-core/naas_abi_core/services/source_control/opener_test.py \
+            libs/naas-abi-core/naas_abi_core/services/coding_environment/adapters/secondary/CodingEnvironmentSecondaryAdapterNATSClient_test.py \
             libs/naas-abi-core/naas_abi_core/services/coding_environment/adapters/secondary/CodingEnvironmentSecondaryAdapterNATSClient_broker_test.py \
             libs/naas-abi-core/naas_abi_core/services/coding_environment/adapters/secondary/OpenShellAdapter_profiles_test.py \
             libs/naas-abi-core/naas_abi_core/services/coding_environment/adapters/secondary/OpenShellSandboxPolicyWriter_test.py

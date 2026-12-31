@@ -6,7 +6,12 @@ import time
 
 import pytest
 from naas_abi_core.engine import nats_credentials
-from naas_abi_core.engine.call_context import Principal, as_service_account
+from naas_abi_core.engine.call_context import (
+    CallContext,
+    Principal,
+    as_service_account,
+    use_call_context,
+)
 from naas_abi_core.engine.nats_auth import AGENT_AUDIENCE
 from naas_abi_core.engine.nats_identity import token_context
 from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStoreMemory
@@ -303,3 +308,34 @@ def test_a_job_calls_over_nats_with_its_own_accounts_token():
         assert source.token_for(SimpleNamespace(id="u1")) == "delegation:engine:u1"
     with as_service_account("module/default/people"):
         assert source.token() == "token:engine"
+
+
+def test_the_work_service_reads_the_forge_with_its_own_accounts_token(iam):
+    """Signed by IAM: what the source control service reads in each token."""
+    from naas_abi_core.engine.nats_credentials import WorkAccountSource
+
+    def account(name: str) -> str:
+        return iam.store.find_service_account(name).id
+
+    source = WorkAccountSource(
+        nats_credentials.issuer_source(iam, "engine"),
+        lambda name: nats_credentials.issuer_source(iam, name),
+    )
+    verify = iam.verifier().verify
+    assert source.identity == "engine"
+    assert verify(source.token()).subject == account("engine")
+    with as_service_account("work"):
+        assert verify(source.token()).subject == account("work")
+        assert verify(source.token_for(None)).subject == account("work")
+        # A call made for a user is the engine's delegation, whoever asks.
+        bob = _user(iam)
+        claims = verify(source.token_for(bob))
+        assert (claims.subject, claims.actor) == (bob.id, account("engine"))
+    for other in ("api", "engine"):
+        with as_service_account(other):
+            assert verify(source.token()).subject == account("engine")
+    # A person or a module that has the account's name is not that account.
+    for kind, name in (("user", "work"), ("service_account", "module/acme/work")):
+        principal = Principal(id="x", kind=kind, name=name)
+        with use_call_context(CallContext(principal=principal)):
+            assert verify(source.token()).subject == account("engine")

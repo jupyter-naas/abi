@@ -1,6 +1,8 @@
+from typing import Any
 from unittest.mock import MagicMock, create_autospec, patch
 
 from naas_abi_core import logger
+from naas_abi_core.engine.call_context import as_service_account
 from naas_abi_core.engine.engine_configuration.EngineConfiguration import (
     NATSConfiguration,
 )
@@ -430,3 +432,28 @@ def test_a_client_engine_reaches_the_work_service_only_when_configured():
     closed.assert_called_once_with()
     warned.assert_not_called()
     assert not client.clients
+
+
+def test_only_the_forge_s_client_carries_the_work_account_s_token():
+    """What else ``work`` holds (``secret:Scan``, the agent sessions of runs, the
+    accounts of its agents) is checked in this process, by the owners: no other
+    client needs its token, and a call stays the engine's. Without the engine's
+    signer, each call does."""
+    owners = IEngine.Services(
+        source_control=MagicMock(), kv=KeyValueService(MagicMock())
+    )
+    engine = TEST_TOKENS.source("engine")
+
+    def identities(**signer: Any) -> list[str | None]:
+        wiring = EngineNATSDependencies(NATSConfiguration(), engine, **signer)
+        services = wiring.build(owners)
+        clients: list[Any] = [services.source_control.adapter, services.kv.adapter]
+        try:
+            with as_service_account("work"):
+                tokens = [client._credentials.token() for client in clients]
+        finally:
+            wiring.close()
+        return [TEST_TOKENS.verifier.verify(token).name for token in tokens]
+
+    assert identities(for_account=TEST_TOKENS.source) == ["work", "engine"]
+    assert identities() == ["engine", "engine"]

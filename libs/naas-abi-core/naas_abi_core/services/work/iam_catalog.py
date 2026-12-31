@@ -87,7 +87,7 @@ EVENTS_OF: dict[str, tuple[str, ...]] = {
     "LinkTasks": ("WorkTasksLinked",),
     "LandTask": ("WorkLandingChanged",),
     "TakeOverWork": ("WorkTaskTakenOver",),
-    "StartRun": ("WorkRunStarted",),
+    "StartRun": ("WorkRunStarted", "WorkRunReminded"),
     "StopRun": ("WorkRunStopped",),
     "CreateWorkflow": ("WorkWorkflowCreated",),
     "UpdateWorkflow": ("WorkWorkflowUpdated",),
@@ -138,7 +138,8 @@ CATALOG = ActionCatalog(
     # 5: ``CreateTask`` also names ``WorkTaskProposed`` (a run's agent's task, a proposal to the coordinator).
     # 6: ``LandTask`` is a write: the right to merge into the task's repository (``source_control:Merge``) decides.
     # 7: ``TakeOverWork``.
-    version=7,
+    # 8: ``StartRun`` also names ``WorkRunReminded``: a reminder starts nothing.
+    version=8,
     resource_types=(
         ResourceType(
             PROJECT,

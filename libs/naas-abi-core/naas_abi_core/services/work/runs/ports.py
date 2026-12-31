@@ -8,7 +8,7 @@ which nothing binds: landing is forge only."""
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
 from contextlib import AbstractContextManager
 from datetime import datetime
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 from naas_abi_core.services.work.actor import Actor
 from naas_abi_core.services.work.runs.domain.models import (
@@ -932,6 +932,10 @@ class Acting(Protocol):
         """What limits the current call besides its person, to make it later with the same limits. None: a call that can't
         be made later, as the key or the token that makes it allows only some of its person's actions."""
         ...
+
+
+# What records an operation that took place on a run, by its ids: never raises, called in a worker thread.
+RunAudit = Callable[[str, dict[str, Any]], None]
 
 
 class LandingWait(Protocol):

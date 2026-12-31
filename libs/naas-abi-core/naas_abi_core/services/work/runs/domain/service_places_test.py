@@ -755,6 +755,33 @@ async def test_a_builder_that_waited_starts_anew_once_its_project_names_a_reposi
     assert told.count(BUILT_ANEW) == 1 and BUILT_ANEW in brief_of(w, new)
 
 
+async def test_a_build_that_another_person_sends_back_says_that_it_starts_anew():
+    """Another person never gets the session of the one before: the note is there all the same, as the earlier work is
+    not in the clone of the new build."""
+    w = await world(task(stage="ready"), places=2)
+    w.sessions.repository = False
+    first = await started(w, "build")
+    at_rest(w, first)
+    await moved(w, "review")
+    await rest(w)
+    w.sessions.repository = True
+    w.projects.the_project = dataclasses.replace(
+        WEB, forge=ForgeInfo("acme/web"), default_branch="main"
+    )
+    token = _person.set("grace")
+    try:
+        await moved(w, "in_progress", since=T0 + timedelta(minutes=1))
+        await rest(w)
+    finally:
+        _person.reset(token)
+
+    builds = [r for r in await all_sessions(w) if r.agent == "build"]
+    [new] = [r for r in builds if r.id != first.id]
+    assert (new.person, new.cloned) == ("grace", True)
+    told = [note.body for note in await w.tasks.notes(12)]
+    assert told.count(BUILT_ANEW) == 1 and BUILT_ANEW in brief_of(w, new)
+
+
 async def restart(w):
     """The work service stops as it is, and another process adopts its board."""
     w.queue.drop()

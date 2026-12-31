@@ -4,6 +4,7 @@ from typing import Any
 import pytest
 
 from naas_abi_core.engine.call_context import as_service_account, current_call_context
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.source_control.SourceControlPorts import (
     RepoNotFoundError,
     SourceControlError,
@@ -29,6 +30,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     HeadNotReviewed,
     LandingFailed,
     LandSpec,
+    MergedSpec,
     PushSpec,
 )
 
@@ -403,3 +405,46 @@ async def test_a_forge_that_does_not_answer_after_a_moved_head_still_says_the_br
         "is now: Retry, which lands it only at the head that was reviewed."
     )
     assert world.file("feat/new", "late.py") is None
+
+
+@pytest.mark.parametrize(
+    ("raised", "why"),
+    [
+        (
+            PermissionDeniedError("source_control:DeleteBranch", "abi:x"),
+            "the account that finished the landing may not delete a branch there",
+        ),
+        (ConnectionError("no route"), "the forge did not answer"),
+    ],
+)
+async def test_a_branch_that_stays_says_a_refusal_apart_from_no_answer(
+    monkeypatch, raised, why
+):
+    world = OneRepository(SourceControlWorld(), "acme/web")
+    head = world.push(BRANCH)
+
+    def fails(**_: Any) -> None:
+        raise raised
+
+    monkeypatch.setattr(world.world.source_control, "delete_branch", fails)
+    result = await SourceControlLands(world.world.source_control, _scan()).merged(
+        MergedSpec(
+            12, WEB, BRANCH, "main", head=BRANCH, merged=head, repository="acme/web"
+        )
+    )
+    assert result.note is not None and f"could not be deleted ({why})" in result.note
+
+
+async def test_a_landing_that_iam_refuses_to_read_says_so(monkeypatch):
+    world = OneRepository(SourceControlWorld(), "acme/web")
+    world.push(BRANCH)
+
+    def refused(**_: Any) -> None:
+        raise PermissionDeniedError("source_control:ListBranches", "abi:x")
+
+    monkeypatch.setattr(world.world.source_control, "list_branches", refused)
+    with pytest.raises(LandingFailed, match="ListBranches is not allowed") as failed:
+        await SourceControlLands(world.world.source_control, _scan()).land(
+            LandSpec(12, WEB, BRANCH, "main", repository="acme/web")
+        )
+    assert "did not answer" not in str(failed.value)

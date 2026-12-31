@@ -6594,7 +6594,61 @@ class IAMService(IIAMService, PolicySource):
                     self.store.attach(Attachment(new_id("att"), policy_id, record.id))
                 except IAMConflictError:
                     pass  # another engine that boots now attached it
+        self._rewrite_agent_policies()
         self._changed()
+
+    def _rewrite_agent_policies(self) -> None:
+        """The active accounts of the work agents get their managed policy as this
+        version writes it, on the reach they have. IAM writes it else at a switch-on
+        and at a start alone: a coordinator that stays on would keep the policy of
+        the version that made it. Nothing else of an account changes; one that is
+        suspended gets it when it is made active again."""
+        stored = [
+            policy
+            for policy in self._all_policies([PLATFORM_SCOPE])
+            if policy.managed and agent_accounts.is_agent_policy(policy.id)
+        ]
+        if not stored:
+            return
+        records = {
+            agent_accounts.policy_id(record.id): record
+            for record in self._all_service_accounts()
+            if record.status == "active"
+        }
+        for policy in stored:
+            record = records.get(policy.id)
+            account = (
+                agent_accounts.parse_account(record.name)
+                if record is not None
+                else None
+            )
+            if record is None or account is None:
+                continue
+            try:
+                new = agent_accounts.rewritten(account, record.id, policy)
+                if new.document == policy.document:
+                    continue
+                # Read again: its reach may have changed since the list was read.
+                now = self.store.get_policy(policy.id)
+                new = agent_accounts.rewritten(account, record.id, now)
+            except (ValueError, IAMNotFoundError) as exc:
+                logger.warning(
+                    f"IAM: the policy of {record.name} is not written again: {exc}"
+                )
+                continue
+            self.store.put_managed_policy(new)
+
+    def _all_service_accounts(self) -> list[PrincipalRecord]:
+        found: list[PrincipalRecord] = []
+        after: str | None = None
+        while True:
+            page = self.store.list_principals(
+                "service_account", limit=1000, after=after
+            )
+            found += page.items
+            if page.next_after is None:
+                return found
+            after = page.next_after
 
     def _made_by_iam(self, record: PrincipalRecord, policy_id: str) -> bool:
         """An account of a built-in name that IAM made: one the first boot made, one

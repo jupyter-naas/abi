@@ -16,6 +16,7 @@ from naas_abi_core.services.agent_session.ProfilePorts import (
     SecretNotAvailableError,
     refuse_on_machine,
 )
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 
 SINGLE_USER_ONLY = (
     "The local credential adapter gives the agent real secret values: it runs "
@@ -177,7 +178,10 @@ class CredentialDeliveryLocalAdapter(CredentialDelivery):
             )
         env: dict[str, str] = {}
         for name, _provider, key in profile.secrets:
-            value = self._secrets.use(key)
+            try:
+                value = self._secrets.use(key)
+            except PermissionDeniedError as exc:  # the owner sees it only
+                raise SecretNotAvailableError(key) from exc
             if value is None:
                 # The key name only: never a value in an error.
                 raise SecretNotAvailableError(key)

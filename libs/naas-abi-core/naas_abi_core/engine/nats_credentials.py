@@ -322,6 +322,42 @@ class JobAccountSource:
         return getattr(self._engine, name)
 
 
+class WorkAccountSource:
+    """The engine's token source for the forge, except for the work service's
+    own calls.
+
+    The work service reads the open pull requests as its account (``work``), in
+    process and for no one. Over NATS those calls carry that account's token, so
+    the source control service decides with what ``builtin.work`` gives: reads
+    only, never the engine's reach. Everything else is the engine source's own.
+    """
+
+    def __init__(self, engine: Any, for_account: Callable[[str], Any]) -> None:
+        self._engine = engine
+        self._for_account = for_account
+        self.identity = engine.identity
+
+    def _source(self) -> Any:
+        from naas_abi_core.engine.call_context import current_call_context
+        from naas_abi_core.services.iam.roles import WORK_ACCOUNT
+
+        principal = current_call_context().principal
+        if principal.kind == "service_account" and principal.name == WORK_ACCOUNT:
+            return self._for_account(WORK_ACCOUNT)
+        return self._engine
+
+    def token(self) -> str:
+        return str(self._source().token())
+
+    def token_for(self, user: Any, recipient: Any = None, scope: Any = None) -> str:
+        if user is None:
+            return self.token()
+        return str(self._engine.token_for(user, recipient, scope))
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._engine, name)
+
+
 def _revoked(iam: IAMService) -> Callable[[IssuedToken], bool]:
     """Whether IAM refuses a token a source holds, by the rule every verifier
     uses (``IAMService.token_revoked``): it was issued at or before the

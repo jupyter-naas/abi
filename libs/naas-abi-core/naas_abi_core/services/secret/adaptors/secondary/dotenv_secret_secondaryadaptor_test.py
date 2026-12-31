@@ -1,6 +1,12 @@
+import os
+
+import pytest
 from dotenv import dotenv_values
 from naas_abi_core.services.secret.adaptors.secondary.dotenv_secret_secondaryadaptor import (
     DotenvSecretSecondaryAdaptor,
+)
+from naas_abi_core.services.secret.tests.secret__secondary_adapter__generic_test import (
+    SecretAdapterContract,
 )
 
 
@@ -336,3 +342,24 @@ def test_the_repair_gives_both_files_the_owner_of_the_env(tmp_path, monkeypatch)
 
     assert owners[str(path)] == user
     assert owners[str(tmp_path / ".env.sidecar")] == user
+
+
+class TestDotenvSecretSecondaryAdaptor(SecretAdapterContract):
+    @pytest.fixture
+    def again(self, tmp_path, monkeypatch):
+        # A write goes to the environment too: a copy of it, for this test.
+        monkeypatch.setattr(os, "environ", dict(os.environ))
+        path = tmp_path / ".env"
+        path.touch()
+
+        def opened():
+            # A new process does not have what another one put in its environment.
+            for name in [n for n in os.environ if n.startswith("CONTRACT_")]:
+                del os.environ[name]
+            return DotenvSecretSecondaryAdaptor(str(path))
+
+        return opened
+
+    @pytest.fixture
+    def adapter(self, again):
+        return again()

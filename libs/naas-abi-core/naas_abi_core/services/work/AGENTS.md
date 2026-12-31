@@ -255,12 +255,13 @@ The relay publishes it on `outbox_topic("naas_abi_core.services.work")` with the
   and the earlier writes of that partition have no event either. A reader that must not miss a change also reads
   the documents again from time to time.
 
-**Audit events** (`ontologies/modules/WorkEventOntology`, catalog version 4): each write and admin action names one
+**Audit events** (`ontologies/modules/WorkEventOntology`, catalog version 8): each write and admin action names one
 event type in `ActionSpec.events` (`EVENTS_OF`), and that type names the action back (`abi:realizesAction`). The
 operations that the action authorizes record it, with `operation` naming which (`OPERATION_EVENTS`):
 `WorkService._record` emits the event of each operation it records in the history, by the call's subject; a
 coordinator's checked write for its person (`CheckedTaskAgents`) emits `coordinator_<write>` (a move, a create, a
-subtask, a note, a link, a run start, a landing); a run's agent's write on its own task (`agent_task`) emits
+subtask, a note, a link, a reminder, a landing); a step of an approved request (`OrganisationRequestTasks`) emits
+`request_<step>`, by its approver; a run's agent's write on its own task (`agent_task`) emits
 `agent_<operation>`, the event of the action that guards it, by its owner; a coordinator's settled proposal
 (`OrganisationProposalTasks`) emits `proposal_file`, `proposal_subtask` or `proposal_note`, with the proposal's id and
 the person whose agent proposed it; a work agent's tool call that writes emits
@@ -268,8 +269,28 @@ the person whose agent proposed it; a work agent's tool call that writes emits
 content or a tool's arguments. A refused call emits nothing, and an event that fails never undoes its operation.
 `ImportProject` names `WorkProjectImported`: its operation is not served yet, and records it when it is. `scan_branch`
 (the engine's secret scan of a landing) authorizes no work action and records no event.
+- **A start** (`WorkRunStarted`) is recorded where it takes place, whoever asked for it (`RunService._audited`, through
+  `WorkService._audit_run`): once the session of a new start exists (`start_run`), once a session goes on (`resume_run`), and once
+  a session that stopped by itself goes on for its person's message. So a direct start, a start by a move, one that
+  waited for a place and a new one after a lost sandbox each give one event, by the person whose call caused it; a
+  work agent's call gives `coordinator_…` (with its key or its thread) or `master_…`. A start that is refused, or never
+  gets its place, gives none; so does one whose answer never came, as nobody knows then. The history has the request.
+  A session that was made, or that took its resume, and whose agent then does not start keeps its record: its own
+  events and its run say why.
+  A start that takes the task from Ready into its column also gives that move (`start_move`).
+- **A stop** (`WorkRunStopped`) is recorded in the same way, once an agent was stopped (`RunService.stop`). A stop of a
+  start or a resume that only waited for a place stops no agent: the history alone has it.
+- **A move over a gate** that needs `ApproveStage` gives two events, `WorkTaskMoved` and `WorkStageApproved`, whatever
+  the operation (a move, an approval, a start, a step of a request); a task made past a gate gives
+  `WorkStageApproved` beside `WorkTaskCreated`. A move that lands the task on the right to land alone approves nothing.
+- **What did not take place** gives none: an agent's vote that moves nothing yet, a create sent again with its key,
+  another place in the same column (the history has it).
+- **No request that can only be refused**: only its person prompts a session. When another person moves the task, its
+  helper is stopped without the request to clean up, and a task sent back gets a new session, not a resume.
+Tests: `tests/work_audit_records_test.py` (one task from Ready to Done, exactly its records and no refusal) and
+`tests/work_audit_catalog_test.py` (each action does record what it promises; an action added without a step fails).
 
-**The IAM catalog** (`iam_catalog.py`, service `work`, version 4, subjects `abi.svc.work.v1.<operation>`): `project`
+**The IAM catalog** (`iam_catalog.py`, service `work`, version 8, subjects `abi.svc.work.v1.<operation>`): `project`
 is a container in `nexus:workspace` that takes its workspace's roles (`parent_roles`): a Viewer of the workspace
 reads the board, a Member creates and moves tasks and starts runs, a Workspace Admin manages projects, edits
 workflows and approves stages. Tasks and schedules are placed in their project, workflows in their workspace.
@@ -1155,7 +1176,10 @@ it reads the board of each project; a landing cut short fails for a Retry, one w
 pull request refresh starts (`PullRequestService.start`, every `REFRESH_EVERY` seconds, the projects side by side,
 each project's records one by one) as the work service's account (`work`): `builtin.work` gives it
 `source_control:GetProposal`, `ListChecks`, `ListBranches` and `GetDiff`, and nothing more. A pull request merged on
-the forge moves its task into Done (as the account); its branch delete is then refused, and becomes a note. `stop`
+the forge moves its task into Done (as the account); its branch delete is then refused, and becomes a note: the branch
+stays on the forge until a person deletes it. In process and over NATS alike, where the account's calls carry its own
+token. A read that IAM refuses is an answer, not a forge that does not answer (`_unreachable`): `PullFailed`, with its
+reason on the record, and nothing else changes; the next read that works clears it. `stop`
 ends the refresh, and cuts the landings waiting for checks (`LandingService.stop_waiting`: their records stay, and the
 next adoption goes on with them); a fence cancels all of it. A workspace composed while the host stops starts no
 refresh, and its landings stop at their wait.
@@ -2197,7 +2221,14 @@ make test-work-core-parallel WORK_TESTS=tests      # tests/ only; `others`: all 
   when it fails.
 - `tests/work_contract.py` is the generic contract of `Work`: `tests/work__service__generic_test.py` binds it to the
   service in process and to the NATS client over a local `nats-server` (skipped without one; CI's job "Work service
-  over real NATS" runs it, and fails a skip). `tests/work_nats_test.py` checks the error
+  over real NATS" runs it, and fails a skip).
+- What the work service asks of the others, over NATS as a serving engine wires it (`tests/nats_engine.py`: the real
+  loader and dependencies, tokens signed by IAM): `tests/work_calls_nats_test.py` (a Master's read of a task's changes,
+  the check of a project's repository, the refresh of a pull request as `work`, a secret that only the upstream has, an
+  inbox item's `container` and its close by its recipient, the reports of agent sessions on the bus), `tests/work_landing_nats_test.py` (a landing with IAM: the
+  review round, a leaked secret, a named forge, a moved head, a merge by hand, a refused read, a split task) and `tests/work_store_nats_test.py` (each
+  contract that builds on `work_store`, on the document client: a new document adapter must have one).
+- `tests/work_nats_test.py` checks the error
   codes, the caller, IAM and a workspace's cap over NATS; `tests/work_sdk_test.py` the SDK's `services.work`, its
   schedules too. The contract has the schedules' operations (a run now and `WorkBusy`, a conflict with the stored
   version, a file's bytes, a preview); `tests/work_schedules_nats_test.py` checks over NATS each schedule refusal's code

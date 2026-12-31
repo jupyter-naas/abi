@@ -66,7 +66,9 @@ from naas_abi_core.services.agent_session.tests.own_logins import (
 from naas_abi_core.services.agent_session.tests.support import FAKE, build
 from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStoreMemory
 from naas_abi_core.services.iam.catalog import ActionSpec, ResourceType
+from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.iam.IAMService import IAMService
+from naas_abi_core.services.iam.roles import WORK_ACCOUNT
 from naas_abi_core.services.iam.tests.authorization_contract import wire
 from naas_abi_core.services.iam.tests.iam_harness import NEXUS, IAMHarness, statement
 from naas_abi_core.services.secret.iam_catalog import CATALOG as SECRET_CATALOG
@@ -111,7 +113,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.source_control_heads im
     SourceControlBranchHeads,
 )
 from naas_abi_core.services.work.runs.domain.landing import NOTHING_LANDED
-from naas_abi_core.services.work.runs.domain.models import RunStatus
+from naas_abi_core.services.work.runs.domain.models import PullState, RunStatus
 from naas_abi_core.services.work.runs.domain.service import BUILT_ANEW
 from naas_abi_core.services.work.WorkPorts import (
     AgentClone,
@@ -162,6 +164,9 @@ class Forge(Protocol):
         """Each account that a merged pull request shows as the one who merged it, its merge commit's author and
         committer too."""
 
+    def merge_by_hand(self, repository: str, number: int) -> None:
+        """Someone merges the pull request on the forge itself."""
+
     def own_account(self, repository: str) -> str:
         """The account of the adapter on the repository's forge."""
 
@@ -191,6 +196,9 @@ class InMemoryForge:
         double, repo = self.world.double(repository)
         merged = double._proposal(repo, number)["merge_sha"]
         return {double._repo(repo)["graph"][merged]["commit"].author}
+
+    def merge_by_hand(self, repository: str, number: int) -> None:
+        self.world.change_by_hand(repository, number, PullState.MERGED)
 
     def own_account(self, repository: str) -> str:
         return "in-memory"
@@ -241,6 +249,10 @@ class LiveForge:
         )["commit"]
         names = (commit["author"]["name"], commit["committer"]["name"])
         return {pull["merged_by"]["login"], *names}
+
+    def merge_by_hand(self, repository: str, number: int) -> None:
+        adapter, repo = self._on(repository)
+        adapter.merge(repo_id=repo, number=number)
 
     def own_account(self, repository: str) -> str:
         adapter, _ = self._on(repository)
@@ -616,12 +628,18 @@ def landing_world(
         idle_check_seconds=0, idle_stop_seconds=600, max_live_agents=16
     ),
     logins: bool = False,
+    events: Any = None,
+    over: Callable[
+        [IEngine.Services], contextlib.AbstractContextManager[IEngine.Services]
+    ] = contextlib.nullcontext,
 ) -> Iterator[World]:
     """The world on `sc` (its forges unbound to IAM yet), with `forge` beside it. `given`: the secrets (name to value)
     that the agents' profile names, in a secret service on the same IAM: each agent gets those its person may `Use`,
     and the landing scans as `WorkService.landing_binding` binds it. None: no secret, and a scan that finds none.
-    `settings`: the agents' runner's, with how many may be live. `logins`: the agents run on the organisation's key, or on
-    a login of their person's own."""
+    `settings`: the agents' runner's, with how many may be live. `logins`: the agents run on the organisation's key
+    (`own_logins.ORG_KEY`, which `given` may hold), or on a login of their person's own. `events`: the event service that
+    the audit events go to. `over`: what the work service reaches of the services it is given (`nats_engine`: their
+    facades, over a broker); the services themselves by default. `World.sc` is the owner of the forges either way."""
     iam = IAMService(IAMStoreMemory())
     iam.bootstrap()
     for catalog in (
@@ -640,11 +658,13 @@ def landing_world(
     sc.set_services(IEngine.Services(iam=iam))
 
     profile, services = FAKE, {}
+    if events is not None:
+        services["events"] = events
     credentials = None
     if given is not None:
         values = MemorySecrets()
         values.values.update(given)
-        services = {"secret": wire(Secret([values]), iam)}
+        services["secret"] = wire(Secret([values]), iam)
         credentials = Delivery(services["secret"])
         profile = dataclasses.replace(
             FAKE,
@@ -658,7 +678,9 @@ def landing_world(
     clock = FakeClock(datetime.now(UTC))
     runs_on: dict[str, Any] = {"profiles": (profile,), "credentials": credentials}
     if logins:
-        runs_on = {"profiles": login_catalog(profile), **login_services(clock.now)}
+        runs_on = {"profiles": login_catalog(FAKE), **login_services(clock.now)}
+        if credentials is not None:
+            runs_on["credentials"] = credentials
     agent = build(
         tmp_path,
         sandboxes=sandboxes,
@@ -689,57 +711,61 @@ def landing_world(
         assert binding is not None and binding.scan is not None
         return binding.scan(workspace, runs)
 
-    host = WorkHost(
-        work_store,
-        object_storage,
-        sessions=runs,
-        lease_seconds=10.0,  # one host: a short lease is lost on a loaded machine, and nothing here takes it over
-        sweep_seconds=times.sweep_every,
-        heads=SourceControlBranchHeads(sc),
-        delegation=AgentAccounts(iam, None).delegation,
-        landing=LandingBinding(
-            sc,
-            scan=scan,
-            acting=CallActing(),
-            refresh_every=times.refresh_every,
-            check_every=times.check_every,
-            head_every=times.head_every,
-            head_tries=times.head_tries,
-            checks_grace=times.checks_grace,
-            stop_wait=times.stop_wait,
-            poll=times.poll,
-        ),
-    )
     # As the engine's: the name of the fake agent's profile is the one `runs` starts.
-    work = WorkService(host, InMemoryHistory(), profiles={"claude": FAKE.id})
+    work = WorkService(history=InMemoryHistory(), profiles={"claude": FAKE.id})
     holder.append(work)
-    work.set_services(
-        IEngine.Services(iam=iam, source_control=sc, agent_session=agent, **services)
+    owners = IEngine.Services(
+        iam=iam, source_control=sc, agent_session=agent, work=work, **services
     )
     sc.set_services(IEngine.Services(iam=iam, work=work))
-    AgentSessionRunEvents(bus).follow(host.session_reported, freed=host.place_free)
-    host.start()  # with its own short sweep (`Times.sweep_every`), which tries a missed stop again
-    wait_for(lambda: host.serving, what="the work lease")
-    try:
-        world = World(
-            h,
-            work,
-            host,
-            agent,
-            sc,
-            forge,
-            sandboxes,
-            people,
-            tmp_path / "agents",
-            times,
-            title,
-            path,
+    with over(owners) as reached:
+        work.set_services(reached)
+        host = WorkHost(
+            work_store,
+            object_storage,
+            sessions=runs,
+            lease_seconds=10.0,  # one host: a short lease is lost on a loaded machine, and nothing here takes it over
+            sweep_seconds=times.sweep_every,
+            heads=SourceControlBranchHeads(reached.source_control),
+            delegation=AgentAccounts(iam, None).delegation,
+            landing=LandingBinding(
+                reached.source_control,
+                scan=scan,
+                acting=CallActing(),
+                refresh_every=times.refresh_every,
+                check_every=times.check_every,
+                head_every=times.head_every,
+                head_tries=times.head_tries,
+                checks_grace=times.checks_grace,
+                stop_wait=times.stop_wait,
+                poll=times.poll,
+            ),
         )
-        sandboxes.branches = forge.branches
-        yield world
-    finally:
-        host.stop()
-        agent.stop_runner()
+        work._host = host
+        host.bind_audit(work._audit_run)  # as `WorkService._build_host` does
+        AgentSessionRunEvents(bus).follow(host.session_reported, freed=host.place_free)
+        host.start()  # with its own short sweep (`Times.sweep_every`), which tries a missed stop again
+        wait_for(lambda: host.serving, what="the work lease")
+        try:
+            world = World(
+                h,
+                work,
+                host,
+                agent,
+                sc,
+                forge,
+                sandboxes,
+                people,
+                tmp_path / "agents",
+                times,
+                title,
+                path,
+            )
+            sandboxes.branches = forge.branches
+            yield world
+        finally:
+            host.stop()
+            agent.stop_runner()
 
 
 def _for_the_fake_agent(work: WorkService) -> None:
@@ -1049,6 +1075,80 @@ def the_forge_shows_who_opened_and_who_merged_it(
             history = world.work.get_task(task_id).history
         [to_done] = [event for event in history if event.target == "done"]
         assert to_done.by_id == world.people["ada"].id
+    finally:
+        world.forge.clean(repository, branch)
+
+
+def _called(world: World, name: str) -> list[tuple[str | None, str | None]]:
+    """Each call of `name` that reaches the owner of the forges from now on: its account, and whom it acts for."""
+    calls: list[tuple[str | None, str | None]] = []
+    step = getattr(world.sc, name)
+
+    def spied(*args: Any, **kwargs: Any) -> Any:
+        context = current_call_context()
+        person = context.user
+        calls.append(
+            (context.principal.name, person.id if person is not None else None)
+        )
+        return step(*args, **kwargs)
+
+    setattr(world.sc, name, spied)
+    return calls
+
+
+def lands_after_a_merge_by_hand(world: World, repository: str) -> None:
+    """Someone merges the pull request on the forge while the task is in QA: the refresh sees it, moves the task to
+    Done and lands it, as the work service's own account. That account only reads the forge: the task's branch stays,
+    and the note says why, and that a person deletes it. Its deletion is the act of a person who may."""
+    project_id = project_on(world, repository)
+    task_id, branch, _ = built(world, project_id, repository)
+    try:
+        number = in_qa(world, task_id)
+        deletes = _called(world, "delete_branch")
+        world.forge.merge_by_hand(repository, number)
+
+        landed = ended(world, task_id, "landed")
+        assert world.stage(task_id) == "done"
+        assert (landed.pull_number, landed.error) == (number, None)
+        assert world.forge.file(repository, MAIN, world.path) == FIRST
+        assert deletes == [(WORK_ACCOUNT, None)]  # for no person, and never the engine
+        assert branch in world.forge.branches(repository)
+        assert landed.branch_note == (
+            f"{branch} stays on the forge: it could not be deleted (the account that finished the landing may not "
+            "delete a branch there). Delete it there once it isn't needed."
+        )
+    finally:
+        world.forge.clean(repository, branch)
+
+
+def a_refused_read_decides_nothing(world: World, repository: str) -> None:
+    """IAM refuses the refresh a read of the pull request: its record says so and stays open, and the task stays where
+    it is. The next read that works clears it."""
+    project_id = project_on(world, repository)
+    task_id, branch, _ = built(world, project_id, repository)
+    try:
+        number = in_qa(world, task_id)
+        read = world.sc.get_proposal
+
+        def refused(*args: Any, **kwargs: Any) -> Any:
+            raise PermissionDeniedError(
+                "source_control:GetProposal", f"abi:source_control:repo/{repository}"
+            )
+
+        def record() -> Any:
+            return world.landing(task_id).pull_request
+
+        world.sc.get_proposal = refused  # type: ignore[method-assign]
+        reason = world.wait(lambda: record().reason, "the refused read")
+        assert reason.startswith("Couldn't read it from the forge: "), reason
+        assert "source_control:GetProposal is not allowed" in reason
+        assert (record().state, record().number) == ("open", number)
+        assert world.stage(task_id) == "qa"
+        assert world.landing(task_id).landing is None
+
+        world.sc.get_proposal = read  # type: ignore[method-assign]
+        world.wait(lambda: record().reason is None, "the next read")
+        assert (record().state, world.stage(task_id)) == ("open", "qa")
     finally:
         world.forge.clean(repository, branch)
 

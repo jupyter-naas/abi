@@ -311,9 +311,14 @@ coordinator (`project:3`, `workspace:w1`, `organisation:o1`) or the thread.
   reach (`GetSession`, `ReadEvents`, `Prompt`, `Answer`, `Cancel`, `Resume`, `StartSession`,
   `CloseSession`: its own and its person's run sessions; the person id is written in the policy,
   so another person's are not) and the profiles there (`ListProfiles`, `GetProfile`,
-  `UseProfile`). Always a Deny of every approval (`work:ApproveStage`, `ApproveRequest`,
+  `UseProfile`), and `activity_log:Record` on its person's log alone (`PersonLog`: what it does is
+  recorded there). Always a Deny of every approval (`work:ApproveStage`, `ApproveRequest`,
   `LandTask`, `agent_session:ApproveAccess`), of a coordinator's switch
-  (`work:ConfigureCoordinator`), of `iam:*` and of `secret:*`.
+  (`work:ConfigureCoordinator`), of `iam:*` and of `secret:*`. IAM writes it at a switch-on, at a
+  start of a thread or a Master, and at a change of reach; and each start of IAM writes it again for
+  the active accounts that exist (`bootstrap`, `agent_accounts.rewritten`), so a coordinator that
+  stays on gets the policy of this version. That keeps the reach (and a Master's reads) that the
+  stored policy has, and makes no suspended account active.
 - **Both decide.** It is not first party: a call it makes for its person is allowed only when its
   policy and the person's own rights both allow it (a Member made Viewer stops its coordinator's
   moves). It acts for its own person only (its policy names their sessions; a delegation for
@@ -1434,7 +1439,9 @@ attachment per scope.
   cancels its turn as `work`, after its own check on the task (`work:GetTask`,
   `work:StopRun`); the `agent_session` service lets it cancel a session it does not own
   (`CANCELS_FOR_OWNERS`, in process only), and close one: the Master of a person who left, whose own account
-  may no longer act. It is not a first-party account: it vouches for no user.
+  may no longer act. It is not a first-party account: it vouches for no user. Its reads of a forge (the open
+  pull requests, for no one) carry its own token over NATS too (`engine/nats_credentials.py`,
+  `WorkAccountSource`): `source_control` decides with this policy there, never with the engine's reach.
 - **Built-in account names are reserved.** `create_service_account` refuses each name of
   `roles.SERVICE_ACCOUNTS`. IAM makes a built-in account with a fixed id
   (`roles.builtin_account_id(name)`, the same in every engine), so two engines that boot at
