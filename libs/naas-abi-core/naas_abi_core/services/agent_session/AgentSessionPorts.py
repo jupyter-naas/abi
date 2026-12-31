@@ -270,6 +270,57 @@ class AgentSettings:
 
 
 @dataclass(frozen=True)
+class SessionUsage:
+    """What a session's agent used, as its program last said it (the ``usage``
+    events): how full its context is, in tokens, and what the session cost. A
+    value that the program did not give is None."""
+
+    context_used: int | None = None
+    context_size: int | None = None
+    cost: float | None = None
+    currency: str | None = None
+
+    def after(self, data: dict[str, Any]) -> SessionUsage:
+        """The usage after a ``usage`` event: what the event does not give stays."""
+        context, cost = data.get("context"), data.get("cost")
+        usage = self
+        if context:
+            usage = replace(
+                usage,
+                context_used=context.get("used"),
+                context_size=context.get("size"),
+            )
+        if cost:
+            usage = replace(
+                usage, cost=cost.get("amount"), currency=cost.get("currency")
+            )
+        return usage
+
+
+@dataclass(frozen=True)
+class StartedFor:
+    """The task that a session was started for, in the words of the service that
+    started it: the task's number, its stage at the start and the agent of that
+    stage, as people read them. A label, not checked: it grants nothing, and the
+    task may be in another stage since."""
+
+    task_id: int
+    stage: str = ""
+    agent: str = ""
+
+    MAX_NAME: ClassVar[int] = 200
+
+    def __post_init__(self) -> None:
+        if self.task_id < 1 or any(
+            len(name) > self.MAX_NAME for name in (self.stage, self.agent)
+        ):
+            raise InvalidContentError(
+                "A session is started for a task's number, with a stage and an "
+                f"agent of at most {self.MAX_NAME} characters"
+            )
+
+
+@dataclass(frozen=True)
 class McpKeyRef:
     """The session's current MCP key, as the session records it: its IAM key
     id, the reference its ``resource`` binds (a new one at each mint), and its
@@ -426,6 +477,15 @@ class Session:
     # report yet, or a session stored before they were recorded). Read
     # ``agent_settings``, which then says what was asked for.
     settings: AgentSettings | None = None
+    # The context and the cost that its program last reported (None: no report
+    # yet, or a session stored before they were recorded).
+    usage: SessionUsage | None = None
+    # How its last turn ended (None: no turn ended yet, or a session stored
+    # before it was recorded): after a turn that failed the session is ``idle``
+    # or ``stopped``, as after one that worked. Kept while the next turn runs.
+    last_stop_reason: StopReason | None = None
+    # The task it was started for (None: started for no task, or stored before).
+    started_for: StartedFor | None = None
 
     @property
     def agent_settings(self) -> AgentSettings | None:
@@ -1062,6 +1122,7 @@ class AgentSessions(ABC):
         credential: str | None = None,
         cut_from: Sequence[str] = (),
         effort: str | None = None,
+        started_for: StartedFor | None = None,
     ) -> Session:
         """``machine_id``: on that enrolled machine of the caller; ``direct``:
         ask to run there as the user (see ``AGENTS.md``, "Sessions on
@@ -1074,7 +1135,9 @@ class AgentSessions(ABC):
         ``AGENTS.md``, "The credential of a session").
         ``effort``: set at each start of the agent, in place of the profile's;
         a program that refuses it starts all the same (see ``AGENTS.md``,
-        "What the agent works with")."""
+        "What the agent works with").
+        ``started_for``: the task that the caller starts it for, a label that
+        comes back with the session and grants nothing."""
 
     @abstractmethod
     def prompt(self, session_id: str, content: str | list[dict[str, Any]]) -> str: ...

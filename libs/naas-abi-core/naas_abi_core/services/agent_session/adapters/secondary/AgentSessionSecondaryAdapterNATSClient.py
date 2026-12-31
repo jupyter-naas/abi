@@ -81,6 +81,7 @@ from naas_abi_core.services.agent_session.adapters.agent_session_codec import (
     pb_to_view,
     sandbox_policy_to_pb,
     spec_to_pb,
+    started_for_to_pb,
 )
 from naas_abi_core.services.agent_session.adapters.agent_session_nats_contract import (
     ADD_FILE,
@@ -113,6 +114,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionEventStream,
     SessionPage,
     SessionState,
+    StartedFor,
     TerminalSize,
     TerminalStream,
 )
@@ -303,6 +305,7 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
         credential: str | None = None,
         cut_from: Sequence[str] = (),
         effort: str | None = None,
+        started_for: StartedFor | None = None,
     ) -> Session:
         request = pb.StartRequest(
             workspace_id=workspace_id,
@@ -321,6 +324,8 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
             request.credential = credential
         if effort is not None:
             request.effort = effort
+        if started_for is not None:
+            started_for_to_pb(started_for, request.started_for)
         if machine_id:
             request.machine_id = machine_id
         # A machine or a login the caller cannot see: MachineNotFoundError,

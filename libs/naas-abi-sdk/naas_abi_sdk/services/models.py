@@ -370,6 +370,21 @@ class AgentSettings:
 
 
 @dataclass
+class SessionUsage:
+    context_used: int | None = None
+    context_size: int | None = None
+    cost: float | None = None
+    currency: str | None = None
+
+
+@dataclass
+class StartedFor:
+    task_id: int = 0
+    stage: str = ""
+    agent: str = ""
+
+
+@dataclass
 class AgentSession:
     id: str = ""
     owner: str = ""
@@ -398,6 +413,9 @@ class AgentSession:
     credential: str | None = None
     usage_wait_until: datetime | None = None
     settings: AgentSettings | None = None
+    usage: SessionUsage | None = None
+    last_stop_reason: str | None = None
+    started_for: StartedFor | None = None
 
 
 @dataclass
