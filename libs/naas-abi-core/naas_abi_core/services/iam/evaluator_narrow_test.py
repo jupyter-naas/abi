@@ -275,6 +275,71 @@ def test_the_generated_cases_reach_every_outcome() -> None:
     assert token_narrowed
 
 
+# -- seals: chosen once for a call on many resources -----------------------------------
+
+EVERYTHING = Subject(
+    "sa-1",
+    "active",
+    (
+        EffectiveStatement(
+            statement=Statement(effect="Allow", actions=("*",), resources=("*",)),
+            policy_id="pol-1",
+            statement_index=0,
+        ),
+    ),
+)
+
+
+@pytest.mark.parametrize("on_behalf", [False, True])
+@pytest.mark.parametrize("name", ["api", "other", "module/default/idp"])
+def test_a_filter_leaves_out_what_a_seal_closes_to_the_call(
+    name: str, on_behalf: bool
+) -> None:
+    def g(n: int) -> str:
+        return graph(f"g{n}", "org-1", "ws-1")
+
+    seals = [
+        Seal(pattern=g(1), owner="api"),
+        Seal(pattern=g(2), owner="x", co_owners=("api",)),
+        Seal(pattern=g(3), owner="x", module_id="idp"),
+        Seal(pattern=g(4), owner="x", actions=(INSERT,)),
+        Seal(pattern=graph("g5*", "org-1", "ws-1"), owner="x"),
+        # Two seals on one resource: both must open.
+        Seal(pattern=g(6), owner="api"),
+        Seal(pattern=g(6), owner="x"),
+    ]
+    source = _Source(EVERYTHING, EVERYTHING if on_behalf else None, seals)
+    reads = 0
+    all_seals = source.seals
+
+    def counted() -> Sequence[Seal]:
+        nonlocal reads
+        reads += 1
+        return all_seals()
+
+    source.seals = counted  # type: ignore[method-assign]
+    ctx = CallContext(
+        principal=Principal(id="sa-1", kind="service_account", name=name),
+        on_behalf_of=Principal(id="usr-1", kind="user") if on_behalf else None,
+    )
+    evaluator = Evaluator(source)
+    resources = [g(n) for n in (1, 2, 3, 4, 5, 55, 6, 7)]
+
+    read = evaluator.filter(ctx, QUERY, resources).allowed
+    assert reads == 1
+    written = evaluator.filter(ctx, INSERT, resources).allowed
+
+    # Acting for a user opens no seal.
+    own = {"api": [1, 2], "other": [], "module/default/idp": [3]}[name]
+    opened = [] if on_behalf else own
+    assert read == [g(n) for n in [*opened, 4, 7]]
+    assert written == [g(n) for n in [*opened, 7]]
+    for action, allowed in ((QUERY, read), (INSERT, written)):
+        assert allowed == [
+            r for r in resources if evaluator.explain(ctx, action, r).allowed
+        ]
+
+
 # -- at scale: one statement per workspace names the action ----------------------------
 
 
