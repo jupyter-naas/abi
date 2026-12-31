@@ -74,7 +74,8 @@ class ProjectChangesRequest(_Changes):
     the project's new tasks on that workflow of its workspace. ``repository``: the
     ``source_control`` id of the repository its tasks land in, which the caller must
     read there (a repository of a named forge must be placed in the workspace); ``""``
-    clears it."""
+    clears it. ``default_branch``: where its tasks with no branch chosen land; ``""``
+    clears it, and they land on the repository's default branch."""
 
     name: str | None = Field(default=None, min_length=1, max_length=SHORT)
     instructions: str | None = Field(default=None, max_length=LONG)
@@ -84,7 +85,7 @@ class ProjectChangesRequest(_Changes):
     workflow_id: int | None = Field(default=None, ge=1, le=MAX_ID)
     pull_requests: bool | None = None
     issues: bool | None = None
-    default_branch: str | None = Field(default=None, min_length=1, max_length=SHORT)
+    default_branch: str | None = Field(default=None, max_length=SHORT)
     repository: str | None = Field(default=None, max_length=SHORT)
 
     ROUTE: ClassVar[str] = "/api/work/projects/{project_id}"
@@ -106,8 +107,13 @@ class ProjectResponse(_Response):
     repository: str | None = None
     unprotected: str | None = Field(
         default=None,
-        description="Why a branch its tasks land on is not protected on the forge; null: each one is, or it "
-        "names no repository. The work service tries again.",
+        description="Why a branch its tasks land on is not protected on the forge; null: each one is "
+        "(`protected`), the forge did not answer yet, or it names no repository. The work service tries again.",
+    )
+    protected: bool = Field(
+        default=False,
+        description="The forge protects each branch its tasks land on, by its last answer. False with no "
+        "`unprotected`: not known yet, as in the answer of a write.",
     )
     allowed: list[str] = Field(
         default_factory=list,
@@ -123,6 +129,45 @@ class ProjectList(BaseModel):
         default_factory=list,
         description="CreateProject, when the caller may make a project in the workspace.",
     )
+
+
+class RepositoryOption(BaseModel):
+    id: str = Field(
+        description="As a project names it: acme/app, or github:acme/app on a named forge."
+    )
+    forge: str = Field(description="The forge's name; empty: the default forge.")
+    forge_label: str = Field(
+        description="The forge to a reader: its name, or the host of the default forge (empty: it has none)."
+    )
+    default_branch: str | None
+    url: str | None = Field(description="Its page on the forge; null: it has none.")
+    empty: bool = Field(description="It has no branch yet: a project can't name it.")
+    in_workspace: bool = Field(description="It is placed in this workspace.")
+
+
+class ForgeName(BaseModel):
+    forge: str
+    label: str
+
+
+class RepositoryList(BaseModel):
+    available: bool = Field(description="False: the engine has no source control.")
+    items: list[RepositoryOption] = Field(default_factory=list)
+    unanswered: list[ForgeName] = Field(
+        default_factory=list,
+        description="The forges that did not answer: their repositories are not in the list.",
+    )
+
+
+class BranchOption(BaseModel):
+    name: str
+    default: bool
+
+
+class RepositoryBranches(BaseModel):
+    repository: str
+    default_branch: str | None = Field(description="Null: the forge names none the caller may see.")
+    items: list[BranchOption]
 
 
 # -- tasks ---------------------------------------------------------------------------

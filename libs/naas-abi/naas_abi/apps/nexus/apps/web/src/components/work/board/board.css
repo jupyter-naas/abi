@@ -22,12 +22,27 @@
   color: var(--foreground-hex);
 }
 
-.work-board-head > :last-child:not(h1) {
+.work-board-head > :last-child:not(h1, .work-board-settings) {
   margin-inline-start: auto;
 }
 
 .work-board-head > .work-board-need:last-child {
   margin-inline-start: 0;
+}
+
+.work-board-settings {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--font-size-sm);
+  color: var(--muted-foreground-hex);
+  text-decoration: none;
+}
+
+.work-board-settings:hover {
+  color: var(--foreground-hex);
+  text-decoration: underline;
 }
 
 .work-board-need {

@@ -15,8 +15,9 @@
  * is this page: the tasks that need the person first (`phone-board.tsx`), and a task at full size.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { ChevronDown, Columns3, Kanban, List, Plus } from 'lucide-react';
+import { ChevronDown, Columns3, Kanban, List, Plus, Settings } from 'lucide-react';
 import { useFormatter, useTranslations } from 'next-intl';
 import { createSchema, type DatabaseSchema, type RecordGroup } from '@/components/database-view/model';
 import { useGroupLabel } from '@/components/database-view/views';
@@ -86,7 +87,7 @@ import {
 } from '@/lib/work/board-model';
 import { addMove, applyPending, planMove, runMove, settleMove, type PendingMoves } from '@/lib/work/moves';
 import { may, type Project, type Task } from '@/lib/work/types';
-import { workPath, workTaskPath } from './lib/work-route';
+import { workPath, workProjectPath, workTaskPath } from './lib/work-route';
 import './work.css';
 import '@/components/work/board/board.css';
 
@@ -622,6 +623,12 @@ export default function WorkBoardRoute() {
           {!phone && (
             <header className="work-board-head">
               <h1 dir="auto">{project?.name ?? t('name')}</h1>
+              {project && shared && (
+                <Link href={workProjectPath(shared.workspaceId, project.id)} className="work-board-settings touch-target">
+                  <Settings size={14} aria-hidden="true" />
+                  {t('projectSettings')}
+                </Link>
+              )}
               {(needCount > 0 || query.needs) && (
                 <button
                   type="button"

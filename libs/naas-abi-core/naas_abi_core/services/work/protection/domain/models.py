@@ -25,6 +25,17 @@ class LandingBranch:
     version: int = field(default=0, compare=False)
 
 
+@dataclass(frozen=True)
+class ProjectProtection:
+    """What the forge last said of the branches where a project's tasks land.
+
+    `protected`: it protects each of them. `problem`: why one of them is not protected, or may not be. Neither: the
+    first answer for one of them is not there yet."""
+
+    protected: bool = False
+    problem: str | None = None
+
+
 class LandingBranchChanged(Exception):
     """The record changed since it was read."""
 

@@ -631,11 +631,13 @@ def test_a_protection_the_forge_refuses_shows_on_the_project_until_it_takes_it(w
         shown = world.work.get_project(project).unprotected
         assert shown is not None and shown.endswith("Upgrade to GitHub Pro.")
         assert [p.unprotected for p in world.work.list_projects(WS)] == [shown]
+        assert world.work.get_project(project).protected is False
 
     double.set_branch_protection = set_protection  # type: ignore[method-assign]
     world.work._in(WS, lambda work: work.branches.retry())
     with world.h.as_(world.people["member"]):
         assert world.work.get_project(project).unprotected is None
+        assert world.work.get_project(project).protected is True
     assert protections(world, repository) == {"main": True}
 
 

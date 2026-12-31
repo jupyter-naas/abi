@@ -322,6 +322,9 @@ class ServicesProxy:
         # per-module dependency check (like ``model_registry``).
         return self.__engine.services.source_control
 
+    def source_control_available(self) -> bool:
+        return self.__engine.services.source_control_available()
+
     @property
     def notification(self) -> INotificationDomain:
         self.__ensure_access(NotificationService)

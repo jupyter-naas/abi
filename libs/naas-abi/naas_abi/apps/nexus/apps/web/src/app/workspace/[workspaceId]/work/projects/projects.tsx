@@ -3,25 +3,27 @@
 /**
  * /workspace/<id>/work/projects: the workspace's projects, each with its workflow. Who may
  * make a project (`CreateProject` on the list) sees "New project"; who may change one
- * (`UpdateProject` on it) sees "Rename" and picks its workflow. Each write tells the shared
- * list (`noteProject`), so the sidebar shows it at once. A project says when a branch its tasks
- * land on is not protected on the forge, with the server's words.
+ * (`UpdateProject` on it) picks its workflow. Each row names the repository its tasks land in, and
+ * "Settings" opens the project's page (`[projectId]/project.tsx`), for whoever reads it. Each write
+ * tells the shared list (`noteProject`), so the sidebar shows it at once. A project says when a
+ * branch its tasks land on is not protected on the forge, with the server's words.
  *
  * A 409 (someone changed the project first) reads the list again and says so; a 422 shows
  * the server's words at the field it names.
  */
 import { useId, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Folder, Pencil, Plus } from 'lucide-react';
+import { Folder, GitBranch, Plus, Settings } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { msg, translate } from '@/i18n/message';
 import { Header } from '@/components/shell/header';
 import { PageHeader } from '@/components/ui/page-header';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Field } from '@/components/ui/field';
 import { Input, Select } from '@/components/ui/input';
+import { Ltr } from '@/components/ui/ltr';
 import { Notice } from '@/components/ui/notice';
 import { Loading } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
@@ -30,12 +32,9 @@ import { useShortcuts } from '@/components/work/work-shortcuts';
 import { moveRowFocus } from '@/components/work/row-focus';
 import { errorMessage, isWorkError } from '@/lib/work/api';
 import { may, type Project, type Workflow } from '@/lib/work/types';
-import { workPath } from '../lib/work-route';
+import { workPath, workProjectPath } from '../lib/work-route';
 import '../work.css';
 import './projects.css';
-
-/** The project's name dialog: a new project, or the new name of one. */
-type NameDialog = { mode: 'create' } | { mode: 'rename'; project: Project };
 
 /** The words for a refused project write. */
 export function projectWriteError(error: unknown): { field: string | null; text: string } {
@@ -52,12 +51,12 @@ export default function WorkProjectsRoute() {
   const t = useTranslations('work.projects');
   const tWork = useTranslations('work');
   const shared = useWorkspaceWork();
-  const [dialog, setDialog] = useState<NameDialog | null>(null);
+  const [creating, setCreating] = useState(false);
   const list = useRef<HTMLUListElement>(null);
 
   useShortcuts([
     ...(shared?.canCreateProject
-      ? [{ keys: ['n'], label: t('new'), group: t('title'), run: () => setDialog({ mode: 'create' }) }]
+      ? [{ keys: ['n'], label: t('new'), group: t('title'), run: () => setCreating(true) }]
       : []),
     { keys: ['j'], label: t('next'), group: t('title'), run: () => moveRowFocus(list.current, 1, document.activeElement) },
     { keys: ['k'], label: t('previous'), group: t('title'), run: () => moveRowFocus(list.current, -1, document.activeElement) },
@@ -76,7 +75,7 @@ export default function WorkProjectsRoute() {
         description={t('description')}
         actions={
           canCreateProject ? (
-            <Button onClick={() => setDialog({ mode: 'create' })} data-testid="work-new-project">
+            <Button onClick={() => setCreating(true)} data-testid="work-new-project">
               <Plus size={14} aria-hidden="true" />
               {t('new')}
             </Button>
@@ -93,7 +92,7 @@ export default function WorkProjectsRoute() {
             title={t('empty')}
             description={canCreateProject ? t('emptyCreate') : t('emptyAsk')}
             action={
-              canCreateProject ? <Button onClick={() => setDialog({ mode: 'create' })}>{t('new')}</Button> : undefined
+              canCreateProject ? <Button onClick={() => setCreating(true)}>{t('new')}</Button> : undefined
             }
           />
         )}
@@ -105,13 +104,12 @@ export default function WorkProjectsRoute() {
                 shared={shared}
                 project={project}
                 workflows={workflows}
-                onRename={() => setDialog({ mode: 'rename', project })}
               />
             ))}
           </ul>
         )}
       </div>
-      {dialog && <ProjectNameDialog shared={shared} dialog={dialog} onClose={() => setDialog(null)} />}
+      {creating && <NewProjectDialog shared={shared} onClose={() => setCreating(false)} />}
     </div>
   );
 }
@@ -120,15 +118,12 @@ export function ProjectRow({
   shared,
   project,
   workflows,
-  onRename,
 }: {
   shared: WorkspaceWork;
   project: Project;
   workflows: Workflow[] | null;
-  onRename: () => void;
 }) {
   const t = useTranslations('work.projects');
-  const tCommon = useTranslations('common');
   const selectId = useId();
   const [saving, setSaving] = useState(false);
   const canUpdate = may(project.allowed, 'UpdateProject');
@@ -163,6 +158,10 @@ export function ProjectRow({
         <Folder size={14} aria-hidden="true" />
         <span className="work-projects-name-text">{project.name}</span>
       </Link>
+      <span className="work-projects-repository" data-testid="work-project-repository">
+        <GitBranch size={13} aria-hidden="true" />
+        {project.repository ? <Ltr className="work-projects-repository-name">{project.repository}</Ltr> : t('noRepository')}
+      </span>
       <div className="work-projects-workflow">
         {canUpdate && workflows && workflows.length > 0 ? (
           <>
@@ -190,12 +189,15 @@ export function ProjectRow({
           </span>
         )}
       </div>
-      {canUpdate && (
-        <Button variant="ghost" size="sm" onClick={onRename} data-testid="work-project-rename">
-          <Pencil size={14} aria-hidden="true" />
-          {tCommon('rename')}
-        </Button>
-      )}
+      <Link
+        href={workProjectPath(shared.workspaceId, project.id)}
+        className={buttonVariants({ variant: 'ghost', size: 'sm' })}
+        aria-label={t('openSettings', { name: project.name })}
+        data-testid="work-project-settings"
+      >
+        <Settings size={14} aria-hidden="true" />
+        {t('settings')}
+      </Link>
       {project.unprotected && (
         <Notice tone="warning" className="work-projects-unprotected">
           <p>{project.unprotected}</p>
@@ -206,35 +208,23 @@ export function ProjectRow({
   );
 }
 
-function ProjectNameDialog({
-  shared,
-  dialog,
-  onClose,
-}: {
-  shared: WorkspaceWork;
-  dialog: NameDialog;
-  onClose: () => void;
-}) {
+function NewProjectDialog({ shared, onClose }: { shared: WorkspaceWork; onClose: () => void }) {
   const t = useTranslations('work.projects');
   const tCommon = useTranslations('common');
   const inputId = useId();
-  const [name, setName] = useState(dialog.mode === 'rename' ? dialog.project.name : '');
+  const [name, setName] = useState('');
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<{ field: string | null; text: string } | null>(null);
-  const creating = dialog.mode === 'create';
   const trimmed = name.trim();
-  const unchanged = dialog.mode === 'rename' && trimmed === dialog.project.name;
 
   const submit = async () => {
-    if (!trimmed || unchanged || saving) return;
+    if (!trimmed || saving) return;
     setSaving(true);
     setProblem(null);
     try {
-      const saved = creating
-        ? await shared.api.createProject(shared.workspaceId, { name: trimmed })
-        : await shared.api.updateProject(dialog.project.id, { name: trimmed });
+      const saved = await shared.api.createProject(shared.workspaceId, { name: trimmed });
       shared.noteProject(saved);
-      toast.success(creating ? t('made') : t('renamed'), saved.name);
+      toast.success(t('made'), saved.name);
       onClose();
     } catch (err) {
       if (isWorkError(err, 'conflict') || isWorkError(err, 'not_found')) shared.reload();
@@ -246,7 +236,7 @@ function ProjectNameDialog({
   const nameError = problem && (problem.field === 'name' || problem.field === null) ? problem.text : null;
   return (
     <Dialog
-      title={creating ? t('new') : t('renameTitle')}
+      title={t('new')}
       icon={<Folder size={18} aria-hidden="true" />}
       onClose={onClose}
       onSubmit={() => void submit()}
@@ -258,8 +248,8 @@ function ProjectNameDialog({
           <Button variant="secondary" onClick={onClose} disabled={saving}>
             {tCommon('cancel')}
           </Button>
-          <Button onClick={() => void submit()} disabled={!trimmed || unchanged || saving}>
-            {creating ? t('make') : tCommon('rename')}
+          <Button onClick={() => void submit()} disabled={!trimmed || saving}>
+            {t('make')}
           </Button>
         </>
       }

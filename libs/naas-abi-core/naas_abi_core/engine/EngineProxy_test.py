@@ -98,6 +98,26 @@ def test_engine_proxy_model_registry_available_false_when_engine_lacks_registry(
     assert proxy.services.model_registry_available() is False
 
 
+def test_engine_proxy_source_control_available_follows_the_engine():
+    from unittest.mock import MagicMock
+
+    from naas_abi_core.services.source_control.SourceControlService import (
+        SourceControlService,
+    )
+
+    forge = SourceControlService(adapter=MagicMock())
+    for services, available in (
+        (IEngine.Services(source_control=forge), True),
+        (IEngine.Services(), False),
+    ):
+        proxy = EngineProxy(
+            engine=_DummyEngine(services=services),
+            module_name="test_module",
+            module_dependencies=ModuleDependencies(modules=[], services=[]),
+        )
+        assert proxy.services.source_control_available() is available
+
+
 def test_engine_proxy_services_exposes_dataset_service():
     from unittest.mock import MagicMock
 
