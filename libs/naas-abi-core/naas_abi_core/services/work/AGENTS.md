@@ -1155,7 +1155,10 @@ it reads the board of each project; a landing cut short fails for a Retry, one w
 pull request refresh starts (`PullRequestService.start`, every `REFRESH_EVERY` seconds, the projects side by side,
 each project's records one by one) as the work service's account (`work`): `builtin.work` gives it
 `source_control:GetProposal`, `ListChecks`, `ListBranches` and `GetDiff`, and nothing more. A pull request merged on
-the forge moves its task into Done (as the account); its branch delete is then refused, and becomes a note. `stop`
+the forge moves its task into Done (as the account); its branch delete is then refused, and becomes a note: the branch
+stays on the forge until a person deletes it. In process and over NATS alike, where the account's calls carry its own
+token. A read that IAM refuses is an answer, not a forge that does not answer (`_unreachable`): `PullFailed`, with its
+reason on the record, and nothing else changes; the next read that works clears it. `stop`
 ends the refresh, and cuts the landings waiting for checks (`LandingService.stop_waiting`: their records stay, and the
 next adoption goes on with them); a fence cancels all of it. A workspace composed while the host stops starts no
 refresh, and its landings stop at their wait.
@@ -2197,7 +2200,14 @@ make test-work-core-parallel WORK_TESTS=tests      # tests/ only; `others`: all 
   when it fails.
 - `tests/work_contract.py` is the generic contract of `Work`: `tests/work__service__generic_test.py` binds it to the
   service in process and to the NATS client over a local `nats-server` (skipped without one; CI's job "Work service
-  over real NATS" runs it, and fails a skip). `tests/work_nats_test.py` checks the error
+  over real NATS" runs it, and fails a skip).
+- What the work service asks of the others, over NATS as a serving engine wires it (`tests/nats_engine.py`: the real
+  loader and dependencies, tokens signed by IAM): `tests/work_calls_nats_test.py` (a Master's read of a task's changes,
+  the check of a project's repository, the refresh of a pull request as `work`, a secret that only the upstream has, an
+  inbox item's `container` and its close by its recipient, the reports of agent sessions on the bus), `tests/work_landing_nats_test.py` (a landing with IAM: the
+  review round, a leaked secret, a named forge, a moved head, a merge by hand, a refused read, a split task) and `tests/work_store_nats_test.py` (each
+  contract that builds on `work_store`, on the document client: a new document adapter must have one).
+- `tests/work_nats_test.py` checks the error
   codes, the caller, IAM and a workspace's cap over NATS; `tests/work_sdk_test.py` the SDK's `services.work`, its
   schedules too. The contract has the schedules' operations (a run now and `WorkBusy`, a conflict with the stored
   version, a file's bytes, a preview); `tests/work_schedules_nats_test.py` checks over NATS each schedule refusal's code

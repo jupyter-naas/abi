@@ -44,6 +44,7 @@ from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     ProvisionTimeoutError,
     SandboxProcess,
     SandboxRequest,
+    SecretNotGivenError,
     WorkspaceAccess,
     WorkspaceNameConflictError,
     WorkspaceNotFoundError,
@@ -675,7 +676,7 @@ class CodingEnvironmentService(ServiceBase):
             raise InvalidRequestError("A forge's bot token needs the secret service")
         value = self.services.secret.use(key)
         if not isinstance(value, str) or not value:
-            raise AccessDeniedError(f"Secret {key} is not available to grant")
+            raise SecretNotGivenError(f"Secret {key} is not available to grant")
         return GitCredential(
             name=key,
             username="abi",
@@ -1261,7 +1262,7 @@ class CodingEnvironmentService(ServiceBase):
             raise InvalidRequestError("Granting a secret needs the secret service")
         value = self.services.secret.use(key)
         if value is None:
-            raise AccessDeniedError(f"Secret {key} is not available to grant")
+            raise SecretNotGivenError(f"Secret {key} is not available to grant")
         try:
             grant = adapter.grant_credential(
                 workspace_id=workspace_id,

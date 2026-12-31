@@ -64,6 +64,7 @@ from naas_abi_core.services.agent_session.paste_files import (
     new_file_id,
 )
 from naas_abi_core.services.agent_session.ProfilePorts import (
+    SECRET_USE,
     CredentialDelivery,
     LoginLaunch,
     SecretNotAvailableError,
@@ -78,7 +79,7 @@ from naas_abi_core.services.agent_session.sandbox_files import (
     under,
 )
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
-    AccessDeniedError,
+    SecretNotGivenError,
     WorkspaceNotFoundError,
     repository_folder,
 )
@@ -431,13 +432,27 @@ class CredentialDeliveryOpenShellAdapter(_CodingEnvironment, CredentialDelivery)
             # Also with no secret now: the profile may have lost one.
             self._take_all(service, environment)
             for env, provider, key in profile.secrets:
-                try:
-                    service.grant_secret(
-                        workspace_id=environment, key=key, profile=provider, env_var=env
-                    )
-                except AccessDeniedError as exc:
-                    raise SecretNotAvailableError(key) from exc
+                self._grant_secret(service, environment, env, provider, key)
         return {}
+
+    @staticmethod
+    def _grant_secret(
+        service: Any, environment: str, env: str, provider: str, key: str
+    ) -> None:
+        """One slot's secret. One with no value, or that the owner may not
+        ``Use`` (they may see it or not): ``SecretNotAvailableError``, with the
+        key's name. A refusal of the environment or of the sandbox gateway stays
+        as it is: the secret is not its reason."""
+        try:
+            service.grant_secret(
+                workspace_id=environment, key=key, profile=provider, env_var=env
+            )
+        except SecretNotGivenError as exc:
+            raise SecretNotAvailableError(key) from exc
+        except PermissionDeniedError as exc:
+            if exc.action != SECRET_USE:
+                raise
+            raise SecretNotAvailableError(key) from exc
 
     def launch_login(
         self, session: Session, profile: Profile, login: LoginLaunch
@@ -450,11 +465,8 @@ class CredentialDeliveryOpenShellAdapter(_CodingEnvironment, CredentialDelivery)
             # for one agent), and an older login or token.
             self._take_all(service, environment)
             for env, provider, key in profile.secrets:
-                if env == login.replaces:
-                    continue
-                service.grant_secret(
-                    workspace_id=environment, key=key, profile=provider, env_var=env
-                )
+                if env != login.replaces:
+                    self._grant_secret(service, environment, env, provider, key)
             service.grant_login(
                 workspace_id=environment,
                 login_owner=login.owner,

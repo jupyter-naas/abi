@@ -3,6 +3,9 @@ import uuid
 
 import pytest
 from dotenv import load_dotenv
+from naas_abi_core.services.secret.tests.secret__secondary_adapter__generic_test import (
+    SecretAdapterContract,
+)
 
 
 @pytest.fixture
@@ -109,3 +112,14 @@ def test_base64_secret_reads_older_blobs_literally(monkeypatch):
     secrets.set("mod/new", "v")  # the next write stores JSON
     assert base64.b64decode(backend.values["blob"]).startswith(b"{")
     assert secrets.get("mod/a") == "${iam/signing}"
+
+
+class TestBase64Secret(SecretAdapterContract):
+    @pytest.fixture
+    def again(self):
+        adapter, backend = _base64_secret()
+        return lambda: type(adapter)(backend, "blob")
+
+    @pytest.fixture
+    def adapter(self, again):
+        return again()

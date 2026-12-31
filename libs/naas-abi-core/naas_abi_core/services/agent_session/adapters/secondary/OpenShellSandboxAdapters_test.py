@@ -67,8 +67,8 @@ from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellAdapt
     _adapter,
 )
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
-    AccessDeniedError,
     ProvisionTimeoutError,
+    SecretNotGivenError,
     WorkspaceNotFoundError,
 )
 from naas_abi_core.services.coding_environment.CodingEnvironmentService import (
@@ -1739,7 +1739,7 @@ def test_a_secret_that_cannot_be_granted_is_named_as_not_available():
 
     class Refusing(_GrantRecorder):
         def grant_secret(self, **options: Any) -> Any:
-            raise AccessDeniedError(f"Secret {options['key']} is not available")
+            raise SecretNotGivenError(f"Secret {options['key']} is not available")
 
     credentials = CredentialDeliveryOpenShellAdapter()
     credentials.wire_services(_Services(Refusing()))

@@ -90,6 +90,7 @@ from naas_abi_core.services.agent_session.adapters.agent_session_nats_contract i
     SUBJECT_PREFIX,
     TRANSFER_PREFIX,
     credential_errors,
+    raise_for_access_error,
     raise_for_error,
     raise_for_login_error,
     raise_for_machine_error,
@@ -647,7 +648,11 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
             scope=scope,
         )
         response = self._rpc.call(
-            "answer_access", request, pb.AnswerAccessResponse, None
+            "answer_access",
+            request,
+            pb.AnswerAccessResponse,
+            request_id,
+            raise_error=raise_for_access_error,
         )
         return pb_to_access_request(response.request)
 

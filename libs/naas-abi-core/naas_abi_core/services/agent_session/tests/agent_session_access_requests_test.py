@@ -101,10 +101,15 @@ WS_1 = Placement("org-1", "ws-1")
 
 class World:
     def __init__(
-        self, tmp_path: Path, *, watchers: bool = False, poll_seconds: float = 3600.0
+        self,
+        tmp_path: Path,
+        *,
+        watchers: bool = False,
+        poll_seconds: float = 3600.0,
+        **build_args: Any,
     ) -> None:
         """``poll_seconds``: the watchers' poll (none in the time of a test,
-        unless given)."""
+        unless given). ``build_args``: more of the service's (``support.build``)."""
         self.iam = contract_iam()
         self.h = IAMHarness(self.iam)
         self.iam._register_catalog(NEXUS)
@@ -133,6 +138,7 @@ class World:
                 access_request_scan_seconds=0.05,
                 access_request_poll_seconds=poll_seconds,
                 access_request_watchers=watchers,
+                **build_args,
             ),
             self.iam,
             activity_log=self.log,
