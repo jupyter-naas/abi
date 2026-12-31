@@ -33,6 +33,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
+from weakref import WeakKeyDictionary
 
 from naas_abi_core.services.document.DocumentPort import (
     DocumentStorageError,
@@ -96,7 +97,7 @@ COUNTER = "tasks"
 LEASE = timedelta(seconds=60)
 FAMILY_OPS_KEPT = STAGE_OPS_KEPT
 SETTLE_ATTEMPTS = 10
-# The characters of bodies that a repository keeps, and what one body counts for besides its texts.
+# The characters of bodies kept for one store, by all its repositories together, and what one body counts for besides its texts.
 BODIES_KEPT = 16_000_000
 BODY_OVERHEAD = 1_000
 # The bodies missing for a project's tasks that are read one by one: more are one read of the project's.
@@ -289,6 +290,10 @@ class _Bodies:
             self._used -= freed
 
 
+# One for each store, which all the workspaces of a host share: a repository is made for each workspace.
+_BODIES: WeakKeyDictionary[WorkStore, _Bodies] = WeakKeyDictionary()
+
+
 class DocumentTaskRepository:
     """TaskRepository on the work service's documents (see the module's docstring)."""
 
@@ -299,7 +304,7 @@ class DocumentTaskRepository:
     ) -> None:
         self._store = store
         self._clock = clock
-        self._bodies = _Bodies()
+        self._bodies = _BODIES.setdefault(store, _Bodies())
 
     # Reads
 

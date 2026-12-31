@@ -313,6 +313,19 @@ async def test_the_last_rank_of_a_column_reads_no_body(work_store):
     assert store.read == [CARDS.name] * 2
 
 
+async def test_the_workspaces_of_a_store_share_the_bodies_kept(work_store):
+    store = CountsReads(work_store)
+    one, other = DocumentTaskRepository(store), DocumentTaskRepository(store)
+    await DocumentTaskRepository(work_store).add(7, "t", "d", (), "ready", 1.0, T0)
+
+    await one.of_project(7)
+    store.read.clear()
+    [task] = await other.of_project(7)
+
+    assert task.description == "d"
+    assert store.read == [CARDS.name]
+
+
 def test_the_bodies_kept_have_a_limit_and_the_oldest_used_goes_first():
     bodies = _Bodies(size=2 * (BODY_OVERHEAD + 10))
     for name in ("a", "b"):

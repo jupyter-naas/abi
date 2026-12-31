@@ -90,11 +90,10 @@ The service is synchronous: each call runs in a worker thread
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import re
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterable
 from typing import Annotated, Any, TypeVar
 
 from fastapi import (
@@ -204,6 +203,7 @@ from naas_abi_core.services.work.workflows.domain.recipes import (
 )
 from naas_abi_core.services.work.WorkPorts import (
     MAX_BOARD_TASK_IDS,
+    Board,
     NewProject,
     NewTask,
     Project,
@@ -443,8 +443,11 @@ async def _workflow_out(
 
 async def _repositories(service: Work, workspace_id: str) -> dict[int, str | None]:
     """The repository of each project the caller lists: where its tasks land."""
-    found = await _call(service.list_projects, workspace_id)
-    return {project.id: project.repository for project in found}
+    return _repository_of(await _call(service.list_projects, workspace_id))
+
+
+def _repository_of(projects: Iterable[Project]) -> dict[int, str | None]:
+    return {project.id: project.repository for project in projects}
 
 
 async def _tasks_out(
@@ -659,10 +662,16 @@ async def board(
     """The tasks the caller may see: of one project, in one stage, archived ones, or only
     the tasks named (``task_id``, repeated), as the live board reads them after a change."""
     await _require_feature(user, workspace_id)
-    found, repositories = await asyncio.gather(
-        _call(service.board, workspace_id, project_id, stage, archived, tuple(task_id)),
-        _repositories(service, workspace_id),
-    )
+
+    def read() -> tuple[Board, dict[int, str | None]]:
+        # In one worker thread, one after the other: after a change each open board
+        # reads at the same moment, and all calls share 40 worker threads.
+        return (
+            service.board(workspace_id, project_id, stage, archived, tuple(task_id)),
+            _repository_of(service.list_projects(workspace_id)),
+        )
+
+    found, repositories = await _call(read)
     projects = {t.project_id for t in found.tasks}
     if project_id is not None:
         projects.add(project_id)
