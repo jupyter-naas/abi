@@ -17,9 +17,27 @@ export function newBranchName(now: Date = new Date()): string {
   return `agent/${day}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`;
 }
 
-/** What the form picks first: the branch itself, or a new one from the default or a protected branch. */
+/** The branch the form shows until the person picks one: the one asked for, else the default one,
+ *  else the first. Empty while it is not known (`reposRead`: the default branch would be). */
+export function proposedBranch(
+  asked: string | undefined,
+  defaultBranch: string | undefined,
+  reposRead: boolean,
+  branches: readonly BranchItem[] | null,
+): string {
+  if (branches === null) return '';
+  // None could be read: the start checks the name.
+  if (branches.length === 0) return asked || defaultBranch || '';
+  const has = (name: string | undefined) => branches.some((b) => b.name === name);
+  if (asked && has(asked)) return asked;
+  if (!reposRead) return '';
+  return defaultBranch && has(defaultBranch) ? defaultBranch : branches[0].name;
+}
+
+/** What the form picks first: the branch itself, or a new one from the default or a protected
+ *  branch. A new one too when the default branch is not known: this may be it. */
 export function defaultBranchMode(branch: string, defaultBranch: string | undefined, branches: readonly BranchItem[]): BranchMode {
-  if (branch === defaultBranch) return 'new';
+  if (defaultBranch === undefined || branch === defaultBranch) return 'new';
   return branches.find((b) => b.name === branch)?.protected ? 'new' : 'same';
 }
 

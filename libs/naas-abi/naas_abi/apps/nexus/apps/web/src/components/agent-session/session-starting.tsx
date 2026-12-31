@@ -1,6 +1,9 @@
 'use client';
 
-/** While the agent of a new session starts: what happens, in order, and for how long it has run. */
+/**
+ * While the agent of a session starts: what happens, in order, and for how long it has run. The
+ * sandbox and the clone are made by the first start only: a later one uses them again.
+ */
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { Spinner } from '@/components/ui/spinner';
@@ -9,7 +12,16 @@ import './agent-session.css';
 /** Longer than this, the page says that the start is slow. */
 export const SLOW_START_SECONDS = 90;
 
-export function SessionStarting({ since, repository }: { since: string | null; repository: boolean }) {
+export function SessionStarting({
+  since,
+  first,
+  repository,
+}: {
+  /** When this start began. */
+  since: string | null;
+  first: boolean;
+  repository: boolean;
+}) {
   const t = useTranslations('agentSessions.starting');
   // The page's own clock when the session's start is not known, or is ahead of it.
   const [opened] = useState(() => Date.now());
@@ -26,9 +38,9 @@ export function SessionStarting({ since, repository }: { since: string | null; r
         <Spinner size={14} /> {t('title')}
       </p>
       <ol className="agent-session-starting-steps">
-        <li>{t('sandbox')}</li>
-        {repository && <li>{t('clone')}</li>}
-        <li>{t('agent')}</li>
+        {first && <li>{t('sandbox')}</li>}
+        {first && repository && <li>{t('clone')}</li>}
+        <li>{first ? t('agent') : t('again')}</li>
       </ol>
       <p className="agent-session-note">
         {t('elapsed', { seconds })} {seconds > SLOW_START_SECONDS ? t('slow') : t('usual')}

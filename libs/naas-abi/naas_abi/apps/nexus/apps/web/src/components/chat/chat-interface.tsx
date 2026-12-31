@@ -65,6 +65,7 @@ import { PresentationInfoBlock } from './presentation-info-block';
 import { SuggestionsBlock } from './suggestions-block';
 import { slidesEmptyStateCopy } from './slides-empty-state';
 import { templateDisplayName } from '@/lib/slides-templates';
+import { codeChatContext } from '@/lib/code-chat-context';
 import { dispatchCodeFileUpdated, useCodeStore } from '@/stores/code';
 import { signOut } from '@/lib/sign-out';
 import { useAuthStore, authFetch, authCredentials, getAuthHeader } from '@/stores/auth';
@@ -828,20 +829,10 @@ export function ChatInterface({
 
   const codeActiveBranch = useCodeStore((s) => s.activeBranch);
   const codeSelectedRepo = useCodeStore((s) => s.selectedRepoId);
-  const codingChatContext = useMemo(() => {
-    const onCode =
-      typeof pathname === 'string' && pathname.includes('/code/r/');
-    const repoMatch = pathname?.match(/\/code\/r\/([^/]+)\/([^/]+)/);
-    const repoId = repoMatch ? `${repoMatch[1]}/${repoMatch[2]}` : codeSelectedRepo;
-    if (!onCode || !repoId) return null;
-    return {
-      coding: {
-        repo_id: repoId,
-        branch: codeActiveBranch || 'main',
-        path: '.',
-      },
-    };
-  }, [pathname, codeActiveBranch, codeSelectedRepo]);
+  const codingChatContext = useMemo(
+    () => codeChatContext(pathname, codeSelectedRepo, codeActiveBranch),
+    [pathname, codeActiveBranch, codeSelectedRepo],
+  );
 
   // Pane only: the section the user is on and its open item (Apps, ...).
   // Chat and Slides return null (orchestrator surface / own slides block).

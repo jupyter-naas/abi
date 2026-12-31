@@ -3,8 +3,9 @@
 /**
  * What a session on a repository gives: its branch, and the pull request of that branch, or
  * "New pull request" with the form filled in. A branch that the start made is on the forge
- * once the agent has pushed it: until then the line says so. Read again each time the agent
- * stops working. A forge that cannot be read leaves the branch's name, with no link.
+ * once the agent has pushed it: until then the line says so. A merge may delete it: its pull
+ * request stays. Read again each time the agent stops working. A forge that cannot be read
+ * leaves the branch's name, with no link.
  */
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -112,7 +113,7 @@ export function SessionBranch({
           <Ltr>{branch}</Ltr>
         </span>
       )}
-      {result && !result.pushed && <span className="agent-session-branch-note">{t('notPushed')}</span>}
+      {result && !result.pushed && !pull && <span className="agent-session-branch-note">{t('notPushed')}</span>}
       {pull && (
         <Link
           href={repoPullPath(workspaceId, repository, pull.number)}

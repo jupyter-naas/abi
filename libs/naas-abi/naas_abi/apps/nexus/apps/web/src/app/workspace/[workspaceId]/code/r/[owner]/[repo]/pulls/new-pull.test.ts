@@ -51,8 +51,12 @@ describe('a new pull request from the address', () => {
     expect(world.posted).toEqual([expect.objectContaining({ source_branch: 'agent/a', target_branch: 'dev', title: 'Fix it' })]);
   });
 
-  it('goes to the default branch of a repository with no main', async () => {
-    const host = await page(newPullPath('w1', 'acme/app', { source: 'agent/a', title: 'Fix it' }), ['trunk', 'agent/a']);
+  it.each([
+    [['trunk', 'agent/a'], undefined],
+    [['main', 'trunk', 'agent/a'], undefined],
+    [['main', 'trunk', 'agent/a'], 'gone'],
+  ])('goes to the default branch: %j, asked for %s', async (branches, target) => {
+    const host = await page(newPullPath('w1', 'acme/app', { source: 'agent/a', target, title: 'Fix it' }), branches);
     expect([...host.querySelectorAll('select')].map((s) => s.value)).toEqual(['agent/a', 'trunk']);
   });
 });

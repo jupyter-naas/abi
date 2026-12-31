@@ -6448,6 +6448,7 @@
       "filterCount": "{filter, select, open {Open} closed {Closed} other {All}} ({count})",
       "new": "New pull request",
       "sourceBranch": "source branch…",
+      "targetBranch": "target branch…",
       "title": "Title",
       "body": "Describe your changes (optional)",
       "create": "Create pull request",
@@ -13151,8 +13152,9 @@
       "newBranch": "Name of the new branch",
       "branchTaken": "The repository has a branch of this name already.",
       "branchGone": "The branch {branch} is not in the repository any more: choose another one.",
-      "loginRequired": "This profile runs on a login of your own, and you have none yet. Add one, then start the session.",
-      "loginMissing": "You have no login of your own for this profile. If the organisation’s key is not open to you, add one first.",
+      "branchesFailed": "The branches cannot be read. Load the page again.",
+      "loginRequired": "This profile runs on a login of your own, and you have none that works. Add one, or replace its token, then start the session.",
+      "loginMissing": "You have no login of your own that works for this profile. If the organisation’s key is not open to you, add one first.",
       "addLogin": "Add a login (Account › Logins)",
       "yourSessions": "See your sessions"
     },
@@ -13275,6 +13277,7 @@
       "sandbox": "A sandbox of its own is made.",
       "clone": "The repository is cloned into it.",
       "agent": "The agent starts there, then takes your first prompt.",
+      "again": "The agent starts again in the sandbox of this session.",
       "elapsed": "{seconds, plural, one {# second} other {# seconds}} so far.",
       "usual": "This usually takes less than a minute.",
       "slow": "This is longer than usual. You can leave this page: the start goes on."

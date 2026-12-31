@@ -25,13 +25,15 @@ import { Notice } from '@/components/ui/notice';
 import { Loading, Spinner } from '@/components/ui/spinner';
 import { isApiError, type AgentSessionsApi } from '@/lib/agent-sessions/api';
 import { BY_ORDER, credentialChoices, credentialToSend, loginToAdd } from '@/lib/agent-sessions/credential';
-import { branchToSend, defaultBranchMode, newBranchName, type BranchMode } from '@/lib/agent-sessions/work-branch';
+import { branchToSend, defaultBranchMode, newBranchName, proposedBranch, type BranchMode } from '@/lib/agent-sessions/work-branch';
 import { listLogins, type LoginList } from '@/lib/agent-logins';
 import { useLoginsOffered } from '@/hooks/use-logins-offered';
 import { ON_ABI, directOffered, directUnavailableReason, runOnChoices } from '@/lib/agent-sessions/run-on';
 import type { AgentProfile, AgentSession, BranchItem, RepoItem } from '@/lib/agent-sessions/types';
 import type { Machine } from '@/lib/machines';
 import './agent-session.css';
+
+const NO_REPOS: RepoItem[] = [];
 
 /** The fields the form shows: a 422 for another field shows above the form. */
 const FORM_FIELDS = new Set(['profile_id', 'machine_id', 'direct', 'repository', 'branch', 'cut_from', 'credential', 'title', 'prompt']);
@@ -66,7 +68,9 @@ export function StartSessionForm({
   };
   const [profiles, setProfiles] = useState<AgentProfile[] | null>(null);
   const [profilesError, setProfilesError] = useState<string | null>(null);
-  const [repos, setRepos] = useState<RepoItem[]>([]);
+  // Null until read; empty when there is none, or when they cannot be read.
+  const [readRepos, setRepos] = useState<RepoItem[] | null>(null);
+  const repos = readRepos ?? NO_REPOS;
   const [branches, setBranches] = useState<BranchItem[] | null>(null);
   const [profileId, setProfileId] = useState('');
   // The person's machines (none when the platform offers none), and the organization's switch.
@@ -75,7 +79,9 @@ export function StartSessionForm({
   const [machineId, setMachineId] = useState(ON_ABI);
   const [direct, setDirect] = useState(false);
   const [repoId, setRepoId] = useState(initial?.repository ?? '');
-  const [branch, setBranch] = useState('');
+  const [branchesFailed, setBranchesFailed] = useState(false);
+  // The form's proposal until the person picks.
+  const [pickedBranch, setPickedBranch] = useState<string | null>(null);
   // Work on the branch, or on a new one from it: the form's proposal until the person picks.
   const [pickedMode, setPickedMode] = useState<BranchMode | null>(null);
   const [newBranch, setNewBranch] = useState(() => newBranchName());
@@ -121,7 +127,9 @@ export function StartSessionForm({
       (items) => {
         if (!controller.signal.aborted) setRepos(items.filter((r) => !r.empty));
       },
-      () => undefined,
+      () => {
+        if (!controller.signal.aborted) setRepos([]);
+      },
     );
     return () => controller.abort();
   }, [api, workspaceId]);
@@ -141,32 +149,25 @@ export function StartSessionForm({
     };
   }, [loginsOffered]);
 
-  const initialRepository = initial?.repository;
-  const initialBranch = initial?.branch;
   useEffect(() => {
     setBranches(null);
-    setBranch('');
+    setBranchesFailed(false);
+    setPickedBranch(null);
     setPickedMode(null);
     if (!repoId) return;
     const controller = new AbortController();
     api.branches(workspaceId, repoId, controller.signal).then(
       (items) => {
-        if (controller.signal.aborted) return;
-        setBranches(items);
-        const preferred = repos.find((r) => r.repo_id === repoId)?.default_branch;
-        const asked = repoId === initialRepository ? items.find((b) => b.name === initialBranch) : undefined;
-        const pick = asked ?? items.find((b) => b.name === preferred) ?? items[0];
-        setBranch(pick?.name ?? preferred ?? '');
+        if (!controller.signal.aborted) setBranches(items);
       },
       () => {
         if (controller.signal.aborted) return;
-        // Not readable: the branch of the page that asked, and the start checks it.
         setBranches([]);
-        if (repoId === initialRepository) setBranch(initialBranch ?? '');
+        setBranchesFailed(true);
       },
     );
     return () => controller.abort();
-  }, [api, repoId, repos, workspaceId, initialRepository, initialBranch]);
+  }, [api, repoId, workspaceId]);
 
   const usableProfiles = useMemo(() => (profiles ?? []).filter((p) => p.usable), [profiles]);
   const selected = usableProfiles.find((p) => p.id === profileId);
@@ -177,18 +178,18 @@ export function StartSessionForm({
   const credentials = useMemo(() => credentialChoices(selected, logins, machineId === ON_ABI), [selected, logins, machineId]);
   const addLogin = loginsOffered ? loginToAdd(selected, logins, machineId === ON_ABI) : null;
   const defaultBranch = repos.find((r) => r.repo_id === repoId)?.default_branch;
+  const askedBranch = repoId === initial?.repository ? initial?.branch : undefined;
+  const branch = pickedBranch ?? proposedBranch(askedBranch, defaultBranch, readRepos !== null, branches);
   const mode = pickedMode ?? defaultBranchMode(branch, defaultBranch, branches ?? []);
-  const onNewBranch = Boolean(repoId && branch && mode === 'new');
+  const onNewBranch = Boolean(repoId && branch && readRepos !== null && mode === 'new');
   const branchTaken = onNewBranch && (branches ?? []).some((b) => b.name === newBranch.trim());
   // A branch asked for that is not there any more: said, and the default one is picked.
-  const branchGone = Boolean(
-    initialBranch && repoId === initialRepository && branches?.length && !branches.some((b) => b.name === initialBranch),
-  );
+  const branchGone = Boolean(askedBranch && branches?.length && !branches.some((b) => b.name === askedBranch));
   const ready =
     Boolean(profileId) &&
     addLogin !== 'required' &&
-    // The clone needs its branch: not before it is read.
-    (!repoId || branches !== null) &&
+    // The clone needs its branch, and the default branch says whether to work on it: not before both are read.
+    (!repoId || (readRepos !== null && branches !== null && Boolean(branch))) &&
     (!onNewBranch || (Boolean(newBranch.trim()) && !branchTaken));
   const pickRunOn = (value: string) => {
     setMachineId(value);
@@ -317,19 +318,25 @@ export function StartSessionForm({
               label={t('branch')}
               htmlFor={ids.branch}
               error={onNewBranch ? undefined : errorOf('branch')}
-              hint={branchGone ? t('branchGone', { branch: initialBranch ?? '' }) : undefined}
+              hint={
+                branchGone
+                  ? t('branchGone', { branch: askedBranch ?? '' })
+                  : branchesFailed && readRepos !== null && !branch
+                    ? t('branchesFailed')
+                    : undefined
+              }
             >
               <Select
                 id={ids.branch}
                 value={branch}
                 onChange={(e) => {
-                  setBranch(e.target.value);
+                  setPickedBranch(e.target.value);
                   setPickedMode(null);
                 }}
                 disabled={branches === null}
                 data-testid="agent-session-branch-from"
               >
-                {branches === null && <option value="">{tCommon('loading')}</option>}
+                {(branches === null || readRepos === null) && !branch && <option value="">{tCommon('loading')}</option>}
                 {branches?.length === 0 && branch && <option value={branch}>{branch}</option>}
                 {(branches ?? []).map((b) => (
                   <option key={b.name} value={b.name}>
@@ -339,7 +346,7 @@ export function StartSessionForm({
               </Select>
             </Field>
           )}
-          {repoId && branch && (
+          {repoId && branch && readRepos !== null && (
             <Field label={t('workOn')} htmlFor={ids.workOn} hint={mode === 'new' ? t('newBranchHint') : t('sameBranchHint')}>
               <Select
                 id={ids.workOn}

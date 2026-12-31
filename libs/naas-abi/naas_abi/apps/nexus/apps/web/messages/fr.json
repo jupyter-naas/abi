@@ -6448,6 +6448,7 @@
       "filterCount": "{filter, select, open {Ouvertes} closed {Fermées} other {Toutes}} ({count})",
       "new": "Nouvelle pull request",
       "sourceBranch": "branche source…",
+      "targetBranch": "branche cible…",
       "title": "Titre",
       "body": "Décrivez vos modifications (facultatif)",
       "create": "Créer la pull request",
@@ -13151,8 +13152,9 @@
       "newBranch": "Nom de la nouvelle branche",
       "branchTaken": "Le dépôt a déjà une branche de ce nom.",
       "branchGone": "La branche {branch} n’est plus dans le dépôt : choisissez-en une autre.",
-      "loginRequired": "Ce profil utilise votre propre connexion, et vous n’en avez pas encore. Ajoutez-en une, puis démarrez la session.",
-      "loginMissing": "Vous n’avez pas de connexion personnelle pour ce profil. Si la clé de l’organisation ne vous est pas ouverte, ajoutez-en une d’abord.",
+      "branchesFailed": "Les branches ne peuvent pas être lues. Rechargez la page.",
+      "loginRequired": "Ce profil utilise votre propre connexion, et vous n’en avez aucune qui fonctionne. Ajoutez-en une, ou remplacez son jeton, puis démarrez la session.",
+      "loginMissing": "Vous n’avez pas de connexion personnelle qui fonctionne pour ce profil. Si la clé de l’organisation ne vous est pas ouverte, ajoutez-en une d’abord.",
       "addLogin": "Ajouter une connexion (Compte › Connexions)",
       "yourSessions": "Voir vos sessions"
     },
@@ -13275,6 +13277,7 @@
       "sandbox": "Son propre bac à sable est créé.",
       "clone": "Le dépôt y est cloné.",
       "agent": "L’agent y démarre, puis prend votre premier message.",
+      "again": "L’agent redémarre dans le bac à sable de cette session.",
       "elapsed": "{seconds, plural, one {# seconde} other {# secondes}} jusqu’ici.",
       "usual": "Cela prend en général moins d’une minute.",
       "slow": "C’est plus long que d’habitude. Vous pouvez quitter cette page : le démarrage continue."

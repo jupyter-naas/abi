@@ -643,8 +643,14 @@ export function AgentSessionView({
 
       <div className="agent-session-scroll" ref={scroller} onScroll={onScroll} data-testid="agent-session-timeline">
         <div className="agent-session-timeline">
-          {view.turns.length === 0 && state === 'starting' && (
-            <SessionStarting since={session?.created_at ?? null} repository={Boolean(session?.repository)} />
+          {/* With events that are not read yet, the page does not know which start it is. */}
+          {view.turns.length === 0 && state === 'starting' && (view.starting !== null || session?.last_seq === 0) && (
+            <SessionStarting
+              key={view.starting?.at}
+              since={view.starting?.at ?? session?.created_at ?? null}
+              first={view.starting?.first ?? true}
+              repository={Boolean(session?.repository)}
+            />
           )}
           <SessionTimeline
             view={view}

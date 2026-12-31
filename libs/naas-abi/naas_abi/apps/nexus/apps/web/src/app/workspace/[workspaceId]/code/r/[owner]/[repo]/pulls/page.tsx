@@ -63,8 +63,8 @@ export default function RepoPullsPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [busy, setBusy] = useState(false);
   const [prSource, setPrSource] = useState('');
-  // The default branch once it is read, unless the address or the person says another.
-  const [prTarget, setPrTarget] = useState('main');
+  // The address's branch, else the default one once it is read, unless the person picks another.
+  const [prTarget, setPrTarget] = useState('');
   const [prTitle, setPrTitle] = useState('');
   const [prBody, setPrBody] = useState('');
 
@@ -99,13 +99,14 @@ export default function RepoPullsPage() {
         );
         setBranches(bs);
         const target = search.get('target');
-        if (target && bs.some((b) => b.name === target)) setPrTarget(target);
-        else if (!bs.some((b) => b.name === 'main')) {
-          const repos = await readCodeRepos(workspaceId);
-          if (!repos.ok) return;
-          const own = ((await repos.json()) as CodeRepo[]).find((r) => r.repo_id === repoId);
-          if (own) setPrTarget((prev) => (prev === 'main' ? own.default_branch : prev));
+        if (target && bs.some((b) => b.name === target)) {
+          setPrTarget((prev) => prev || target);
+          return;
         }
+        const repos = await readCodeRepos(workspaceId);
+        if (!repos.ok) return;
+        const own = ((await repos.json()) as CodeRepo[]).find((r) => r.repo_id === repoId);
+        if (own) setPrTarget((prev) => prev || own.default_branch);
       } catch {
         // create form just shows no options
       }
@@ -125,7 +126,7 @@ export default function RepoPullsPage() {
   );
 
   const createPr = async () => {
-    if (!prTitle.trim() || !prSource || prSource === prTarget) return;
+    if (!prTitle.trim() || !prSource || !prTarget || prSource === prTarget) return;
     setBusy(true);
     setError(null);
     try {
@@ -245,6 +246,7 @@ export default function RepoPullsPage() {
               onChange={(e) => setPrTarget(e.target.value)}
               className="rounded-md border border-border bg-transparent px-2.5 py-1.5 text-sm outline-none focus:border-workspace-accent"
             >
+              {!prTarget && <option value="">{t('targetBranch')}</option>}
               {branches.map((b) => (
                 <option key={b.name} value={b.name}>
                   {ltrText(b.name)}
@@ -267,7 +269,7 @@ export default function RepoPullsPage() {
           />
           <button
             onClick={createPr}
-            disabled={busy || !prTitle.trim() || !prSource || prSource === prTarget}
+            disabled={busy || !prTitle.trim() || !prSource || !prTarget || prSource === prTarget}
             className={btnPrimary}
           >
             {busy ? <Loader2 size={14} className="animate-spin" /> : <GitPullRequest size={14} />}

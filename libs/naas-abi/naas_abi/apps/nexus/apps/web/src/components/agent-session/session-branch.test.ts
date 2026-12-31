@@ -77,6 +77,13 @@ describe('SessionBranch', () => {
     expect(merged.create).not.toBeNull();
   });
 
+  it('keeps the pull request of a branch that its merge deleted', async () => {
+    const line = await shown(['main'], [pull({ number: 7, state: 'merged' })]);
+    expect(line.text).toContain('Pull request #7 (merged)');
+    expect(line.text).not.toContain('Nothing is pushed yet');
+    expect([line.branch, line.pull, line.create]).toEqual([null, '/workspace/w1/code/r/acme/app/pulls/7', null]);
+  });
+
   it('keeps the name when the forge cannot be read, and opens nothing for a reader', async () => {
     const broken = await shown(['main', 'agent/a'], new Error('no'));
     expect(broken.text).toBe('agent/a');
