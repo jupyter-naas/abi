@@ -32,7 +32,8 @@ machine the caller does not own is a 404, as one that does not exist, and an
 offline one is ``MACHINE_OFFLINE`` (409). The session's ``machine_id`` and
 ``direct`` (its real mode) come back with it. A start on ABI may name a
 ``repository`` of the platform's forge and a ``branch``: they are cloned into
-the session's sandbox (``INVALID_REQUEST`` for a bad name, or where agents run
+the session's sandbox, a branch that the repository does not have made from the
+first of ``cut_from`` that it has (``INVALID_REQUEST`` for a bad name, or where agents run
 in no sandbox). The clone needs the caller's forge user: the start ensures it
 first (with the user's email and name), and a deployment with no
 ``source_control`` refuses a repository (``SOURCE_CONTROL_UNAVAILABLE``, 422).
@@ -325,6 +326,8 @@ def session_json(session: Session) -> dict[str, Any]:
         "environment_id": session.environment_id,
         "repository": session.repository,
         "branch": session.branch,
+        # The branches it was cut from, when the start made it (else empty).
+        "cut_from": list(session.cut_from),
         # What its agent runs on: "organisation" or a login id, never a value.
         "credential": session.credential,
         # A usage limit: no login of its owner had room; it continues by
@@ -389,6 +392,11 @@ class StartRequest(BaseModel):
     # checks both names.
     repository: str | None = Field(default=None, min_length=3, max_length=201)
     branch: str | None = Field(default=None, min_length=1, max_length=200)
+    # A ``branch`` that the repository does not have is made from the first of
+    # these that it has (none given: from the default branch).
+    cut_from: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
+        default_factory=list, max_length=4
+    )
     # What the agent runs on: "organisation" or one of the caller's login ids.
     credential: str | None = Field(default=None, min_length=1, max_length=128)
     # The effort of its agent (a level of the program); none: its profile's.
@@ -473,6 +481,7 @@ async def start_session(
                 direct=body.direct,
                 repository=body.repository,
                 branch=body.branch,
+                cut_from=tuple(body.cut_from),
                 credential=body.credential,
                 effort=body.effort,
             )
@@ -484,20 +493,31 @@ async def start_session(
 async def list_sessions(
     workspace_id: str = Query(min_length=1, max_length=256),
     state: SessionState | None = None,
+    repository: str | None = Query(default=None, min_length=1, max_length=201),
+    branch: str | None = Query(default=None, min_length=1, max_length=200),
     cursor: str | None = Query(default=None, max_length=4096),
     limit: int = Query(default=50, ge=1, le=200),
     user: User = Depends(get_current_user_required),
     service: AgentSessions = Depends(_service),
     names: WorkspaceNames = Depends(get_workspace_names),
 ) -> dict[str, Any]:
-    """The caller's own sessions in ``workspace_id``, newest first. A work
-    coordinator's title names its workspace by its name (``coordinator_labels``)."""
+    """The caller's own sessions in ``workspace_id``, newest first; with
+    ``repository`` (and ``branch``), only those whose start named it. The filter
+    shows nothing more: the page of a repository lists the caller's own sessions
+    too. A work coordinator's title names its workspace by its name
+    (``coordinator_labels``)."""
     await _require_feature(user, workspace_id)
     if viewing():
         return {"items": [], "cursor": None}
     try:
         page = await _call(
-            service.list, workspace_id=workspace_id, state=state, cursor=cursor, limit=limit
+            service.list,
+            workspace_id=workspace_id,
+            state=state,
+            repository=repository,
+            branch=branch,
+            cursor=cursor,
+            limit=limit,
         )
     except ValueError as exc:  # a cursor of another query, or none at all
         raise HTTPException(status_code=422, detail="Invalid cursor") from exc

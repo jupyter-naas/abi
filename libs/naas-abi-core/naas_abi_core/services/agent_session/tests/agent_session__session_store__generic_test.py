@@ -35,6 +35,8 @@ def a_session(
     workspace: str = "ws-1",
     state: SessionState = SessionState.IDLE,
     minute: int = 0,
+    repository: str | None = None,
+    branch: str | None = None,
 ) -> Session:
     at = T0 + timedelta(minutes=minute)
     return Session(
@@ -46,6 +48,8 @@ def a_session(
         created_at=at,
         updated_at=at,
         last_activity_at=at,
+        repository=repository,
+        branch=branch,
     )
 
 
@@ -181,6 +185,30 @@ class GenericSessionStoreTest:
         assert [s.id for s in first.items] == ["a3", "a2"] and first.cursor is not None
         rest = store.list_sessions(owner="alice", limit=2, cursor=first.cursor)
         assert [s.id for s in rest.items] == ["a1"] and rest.cursor is None
+
+    def test_a_list_of_one_repository_and_one_branch(self, store: SessionStore):
+        web = {"repository": "acme/web"}
+        store.create_session(a_session("w1", minute=1, branch="main", **web))
+        store.create_session(a_session("w2", minute=2, branch="feat/x", **web))
+        store.create_session(a_session("w3", minute=3, **web))
+        store.create_session(a_session("api", minute=4, repository="acme/api"))
+        store.create_session(a_session("none", minute=5))
+        store.create_session(a_session("ws2", minute=6, workspace="ws-2", **web))
+        store.create_session(a_session("bob", minute=7, owner="bob", **web))
+
+        def ids(**filters) -> list[str]:
+            return [s.id for s in store.list_sessions(**filters).items]
+
+        mine = {"owner": "alice", "workspace_id": "ws-1", "repository": "acme/web"}
+        assert ids(**mine) == ["w3", "w2", "w1"]
+        assert ids(**mine, branch="feat/x") == ["w2"]
+        assert ids(**mine, state=SessionState.STOPPED) == []
+        assert ids(repository="acme/web") == ["bob", "ws2", "w3", "w2", "w1"]
+        # Letter for letter, and a part of the name is another repository.
+        assert ids(repository="Acme/web") == ids(repository="acme/we") == []
+        first = store.list_sessions(**mine, limit=2)
+        assert [s.id for s in first.items] == ["w3", "w2"] and first.cursor
+        assert ids(**mine, limit=2, cursor=first.cursor) == ["w1"]
 
     def test_sessions_in_states(self, store: SessionStore):
         store.create_session(a_session("s1", state=SessionState.RUNNING))

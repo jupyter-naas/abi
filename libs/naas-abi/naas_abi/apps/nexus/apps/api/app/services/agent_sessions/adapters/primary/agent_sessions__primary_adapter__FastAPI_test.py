@@ -730,6 +730,71 @@ def test_a_body_over_the_limit_is_a_413_before_it_is_read(tmp_path, monkeypatch)
             service.stop_runner()
 
 
+def test_the_sessions_of_a_repository_are_the_caller_s_own_in_that_workspace(tmp_path):
+    """The tab of a repository: ``repository`` (and ``branch``) narrow the caller's
+    own list. A colleague of the workspace, and a person of another one, get none of
+    the caller's sessions."""
+    forge = _Forge()
+    sandboxes = _CloningSandboxes(forge, str(tmp_path))
+    with sessions_iam() as nexus, document_root(tmp_path) as documents:
+        _place_repository(nexus, "acme/app", "ws-1")
+        _place_repository(nexus, "acme/api", "ws-1")
+        service = build_service(tmp_path, nexus, documents, sandboxes=sandboxes)
+        service.start_runner("engine-1")
+        try:
+            client = TestClient(build_app(nexus, service, source_control=forge))
+
+            def start(user: str, **clone: Any) -> dict:
+                body = {"workspace_id": "ws-1", "profile_id": "fake", **clone}
+                started = _send(client, user, "POST", PREFIX, body)
+                assert started.status_code == 201, started.text
+                return started.json()
+
+            def listed(user: str, query: str) -> list[str]:
+                answer = _send(client, user, "GET", f"{PREFIX}?workspace_id=ws-1{query}", None)
+                assert answer.status_code == 200, answer.text
+                return [s["id"] for s in answer.json()["items"]]
+
+            on_main = start("alice", repository="acme/app", branch="main")
+            assert (on_main["repository"], on_main["branch"]) == ("acme/app", "main")
+            assert on_main["cut_from"] == []
+            cut = start("alice", repository="acme/app", branch="agent/x", cut_from=["main"])
+            assert (cut["branch"], cut["cut_from"]) == ("agent/x", ["main"])
+            assert service.store.get_session(cut["id"]).cut_from == ("main",)
+            other = start("alice", repository="acme/api")
+            plain = start("alice")
+            bobs = start("bob", repository="acme/app", branch="main")
+
+            app = "&repository=acme/app"
+            assert listed("alice", app) == [cut["id"], on_main["id"]]
+            assert listed("alice", f"{app}&branch=main") == [on_main["id"]]
+            assert listed("alice", "&repository=acme/api") == [other["id"]]
+            assert listed("alice", "&repository=acme/none") == []
+            assert len(listed("alice", "")) == 4 and plain["id"] in listed("alice", "")
+            assert listed("bob", app) == [bobs["id"]]
+            # Carol is in the other workspace: not this list, and none in her own.
+            theirs = _send(client, "carol", "GET", f"{PREFIX}?workspace_id=ws-1{app}", None)
+            assert theirs.status_code == 404, theirs.text
+            own = _send(client, "carol", "GET", f"{PREFIX}?workspace_id=ws-2{app}", None)
+            assert own.status_code == 200 and own.json()["items"] == []
+            for bad in ("&repository=", f"&repository={'a' * 202}", f"{app}&branch="):
+                answer = _send(client, "alice", "GET", f"{PREFIX}?workspace_id=ws-1{bad}", None)
+                assert answer.status_code == 422, (bad, answer.text)
+            # Where a branch is cut from needs the branch, and a branch's name.
+            for wrong in ({"cut_from": ["main"]}, {"branch": "b", "cut_from": ["-x"]}):
+                body = {
+                    "workspace_id": "ws-1",
+                    "profile_id": "fake",
+                    "repository": "acme/app",
+                    **wrong,
+                }
+                refused = _send(client, "alice", "POST", PREFIX, body)
+                assert refused.status_code == 422, refused.text
+                assert refused.json()["detail"]["code"] == "INVALID_REQUEST"
+        finally:
+            service.stop_runner()
+
+
 def test_a_start_with_a_repository_the_caller_may_not_read_is_refused_with_no_access(tmp_path):
     """The forge user gets no access to a repository IAM lets the caller not even
     read: 404, as for one that does not exist, and no session."""
