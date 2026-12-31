@@ -106,6 +106,32 @@ class TestDocumentSecondaryAdapterPostgreSQL(
         keys = definition.split(" USING btree (", 1)[1]
         assert keys.startswith("partition, " if partitioned else "sha256(")
 
+    def test_a_read_locks_nothing_and_takes_no_transaction_id(self, adapter):
+        """A row lock would give each read a transaction id, and its commit a flush of
+        the log to disk."""
+        assigned = "SELECT pg_current_xact_id_if_assigned()"
+        spec = CollectionSpec(name="read_only")
+        adapter.ensure_collection("test", spec)
+        try:
+            with adapter.transaction() as connection:
+                adapter.require_collection(connection, "test", "read_only")
+                assert connection.execute(assigned).fetchone()[0] is None
+                # Another call may change the collection meanwhile: this read has its
+                # snapshot, and waits for nobody.
+                adapter.ensure_collection(
+                    "test",
+                    CollectionSpec(
+                        name="read_only", fields=(FieldSpec(name="n", type="int"),)
+                    ),
+                )
+                again = adapter.require_collection(connection, "test", "read_only")
+                assert again.fields == ()
+            with adapter.transaction(write=True) as connection:
+                adapter.require_collection(connection, "test", "read_only")
+                assert connection.execute(assigned).fetchone()[0] is not None
+        finally:
+            adapter.drop_collection("test", "read_only")
+
     def test_pool_reuses_connections_after_rollback_and_releases_on_close(
         self, adapter
     ):
@@ -116,7 +142,7 @@ class TestDocumentSecondaryAdapterPostgreSQL(
             pid = connection.info.backend_pid
         with (
             pytest.raises(RuntimeError, match="abort"),
-            adapter.transaction() as connection,
+            adapter.transaction(write=True) as connection,
         ):
             connection.execute("CREATE TEMP TABLE rolled_back (value INT)")
             raise RuntimeError("abort")
@@ -263,6 +289,8 @@ class TestDocumentSecondaryAdapterPostgreSQL(
             with opened(write=write) as connection:
 
                 class Recorder:
+                    read_only = True
+
                     def execute(self, query, params=()):
                         statements.append((query, list(params)))
                         return connection.execute(query, params)

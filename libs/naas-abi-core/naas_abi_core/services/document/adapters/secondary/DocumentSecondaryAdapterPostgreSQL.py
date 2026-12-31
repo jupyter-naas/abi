@@ -13,6 +13,7 @@ from naas_abi_core.services.document.DocumentPort import (
     DocumentTimeoutError,
     UniqueViolation,
 )
+from psycopg import IsolationLevel
 from psycopg_pool import ConnectionPool, PoolClosed, PoolTimeout
 
 
@@ -115,19 +116,27 @@ class DocumentSecondaryAdapterPostgreSQL(DocumentSQL):
 
     @contextmanager
     def transaction(self, *, write: bool = False) -> Iterator[psycopg.Connection[Any]]:
-        """Lease a transaction. write selects SQLite locking in the shared API.
+        """Lease a transaction, its settings local to it, in one statement (each
+        statement is a round trip, and most calls are one small read).
 
-        PostgreSQL reads also acquire catalog row locks, so they deliberately
-        use read/write transactions rather than SET TRANSACTION READ ONLY.
+        A read (not ``write``) sees one snapshot, so the collection's spec and
+        its documents are of the same moment with no lock on the spec's row
+        (``spec_lock``). A row lock is a write for PostgreSQL: it would take a
+        transaction id, and the commit of each read would flush the log to disk.
         """
         try:
             with self._pool.connection() as connection:
+                # Sent with BEGIN: no round trip of their own.
+                connection.isolation_level = (
+                    None if write else IsolationLevel.REPEATABLE_READ
+                )
+                connection.read_only = None if write else True
                 connection.execute(
-                    "SELECT set_config('statement_timeout', %s, true)",
+                    "SELECT set_config('statement_timeout', %s, true),"
+                    " set_config('TimeZone', 'UTC', true),"
+                    " set_config('standard_conforming_strings', 'on', true)",
                     (str(self._statement_timeout),),
                 )
-                connection.execute("SET LOCAL TIME ZONE 'UTC'")
-                connection.execute("SET LOCAL standard_conforming_strings = on")
                 yield connection
         except psycopg.errors.UniqueViolation as exc:
             raise UniqueViolation("Document violates a unique constraint") from exc
@@ -145,6 +154,11 @@ class DocumentSecondaryAdapterPostgreSQL(DocumentSQL):
             raise DocumentStorageError(
                 "PostgreSQL document storage operation failed"
             ) from exc
+
+    def spec_lock(self, connection: psycopg.Connection[Any], exclusive: bool) -> str:
+        if exclusive:
+            return " FOR UPDATE"
+        return "" if connection.read_only else " FOR SHARE"
 
     def execute_all(
         self,

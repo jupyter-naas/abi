@@ -408,6 +408,11 @@ class DocumentSQL(ABC):
             clauses.append(f"({clause})")
         return " AND ".join(clauses) or "TRUE"
 
+    def spec_lock(self, connection: Any, exclusive: bool) -> str:
+        """What locks the spec's row for the rest of a write's transaction (SQLite
+        locks its whole file); nothing for a read, which sees one snapshot."""
+        return ""
+
     def require_collection(
         self,
         connection: Any,
@@ -418,7 +423,7 @@ class DocumentSQL(ABC):
     ) -> CollectionSpec:
         validate_name(namespace)
         validate_name(collection)
-        lock = (" FOR UPDATE" if exclusive else " FOR SHARE") if self.pg else ""
+        lock = self.spec_lock(connection, exclusive)
         row = connection.execute(
             f"SELECT spec FROM {self.collections_table} WHERE namespace = {self.p} AND name = {self.p}{lock}",  # nosec B608
             (namespace, collection),
