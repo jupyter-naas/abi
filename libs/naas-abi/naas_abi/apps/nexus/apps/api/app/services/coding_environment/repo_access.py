@@ -59,9 +59,7 @@ from naas_abi_core.services.source_control.repo_access import (
     grant_repository_access,
 )
 from naas_abi_core.services.source_control.SourceControlPorts import (
-    GitToken,
     Repo,
-    SourceControlError,
 )
 from naas_abi_core.services.source_control.SourceControlService import (
     SourceControlService,
@@ -164,20 +162,6 @@ def ensure_author(sc: SourceControlService, *, external_id: str, email: str, use
         sc.ensure_user(external_id=external_id, email=email, username=username)
     except NotImplementedError:
         return
-
-
-def user_git_token(sc: SourceControlService, *, username: str) -> GitToken:
-    """A git token of ``username`` for a runtime to clone with, and the name that
-    ``git_tokens.remember_for_environment`` keeps: the engine revokes a token that
-    no environment is known to use. A forge without
-    user accounts has none: that is a ``SourceControlError``, which the routes
-    give back as a runtime that is not ready, not as a server error."""
-    try:
-        return sc.mint_revocable_git_token(user_id=username)
-    except NotImplementedError as exc:
-        raise SourceControlError(
-            "The forge has no user accounts, so a runtime cannot clone as the user"
-        ) from exc
 
 
 def ensure_shared_repo(sc: SourceControlService, *, owner: str, name: str) -> Repo:

@@ -38,7 +38,8 @@ branch per deck, and that binaries go to the workspace drive.
 - **D5: no Coder runtime for Slides.** The sidecar routes, reads and writes, the Slides
   ContextVar binding and the `abi-slides` template are removed. The `coding_environments`
   columns of migration 0039 stay: Documents and Sheets still use them. *Amended:* Documents and
-  Sheets start no Coder runtime either (#2351); the columns stay for Code.
+  Sheets start no Coder runtime either (#2351), and nothing writes a row any more; the
+  columns stay for the environments of older versions.
 - **D6: local git compares commits.** `LocalGitAdapter.get_diff` reads like Forgejo's compare,
   and the local default branch stays `main` whatever branch was written last.
 
