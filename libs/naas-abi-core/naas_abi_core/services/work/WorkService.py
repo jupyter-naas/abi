@@ -78,6 +78,7 @@ from naas_abi_core.engine.call_context import (
     user,
     vouched_by_first_party,
 )
+from naas_abi_core.services.agent_session.git_identity import identity_in_iam
 from naas_abi_core.services.document.DocumentPort import VersionConflict
 from naas_abi_core.services.iam import agent_accounts as iam_agent_accounts
 from naas_abi_core.services.iam.guard import NEW_ID, ServiceGuard
@@ -607,6 +608,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
                     masters,
                     agent_sessions,
                     self._coding_environment,
+                    lambda person: identity_in_iam(self._iam(), person),
                 )
             )
 

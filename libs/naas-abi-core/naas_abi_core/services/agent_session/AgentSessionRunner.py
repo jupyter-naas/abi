@@ -49,6 +49,7 @@ from collections.abc import (
     Coroutine,
     Iterable,
     Iterator,
+    Mapping,
     Sequence,
 )
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -129,6 +130,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     FileTarget,
     FileTooBigError,
     FileWriteError,
+    GitIdentityNotReadError,
     GiveBackReason,
     Ids,
     ImportMark,
@@ -163,6 +165,15 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     UsageWait,
     WaitNotifier,
     asked_settings,
+)
+from naas_abi_core.services.agent_session.git_identity import (
+    NOT_READ,
+    NOT_READ_WAITS,
+    READ_WAITS,
+    SHORT_READ,
+    GitIdentity,
+    GitIdentityReader,
+    read_git_identity,
 )
 from naas_abi_core.services.agent_session.LoginPorts import (
     OUT_UNKNOWN_SECONDS,
@@ -262,6 +273,8 @@ class RunnerSettings:
     # A person's files: the size of one, and the links of one prompt.
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES
     max_prompt_files: int = DEFAULT_MAX_PROMPT_FILES
+    # The seconds between the tries of a read of the owner's git name that failed.
+    git_identity_waits: tuple[float, ...] = READ_WAITS
 
 
 # The code of ACP's "Resource not found": an agent's answer to a
@@ -404,6 +417,12 @@ class _Live:
     # store copy loses it at the ``starting`` write): a start that waits again
     # with no prompt of its own keeps that wait's prompt.
     prior_wait: UsageWait | None = None
+    # The turn that the runner reserved for that wait's prompt, if any.
+    waited_turn: str | None = None
+    # Whom the commits of this agent name (``_identity_for``). An agent that the
+    # service starts in place of another one (a move to another login, a key
+    # renewal, the end of a TUI) gets that one's here first.
+    identity: GitIdentity | None = None
     # The next 5-minute reading of its login's usage (a login only).
     usage_watch_at: datetime | None = None
     # What the agent works with, as its program (read by ``reports``) says it.
@@ -794,6 +813,7 @@ class AcpRunner:
         sandboxes: SessionSandboxes | None = None,
         mcp_keys: McpSessionKey | None = None,
         mcp_url: str | None = None,
+        git_identity: GitIdentityReader | None = None,
     ) -> None:
         self.store, self.transport, self.publisher = store, transport, publisher
         self.waits, self.profiles, self.clock, self.ids = waits, profiles, clock, ids
@@ -808,6 +828,9 @@ class AcpRunner:
         # ABI's MCP route, and the keys an agent calls it with.
         self.mcp_keys = mcp_keys
         self.mcp_url = mcp_url
+        # The git name and email of a session's owner, read at each start of an
+        # agent. None: no agent gets one.
+        self.git_identity = git_identity
         # The choice of each agent's credential (the organisation's key or its
         # owner's own login); None: every agent runs on the organisation's key.
         self.session_credentials: SessionCredentials | None = None
@@ -1228,7 +1251,11 @@ class AcpRunner:
         """Stop the ACP agent and run the program's TUI on a PTY, on the same
         ACP session (state ``taken_over``). During a turn only with
         ``cancel_turn``: the turn ends ``cancelled``. The checks are the
-        caller's (the service: IAM, the owner)."""
+        caller's (the service: IAM, the owner).
+
+        Whom the commits name is read first, with nothing changed: a read that
+        fails, or a person with no email, refuses the takeover, and the agent and
+        its turn go on."""
         self._require_loop()
         profile = session.profile
         if session.machine_id or profile is None or not profile.terminal:
@@ -1236,39 +1263,16 @@ class AcpRunner:
                 f"The agent of session {session.id} has no terminal to take over"
             )
         with self._lock:
-            held = self._lives.get(session.id)
-            usable = None if held is None or held.stopping else held
-            if usable is not None and usable.terminal:
-                raise TakenOverError(
-                    f"The owner of session {session.id} holds its agent in a terminal"
-                )
-            if usable is not None:
-                if not usable.ready:
-                    raise TurnRunningError(f"The agent of session {session.id} starts")
-                if usable.turn_id is not None and not cancel_turn:
-                    raise TurnRunningError(f"A turn runs in session {session.id}")
-                current = usable.session
-            else:
-                current = held.session if held is not None else session
-                if session.state in FINAL_STATES:
-                    raise SessionClosedError(
-                        f"Session {session.id} is {session.state.value}"
-                    )
-                if session.state == SessionState.TAKEN_OVER:
-                    raise TakenOverError(
-                        f"The owner of session {session.id} holds its agent in a terminal"
-                    )
-                if held is None and session.state != SessionState.STOPPED:
-                    raise TurnRunningError(
-                        f"The agent of session {session.id} starts, or runs elsewhere"
-                    )
-            agent = current.agent
-            if not (agent and agent.load_session and current.acp_session_id):
-                raise TakeoverUnsupportedError(
-                    f"The agent of session {session.id} cannot load its session again"
-                )
+            self._check_takeover(session, cancel_turn)
+        try:
+            identity = self._call(self._git_identity_of(session, short=True))
+        except concurrent.futures.TimeoutError:
+            raise GitIdentityNotReadError(NOT_READ) from None
+        session = self._fresh(session.id)  # what changed during the read
+        with self._lock:
+            self._check_takeover(session, cancel_turn)
             live = self._reserve(session, _current_context())
-            live.terminal, live.holder = True, by
+            live.terminal, live.holder, live.identity = True, by, identity
         try:
             return cast(
                 Session,
@@ -1286,6 +1290,41 @@ class AcpRunner:
                 f"The takeover of session {session.id} did not end in "
                 f"{TERMINAL_ENGINE_SECONDS:g} s: it goes on, read the session"
             ) from None
+
+    def _check_takeover(self, session: Session, cancel_turn: bool) -> None:
+        """Refuse a takeover of the session as it is now (the caller holds the
+        lock)."""
+        held = self._lives.get(session.id)
+        usable = None if held is None or held.stopping else held
+        if usable is not None and usable.terminal:
+            raise TakenOverError(
+                f"The owner of session {session.id} holds its agent in a terminal"
+            )
+        if usable is not None:
+            if not usable.ready:
+                raise TurnRunningError(f"The agent of session {session.id} starts")
+            if usable.turn_id is not None and not cancel_turn:
+                raise TurnRunningError(f"A turn runs in session {session.id}")
+            current = usable.session
+        else:
+            current = held.session if held is not None else session
+            if session.state in FINAL_STATES:
+                raise SessionClosedError(
+                    f"Session {session.id} is {session.state.value}"
+                )
+            if session.state == SessionState.TAKEN_OVER:
+                raise TakenOverError(
+                    f"The owner of session {session.id} holds its agent in a terminal"
+                )
+            if held is None and session.state != SessionState.STOPPED:
+                raise TurnRunningError(
+                    f"The agent of session {session.id} starts, or runs elsewhere"
+                )
+        agent = current.agent
+        if not (agent and agent.load_session and current.acp_session_id):
+            raise TakeoverUnsupportedError(
+                f"The agent of session {session.id} cannot load its session again"
+            )
 
     def give_back(self, session: Session, by: str) -> Session:
         """End the TUI and start the ACP agent again with ``session/load``:
@@ -2099,11 +2138,13 @@ class AcpRunner:
             )
             if live.effort_choice is not None:
                 profile = _with_effort(profile, live.effort_choice)
-            # Its credential before its sandbox: a refusal makes none.
+            # Whom its commits name, then its credential, before its sandbox: a
+            # refusal makes none.
+            identity = await self._identity_for(live)
             await self._choose_credential(live, profile)
             # The session's sandbox first: its credentials go to it.
             launch_placement = dict(profile.placement)
-            launch_placement.update(await self._sandbox_for(live))
+            launch_placement.update(await self._sandbox_for(live, identity))
             live.launch_placement = dict(launch_placement)
             secret_env = await self._credentials_for(live, profile)
             mcp_servers = await self._mcp_servers(live, profile)
@@ -2111,7 +2152,7 @@ class AcpRunner:
                 LaunchSpec(
                     command=profile.command,
                     args=profile.args,
-                    env=dict(profile.env),
+                    env=_launch_env(profile.env, identity),
                     cwd=profile.cwd,
                     placement=launch_placement,
                     owner=session.owner,
@@ -2410,10 +2451,46 @@ class AcpRunner:
         elif credential is not None and live.session.credential != credential.ref:
             self._save(live, credential=credential.ref)
 
-    async def _sandbox_for(self, live: _Live) -> dict[str, str]:
+    async def _identity_for(self, live: _Live) -> GitIdentity | None:
+        """``_git_identity_of`` for a start of the agent. Where the service itself
+        stopped the agent that ran, to start it again, a read that fails does not
+        end the session: the name of that agent stays, which is its owner's too."""
+        known = live.identity
+        try:
+            live.identity = await self._git_identity_of(
+                live.session, short=known is not None
+            )
+        except GitIdentityNotReadError:
+            if known is None:
+                raise
+            logger.warning(
+                f"agent_session {live.session.id}: its owner's git name was not "
+                "read: its agent keeps the one it had"
+            )
+        return live.identity
+
+    async def _git_identity_of(
+        self, session: Session, *, short: bool = False
+    ) -> GitIdentity | None:
+        """Whom the commits of the session's agent name: its owner, as IAM knows
+        them now. A read that fails is tried again, then refuses the start
+        (``git_identity``). None in direct mode: the agent runs as the person on
+        their own machine, with their own git settings. ``short``: fewer tries."""
+        if self.git_identity is None or session.direct:
+            return None
+        waits = self.settings.git_identity_waits
+        return await read_git_identity(
+            self.git_identity, session.owner, waits[:SHORT_READ] if short else waits
+        )
+
+    async def _sandbox_for(
+        self, live: _Live, identity: GitIdentity | None
+    ) -> dict[str, str]:
         """The session's sandbox (``SessionSandboxes.ensure``), found or made for
         its owner, and recorded on the session: the launch placement of its
-        agent. None for a session on an enrolled machine, or with no sandboxes."""
+        agent. Its git configuration names ``identity``, in a sandbox that was
+        there already too. None for a session on an enrolled machine, or with no
+        sandboxes."""
         session = live.session
         if self.sandboxes is None or session.machine_id:
             return {}
@@ -2421,6 +2498,16 @@ class AcpRunner:
         if live.session.environment_id != sandbox.environment_id:
             self._save(live, environment_id=sandbox.environment_id)
         live.sandbox_created_at = sandbox.created_at
+        if identity is not None:
+            try:
+                await asyncio.to_thread(
+                    self.sandboxes.set_git_identity, live.session, identity
+                )
+            except Exception as exc:  # noqa: BLE001 - the launch names the owner
+                logger.warning(
+                    f"agent_session {session.id}: its owner's name was not written "
+                    f"in the sandbox's git configuration ({type(exc).__name__})"
+                )
         return {
             PLACEMENT_ENVIRONMENT: sandbox.environment_id,
             PLACEMENT_WORKDIR: sandbox.workdir,
@@ -3052,6 +3139,18 @@ class AcpRunner:
                 if exc.event_code == "usage_limit":
                     wait = self._usage_wait(live, exc.resets_at)
                     data["continues_at"] = wait.until.isoformat()
+            elif (
+                isinstance(exc, GitIdentityNotReadError) and live.prior_wait is not None
+            ):
+                # The start after a usage limit: nobody asks for it again, so the
+                # session waits again, with the same prompt, for a next try. Its own
+                # code: ``resume_failed`` says that somebody must resume it.
+                wait = self._wait_again(live, live.prior_wait)
+                data = {
+                    "code": "git_identity_not_read",
+                    "message": NOT_READ_WAITS,
+                    "continues_at": wait.until.isoformat(),
+                }
             elif isinstance(exc, _ConversationLost):
                 # The one failure that no later resume can clear. The session
                 # stays ``stopped`` and its sandbox stays: who closes it reads
@@ -4147,6 +4246,7 @@ class AcpRunner:
             asked=live.asked,
             predecessor=live,
         )
+        fresh.identity = live.identity
         if live.moving:
             fresh.moving = True
             credential = live.credential
@@ -4210,6 +4310,16 @@ class AcpRunner:
             resend_turn=turn if turn is not None and not service else None,
         )
 
+    def _wait_again(self, live: _Live, prior: UsageWait) -> UsageWait:
+        """The wait of a session whose start from ``prior`` could not read what it
+        needs: ``MIN_WAIT_SECONDS`` from now, or ``prior``'s own time when it is
+        later. The turn that the runner reserved for the wait's prompt goes, with
+        nothing written of it: the wait still names that prompt."""
+        with self._lock:
+            if live.turn_id is not None and live.turn_id == live.waited_turn:
+                live.turn_id = live.turn_content = live.turn_source = None
+        return self._usage_wait(live, prior.until)
+
     async def _usage_limited(
         self, live: _Live, turn_id: str, signal: LimitSignal
     ) -> bool:
@@ -4265,6 +4375,7 @@ class AcpRunner:
                 return  # what stops it ends the turn
             live.stopping = True  # from now on, a prompt uses the new agent
             fresh = _Live(session=live.session, context=live.context, predecessor=live)
+            fresh.identity = live.identity
             fresh.bring_up_detail = "usage limit"
             fresh.prompt_pending = live.prompt_pending
             fresh.credential_choice = target.ref
@@ -4415,6 +4526,7 @@ class AcpRunner:
                 return
             live.stopping = True
             fresh = _Live(session=live.session, context=live.context, predecessor=live)
+            fresh.identity = live.identity
             fresh.bring_up_detail = "usage limit"
             fresh.prompt_pending = live.prompt_pending
             fresh.credential_choice = target.ref
@@ -4506,6 +4618,7 @@ class AcpRunner:
                 turn_id = None
                 if content:
                     turn_id = live.turn_id = self.ids.new("turn")
+                    live.waited_turn = turn_id
                     live.turn_content = content
                     live.turn_source = SERVICE_SOURCE if wait.continue_turn else None
         if live is None:
@@ -4575,11 +4688,12 @@ class AcpRunner:
             pending = session.import_mark
             profile = session.profile
             assert profile is not None  # checked by take_over
+            identity = live.identity  # read before the ACP agent stopped
             placement = dict(profile.placement)
-            placement.update(await self._sandbox_for(live))
+            placement.update(await self._sandbox_for(live, identity))
             live.launch_placement = dict(placement)  # a file goes there too
             secret_env = await self._credentials_for(live, profile)
-            updates = await self._replay(live, profile, placement, secret_env)
+            updates = await self._replay(live, profile, placement, secret_env, identity)
             if pending is not None:
                 # The TUI of an earlier takeover, given back by an engine stop:
                 # its turns first, from the same replay.
@@ -4587,7 +4701,9 @@ class AcpRunner:
                 pending = None
             self._save(live, import_mark=import_mark_of(updates))
             connection = await self._open(
-                self._terminal_spec(live.session, profile, placement, secret_env),
+                self._terminal_spec(
+                    live.session, profile, placement, secret_env, identity
+                ),
                 terminal=TERMINAL_SIZE,
             )
             live.connection = connection
@@ -4681,6 +4797,7 @@ class AcpRunner:
         profile: Profile,
         placement: dict[str, str],
         secret_env: dict[str, str],
+        identity: GitIdentity | None,
     ) -> list[Any]:
         """The history as ``session/load`` replays it, from a short ACP
         process of the program (no ABI tools, nothing written)."""
@@ -4692,7 +4809,7 @@ class AcpRunner:
             LaunchSpec(
                 command=profile.command,
                 args=profile.args,
-                env=dict(profile.env),
+                env=_launch_env(profile.env, identity),
                 cwd=profile.cwd,
                 placement=placement,
                 owner=session.owner,
@@ -4741,6 +4858,7 @@ class AcpRunner:
         profile: Profile,
         placement: dict[str, str],
         secret_env: dict[str, str],
+        identity: GitIdentity | None = None,
     ) -> LaunchSpec:
         """The TUI's launch: the profile's ``terminal`` with the ACP session
         id, the program's environment and the TUI's first-run settings."""
@@ -4756,7 +4874,7 @@ class AcpRunner:
         return LaunchSpec(
             command=argv[0],
             args=tuple(argv[1:]),
-            env={**profile.env, **profile.terminal_env},
+            env=_launch_env({**profile.env, **profile.terminal_env}, identity),
             cwd=profile.cwd,
             placement=placement,
             owner=session.owner,
@@ -5088,6 +5206,12 @@ def _with_effort(profile: Profile, effort: str) -> Profile:
     """The session's copy with a resume's effort; empty: the profile's own, as
     a start with none."""
     return replace(profile, effort=effort or profile.own_effort)
+
+
+def _launch_env(env: Mapping[str, str], identity: GitIdentity | None) -> dict[str, str]:
+    """The environment of an agent's launch: the program's and the profile's
+    ``env``, then git's variables for its owner, which nothing in it changes."""
+    return {**env, **(identity.environment() if identity is not None else {})}
 
 
 def _prompt_meta(profile: Profile, session: Session) -> dict[str, Any]:

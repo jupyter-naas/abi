@@ -2022,6 +2022,13 @@ in a worker thread. It never raises: a failure is a warning with the key alone, 
   of the processes must be synchronized (NTP), with a skew much smaller than `RUN_LEASE` (2 minutes): with a skew
   larger than that, another process stops a request that still runs. The other leases (the sweep of stage changes
   that are not real, the sweeps of requests and files) have the same rule.
+- A Master's git write commits as the sandbox's owner, the Master's person: `AgentSessionSandboxes.identity` reads their
+  name and email from IAM (`agent_session/git_identity.py`) for each write and gives them in git's own variables, which
+  win over the configuration of the repository and the sandbox. While they can't be read (three more tries), the write
+  doesn't run (`GitUnavailable`); a read of git needs none. Every write needs it, `push` and `merge --abort` too: which
+  git commands commit isn't guessed.
+- The briefs that lead to a commit say so too (`briefs.COMMIT_AS_ME`): git's user stays as it is, no co-author line, no
+  AI tool named in a commit or a pull request.
 - A Master's git read runs with `--no-ext-diff --no-textconv`, `--no-show-signature` (log, show, reflog) and
   `--ignore-submodules=all` (status, diff, log, show), and with `-c log.diffMerges=separate -c core.fsmonitor=false`
   (`READ_CONFIG`): the repository's config chooses no program, no signature check and no submodule walk.

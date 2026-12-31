@@ -90,10 +90,17 @@ class NexusIam:
         with as_service_account("api"):
             return self.iam.register_container(SERVICE, ORGANIZATION, org).name
 
+    def _person(self, user_id: str) -> PrincipalRecord:
+        """The IAM user of a Nexus user id, made on first sight, with an email as each
+        person who signed in has one: their agent's commits need it."""
+        return self.iam.ensure_user(
+            LEGACY_NEXUS_ISSUER, user_id, provider="nexus", email=f"{user_id}@example.com"
+        )
+
     def grant(self, user_id: str, role: str, scope: str) -> None:
         """Attach ``builtin.<role>`` at ``scope`` for a Nexus user id."""
         with as_service_account("api"):
-            principal = self.iam.ensure_user(LEGACY_NEXUS_ISSUER, user_id, provider="nexus")
+            principal = self._person(user_id)
             self.iam.attach_policy(f"builtin.{role}", principal.id, scope)
             # As MEMBERSHIPS does: an org owner or admin holds the role below the org.
             Memberships.mirror_org_wide(self.iam, principal.id, scope, role)
@@ -150,7 +157,7 @@ class NexusIam:
         ``resources`` (``${scope}/`` patterns): a grant an admin makes, one
         module scope at a time (``None``: on the platform). Returns the policy id."""
         with as_service_account("engine"):
-            principal = self.iam.ensure_user(LEGACY_NEXUS_ISSUER, user_id, provider="nexus")
+            principal = self._person(user_id)
             policy = self.iam.create_policy(
                 f"allow-{user_id}-{uuid.uuid4().hex[:8]}",
                 {
@@ -172,7 +179,7 @@ class NexusIam:
     ) -> str:
         """As ``allow``, with a Deny statement: what an admin writes to hide a resource."""
         with as_service_account("engine"):
-            principal = self.iam.ensure_user(LEGACY_NEXUS_ISSUER, user_id, provider="nexus")
+            principal = self._person(user_id)
             policy = self.iam.create_policy(
                 f"deny-{user_id}-{uuid.uuid4().hex[:8]}",
                 {
@@ -200,10 +207,7 @@ class NexusIam:
         holds it from ``builtin.self`` (catalog 16). Returns the policy id."""
         resource = nexus_resource(ORGANIZATION, container=PLATFORM, id="-").rsplit("/", 1)[0]
         with as_service_account("engine"):
-            principal = (
-                principal_id
-                or self.iam.ensure_user(LEGACY_NEXUS_ISSUER, user_id, provider="nexus").id
-            )
+            principal = principal_id or self._person(user_id).id
             policy = self.iam.create_policy(
                 f"create-organizations-{user_id}-{uuid.uuid4().hex[:8]}",
                 {
@@ -272,7 +276,7 @@ class NexusIam:
 
     def platform_admin(self, user_id: str) -> None:
         with as_service_account("api"):
-            principal = self.iam.ensure_user(LEGACY_NEXUS_ISSUER, user_id, provider="nexus")
+            principal = self._person(user_id)
             self.iam.attach_policy(roles.PLATFORM_ADMIN, principal.id)
 
     def user(self, user_id: str) -> None:
@@ -281,7 +285,7 @@ class NexusIam:
     def principal(self, user_id: str) -> str:
         """The IAM principal of a Nexus user id, made on first sight."""
         with as_service_account("api"):
-            return self.iam.ensure_user(LEGACY_NEXUS_ISSUER, user_id, provider="nexus").id
+            return self._person(user_id).id
 
     @staticmethod
     def context(user_id: str | None) -> CallContext:
@@ -370,7 +374,7 @@ class LegacyNexusIam(NexusIam):
         if self.rewritten:
             return super().grant(user_id, role, scope)
         with as_service_account("api"):
-            principal = self.iam.ensure_user(LEGACY_NEXUS_ISSUER, user_id, provider="nexus")
+            principal = self._person(user_id)
             self.iam.attach_policy(f"builtin.{role}", principal.id, scope)
             if scope.endswith(":-") and role in ("owner", "admin"):
                 self.iam.attach_policy(f"builtin.{role}", principal.id, f"{scope[:-1]}*")

@@ -45,7 +45,7 @@ reaches it only through its owner, as `environment/${principal.id}/*`.
 |---|---|
 | list | `ListTemplates`: each `template`; `ListEnvironments`: each `environment` of the user |
 | read | `GetStatus`, `GetLogs`: `environment` |
-| write | `GetAccess` (returns a credential), `Start`, `Stop`, `Delete`: `environment`; `Provision`: `environment/<the call's user>/-` (creates); `Exec` (`open_process`, `credential_placeholder`), `GrantSecret` (`grant_secret`, with `secret:Use` on the key; `grant_credential`, `grant_login` (to a sandbox of the login's owner only), `rotate_credential`, `revoke_credential`, `credential_grants`): `environment`, in process only (no NATS subject) |
+| write | `GetAccess` (returns a credential), `Start`, `Stop`, `Delete`: `environment`; `Provision`: `environment/<the call's user>/-` (creates); `Exec` (`open_process`, `credential_placeholder`, `set_git_identity`), `GrantSecret` (`grant_secret`, with `secret:Use` on the key; `grant_credential`, `grant_login` (to a sandbox of the login's owner only), `rotate_credential`, `revoke_credential`, `credential_grants`): `environment`, in process only (no NATS subject) |
 | admin | `ListAllEnvironments`: each `environment`; `EnsureUser`: `coder_user/<principal id>` |
 
 - **Resources.** `environment/<owner principal id>/<environment id>` is personal,
@@ -379,6 +379,16 @@ coding_environment_adapter:
   changes nothing). A failed provision leaves no sandbox and no provider, and
   the service revokes its token. A repository of a named forge: see "Git on
   each forge".
+- **Whom git names (`set_git_identity`).** `set_git_identity(workspace_id,
+  name, email)` checks `Exec` and writes `user.name` and `user.email` in the
+  global git configuration of the sandbox's user (`~/.gitconfig`), in place of
+  every value it holds, with or without a clone. The values are arguments of a
+  fixed script, after `--`: a name with quotes, spaces or accents is kept as it
+  is and runs nothing. A line break or a control character is an
+  `InvalidRequestError`. False when git refused (its file is broken, or the
+  image has no git). `provision` names nobody: the agent session service calls
+  this at each start of an agent, with the name and the email that IAM has for
+  the session's owner. The email is then visible in each commit.
 - **A person who left.** `revoke_git_credential` takes the git credential out of
   a sandbox that stays, and revokes its token at the forge. The engine alone
   may do it for another person: it revokes the token on behalf of the person
@@ -438,7 +448,8 @@ coding_environment_adapter:
   makes the gateway end the exec with code 74.
 - **In process only.** `open_process`, `grant_secret`, `grant_credential`, `grant_login`,
   `rotate_credential`, `revoke_credential`, `credential_grants`,
-  `credential_placeholder` and `use_mcp_endpoint` have no NATS subject, and
+  `credential_placeholder`, `set_git_identity` and `use_mcp_endpoint` have no
+  NATS subject, and
   no NATS field sets `provision`'s `purpose`:
   the NATS client and a service on another adapter raise
   `NotImplementedError`. An agent session service runs in the engine that owns

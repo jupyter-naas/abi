@@ -66,6 +66,12 @@ ADA = Actor("usr_ada", "Ada")
 CHECKOUT = Place(1, None, "project web's checkout")
 SANDBOX = Place(2, 44, "task 44's sandbox (api)")
 READ: dict[str, Any] = {"read": True, "config": READ_CONFIG}
+AS_ADA = {
+    "GIT_AUTHOR_NAME": "Ada Lovelace",
+    "GIT_AUTHOR_EMAIL": "ada@example.com",
+    "GIT_COMMITTER_NAME": "Ada Lovelace",
+    "GIT_COMMITTER_EMAIL": "ada@example.com",
+}
 
 
 def _env(home: Path) -> dict[str, str]:
@@ -151,6 +157,7 @@ class LocalSandboxes:
         self.argvs: list[tuple[str, ...]] = []
         self.envs: list[dict[str, str]] = []
         self.by: list[Actor | None] = []
+        self.person: Mapping[str, str] | Exception = dict(AS_ADA)
 
     async def sandbox(self, place: Place, *, by: Actor | None = None) -> Sandbox:
         folder = self.folders.get((place.project_id, place.task_id))
@@ -160,6 +167,12 @@ class LocalSandboxes:
         return Sandbox(
             f"env-{place.project_id}-{place.task_id}", str(folder), "usr_ada"
         )
+
+    async def identity(self, sandbox: Sandbox) -> Mapping[str, str]:
+        assert sandbox.owner == "usr_ada"
+        if isinstance(self.person, Exception):
+            raise self.person
+        return self.person
 
     async def open_process(
         self, sandbox: Sandbox, argv: Sequence[str], env: Mapping[str, str]
@@ -345,6 +358,36 @@ async def test_an_approved_write_runs_for_its_approver_with_no_file_system_monit
     assert sandboxes.by == [ADA]
 
 
+async def test_a_write_commits_as_the_person_whatever_the_repository_names(sandboxes):
+    folder = sandboxes.folders[(2, 44)]
+    git(folder, "config", "user.name", "abiadmin")
+    git(folder, "config", "user.email", "admin@example.com")
+
+    result = await SandboxMasterGit(sandboxes).run(
+        SANDBOX, GitRun(("commit", "--allow-empty", "-m", "repair")), by=ADA
+    )
+
+    assert result.code == 0
+    assert git(folder, "log", "-1", "--format=%an|%ae|%cn|%ce") == (
+        "Ada Lovelace|ada@example.com|Ada Lovelace|ada@example.com\n"
+    )
+
+
+async def test_a_write_whose_person_can_t_be_read_never_runs_and_a_read_does(sandboxes):
+    folder = sandboxes.folders[(2, 44)]
+    head = git(folder, "rev-parse", "HEAD")
+    sandboxes.person = GitUnavailable("not read")
+    master = SandboxMasterGit(sandboxes)
+
+    with pytest.raises(GitUnavailable):
+        await master.run(
+            SANDBOX, GitRun(("commit", "--allow-empty", "-m", "repair")), by=ADA
+        )
+    assert sandboxes.argvs == [] and git(folder, "rev-parse", "HEAD") == head
+    read = await master.run(SANDBOX, GitRun(read_argv(("log", "-1")), **READ))
+    assert read.code == 0 and "GIT_AUTHOR_NAME" not in sandboxes.envs[-1]
+
+
 async def test_a_write_that_reads_its_input_gets_none(sandboxes):
     result = await SandboxMasterGit(sandboxes).run(
         SANDBOX, GitRun(("hash-object", "--stdin"), timeout=10)
@@ -397,6 +440,9 @@ class ScriptedSandboxes:
 
     async def sandbox(self, place: Place, *, by: Actor | None = None) -> Sandbox:
         return Sandbox("env-1", "/sandbox/api", "usr_ada")
+
+    async def identity(self, sandbox: Sandbox) -> Mapping[str, str]:
+        return AS_ADA
 
     async def open_process(
         self, sandbox: Sandbox, argv: Sequence[str], env: Mapping[str, str]

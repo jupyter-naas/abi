@@ -90,6 +90,8 @@ if TYPE_CHECKING:
 # The owner segment of an environment whose owner this service does not know:
 # only grants on every environment (``environment/*``) reach it.
 UNKNOWN_OWNER = "-"
+# A git name or email is one line: no line break, no other control character.
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 # Key-like strings that an error of a login grant never repeats.
 _KEY_LIKE = re.compile(r"sk-ant-[A-Za-z0-9_\-]+")
 # The life asked for a repository token (the forge may give another: GitHub
@@ -1457,6 +1459,18 @@ class CodingEnvironmentService(ServiceBase):
         self._check("Exec", workspace_id)
         return adapter.credential_placeholder(
             workspace_id=workspace_id, env_var=env_var
+        )
+
+    def set_git_identity(self, *, workspace_id: str, name: str, email: str) -> bool:
+        """The person that git names in the sandbox: its global ``user.name``
+        and ``user.email``. Checks ``Exec``. False when git refused. In process
+        only."""
+        adapter = self._sandbox_adapter()
+        if not all(v.strip() and not _CONTROL.search(v) for v in (name, email)):
+            raise InvalidRequestError("A git name and email are one line of text each")
+        self._check("Exec", workspace_id)
+        return adapter.set_git_identity(
+            workspace_id=workspace_id, name=name, email=email
         )
 
     def sandbox_policy_writer(self) -> SandboxPolicyWriter | None:

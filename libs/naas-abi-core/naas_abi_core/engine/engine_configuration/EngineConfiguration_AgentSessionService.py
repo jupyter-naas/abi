@@ -23,6 +23,8 @@ services:
         env: {DISABLE_AUTOUPDATER: "1", TMPDIR: /tmp, CLAUDE_CODE_EXECUTABLE: /usr/local/bin/claude}
         model_env: ANTHROPIC_MODEL
         prompt_method: acp_meta
+        # No co-author line in a commit, no tool's name in a pull request.
+        session_meta: {claudeCode: {options: {settings: {attribution: {commit: "", pr: ""}}}}}
         mode: default
         mcp_timeout_env: MCP_TOOL_TIMEOUT
         mcp_timeout_ms: 600000
@@ -92,6 +94,7 @@ other session uses ``transport``. It needs the engine's NATS.
 
 from __future__ import annotations
 
+import json
 import re
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -265,6 +268,9 @@ class AgentProgramConfiguration(BaseModel):
     # sessions of its profiles cannot be taken over.
     terminal: list[str] = Field(default_factory=list)
     terminal_env: dict[str, str] = Field(default_factory=dict)
+    # The ACP ``_meta`` of every session of the program
+    # (``ProfilePorts.Program.session_meta``).
+    session_meta: dict[str, Any] = Field(default_factory=dict)
     # The ACP ``_meta`` that lets the agent of a profile with a work tool group
     # (``coordinator``, ``master``) call ABI's MCP tools with no permission
     # request (``ProfilePorts.Program.tools_meta``).
@@ -309,6 +315,7 @@ class AgentProgramConfiguration(BaseModel):
             machine_credentials=tuple(self.machine_credentials),
             terminal=tuple(self.terminal),
             terminal_env=dict(self.terminal_env),
+            session_meta=dict(self.session_meta),
             tools_meta=dict(self.tools_meta),
             task_tools_meta=dict(self.task_tools_meta),
             name=self.name or self.id,
@@ -393,6 +400,9 @@ CLAUDE_TUI_SEED = (
     "j.customApiKeyResponses=r;}"
     "fs.writeFileSync(p,JSON.stringify(j,null,2));"
 )
+# A commit names its author alone, and a pull request no tool: Claude Code adds
+# a co-author line and a "Generated with" line unless both texts are empty.
+CLAUDE_SETTINGS = {"attribution": {"commit": "", "pr": ""}}
 CLAUDE_CODE: dict[str, Any] = {
     "id": "claude-code",
     "name": "Claude Code",
@@ -439,12 +449,17 @@ CLAUDE_CODE: dict[str, Any] = {
         "-c",
         (
             'node -e "$CLAUDE_TUI_SEED" && exec /usr/local/bin/claude --resume "$1" '
-            "--permission-mode default"
+            "--permission-mode default "
+            f"--settings '{json.dumps(CLAUDE_SETTINGS)}'"
         ),
         "claude-tui",
         "{session_id}",
     ],
     "terminal_env": {"CLAUDE_TUI_SEED": CLAUDE_TUI_SEED, "COLORTERM": "truecolor"},
+    # The settings of every session: the ACP adapter passes ``options`` to the
+    # Claude Agent SDK, and ``settings`` wins over the settings files that the
+    # agent can write.
+    "session_meta": {"claudeCode": {"options": {"settings": CLAUDE_SETTINGS}}},
     # A work agent (a profile with the tools coordinator or master) calls ABI's
     # tools with no permission request; every other tool still asks in mode
     # default. The ACP adapter (claude-agent-acp) passes ``options`` to the

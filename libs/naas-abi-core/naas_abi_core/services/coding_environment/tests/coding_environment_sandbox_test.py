@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 import asyncio
+import subprocess
 import threading
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
+from pathlib import Path
 
 import pytest
 from naas_abi_core import logger
@@ -164,6 +166,41 @@ def test_exec_needs_write_on_the_environment(world):
         assert world.ce.get_status(workspace_id=env).id == env
     with pytest.raises(PermissionDeniedError):
         asyncio.run(run(reader))  # read is not exec
+
+
+def test_git_in_the_sandbox_names_the_person_given_whatever_it_held(world):
+    alice, bob = _owner(world, "alice"), _owner(world, "bob")
+    env = _provision(world, alice)
+    home = Path(world.state.roots[tuple(env.split("."))])  # type: ignore[index]
+    name = '--unset Zoë "O\'Neil" $(touch ran); touch ran'
+
+    def held(key: str) -> str:
+        return subprocess.run(
+            ["git", "config", "--file", str(home / ".gitconfig"), "--get-all", key],
+            check=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        ).stdout
+
+    with _for(world, alice):
+        for given in ("abiadmin", name):
+            assert world.ce.set_git_identity(
+                workspace_id=env, name=given, email="zoe@example.com"
+            )
+            assert held("user.name") == f"{given}\n"
+        assert held("user.email") == "zoe@example.com\n"
+        for bad in ("", " ", "Zoë\n[core]"):
+            with pytest.raises(InvalidRequestError):
+                world.ce.set_git_identity(workspace_id=env, name=bad, email="z@e.com")
+        # git refuses a file that is no configuration: said, not raised.
+        (home / ".gitconfig").write_text("[broken\n")
+        assert not world.ce.set_git_identity(
+            workspace_id=env, name="Zoë", email="z@e.com"
+        )
+    assert not (home / "ran").exists()
+    with _for(world, bob), pytest.raises(WorkspaceNotFoundError):
+        world.ce.set_git_identity(workspace_id=env, name="Bob", email="b@e.com")
 
 
 def test_a_service_with_no_sandbox_adapter_runs_no_process():
