@@ -2,9 +2,16 @@ from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from naas_abi_core.engine.call_context import call_subject
+from naas_abi_core.engine.call_context import (
+    CallContext,
+    call_subject,
+    current_call_context,
+    use_call_context,
+    vouched_by_first_party,
+)
 from naas_abi_core.services.activity_log.ActivityLogPort import (
     ActivityEvent,
     ActivityLogQuery,
@@ -26,9 +33,9 @@ if TYPE_CHECKING:
     from naas_abi_core.engine.IEngine import IEngine
 
 
-def call_actor() -> str | None:
-    """The actor of the current call (``call_subject``)."""
-    return call_subject()
+def call_actor(context: CallContext | None = None) -> str | None:
+    """The actor of the call (``call_subject``), the current one by default."""
+    return call_subject(context) if context is not None else call_subject()
 
 
 class ActivityLogService(ServiceBase, IActivityLogDomain):
@@ -40,7 +47,8 @@ class ActivityLogService(ServiceBase, IActivityLogDomain):
     Wired with IAM (an owner), every operation is authorized against the
     ``activity_log`` catalog on ``actor/<principal id>``. An event passed to
     ``record`` is recorded under the call's actor (``call_actor``), never the
-    event's ``actor_id``; a batch (``record_many``) keeps each event's actor,
+    event's ``actor_id`` (what a first-party account does for a person is
+    recorded under the person, by the account's right); a batch (``record_many``) keeps each event's actor,
     which the caller must be allowed to record for. An anonymous call records
     nothing. A facade over NATS is not wired, and the owner it calls checks and
     names the actor.
@@ -74,6 +82,11 @@ class ActivityLogService(ServiceBase, IActivityLogDomain):
         """``record``, fail-open too, but it says whether the event was
         written: False for an anonymous call, a refusal or a failed write
         (for a caller that must try again later)."""
+        context = current_call_context()
+        if context.on_behalf_of is not None and vouched_by_first_party(context):
+            person = context.on_behalf_of.id
+            with use_call_context(replace(context, on_behalf_of=None, scope=None)):
+                return self._record_about(event, person)
         try:
             if self._guard.enforcing:
                 actor = call_actor()
@@ -85,6 +98,24 @@ class ActivityLogService(ServiceBase, IActivityLogDomain):
                 event = event.model_copy(update={"actor_id": actor})
                 self._guard.require("Record", "actor", actor)
             self.__adapter.record(event)
+        except Exception as exc:  # noqa: BLE001
+            from naas_abi_core import logger
+
+            logger.warning(f"activity_log.record failed: {exc}")
+            return False
+        return True
+
+    def _record_about(self, event: ActivityEvent, person: str) -> bool:
+        """What a first-party account (``api``, ``engine``) does for a person
+        goes in the person's log by the account's own right. So the log also
+        says what a person did with a key whose scope names no log (the key of
+        an agent's session), and what happened to them after they lost their
+        access (their actor is not found to them then)."""
+        try:
+            event = event.model_copy(update={"actor_id": person})
+            if self._guard.enforcing:
+                self._guard.require("Record", "actor", person)
+            self.__adapter.record_many([event])
         except Exception as exc:  # noqa: BLE001
             from naas_abi_core import logger
 

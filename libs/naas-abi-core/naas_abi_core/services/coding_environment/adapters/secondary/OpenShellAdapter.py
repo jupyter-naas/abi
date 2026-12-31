@@ -1339,7 +1339,10 @@ class OpenShellAdapter(ISandboxAdapter):
             self._grant(workspace, sandbox, provider)
         except WorkspaceNotFoundError:
             return False  # gone already, with its sandbox or before
-        self._detach(workspace, sandbox, provider)
+        try:
+            self._detach(workspace, sandbox, provider)
+        except WorkspaceNotFoundError:
+            pass  # its sandbox is gone, or gave it up: the provider goes too
         self._delete_providers(workspace, [provider])
         return True
 

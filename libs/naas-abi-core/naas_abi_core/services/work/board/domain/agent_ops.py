@@ -58,6 +58,10 @@ SHA256 = re.compile(r"[0-9a-f]{64}")
 LANDING_AGENTS = "Landing agents get no secrets."
 
 
+# Where a move of an agent went from and to, in the answer of `AgentTaskOps.handle`: for the move's record alone.
+MOVED_ALONG = "moved_along"
+
+
 class AgentTaskOps:
     """What `work task` may do for the agent that runs it. Writes reach the task linked to that agent; it may read
     any task of the same project, and its task's family. A subtask's session may also add notes to its siblings and its
@@ -334,7 +338,8 @@ class AgentTaskOps:
 
     async def _taken(self, taken: Taken) -> dict[str, Any]:
         """What a move or an approval did: whether the task left its column, whether it recorded an approval, and for a
-        vote that moved nothing yet, where the votes stand."""
+        vote that moved nothing yet, where the votes stand. A move also says from where and to where (`MOVED_ALONG`),
+        for its record: `WorkService.agent_task` takes it out of the agent's answer."""
         ballot = taken.ballot
         vote = None
         if ballot is not None and ballot.carried is None:
@@ -346,6 +351,11 @@ class AgentTaskOps:
             "moved": taken.moved,
             "approval": taken.approval is not None,
             "vote": vote,
+            **(
+                {MOVED_ALONG: (taken.before.stage, taken.task.stage)}
+                if taken.moved
+                else {}
+            ),
         }
 
     async def _chunk(self, agent: AgentLink, args: dict[str, Any]) -> dict[str, Any]:

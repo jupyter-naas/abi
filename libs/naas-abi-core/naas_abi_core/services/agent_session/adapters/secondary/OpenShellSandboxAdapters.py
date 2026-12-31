@@ -83,7 +83,7 @@ from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     WorkspaceNotFoundError,
     repository_folder,
 )
-from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+from naas_abi_core.services.iam.IAMPorts import KeyRefusedError, PermissionDeniedError
 
 # Where a sandbox's files are, and where a repository is cloned
 # (``/sandbox/<name>``): coding_environment's OpenShell adapter.
@@ -155,19 +155,28 @@ def acting_for(session: Session) -> CallContext:
     )
 
 
-def _for_owner_or_engine(owner: CallContext, clean_up: Callable[[], T]) -> T:
-    """``clean_up`` for the session's owner (``owner``), then as the engine
+def _for_owner_or_engine(
+    service: Any,
+    environment_id: str,
+    action: str,
+    owner: CallContext,
+    clean_up: Callable[[], T],
+) -> T:
+    """``clean_up`` for the session's owner (``owner``), or as the engine
     alone when the owner may not do it any more: they lost the right to their
-    environments, and a sandbox that they may not see is not found to them. The
-    agent session service made the sandbox and its grants for the session, so
-    it cleans them up. The owner goes first: the action log records what the
-    engine does for a person, not what it does alone. Any other error is
-    raised at once: it says nothing about the owner's right."""
+    environments (``action``), a sandbox that they may not see is not found to
+    them, or IAM gives no key for them (they are not active, or their account
+    is gone). The agent session service made the sandbox and its grants for the
+    session, so it cleans them up. The owner goes first: the action log records
+    what the engine does for a person, not what it does alone. Whether they may
+    is asked, not tried: they did nothing, so the log has no refusal of theirs.
+    Any other error is raised at once: it says nothing about the owner."""
     try:
         with use_call_context(owner):
-            return clean_up()
-    except (PermissionDeniedError, WorkspaceNotFoundError):
-        pass
+            if service.may(action, workspace_id=environment_id):
+                return clean_up()
+    except (PermissionDeniedError, WorkspaceNotFoundError, KeyRefusedError):
+        pass  # the right went meanwhile, or the person did
     with use_call_context(_engine_alone(owner)):
         return clean_up()
 
@@ -176,7 +185,13 @@ def _delete_ended(service: Any, environment_id: str, owner: CallContext) -> None
     """Deletes the sandbox of a session that ended (closed, failed, or gone),
     with its grants (``_for_owner_or_engine``). Raises when the engine's delete
     fails too (a sandbox gone already is not found)."""
-    _for_owner_or_engine(owner, lambda: service.delete(workspace_id=environment_id))
+    _for_owner_or_engine(
+        service,
+        environment_id,
+        "Delete",
+        owner,
+        lambda: service.delete(workspace_id=environment_id),
+    )
 
 
 def _engine_alone(owner: CallContext) -> CallContext:
@@ -481,19 +496,25 @@ class CredentialDeliveryOpenShellAdapter(_CodingEnvironment, CredentialDelivery)
     def _take_all(service: Any, environment: str) -> None:
         """Detach and delete each grant of the sandbox. Every grant is tried,
         then a failure is raised: a refusal of the caller's right before any
-        other, so that ``revoke`` goes on as the engine with what is left."""
+        other, so that ``revoke`` goes on as the engine with what is left. So is
+        a sandbox that a person does not find. For the engine alone it is gone,
+        and never hides a real failure."""
         refused: Exception | None = None
         failed: Exception | None = None
+        gone: Exception | None = None
         for grant in service.credential_grants(workspace_id=environment):
             try:
                 service.revoke_credential(
                     workspace_id=environment, provider=grant.provider
                 )
-            except (PermissionDeniedError, WorkspaceNotFoundError) as exc:
+            except PermissionDeniedError as exc:
                 refused = exc
+            except WorkspaceNotFoundError as exc:
+                gone = exc
             except Exception as exc:  # noqa: BLE001 - every grant is tried
                 failed = exc
-        error = refused or failed
+        engine_alone = current_call_context().on_behalf_of is None
+        error = refused or (failed or gone if engine_alone else gone or failed)
         if error is not None:
             raise error
 
@@ -540,16 +561,24 @@ class CredentialDeliveryOpenShellAdapter(_CodingEnvironment, CredentialDelivery)
 
     def revoke(self, session: Session) -> None:
         """Each grant of the sandbox goes, also when the owner lost the right
-        (``_for_owner_or_engine``). One that does not go stays in the sandbox,
+        (``_for_owner_or_engine``). A sandbox that is gone holds none: that is
+        no failure. One that does not go stays in the sandbox,
         and a failure is raised after every grant was tried: the runner tries
         again at its checks, and the next start and the close take it too."""
         environment = session.environment_id
         if not environment:
             return
         service = self.service
-        _for_owner_or_engine(
-            acting_for(session), lambda: self._take_all(service, environment)
-        )
+        try:
+            _for_owner_or_engine(
+                service,
+                environment,
+                "GrantSecret",
+                acting_for(session),
+                lambda: self._take_all(service, environment),
+            )
+        except WorkspaceNotFoundError:
+            pass  # not found to the engine itself: gone, with all that it held
 
 
 # -- the agent process ------------------------------------------------------------------

@@ -159,6 +159,17 @@ Levels: `ListActors` list; `Query`, `QueryStream` read; `Record` write;
   call's user, else the calling service account's name (`call_actor()`). The
   recorded event's `actor_id` is overwritten with it. An anonymous call records
   nothing.
+- **What a first-party account does for a person is recorded by its own right**
+  (`api` or `engine` with `on_behalf_of`), in the person's log, as a
+  `record_many` of one event: the call's scope and the person's rights do not
+  decide it. So the log also says what a key with a narrow scope did (an
+  agent's session key: each move of its task), and what happened to a person
+  who left, is suspended or is deleted, whose own actor is not found to them.
+  Tests:
+  `ActivityLogService_for_a_person_test.py`.
+- **What a person's coordinator, thread or Master does** is in the person's log
+  too: its account acts for them, and its managed policy holds `Record` on that
+  one log (`iam/agent_accounts.py`, `PersonLog`).
 - **For `record_many`, each event keeps its `actor_id`**, and the caller needs
   `Record` on each actor the batch names (checked once per actor per batch). A
   user (or `api` acting for one) holds it only on their own actor through

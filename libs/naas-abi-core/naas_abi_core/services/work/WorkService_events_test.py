@@ -94,7 +94,7 @@ def test_each_operation_records_its_event_by_ids_only(h, work, people, events): 
         work.remove_file(mine.id, added.id)
         work.link_tasks(mine.id, task.id)
         work.unlink_tasks(mine.id, task.id)
-        run = work.start_run(mine.id, "review")
+        work.start_run(mine.id, "review")
     with h.as_(admin):
         work.archive_task(task.id)  # in Done
         work.unarchive_task(task.id)
@@ -119,11 +119,17 @@ def test_each_operation_records_its_event_by_ids_only(h, work, people, events): 
     ]
     assert ops(WorkStageApproved) == [("approve_stage", admin.id)]
     assert ops(WorkTaskUpdated) == [("update_task", member.id)]
-    (moved,) = events.of(WorkTaskMoved)
-    assert (moved.task_id, moved.source, moved.target) == (
-        str(mine.id),
-        "ready",
-        "in_progress",
+    assert [
+        (e.operation, e.task_id, e.source, e.target) for e in events.of(WorkTaskMoved)
+    ] == [
+        ("approve_stage", str(task.id), "qa", "done"),
+        ("move_task", str(mine.id), "ready", "in_progress"),
+    ]
+    (approved,) = events.of(WorkStageApproved)
+    assert (approved.task_id, approved.source, approved.target) == (
+        str(task.id),
+        "qa",
+        "done",
     )
     (noted,) = events.of(WorkNoteAdded)
     assert (noted.task_id, noted.note_id) == (str(mine.id), str(note.id))
@@ -135,9 +141,9 @@ def test_each_operation_records_its_event_by_ids_only(h, work, people, events): 
         ("link_tasks", str(task.id)),
         ("unlink_tasks", str(task.id)),
     ]
-    (started,) = events.of(WorkRunStarted)
-    assert (started.task_id, started.run_id) == (str(mine.id), str(run.id))
-    # A stop: `tests/work_runs_test.py`, where an agent runs.
+    # This host runs no agents: the start failed, so nothing started. Starts and stops: `tests/work_audit_records_test.py`
+    # and `tests/work_audit_catalog_test.py`, where agents run.
+    assert events.of(WorkRunStarted) == []
     assert ops(WorkTaskArchived) == [
         ("archive_task", admin.id),
         ("unarchive_task", admin.id),
@@ -149,6 +155,29 @@ def test_each_operation_records_its_event_by_ids_only(h, work, people, events): 
     assert ops(WorkProjectDeleted) == [("delete_project", admin.id)]
     recorded = repr(events.emitted).lower()
     assert "secret" not in recorded
+
+
+def test_the_host_that_an_engine_makes_records_the_starts_of_runs(
+    h,  # noqa: F811
+    document_root,
+    object_storage,
+    events,
+):
+    """The service makes its host at its start, on the engine's services: it is bound as a host that is given."""
+    service = WorkService()
+    service.set_services(
+        IEngine.Services(
+            iam=h.iam,
+            events=events,
+            document=document_root,
+            object_storage=object_storage,
+        )
+    )
+    host = service._build_host("engine-1")
+    assert host._audit is not None
+    host._audit("start_run", {"workspace": WS, "task": 1, "run": "1:a"})
+    [event] = events.of(WorkRunStarted)
+    assert (event.operation, event.run_id) == ("start_run", "1:a")
 
 
 def test_a_refused_operation_records_nothing(h, work, people, events):  # noqa: F811
@@ -182,7 +211,7 @@ def test_each_recorded_operation_has_the_event_of_its_action():
         (here / name).read_text()
         for name in ("WorkService.py", "WorkCoordinatorsService.py")
     )
-    recorded = set(re.findall(r'_record\(\s*"([a-z_]+)"', source))
+    recorded = set(re.findall(r'_(?:record|remember)\(\s*"([a-z_]+)"', source))
     for pair in re.findall(r'"([a-z_]+)" if approve else "([a-z_]+)"', source):
         recorded |= set(pair)
     recorded |= set(re.findall(r'_archive\(task_id, "([a-z_]+)"', source))

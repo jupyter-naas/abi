@@ -967,7 +967,7 @@ def compose_organisation(
         coordinators,
         conversations,
         places,
-        OrganisationRequestTasks(scope, binding.merge_rights),
+        OrganisationRequestTasks(scope, binding.merge_rights, audit=binding.audit),
         clock=clock,
         every=timings.requests_every,
         masters=coordinator_masters,

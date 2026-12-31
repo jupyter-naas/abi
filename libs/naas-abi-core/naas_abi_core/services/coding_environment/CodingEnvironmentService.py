@@ -323,6 +323,14 @@ class CodingEnvironmentService(ServiceBase):
             not_found=_missing(workspace_id),
         )
 
+    def may(self, action: str, *, workspace_id: str) -> bool:
+        """Whether the caller may perform ``action`` on the environment. It
+        asks only: nothing is done, and IAM's action log records nothing. False
+        too for an environment that is gone. In process only."""
+        return self._guard.allowed(
+            action, "environment", [self._owner(workspace_id), workspace_id]
+        )
+
     # -- operations ---------------------------------------------------------------
 
     def ensure_user(

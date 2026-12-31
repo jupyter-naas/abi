@@ -102,7 +102,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     SessionUnavailable,
 )
 from naas_abi_core.services.work.runs.domain.places import EVERY_SECONDS, StartQueue
-from naas_abi_core.services.work.runs.ports import BranchHeads, Runs
+from naas_abi_core.services.work.runs.ports import BranchHeads, RunAudit, Runs
 from naas_abi_core.services.work.schedules.adapters.secondary.document_schedule_jobs import (
     SCHEDULE_JOBS,
     DocumentScheduleJobs,
@@ -244,6 +244,7 @@ class WorkHost:
         self._heads = heads
         self._places_every = places_every
         self._acting = CallActing(delegation)
+        self._audit: RunAudit | None = None
         self._store = store
         self._objects = objects
         self._sessions = sessions or RefusingRuns()
@@ -327,6 +328,10 @@ class WorkHost:
         """Before `start`: what each organisation's coordinators, waits and Masters are bound to; None: none is
         composed."""
         self._binding = binding
+
+    def bind_audit(self, audit: RunAudit) -> None:
+        """Before `start`: the record of each start of a run (`WorkService._audit_run`)."""
+        self._audit = audit
 
     def tick_in_loop(self, seconds: float | None, after: float = 0.0) -> None:
         """Before `start`: the host's own loop ticks the schedules at each multiple of `seconds` on the wall clock,
@@ -479,6 +484,7 @@ class WorkHost:
                     places=self._places,
                     acting=self._acting,
                     closing=self.closing,
+                    audit=self._audit,
                 )
                 work.runs.on_back(partial(self._came_back, workspace))
                 await work.adopt()
