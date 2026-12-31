@@ -126,8 +126,9 @@ Resource type: `secret/<key>` (`opaque`, so `/` is `%2F`), placed by key prefix.
 * **`usable` names the keys a first-party service may hand on for its user.**
   `Secret.usable(keys)`: those `use` would give a value for now (the
   first-party account and its user may `Use` them, and they hold a value), in
-  the order given. No value leaves the service. Another actor, or a call for no
-  user, gets none. `agent_session` asks it, as the session's owner, before a
+  the order given. No value leaves the service. It asks and uses nothing, so
+  IAM's action log records neither a use nor a refusal (`use` does). Another
+  actor, or a call for no user, gets none. `agent_session` asks it, as the session's owner, before a
   launch records and delivers keys; the work service asks it for the starter of
   a run whose session recorded none. Tests: `Secret_scan_test.py`.
 * **`Scan` finds a value in texts and gives keys only.**

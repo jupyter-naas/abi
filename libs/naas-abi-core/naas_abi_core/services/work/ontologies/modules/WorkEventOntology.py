@@ -288,10 +288,17 @@ class WorkTaskTakenOver(_WorkEvent):
 
 
 class WorkRunStarted(_WorkEvent):
-    """A person, or a coordinator for its person, started, restarted, resumed or reminded an agent on a task. (``StartRun``)"""
+    """An agent started on a task, or went on with its session: started by a person or by a coordinator for its person, or by a move of the task that one of them made. (``StartRun``)"""
 
     _class_uri: ClassVar[str] = f"{_NS}WorkRunStarted"
     _name: ClassVar[str] = "WorkRunStarted"
+
+
+class WorkRunReminded(_WorkEvent):
+    """A coordinator, for its person, reminded an agent that works on a task. (``StartRun``)"""
+
+    _class_uri: ClassVar[str] = f"{_NS}WorkRunReminded"
+    _name: ClassVar[str] = "WorkRunReminded"
 
 
 class WorkRunStopped(_WorkEvent):
@@ -388,12 +395,18 @@ OPERATION_EVENTS: dict[str, type[_WorkEvent]] = {
     "agent_describe": WorkTaskUpdated,
     "agent_summary": WorkTaskUpdated,
     "agent_workflow": WorkTaskUpdated,
+    "request_choose_landing": WorkTaskUpdated,
+    "request_lift_hold": WorkTaskUpdated,
     "move_task": WorkTaskMoved,
     "send_back": WorkTaskMoved,
     "coordinator_move": WorkTaskMoved,
     "agent_move": WorkTaskMoved,
     "agent_approve": WorkTaskMoved,
-    "approve_stage": WorkStageApproved,
+    "approve_stage": WorkTaskMoved,
+    "request_move": WorkTaskMoved,
+    "start_move": WorkTaskMoved,
+    "coordinator_start_move": WorkTaskMoved,
+    "master_start_move": WorkTaskMoved,
     "archive_task": WorkTaskArchived,
     "unarchive_task": WorkTaskArchived,
     "delete_task": WorkTaskDeleted,
@@ -413,14 +426,20 @@ OPERATION_EVENTS: dict[str, type[_WorkEvent]] = {
     "land_task": WorkLandingChanged,
     "discard_landing": WorkLandingChanged,
     "open_pull_request": WorkLandingChanged,
+    "request_land": WorkLandingChanged,
     "take_over_work": WorkTaskTakenOver,
     "coordinator_retry_landing": WorkLandingChanged,
     "coordinator_reopen_pull": WorkLandingChanged,
     "start_run": WorkRunStarted,
-    "coordinator_restart": WorkRunStarted,
-    "coordinator_resume": WorkRunStarted,
-    "coordinator_remind": WorkRunStarted,
+    "resume_run": WorkRunStarted,
+    "coordinator_start_run": WorkRunStarted,
+    "coordinator_resume_run": WorkRunStarted,
+    "master_start_run": WorkRunStarted,
+    "master_resume_run": WorkRunStarted,
+    "coordinator_remind": WorkRunReminded,
     "stop_run": WorkRunStopped,
+    "coordinator_stop_run": WorkRunStopped,
+    "master_stop_run": WorkRunStopped,
     "create_workflow": WorkWorkflowCreated,
     "update_workflow": WorkWorkflowUpdated,
     "set_default_workflow": WorkWorkflowUpdated,
@@ -466,6 +485,11 @@ def work_event(
     ):
         # A project whose coordinator is on: a proposal, and no task yet.
         event_type = WorkTaskProposed
+    return event_type(user=user, operation=operation, **_ids(attributes))
+
+
+def _ids(attributes: dict[str, Any]) -> dict[str, Any]:
+    """The fields of an event that ``attributes`` name."""
     fields: dict[str, Any] = {}
     for key, value in attributes.items():
         named = _FIELDS.get(key)
@@ -477,4 +501,19 @@ def work_event(
             fields[named[0]] = ",".join(str(v) for v in value)
         else:
             fields[named[0]] = str(value)
-    return event_type(user=user, operation=operation, **fields)
+    return fields
+
+
+def work_events(
+    operation: str, attributes: dict[str, Any], user: str | None
+) -> list[_WorkEvent]:
+    """The events of ``operation``: its own, and ``WorkStageApproved`` with it
+    when ``attributes`` say that the move approved a stage (``approves``: it
+    crossed a gate that needs ``work:ApproveStage``)."""
+    own = work_event(operation, attributes, user)
+    events = [own] if own is not None else []
+    if attributes.get("approves"):
+        events.append(
+            WorkStageApproved(user=user, operation=operation, **_ids(attributes))
+        )
+    return events

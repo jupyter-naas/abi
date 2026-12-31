@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 from naas_abi_core.services.iam.catalog import CatalogRegistry
@@ -66,6 +66,8 @@ WORK_ACTIONS = (
     "work:StartRun",
     "work:StopRun",
 )
+# What it does is in its person's log: `ActivityLogService.record` writes under the person, and asks for both.
+LOG_ACTIONS = ("activity_log:Record",)
 # The coordinators and the Master of its person, which it reads and talks to.
 CHAIN_ACTIONS = ("work:GetCoordinator", "work:TalkToCoordinator")
 # Its own agent sessions and its person's run sessions in its reach.
@@ -301,6 +303,7 @@ def policy(
       last write of the policy); its own Master and its person's agent sessions
       there. A Master writes nothing itself: its writes are requests, which run as
       their approver.
+    * Each records what it does in its person's activity log, and in no other.
     * Always a Deny of every approval (``ApproveStage``, ``ApproveRequest``,
       ``LandTask``, ``ApproveAccess``), of a coordinator's switch
       (``ConfigureCoordinator``), of IAM and of the secrets."""
@@ -316,7 +319,7 @@ def policy(
                     effect="Allow",
                     actions=reads,
                     resources=(*reach, *(f"{name}/*" for name in reach)),
-                    sid="ReadsWhatItsPersonReads",
+                    sid=_READS_SID,
                 )
             )
         statements.append(
@@ -360,7 +363,13 @@ def policy(
                 effect="Allow",
                 actions=PROFILE_ACTIONS,
                 resources=_mine(reach, "agent_session:profile/*"),
-                sid="SessionProfiles",
+                sid=_PROFILES_SID,
+            ),
+            Statement(
+                effect="Allow",
+                actions=LOG_ACTIONS,
+                resources=(f"abi:activity_log:actor/{person}",),
+                sid="PersonLog",
             ),
             Statement(
                 effect="Deny",
@@ -383,6 +392,34 @@ def policy(
     )
 
 
+_READS_SID = "ReadsWhatItsPersonReads"
+_PROFILES_SID = "SessionProfiles"
+_PROFILES = "/agent_session:profile/*"
+
+
+def rewritten(account: AgentAccount, account_id: str, stored: Policy) -> Policy:
+    """The managed policy of an account as this version writes it, on the reach that
+    ``stored`` has: what the start of IAM gives the accounts that exist. A Master's
+    reads stay as they were last written: they come from the registered catalogs,
+    which are not all known at the start. ValueError when ``stored`` says no reach."""
+    by_sid = {s.sid: s for s in stored.document.statements}
+    profiles = by_sid.get(_PROFILES_SID)
+    named = [
+        resource.removesuffix(_PROFILES)
+        for resource in (profiles.resources if profiles is not None else ())
+        if resource.endswith(_PROFILES)
+    ]
+    # Each container of the reach is there twice: itself, and all that is below it.
+    reach = [name for name in named if not name.endswith("/*")]
+    new = policy(account, account_id, reach)
+    reads = by_sid.get(_READS_SID)
+    if account.form != "master" or reads is None:
+        return new
+    return replace(
+        new, document=PolicyDocument(statements=(reads, *new.document.statements))
+    )
+
+
 __all__ = [
     "FORMS",
     "MAX_REACH",
@@ -398,5 +435,6 @@ __all__ = [
     "parse_account",
     "policy",
     "policy_id",
+    "rewritten",
     "thread_account_name",
 ]

@@ -114,7 +114,13 @@ work:WorkRunStarted a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
     abi:realizesAction <http://ontology.naas.ai/abi/action/work/StartRun> ;
     rdfs:label "Work Run Started"@en ;
-    rdfs:comment "A person, or a coordinator for its person, started, restarted, resumed or reminded an agent on a task."@en .
+    rdfs:comment "An agent started on a task, or went on with its session: started by a person or by a coordinator for its person, or by a move of the task that one of them made."@en .
+
+work:WorkRunReminded a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/work/StartRun> ;
+    rdfs:label "Work Run Reminded"@en ;
+    rdfs:comment "A coordinator, for its person, reminded an agent that works on a task."@en .
 
 work:WorkRunStopped a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;

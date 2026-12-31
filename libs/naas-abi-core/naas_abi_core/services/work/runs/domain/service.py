@@ -27,6 +27,7 @@ ended by one at a time (`_try_lock`, taken before the task's lock); runs are sav
 
 import asyncio
 import contextlib
+import contextvars
 import dataclasses
 import logging
 import uuid
@@ -144,6 +145,7 @@ from naas_abi_core.services.work.runs.ports import (
     PullRequestRepository,
     RecipeSource,
     RoundRecords,
+    RunAudit,
     RunRepository,
     Runs,
     SecretSource,
@@ -264,6 +266,7 @@ class RunService:
         heads: BranchHeads | None = None,
         places: StartQueue | None = None,
         acting: Acting | None = None,
+        audit: RunAudit | None = None,
     ) -> None:
         """Each task follows its own workflow: its columns' agents start, stop and resume as it moves. A session
         leaving its column is stopped once its agent's turn ends, `stop_wait` seconds at most. `recipes` say what each
@@ -275,7 +278,8 @@ class RunService:
         the head of its branch then recorded on its round, and told to its builder and to its reviewers next round
         (without them, briefs name no round's head). `places`: the queue of the starts that wait for a free place, one
         for every workspace of the host (one of its own without it). `acting`: whom each start is for, so that one that
-        waited acts for that person, with their rights then."""
+        waited acts for that person, with their rights then. `audit`: the record of each start that took place
+        (`_audited`)."""
         self._rounds = rounds
         self._heads = heads
         self._tasks = tasks
@@ -294,6 +298,7 @@ class RunService:
         self._secrets = secrets
         self._places = places if places is not None else StartQueue()
         self._acting = acting
+        self._audit = audit
         # The runs that wait for a place, one try or end of each at a time.
         self._tries: weakref.WeakValueDictionary[str, asyncio.Lock] = (
             weakref.WeakValueDictionary()
@@ -376,12 +381,14 @@ class RunService:
         lift_hold: bool = True,
         by: Actor | None = None,
         expect_stage: str | None = None,
+        approves: bool = False,
     ) -> Run:
         """Checks the session of `agent`, an agent of the task's workflow, can work, then starts it in the background.
         Raises RunRefused. Started by you, a held task is yours again; `lift_hold=False` (a coordinator) refuses a held
         task instead, since only the owner lifts a hold. `by`: who started it, whose move it is when the task leaves a
         column waiting for you. `expect_stage`: the stage the caller decided on; RunChanged when the task is in another
-        one now (the move the start makes leaves from the stage read here)."""
+        one now (the move the start makes leaves from the stage read here). `approves`: that move approves a stage, as
+        its record says."""
         return await self._start(
             task_id,
             agent,
@@ -389,6 +396,7 @@ class RunService:
             lift_hold=lift_hold,
             by=by,
             expect_stage=expect_stage,
+            approves=approves,
         )
 
     async def _start(
@@ -402,6 +410,7 @@ class RunService:
         by: Actor | None = None,
         in_column: str | None = None,
         expect_stage: str | None = None,
+        approves: bool = False,
     ) -> Run:
         """`in_column`: a start the work service decided on as the task entered that column, which it no longer does
         once the task left it (`_LeftColumn`). `expect_stage`: see `start`."""
@@ -438,7 +447,9 @@ class RunService:
             if manual and _waits_before(task, run.column):
                 # Started from a column waiting for you (Ready): the task moves into the run's column, and the run is
                 # written with the move. The agent works on the stay that begins with it.
-                run, asked = await self._begin(run, task, by, lift_hold=lift_hold)
+                run, asked = await self._begin(
+                    run, task, by, lift_hold=lift_hold, approves=approves
+                )
                 stage = run.column
             else:
                 run = await self._save(run)
@@ -552,7 +563,13 @@ class RunService:
         )
 
     async def _begin(
-        self, run: Run, task: TaskInfo, by: Actor | None, *, lift_hold: bool
+        self,
+        run: Run,
+        task: TaskInfo,
+        by: Actor | None,
+        *,
+        lift_hold: bool,
+        approves: bool = False,
     ) -> tuple[Run, datetime]:
         """You started an agent of the next column while the task waits for you (Ready): the task moves there, and the
         run is written with the move by the stage-change protocol, then marked real. A held task is yours again. Says
@@ -618,6 +635,13 @@ class RunService:
             for orphan in written.values():
                 if orphan.id != named.id:
                     await self._runs.delete(orphan.id)
+        self._audited(
+            "start_move",
+            named,
+            source=task.stage,
+            target=run.column,
+            approves=approves,
+        )
         started = await self._update(
             named.id, lambda r: dataclasses.replace(r, real=True)
         )
@@ -1003,6 +1027,7 @@ class RunService:
                 ),
             )
             return Tried.FAILED
+        self._audited("start_run", run, session=started.session_id)
         base, base_remote = run.base, run.base_remote
         if spec.branch and run.role is Role.BUILDS:
             # The branch its sandbox cut the task's branch from, recorded while the build still holds it.
@@ -1601,11 +1626,11 @@ class RunService:
 
     async def stop(self, run_id: str) -> Run:
         """Ends a live session, keeping its history: its agent gives its place back at once. A run that waits for a
-        place stops waiting: a first start is then gone, a resume is the ended run it was. Raises RunRefused,
-        RunNotFound."""
-        return await self._stop(run_id, "you stopped it")
+        place stops waiting: a first start is then gone, a resume is the ended run it was; no agent was stopped, so
+        only the other stop is recorded (`_audited`). Raises RunRefused, RunNotFound."""
+        return await self._stop(run_id, "you stopped it", audited=True)
 
-    async def _stop(self, run_id: str, reason: str) -> Run:
+    async def _stop(self, run_id: str, reason: str, *, audited: bool = False) -> Run:
         run = await self._get(run_id)
         if run.wait is not None:
             # A try in progress ends first: it may have started the agent, which then stops as any other.
@@ -1644,6 +1669,8 @@ class RunService:
             )
         finally:
             self._stopping.discard(run_id)
+        if audited:
+            self._audited("stop_run", stopped, session=stopped.session_id)
         self.place_free()
         await self._unlink(stopped)
         return stopped
@@ -2032,6 +2059,7 @@ class RunService:
                 _check_not_held(task)
             if _waits_before(task, run.column):
                 await self._tasks.begin(task.id, task.stage, run.column, by)
+                self._audited("start_move", run, source=task.stage, target=run.column)
             if task.held and lift_hold:
                 await self._tasks.take_over(task.id)
         except Exception as error:
@@ -2107,6 +2135,7 @@ class RunService:
                 ),
             )
             return Tried.FAILED
+        self._audited("resume_run", run, session=resumed.session_id)
         self._linking.add(run.id)
         try:
             live = await self._update(
@@ -2133,6 +2162,12 @@ class RunService:
         if self._acting is None or ended.person is None:
             return True
         return self._acting.who() == ended.person
+
+    def _anothers(self, run: Run) -> bool:
+        """Whether the current call is for another person than the one the run's session started for: that session takes
+        no prompt from it, so none is tried."""
+        who = self._acting.who() if self._acting is not None else None
+        return who is not None and run.person is not None and who != run.person
 
     # Following the board
 
@@ -2400,6 +2435,11 @@ class RunService:
         self, run: Run, left: str, to: str, deadline: float
     ) -> None:
         assert run.session_id is not None
+        if self._anothers(run):
+            # Only its person prompts it: asked by who moved the task, it is refused, and logged as a denial.
+            reason = f"the task left {left}, and only its person can ask it to stop what it started"
+            await self._stop_once_done(run.id, run.task_id, reason, deadline=deadline)
+            return
         try:
             await self._sessions.prompt(
                 run.session_id, qa_leaving_note(run.task_id, left, to)
@@ -2732,6 +2772,8 @@ class RunService:
         if latest is not None and _over_for_good(latest) is not None:
             latest = None  # its session never resumes: a new one starts
         no_clone = latest is not None and await self._lacks_its_clone(latest, task)
+        if latest is not None and self._anothers(latest):
+            latest = None  # only its person resumes it: a new one starts, for who moved the task
         if (
             latest is not None
             and not no_clone
@@ -3130,6 +3172,9 @@ class RunService:
                 self._linking.discard(ended.id)
             self._half_back.pop(ended.id, None)
             self.away.pop(session_id, None)
+        # Its person started it again with their message: the report that says so is the work service's.
+        with self._acting_for(run.person, None):
+            self._audited("resume_run", run, session=session_id)
         self._on_back(task_id, session_id)
 
     def _as_ended(self, run: Run) -> Run:
@@ -3700,6 +3745,18 @@ class RunService:
     def _run_id(self, task_id: int) -> str:
         """It names its task, so that the boards that show the task hear each change of the run."""
         return f"{task_id}:{self._new_id()}"
+
+    def _audited(self, operation: str, run: Run, **ids: object) -> None:
+        """Records what took place on the run, in the call context of who caused it. At once in a worker thread: a slow
+        event store never holds the run up, and a cancel of the call never loses the record."""
+        if self._audit is None:
+            return
+        ids = {"project": run.project_id, "task": run.task_id, "run": run.id, **ids}
+        self._spawn(
+            asyncio.get_running_loop().run_in_executor(
+                None, contextvars.copy_context().run, self._audit, operation, ids
+            )
+        )
 
     def _spawn(self, work: Awaitable[object]) -> None:
         task = asyncio.ensure_future(work)

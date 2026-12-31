@@ -35,6 +35,7 @@ import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any
 
 from naas_abi_core.services.object_storage.ObjectStorageService import (
@@ -163,6 +164,7 @@ from naas_abi_core.services.work.runs.ports import (
     BranchHeads,
     LandingRepository,
     OfferedModels,
+    RunAudit,
     RunRepository,
     Runs,
     RunSandboxes,
@@ -421,6 +423,12 @@ class WorkspaceWork:
                 await self.closing.settled()
 
 
+def _in_workspace(
+    audit: RunAudit, workspace: str, operation: str, ids: dict[str, Any]
+) -> None:
+    audit(operation, {"workspace": workspace, **ids})
+
+
 def compose(
     store: WorkStore,
     objects: ObjectStorageService,
@@ -436,6 +444,7 @@ def compose(
     places: StartQueue | None = None,
     acting: Acting | None = None,
     closing: ClosingBinding | None = None,
+    audit: RunAudit | None = None,
 ) -> WorkspaceWork:
     """`sessions`: the agent sessions runs start (`AgentSessionRuns`, or `RefusingRuns` without the `agent_session`
     service).
@@ -446,7 +455,8 @@ def compose(
     branches of the projects' repositories (`SourceControlBranchHeads`), for the head of each review round; None:
     rounds record no head. `places`: the queue of the starts that wait for a free place, one for every workspace of the
     host. `acting`: whom each start is for (`CallActing`), so that one that waited acts for that person. `closing`: what
-    closes the sessions of finished runs; None: no look into a sandbox, and no one is found to have left."""
+    closes the sessions of finished runs; None: no look into a sandbox, and no one is found to have left. `audit`: the
+    record of each start of a run (`WorkService._audit_run`)."""
     recipes = recipes or RecipeBinding()
     workflow_catalog: list[
         WorkflowCatalog
@@ -540,6 +550,7 @@ def compose(
         stop_wait=landing.stop_wait if landing is not None else STOP_WAIT,
         places=places,
         acting=acting,
+        audit=partial(_in_workspace, audit, workspace) if audit is not None else None,
     )
     engines.append(engine)
     _follow(board, order, engine)

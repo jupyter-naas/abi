@@ -316,6 +316,7 @@ FACADE: dict[str, tuple[str, dict[str, str]]] = {
             "clones_from_params": "a fact of the backend that the facade has: it sends nothing",
             "get_runtime_binding": "an option of a backend, with a secret: None on a facade",
             "get_workspace_ui_url": "an option of a backend: None on a facade",
+            "may": "asks IAM in the engine that calls it, and sends nothing",
             "wait_until_ready": COMPOSED,
             "iam_listers": LISTERS,
         },
