@@ -1360,6 +1360,25 @@ async def test_build_abi_injection_preamble_includes_open_slides_deck() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("coding", "branch"),
+    [({"branch": "feat/x"}, "feat/x"), ({}, "(default branch)")],
+)
+async def test_build_abi_injection_preamble_does_not_guess_the_open_branch(
+    coding: dict[str, str], branch: str
+) -> None:
+    service = ChatService(adapter=SimpleNamespace())
+    preamble = await service.build_abi_injection_preamble(
+        prior_messages=[SimpleNamespace(role="assistant", content="Hello")],
+        user_id="user-1",
+        workspace_id="ws-1",
+        client_context={"coding": {"repo_id": "acme/app", **coding}},
+    )
+    assert preamble is not None
+    assert f"- repo_id: acme/app\n- branch: {branch}\n" in preamble
+
+
+@pytest.mark.asyncio
 async def test_build_abi_injection_preamble_names_no_deck_file() -> None:
     """A deck is deck.json in the workspace's repository: the tools find it by its
     slug, the prompt names no file or branch for the model to write."""

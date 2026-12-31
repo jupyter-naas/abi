@@ -27,7 +27,10 @@ from naas_abi_core.services.agent.context import (
     coding_active_branch,
     coding_active_repo,
 )
-from naas_abi_core.services.source_control.SourceControlPorts import SourceControlError
+from naas_abi_core.services.source_control.SourceControlPorts import (
+    FileContent,
+    SourceControlError,
+)
 
 from naas_abi.agents.CodeAgent import CodeAgent
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.testing import (
@@ -246,6 +249,28 @@ def test_a_long_file_comes_in_parts(world) -> None:
         assert (
             len(wide["text"]) == code_tools.MAX_CHARS and "next_start_line" not in wide
         )
+        assert wide["truncated"] is True and "truncated" not in part
+
+
+@pytest.mark.parametrize("size", [0, 12])
+def test_a_file_with_no_text_is_empty_or_cannot_be_shown(
+    world, monkeypatch, size
+) -> None:
+    """A forge gives no text for an empty file, and for one it does not encode."""
+    monkeypatch.setattr(
+        world.repos,
+        "get_file",
+        lambda *, repo_id, path, ref=None: FileContent(
+            path=path, name=path, size=size, text=None
+        ),
+    )
+    with chat(world, "member"):
+        read = _use(world, "read_repository_file", path="__init__.py")
+    assert "binary" not in read
+    if size:
+        assert "cannot be shown" in read["error"] and "text" not in read
+    else:
+        assert (read["text"], read["total_lines"]) == ("", 0)
 
 
 def test_a_change_is_a_link_to_the_form_filled_in(world) -> None:

@@ -186,16 +186,19 @@ def _path(path: str) -> str:
 
 
 def _lines(text: str, start_line: int, max_lines: int) -> dict[str, Any]:
-    """A window of ``text``, whole lines, within ``MAX_LINES`` and ``MAX_CHARS``."""
+    """A window of ``text``, whole lines, within ``MAX_LINES`` and ``MAX_CHARS``.
+    ``truncated``: its one line is longer than that, and only its start is there."""
     lines = text.splitlines()
     first = max(1, start_line)
     wanted = lines[first - 1 : first - 1 + max(1, min(max_lines, MAX_LINES))]
     kept: list[str] = []
     size = 0
+    truncated = False
     for line in wanted:
         if size + len(line) + 1 > MAX_CHARS:
             if not kept:  # one line over the limit: its start
                 kept.append(clip(line, MAX_CHARS))
+                truncated = True
             break
         kept.append(line)
         size += len(line) + 1
@@ -206,6 +209,8 @@ def _lines(text: str, start_line: int, max_lines: int) -> dict[str, Any]:
         "total_lines": len(lines),
         "text": "\n".join(kept),
     }
+    if truncated:
+        out["truncated"] = True
     if last < len(lines) and kept:
         out["next_start_line"] = last + 1
     return out
@@ -346,7 +351,8 @@ def code_tools() -> list[BaseTool]:
     ) -> Any:
         """Text of a file of a repo, on a branch, as the Code page shows it. path
         is from the repo's root. A long file comes in parts: call again with
-        next_start_line. Omit repo_id and branch to use the open repo and branch."""
+        next_start_line. truncated: the line is too long, and only its start is
+        given. Omit repo_id and branch to use the open repo and branch."""
         repo = _repo_id(repo_id)
         if not repo:
             return {"error": _NO_REPO}
@@ -362,9 +368,14 @@ def code_tools() -> list[BaseTool]:
                 "path": found.path,
                 "bytes": found.size,
             }
-            if found.is_binary or found.text is None:
+            if found.is_binary:
                 return {**about, "binary": True}
-            return {**about, **_lines(found.text, start_line, max_lines)}
+            text = found.text
+            if text is None:
+                if found.size:
+                    return {**about, "error": "This file cannot be shown as text."}
+                text = ""  # an empty file: a forge may give no text for it
+            return {**about, **_lines(text, start_line, max_lines)}
 
         return _call_on_repo(repo, _read)
 
