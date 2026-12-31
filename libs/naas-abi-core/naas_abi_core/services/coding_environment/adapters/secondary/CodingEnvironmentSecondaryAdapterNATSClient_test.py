@@ -1,5 +1,4 @@
 import asyncio
-import time
 from threading import Event as ThreadingEvent
 from threading import Thread
 from unittest.mock import AsyncMock
@@ -8,6 +7,10 @@ import nats
 import pytest
 from naas_abi_core import logger
 from naas_abi_core.engine.nats_auth import StaticTokenSource
+from naas_abi_core.engine.nats_test_server import (
+    native_nats_server,
+    nats_server_binary,
+)
 from naas_abi_core.engine.nats_test_tokens import OTHER_TOKENS, TEST_TOKENS
 from naas_abi_core.proto.common.v1 import common_pb2
 from naas_abi_core.services.coding_environment.adapters.primary.coding_environment__primary_adapter__NATS import (
@@ -152,7 +155,7 @@ def test_raise_for_error_maps_unauthenticated_to_runtime_error():
 # Real round trip: a live NATS container, a real
 # CodingEnvironmentPrimaryAdapterNATS wrapping a real InMemoryAdapter, and
 # the client talking to it over the wire. Skips cleanly when
-# Docker/testcontainers is unavailable.
+# nats-server is not installed.
 # ---------------------------------------------------------------------------
 
 
@@ -228,40 +231,11 @@ class _PrimaryAdapterServer:
 
 
 @pytest.fixture(scope="session")
-def nats_url():
-    try:
-        # Imported here, not at module level: testcontainers is a dev-only
-        # dependency, absent from environments that don't run
-        # `uv sync --all-extras` for this package -- see the identical
-        # pattern in NATSJetStreamAdapter_test.py / object_storage's own
-        # ObjectStorageSecondaryAdapterNATSClient_test.py.
-        from testcontainers.core.container import DockerContainer
-
-        with DockerContainer("nats:2.14.7-alpine").with_exposed_ports(4222) as container:
-            host = container.get_container_host_ip()
-            port = container.get_exposed_port(4222)
-            url = f"nats://{host}:{port}"
-
-            deadline = time.time() + 30
-            last_exc: Exception | None = None
-
-            async def _probe() -> None:
-                nc = await nats.connect(url, connect_timeout=2)
-                await nc.close()
-
-            while time.time() < deadline:
-                try:
-                    asyncio.run(_probe())
-                    break
-                except Exception as exc:  # noqa: BLE001
-                    last_exc = exc
-                    time.sleep(0.5)
-            else:
-                pytest.fail(f"NATS container did not become ready in time: {last_exc}")
-
-            yield url
-    except Exception as exc:  # noqa: BLE001
-        pytest.skip(f"Docker/Testcontainers unavailable: {exc}")
+def nats_url(tmp_path_factory):
+    if nats_server_binary() is None:
+        pytest.skip("nats-server is not installed")
+    with native_nats_server(tmp_path_factory.mktemp("nats")) as url:
+        yield url
 
 
 @pytest.mark.integration
