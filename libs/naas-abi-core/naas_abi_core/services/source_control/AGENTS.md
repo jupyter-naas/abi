@@ -482,7 +482,8 @@ tokens that ABI minted:
 - a git token of ABI (`abi-…`) that nothing uses: revoked after a time of grace.
 
 The Compose files of ABI also start Forgejo without forks (`DISABLE_FORKS`). Set it on a
-forge of your own.
+forge of your own. With a git token a person can also import a repository, which is their
+own then: when nobody needs that, set `DISABLE_MIGRATIONS` too.
 
 It never gives anything: a clone does, and a proposal that a person opens or merges
 (`grant_repository_access`). It never touches a
