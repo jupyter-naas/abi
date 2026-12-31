@@ -408,7 +408,7 @@
         }
       },
       "code": {
-        "description": "Repositories, workspaces and reviews",
+        "description": "Repositories, agent sessions and reviews",
         "allRepositories": "All repositories",
         "newRepository": "New repository",
         "search": "Search repositories…",
@@ -1134,7 +1134,7 @@
         },
         "code": {
           "label": "Code",
-          "description": "Code editor and repositories"
+          "description": "Repositories, reviews and agent sessions"
         },
         "settings": {
           "label": "Settings",
@@ -1209,14 +1209,6 @@
       }
     },
     "statusFooter": {
-      "runtime": {
-        "ready": "ready",
-        "degraded": "degraded",
-        "unavailable": "unavailable",
-        "starting": "starting",
-        "running": "running",
-        "idle": "idle"
-      },
       "dirty": {
         "slidesBuffer": "Local buffer differs from last Save",
         "openFiles": "Open files have unsaved changes",
@@ -1226,10 +1218,6 @@
       "repoTitle": "Forgejo / git repository",
       "branch": "Branch",
       "branchTitle": "Git branch for current coding or slides context",
-      "codeWorkspaceOpen": "Open Code workspace in Coder: {url}",
-      "codeWorkspaceTitle": "Code workspace (Coder runtime / engineering environment)",
-      "codeWorkspace": "Code workspace",
-      "openInCoder": "Open in Coder: {url}",
       "unsavedChanges": "Unsaved changes"
     },
     "quickOpen": {
@@ -3303,7 +3291,7 @@
     },
     "select": "Select a vertical.",
     "module": "Module: <code>{module}</code>",
-    "openEditor": "Open editor",
+    "agentSessions": "Agent sessions",
     "review": "Review changes",
     "about": "This view is intentionally minimal: a vertical composes the same primitives the full IDE uses, scoped to one module, so a non-technical user only sees what they need. The agent panel on the right talks to this vertical's agent through the OpenAI-compatible shim.",
     "agent": {
@@ -6508,38 +6496,6 @@
         "noChanges": "No file changes.",
         "noInlineDiff": "Binary file or no inline diff available."
       }
-    },
-    "workspaces": {
-      "phase": "{phase, select, pending {pending} starting {starting} running {running} stopping {stopping} stopped {stopped} failed {failed} error {error} deleting {deleting} other {{phase}}}",
-      "private": "Coding environments",
-      "back": "Workspaces",
-      "resume": "Resume",
-      "pause": "Pause",
-      "previewHint": "Open your running dev server in a new tab",
-      "editor": "Coding workspace editor",
-      "sandboxReady": "Local sandbox is ready",
-      "sandboxHint": "There is no embedded VS Code in local dev. Browse and edit files under <strong>Code → Repos</strong>, or start an agent session on the repository.",
-      "openRepository": "Open repository",
-      "goToRepositories": "Go to repositories",
-      "failed": "The workspace failed to start. Try deleting and recreating it.",
-      "paused": "Workspace paused. Resume it to start editing.",
-      "preparing": "Preparing your workspace… this can take a minute on first start.",
-      "waitingLogs": "Waiting for logs…",
-      "yours": "Your coding workspaces",
-      "empty": "No workspaces yet. Create your first one below.",
-      "delete": "Delete {name}",
-      "new": {
-        "title": "New coding workspace",
-        "description": "Spin up an isolated browser IDE on a branch of the monorepo. You can pause and resume it later.",
-        "randomName": "Suggest a random name",
-        "template": "Template",
-        "noTemplates": "No templates available",
-        "sourceBranch": "Source branch",
-        "newBranch": "New branch (optional)",
-        "branchOff": "branch off {branch}",
-        "branchHint": "Leave empty to work directly on <code>{branch}</code>.",
-        "create": "Create workspace"
-      }
     }
   },
   "settings": {
@@ -6624,7 +6580,7 @@
           "agents": "The agents people chat with and build here.",
           "apps": "The apps opened in the workspace (embedded pages and tools).",
           "chat": "Conversations with the agents.",
-          "code": "The code workspace.",
+          "code": "Repositories, reviews and agent sessions.",
           "datasets": "The datasets read and queried here.",
           "documents": "Documents written and edited here.",
           "files": "The workspace’s own files (Workspace Files), and My Files.",
@@ -7377,7 +7333,6 @@
           "redis-commander": "Redis key-value browser",
           "streamlit": "ABI Streamlit application",
           "forgejo": "Git repositories",
-          "coder": "Cloud coding workspaces",
           "yasgui": "SPARQL query editor"
         },
         "platformServices": {
@@ -13156,7 +13111,8 @@
       "loginRequired": "This profile runs on a login of your own, and you have none that works. Add one, or replace its token, then start the session.",
       "loginMissing": "You have no login of your own that works for this profile. If the organisation’s key is not open to you, add one first.",
       "addLogin": "Add a login (Account › Logins)",
-      "yourSessions": "See your sessions"
+      "yourSessions": "See your sessions",
+      "noBranch": "This repository has no branch yet: push a first commit, then start a session."
     },
     "terminal": {
       "title": "Terminal",
@@ -13280,7 +13236,9 @@
       "again": "The agent starts again in the sandbox of this session.",
       "elapsed": "{seconds, plural, one {# second} other {# seconds}} so far.",
       "usual": "This usually takes less than a minute.",
-      "slow": "This is longer than usual. You can leave this page: the start goes on."
+      "slow": "This is longer than usual. You can leave this page: the start goes on.",
+      "agentDirect": "The agent starts on your machine, then takes your first prompt.",
+      "againDirect": "The agent starts again on your machine."
     },
     "branch": {
       "open": "Open the branch in Code",

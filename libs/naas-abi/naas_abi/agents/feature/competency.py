@@ -327,10 +327,10 @@ COMPETENCY_QUESTIONS: dict[str, tuple[CompetencyQuestion, ...]] = {
     "Code": (
         _q("What can I do in Nexus Code?", "capabilities", terms=("repo",)),
         _q(
-            "How does Nexus bind a chat turn to a Coder workspace for the open repo? Read the code and cite the files.",
+            "How does Nexus tell a chat turn which repo and branch are open in Code? Read the code and cite the files.",
             "implementation",
             SOURCE_TOOLS,
-            ("lookup_code_bindings", "coding"),
+            ("coding_active_repo", "coding"),
         ),
         _q(
             "List the code repositories available in Nexus Code.",
@@ -351,7 +351,7 @@ COMPETENCY_QUESTIONS: dict[str, tuple[CompetencyQuestion, ...]] = {
         _q(
             "Quelle différence entre un espace de travail business et un espace de code dans Nexus ?",
             "other",
-            terms=("coder",),
+            terms=("sandbox", "bac à sable"),
         ),
     ),
     "Settings": (

@@ -66,7 +66,7 @@ import { SuggestionsBlock } from './suggestions-block';
 import { slidesEmptyStateCopy } from './slides-empty-state';
 import { templateDisplayName } from '@/lib/slides-templates';
 import { codeChatContext } from '@/lib/code-chat-context';
-import { dispatchCodeFileUpdated, useCodeStore } from '@/stores/code';
+import { useCodeStore } from '@/stores/code';
 import { signOut } from '@/lib/sign-out';
 import { useAuthStore, authFetch, authCredentials, getAuthHeader } from '@/stores/auth';
 import { useWebSocket } from '@/contexts/websocket-context';
@@ -2219,12 +2219,6 @@ export function ChatInterface({
             if (!writeFailed) {
               dispatchSheetsWorkbookUpdated({ slug, source: target.rawName || target.toolName });
             }
-          }
-          if (
-            raw.includes('write_coding') ||
-            raw.includes('run_in_coding')
-          ) {
-            dispatchCodeFileUpdated({ source: target.rawName || target.toolName });
           }
           // After the Apps agent edits a project, reload the editor and preview.
           noteAppProjectToolResult(target.rawName || target.toolName || '', output);

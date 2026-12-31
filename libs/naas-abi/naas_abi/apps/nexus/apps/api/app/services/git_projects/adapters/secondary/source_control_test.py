@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from dataclasses import dataclass
 
 import pytest
@@ -171,3 +172,30 @@ def test_a_commit_on_a_base_lands_only_while_the_branch_is_there(repo) -> None:
     assert repo.head(key) == first
     assert repo.read_file(key, "doc.json") == b"first\n"
     assert write(b"third\n", first) == repo.head(key)
+
+
+def test_a_submodule_of_a_project_is_no_file_of_it(repo, tmp_path) -> None:
+    key = Key("one")
+    _seed(repo, key)
+
+    def git(*args: str, folder) -> None:
+        who = ("-c", "user.name=Ada", "-c", "user.email=ada@example.com")
+        subprocess.run(["git", *who, *args], cwd=folder, check=True, capture_output=True)
+
+    clone = tmp_path / "clone"
+    git(
+        "clone",
+        "-q",
+        "-b",
+        key.branch,
+        str(tmp_path / "git" / "abi" / "team"),
+        str(clone),
+        folder=tmp_path,
+    )
+    git("update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},{key.root}/lib", folder=clone)
+    git("commit", "-qm", "chore: a submodule", folder=clone)
+    git("push", "-q", "origin", f"HEAD:refs/heads/{key.branch}-lib", folder=clone)
+
+    files = repo._read_tree(key.root, f"{key.branch}-lib", missing=None)
+    assert files == repo.read_files(key)
+    assert files["doc.json"] == b'{"a": 1}\n'

@@ -221,9 +221,9 @@ belongs (`auth/credentials.py`, `accepted_kinds(path, method)`):
   1000 live links (`LinkLimitReached`, answered 429).
 - **A coding environment's agent** holds a personal key of its owner made for it
   (`coding_environment/agent_credentials.py`): audience `abi:delegated:coding`, bound to its
-  sidecar (`resource`; the gateway finds the exec sidecar from it and the `coding_environments`
-  row, never from a claim a client supplies), narrowed to its workspace, revoked with the
-  environment, a year at most.
+  environment (`resource`), narrowed to its workspace, revoked with the environment, a year
+  at most. Code makes no environment and no such key any more; a key that exists works
+  until it ends.
 - **An agent session's agent** holds a personal key of the session's owner, made by the
   engine at each start of the agent (core `agent_session` service, `McpSessionKey`):
   audience `abi:delegated:agent-session`, bound to its session (`resource`), narrowed to the

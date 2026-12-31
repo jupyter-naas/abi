@@ -1,10 +1,10 @@
-"""What the coding-environment and code-review routers share (HTTP side).
+"""What the repository and code-review routers share (HTTP side).
 
-The kernel decides on repositories and environments with the user's role
-(``repo_access``); this module turns its answers into HTTP:
+The kernel decides on repositories with the user's role (``repo_access``); this module
+turns its answers into HTTP:
 
-* ``authorize_repo`` / ``authorize_environment``: 404 for what the workspace
-  does not own, 403 for what the caller sees but may not do;
+* ``authorize_repo``: 404 for what the workspace does not own, 403 for what the caller
+  sees but may not do;
 * ``KernelRoute``: a kernel refusal (``PermissionDeniedError`` when the caller
   sees the resource, ``ResourceNotFoundError`` when not) that a handler lets
   through is a 403 or a 404, never a 500;
@@ -23,12 +23,8 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.routing import APIRoute
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access import (
     AuthorizationUnavailable,
-    EnvironmentNotInWorkspace,
     RepoAccessDenied,
     RepoNotInWorkspace,
-)
-from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access import (
-    authorize_environment as _authorize_environment,
 )
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.repo_access import (
     authorize_repo as _authorize_repo,
@@ -89,19 +85,6 @@ async def authorize_repo(
         raise HTTPException(status_code=404, detail="Repository not found.") from exc
     except RepoAccessDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
-    except AuthorizationUnavailable as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-
-
-async def authorize_environment(
-    iam: IIAMService | None, environment_id: str, workspace_id: str
-) -> None:
-    """``repo_access.authorize_environment`` as HTTP: 404 for an environment of
-    another workspace."""
-    try:
-        await run_in_threadpool(_authorize_environment, iam, environment_id, workspace_id)
-    except EnvironmentNotInWorkspace as exc:
-        raise HTTPException(status_code=404, detail="Environment not found.") from exc
     except AuthorizationUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 

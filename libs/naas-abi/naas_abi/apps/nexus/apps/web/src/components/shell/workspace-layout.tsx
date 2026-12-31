@@ -530,7 +530,7 @@ export function WorkspaceLayout({ children }: WorkspaceLayoutProps) {
           )}
         </div>
 
-        {/* Footer: Repo / Branch / Code workspace. Same region as TopNav, pushed by the dock.
+        {/* Footer: Repo / Branch. Same region as TopNav, pushed by the dock.
             Desktop only: a phone has none of it (#2094). */}
         <PlatformStatusFooter />
       </div>

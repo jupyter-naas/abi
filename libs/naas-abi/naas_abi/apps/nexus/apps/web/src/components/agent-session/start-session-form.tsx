@@ -181,7 +181,9 @@ export function StartSessionForm({
   const askedBranch = repoId === initial?.repository ? initial?.branch : undefined;
   const branch = pickedBranch ?? proposedBranch(askedBranch, defaultBranch, readRepos !== null, branches);
   const mode = pickedMode ?? defaultBranchMode(branch, defaultBranch, branches ?? []);
-  const onNewBranch = Boolean(repoId && branch && readRepos !== null && mode === 'new');
+  // Read, and there is none: an empty repository, with nothing to clone.
+  const noBranch = Boolean(repoId && branches?.length === 0 && !branchesFailed);
+  const onNewBranch = Boolean(repoId && branch && !noBranch && readRepos !== null && mode === 'new');
   const branchTaken = onNewBranch && (branches ?? []).some((b) => b.name === newBranch.trim());
   // A branch asked for that is not there any more: said, and the default one is picked.
   const branchGone = Boolean(askedBranch && branches?.length && !branches.some((b) => b.name === askedBranch));
@@ -189,7 +191,7 @@ export function StartSessionForm({
     Boolean(profileId) &&
     addLogin !== 'required' &&
     // The clone needs its branch, and the default branch says whether to work on it: not before both are read.
-    (!repoId || (readRepos !== null && branches !== null && Boolean(branch))) &&
+    (!repoId || (readRepos !== null && branches !== null && !noBranch && Boolean(branch))) &&
     (!onNewBranch || (Boolean(newBranch.trim()) && !branchTaken));
   const pickRunOn = (value: string) => {
     setMachineId(value);
@@ -319,11 +321,13 @@ export function StartSessionForm({
               htmlFor={ids.branch}
               error={onNewBranch ? undefined : errorOf('branch')}
               hint={
-                branchGone
-                  ? t('branchGone', { branch: askedBranch ?? '' })
-                  : branchesFailed && readRepos !== null && !branch
-                    ? t('branchesFailed')
-                    : undefined
+                noBranch
+                  ? t('noBranch')
+                  : branchGone
+                    ? t('branchGone', { branch: askedBranch ?? '' })
+                    : branchesFailed && readRepos !== null && !branch
+                      ? t('branchesFailed')
+                      : undefined
               }
             >
               <Select
@@ -346,7 +350,7 @@ export function StartSessionForm({
               </Select>
             </Field>
           )}
-          {repoId && branch && readRepos !== null && (
+          {repoId && branch && !noBranch && readRepos !== null && (
             <Field label={t('workOn')} htmlFor={ids.workOn} hint={mode === 'new' ? t('newBranchHint') : t('sameBranchHint')}>
               <Select
                 id={ids.workOn}

@@ -188,9 +188,9 @@ generated project:
 | the scaffolded project agent | 5 | 0 | 555 chars |
 | `OllamaAgent` | 5 | 0 | 851 chars |
 
-Note the framework injects 5 utility tools (`get_time_date`, `write_file`,
-`read_file`, `list_dir`, `run_terminal`) even when an agent declares
-`tools: list = []`.
+Since that measure, the framework injects one utility tool (`get_time_date`)
+instead of five, even when an agent declares `tools: list = []`. The counts
+above are thus four lower now.
 
 So the 5-tool agents sit inside the range the 3B handles, but **`AbiAgent` binds
 9 — the count at which chaining measurably fails — and delegating through

@@ -303,6 +303,13 @@ describe('StartSessionForm › from a repository', () => {
     expect(form.from()!.value).toBe('main');
   });
 
+  it('says that an empty repository has no branch, and does not start', async () => {
+    const form = await repoForm({ repository: 'org/proj' }, { branches: async () => [] });
+    expect(form.host.textContent).toContain('This repository has no branch yet');
+    expect(form.name()).toBeNull();
+    expect(form.button().disabled).toBe(true);
+  });
+
   it('keeps the branch of the page when the branches cannot be read', async () => {
     const form = await repoForm({ repository: 'org/proj', branch: 'feat/x' }, { branches: async () => { throw new Error('no'); } });
     expect(form.from()!.value).toBe('feat/x');

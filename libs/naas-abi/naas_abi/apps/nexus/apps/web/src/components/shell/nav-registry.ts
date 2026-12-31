@@ -158,13 +158,11 @@ export type DesktopOnlyFeature = { id: NavLabelId; icon: LucideIcon };
 
 /**
  * What a phone gates: the registry's desktop-only features, then the pages that are not a
- * feature of the dock (D1: Verticals; IDE and Lab redirect to Code).
+ * feature of the dock (D1: Verticals).
  */
 const DESKTOP_ONLY_PAGES: readonly (DesktopOnlyFeature & Pick<NavFeature, 'href'>)[] = [
   ...NAV_FEATURES.filter((entry) => entry.mobile === 'desktop-only'),
   { id: 'verticals', icon: Boxes, href: '/verticals' },
-  // The coding workspaces open an editor in the browser; the rest of Code opens on a phone.
-  { id: 'code', icon: Code, href: '/code/workspaces' },
 ];
 
 /**
