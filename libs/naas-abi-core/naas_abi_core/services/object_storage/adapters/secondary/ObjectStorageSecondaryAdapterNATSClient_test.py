@@ -242,7 +242,7 @@ def test_raise_for_error_maps_unauthenticated_to_runtime_error():
 
 
 # ---------------------------------------------------------------------------
-# Real round trip: a live NATS container, a real ObjectStoragePrimaryAdapterNATS
+# Real round trip: a local nats-server, a real ObjectStoragePrimaryAdapterNATS
 # wrapping a real ObjectStorageSecondaryAdapterFS, and the client talking to
 # it over the wire. Skips cleanly without a local nats-server.
 # ---------------------------------------------------------------------------

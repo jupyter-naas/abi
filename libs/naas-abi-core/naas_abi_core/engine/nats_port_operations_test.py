@@ -173,6 +173,45 @@ IN_PROCESS: dict[str, dict[str, str]] = {
     },
 }
 
+# The methods whose first operation is the same one, and why. A method that makes several calls shows its first here.
+SHARED: dict[str, dict[frozenset[str], str]] = {
+    "object_storage": {
+        frozenset(
+            {"get_object", "get_object_stream"}
+        ): "one transfer, read whole or in parts",
+        frozenset(
+            {"list_objects_recursive", "list_objects_recursive_summaries"}
+        ): "one listing: its answer has the sizes",
+    },
+    "events": {
+        frozenset(
+            {"max_seq", "query_stream"}
+        ): "a stream reads up to the newest event at its start"
+    },
+    "activity_log": {
+        frozenset(
+            {"query", "query_stream"}
+        ): "a stream reads its snapshot with a query first"
+    },
+    "iam": {
+        frozenset(
+            {"authorize", "require"}
+        ): "`require` raises what `authorize` decides",
+        frozenset(
+            {"authorize_declared", "require_declared"}
+        ): "`require_declared` raises what `authorize_declared` decides",
+        frozenset(
+            {"claim_placement", "list_placements"}
+        ): "a claim reads the placement first",
+        frozenset({"get_group", "get_groups"}): "each group is read alone",
+        frozenset({"get_principal", "get_principals"}): "each principal is read alone",
+        frozenset({"list_keys", "rotate_key"}): "a rotation reads the old key first",
+        frozenset(
+            {"list_memberships", "list_memberships_of"}
+        ): "the memberships of each principal are read alone",
+    },
+}
+
 COMPOSED = "made of the port's own methods, which have their operations"
 FORGE_ACCESS = "the owner ends an access that IAM does not give any more, on the engine that holds the forge"
 LISTERS = "the owner's own list, for IAM's pages"
@@ -504,6 +543,44 @@ def test_a_method_of_the_port_has_an_operation(service: str, name: str):
     assert operation in served(route.primary), (
         f"{route.primary} does not serve {operation}"
     )
+
+
+@pytest.mark.usefixtures("no_broker")
+@pytest.mark.parametrize("service", sorted(ROUTES))
+def test_two_methods_send_one_operation_only_on_purpose(service: str):
+    """A client method that sends the operation of another one does something else than its name says."""
+    senders: dict[str | None, set[str]] = {}
+    for name in public(load(ROUTES[service].port)) - set(IN_PROCESS.get(service, {})):
+        senders.setdefault(sends(service, ROUTES[service], name), set()).add(name)
+    shared = {frozenset(names) for names in senders.values() if len(names) > 1}
+    assert shared == set(SHARED.get(service, {}))
+
+
+def _named(method: Any) -> dict[str, Any]:
+    """Its parameters by name, with how each can be given."""
+    return {
+        parameter.name: parameter.kind
+        for parameter in inspect.signature(method).parameters.values()
+        if parameter.name != "self"
+    }
+
+
+@pytest.mark.parametrize("service", sorted(ROUTES))
+def test_a_client_takes_each_parameter_of_its_port(service: str):
+    """The optional ones too: a client without one raises a `TypeError` in production only."""
+    route = ROUTES[service]
+    client = load(route.client)(
+        nats_url="nats://127.0.0.1:1", credentials=TEST_TOKENS.source("engine")
+    )
+    if route.part is not None:
+        client = getattr(client, route.part)
+    port = load(route.port)
+    for name in sorted(public(port)):
+        asked, taken = (
+            _named(getattr(port, name)),
+            _named(getattr(client, name)),
+        )
+        assert asked.items() <= taken.items(), f"{route.client}.{name}"
 
 
 @pytest.mark.parametrize("service", sorted(IN_PROCESS))

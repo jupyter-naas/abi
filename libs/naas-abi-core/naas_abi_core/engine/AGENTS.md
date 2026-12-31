@@ -402,7 +402,8 @@ Tests that serve or call NATS endpoints use `nats_test_tokens.TEST_TOKENS` (`.ve
 `.source("api")` for clients, `.token("api")` for a raw header; `TestTokens()` is another issuer whose tokens fail
 `TEST_TOKENS.verifier`). `nats_port_operations_test.py` (no broker) calls each public method of each port that the
 work service reaches over NATS, and fails for one that sends no operation, or one that the primary does not serve: a
-method that stays in process on purpose is listed there with its reason. Broker suites need `nats-server` on `PATH` and skip without it (`ABI_REQUIRE_NATS_SERVER=1`,
+method that stays in process on purpose is listed there with its reason. It also fails for a client that lacks a
+parameter of its port, and for two methods that send one operation without a reason there. Broker suites need `nats-server` on `PATH` and skip without it (`ABI_REQUIRE_NATS_SERVER=1`,
 set in CI, turns the skip into a failure). `call_context_integration_test.py` checks that every kernel service sees
 the same context in process, through the core client and over NATS; `nats_auth_callout_integration_test.py` runs real
 logins, renewals and revocations against a real broker; `nats_websocket_integration_test.py` runs a machine

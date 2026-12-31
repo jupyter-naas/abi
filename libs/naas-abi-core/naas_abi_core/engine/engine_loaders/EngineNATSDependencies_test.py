@@ -435,8 +435,10 @@ def test_a_client_engine_reaches_the_work_service_only_when_configured():
 
 
 def test_only_the_forge_s_client_carries_the_work_account_s_token():
-    """``work`` holds nothing on the other services: their calls stay the
-    engine's. Without the engine's signer, each call does."""
+    """What else ``work`` holds (``secret:Scan``, the agent sessions of runs, the
+    accounts of its agents) is checked in this process, by the owners: no other
+    client needs its token, and a call stays the engine's. Without the engine's
+    signer, each call does."""
     owners = IEngine.Services(
         source_control=MagicMock(), kv=KeyValueService(MagicMock())
     )
