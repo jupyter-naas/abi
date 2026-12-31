@@ -489,11 +489,19 @@ class ISourceControlAdapter(ABC):
     def take_repo(self, *, repo: Repo) -> str:
         """Make the forge's own account the owner of ``repo``, which one of ABI's
         forge users owns, and close each way in that the owner could have opened: its
-        collaborators, keys, webhooks and mirrors. Nothing in the repository is lost.
+        collaborators, keys, webhooks, mirrors, open proposals, and what its CI runs
+        and holds. Nothing in the repository is lost.
         Return its new ``<owner>/<name>``. Called again after an error, it finishes
-        what it began. ``RepoNotFoundError``: it is gone, or has another owner now. In
+        what it began. ``RepoNotFoundError``: it is gone, or has another owner now, and
+        nothing else (not that a part of it was gone already). In
         process only."""
         raise NotImplementedError("take_repo is not supported: no user owns one")
+
+    def half_taken(self, *, repos: Sequence[Repo]) -> list[Repo]:
+        """Those of ``repos`` that the forge's own account owns, and that a
+        ``take_repo`` which was cut off did not close: call it again for each. In
+        process only."""
+        return []
 
     @contextmanager
     def name_held(self, user: ForgeUser) -> Iterator[str]:

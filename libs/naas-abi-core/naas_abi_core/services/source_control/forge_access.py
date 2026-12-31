@@ -40,7 +40,6 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
-from functools import partial
 from typing import Any, Final, Literal, Protocol
 
 from naas_abi_core import logger
@@ -202,7 +201,7 @@ class ForgeAccess:
         self._unused_since: dict[str, float] = {}
         # Repositories to take, of which a call raised: the id -> what to take. The
         # forge may have changed the owner already, and not closed the rest.
-        self._taking: dict[str, tuple[Repo, Change]] = {}
+        self._taking: dict[str, tuple[Repo, Change, ForgeUser]] = {}
         # Removals that raised: (account, repository) -> what was to be done. The
         # forge may have made one all the same: the next pass sees it, and records it.
         self._unsure: dict[tuple[str, str], Change] = {}
@@ -255,8 +254,7 @@ class ForgeAccess:
         if not report.dry_run:
             for person in rights:
                 self._raise(person)
-        if full:
-            lowered -= self._end_ownership(rights, listed, groups, report)
+        lowered -= self._end_ownership(rights, listed, groups, report, full=full)
         self._end_access(rights, [r for r in repos if r in lowered], groups, report)
         self._end_tokens(rights, groups, report, every=tokens)
         if not report.dry_run:
@@ -386,6 +384,8 @@ class ForgeAccess:
         listed: list[Repo],
         groups: frozenset[str],
         report: Report,
+        *,
+        full: bool,
     ) -> set[str]:
         """Take each repository whose owner is a person's forge user, and that IAM does
         not give them. No access that is left on the forge can end that of an owner.
@@ -413,7 +413,8 @@ class ForgeAccess:
                 )
                 continue
             if placed:
-                report.owned.append(f"{person.user.username} owns {repo_id}")
+                if full:  # once for each sweep, not for each change of IAM
+                    report.owned.append(f"{person.user.username} owns {repo_id}")
                 continue
             change = Change(
                 kind=TAKE,
@@ -424,17 +425,39 @@ class ForgeAccess:
                 before=OWNER,
             )
 
-            still = partial(self._nobodys, person.user, repo_id, groups)
-            if self._take(repo, change, report, still):
+            if self._take(repo, change, person.user, groups, report):
                 done.add(repo_id)
-        if not report.dry_run:
-            # What a call that raised began: the repository has its new owner, and the
-            # rest of its ways in are not closed. While it is the person's, IAM decides.
-            owner_of = {repo.id: repo.owner_id for repo in listed}
-            for number, (repo, change) in list(self._taking.items()):
-                if owner_of.get(number) != repo.owner_id:
-                    self._take(repo, change, report, lambda: True)
+        self._finish_takes(listed, groups, report)
         return done
+
+    def _finish_takes(
+        self, listed: list[Repo], groups: frozenset[str], report: Report
+    ) -> None:
+        """What a call that raised began: the repository has its new owner, and the rest
+        of its ways in are not closed. While it is the person's, or the list of the
+        forge does not have it, IAM decides."""
+        owner_of = {repo.id: repo.owner_id for repo in listed}
+        tried = set(self._taking)
+        if not report.dry_run:
+            for number, (repo, change, user) in list(self._taking.items()):
+                owner = owner_of.get(number)
+                if owner != repo.owner_id:
+                    begun = owner is not None
+                    self._take(repo, change, user, groups, report, begun=begun)
+        try:
+            # Those of an engine that stopped: it knew the person, this one does not.
+            left = self.adapter.half_taken(repos=listed)
+        except Exception as exc:  # noqa: BLE001 - the next pass asks again
+            report.failures.append(
+                f"the repositories taken were not read ({type(exc).__name__})"
+            )
+            return
+        for repo in left:
+            if repo.id not in tried:
+                change = Change(TAKE, repo.owner, "", NO_RIGHT, full_repo_id(repo))
+                user = ForgeUser(repo.owner, id=repo.owner_id)
+                self._take(repo, change, user, groups, report, begun=True)
+                self._taking.pop(repo.id, None)  # its name on the forge says it
 
     def _nobodys(self, owner: ForgeUser, repo_id: str, groups: frozenset[str]) -> bool:
         """Whether IAM gives the owner on the forge no right to the repository, and
@@ -443,15 +466,34 @@ class ForgeAccess:
         return now.none_left and not self._placed(repo_id)
 
     def _take(
-        self, repo: Repo, change: Change, report: Report, still: Callable[[], bool]
+        self,
+        repo: Repo,
+        change: Change,
+        owner: ForgeUser,
+        groups: frozenset[str],
+        report: Report,
+        *,
+        begun: bool = False,
     ) -> bool:
+        """``begun``: the forge's own account has it already, and IAM is not asked."""
+
+        def still() -> bool:
+            return begun or self._nobodys(owner, change.repo_id, groups)
+
         def act() -> bool:
-            self._taking[repo.id] = (repo, change)
+            self._taking[repo.id] = (repo, change, owner)
             try:
                 self._service.take_repository(
                     repo=repo, person=change.person, reason=change.reason
                 )
-            except RepoNotFoundError:  # deleted, or somebody else's now
+            except RepoNotFoundError:
+                # Deleted, or somebody else's now. Not when the forge still shows it as
+                # it was: then nothing was taken, and the pass must say so.
+                if any(
+                    (now.id, now.owner_id) == (repo.id, repo.owner_id)
+                    for now in self.adapter.list_repos()
+                ):
+                    raise
                 del self._taking[repo.id]
                 return False
             del self._taking[repo.id]

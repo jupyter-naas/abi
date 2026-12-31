@@ -6,7 +6,9 @@ import fnmatch
 import re
 import sys
 import threading
-from typing import Any
+from collections.abc import Callable
+from dataclasses import replace
+from typing import Any, ClassVar
 from urllib.parse import unquote
 
 import pytest
@@ -1300,7 +1302,7 @@ class FakeOwnedForge:
     """One repository that alice (4) owns, with all that an owner can open. ``bob`` (5)
     is the recipient of a transfer; ``root`` (1) has the adapter's token."""
 
-    IDS = {"root": 1, "alice": 4, "bob": 5}
+    IDS: ClassVar[dict[str, int]] = {"root": 1, "alice": 4, "bob": 5}
 
     def __init__(self) -> None:
         self.owner, self.name = "alice", "app"
@@ -1309,22 +1311,33 @@ class FakeOwnedForge:
             "keys": [{"id": 11}],
             "hooks": [{"id": 12}],
             "push_mirrors": [{"remote_name": "m1"}],
+            "actions/secrets": [{"name": "S1"}],
+            "actions/variables": [{"name": "V1"}],
         }
-        self.mirrors_off = False
+        self.proposals = {1: "open", 2: "closed", 3: "open"}
+        self.units = {"has_actions": True, "has_pull_requests": True}
+        self.missing: dict[str, int] = {}  # a list that the server does not have
         self.fails: list[str] = []  # the ends of paths whose next call fails
         self.after_transfer: list[dict] = []  # keys that alice adds meanwhile
+        self.names_taken: set[str] = set()  # other repositories of alice
+        self.before: dict[str, Callable[[], None]] = {}  # the end of a path: once
 
     def request(self, method, url, headers=None, json=None, timeout=None):
-        path = url.split("/api/v1", 1)[1].partition("?")
-        route, first = path[0], "page=" not in path[2] or path[2].endswith("page=1")
+        route, _, query = url.split("/api/v1", 1)[1].partition("?")
+        first = "page=" not in query or query.endswith("page=1")
+        for end in list(self.before):
+            if f"{method} {route}".endswith(end):
+                self.before.pop(end)()
         for end in self.fails:
             if route.endswith(end):
                 self.fails.remove(end)
                 return FakeResponse(500, {"message": "error"}, "error")
-        ok = FakeResponse(204)
+        ok, gone = FakeResponse(204), FakeResponse(404, {"message": "gone"}, "gone")
         if route == "/user":
             return FakeResponse(200, {"login": "root"})
         if route == "/repositories/7":
+            if not self.owner:
+                return gone
             waits = {"recipient": {"login": self.waits_for}} if self.waits_for else None
             owner = {"login": self.owner, "id": self.IDS[self.owner]}
             return FakeResponse(
@@ -1333,46 +1346,70 @@ class FakeOwnedForge:
             )
         base = f"/repos/{self.owner}/{self.name}"
         if not route.startswith(base):
-            return FakeResponse(404, {"message": "not found"}, "not found")
-        rest = route.removeprefix(base).strip("/").split("/")
-        if rest == [""]:
-            self.name = json["name"]
+            return gone
+        rest = route.removeprefix(base).strip("/")
+        if rest == "":
+            if json.get("name") in self.names_taken:
+                return FakeResponse(409, {"message": "exists"}, "exists")
+            self.name = json.get("name", self.name)
+            self.units.update({k: v for k, v in json.items() if k in self.units})
             return FakeResponse(200, {"id": 7})
-        if rest == ["transfer"]:
+        if rest == "transfer":
             if self.waits_for:
                 return FakeResponse(409, {"message": "in progress"}, "in progress")
             self.owner = json["new_owner"]
             self.lists["keys"] += self.after_transfer
             return FakeResponse(202, {"id": 7})
-        if rest == ["transfer", "reject"]:
+        if rest == "transfer/reject":
             who = (headers or {}).get("Sudo")
+            if not self.waits_for:
+                return gone
             if who != self.waits_for:
                 return FakeResponse(403, {"message": "no"}, "no")
             if who not in self.collaborators:
-                return FakeResponse(404, {"message": "no"}, "no")
+                return gone
             self.waits_for = ""
             return FakeResponse(200, {"id": 7})
-        if rest[0] == "collaborators":
+        if rest.startswith("pulls"):
+            if not self.units["has_pull_requests"]:
+                return gone
+            if method == "PATCH":
+                self.proposals[int(rest.split("/")[1])] = json["state"]
+                return FakeResponse(201, {})
+            assert "state=open" in query
+            opened = [{"number": n} for n, s in self.proposals.items() if s == "open"]
+            return FakeResponse(200, opened if first else [])
+        if rest.startswith("collaborators"):
+            who = rest.partition("/")[2]
             if method == "PUT":
-                self.collaborators.append(rest[1])
+                self.collaborators.append(who)
                 return ok
             if method == "DELETE":
-                self.collaborators.remove(rest[1])
+                self.collaborators.remove(who)
                 return ok
             return FakeResponse(
                 200, [{"login": n} for n in self.collaborators if first]
             )
-        if rest[0] == "push_mirrors" and self.mirrors_off:
-            return FakeResponse(400, {"message": "no mirrors"}, "no mirrors")
-        held = self.lists[rest[0]]
+        kind = next(kind for kind in self.lists if rest.startswith(kind))
+        if kind in self.missing:
+            return FakeResponse(self.missing[kind], {"message": "none"}, "none")
+        held = self.lists[kind]
         if method == "DELETE":
-            held[:] = [one for one in held if rest[1] not in map(str, one.values())]
+            left = [o for o in held if rest.split("/")[-1] not in map(str, o.values())]
+            if len(left) == len(held):
+                return gone
+            held[:] = left
             return ok
         return FakeResponse(200, list(held) if first else [])
 
     @property
     def closed(self) -> bool:
-        return not self.collaborators and not any(self.lists.values())
+        return (
+            not self.collaborators
+            and not any(self.lists.values())
+            and "open" not in self.proposals.values()
+            and not self.units["has_actions"]
+        )
 
 
 _OWNED = Repo(
@@ -1401,23 +1438,114 @@ def test_a_repository_that_a_person_owns_is_taken_and_closed(waits_for: str) -> 
     assert forge.closed
 
 
-def test_a_server_without_mirrors_has_none_to_close() -> None:
+def test_an_open_proposal_that_the_owner_hid_is_closed_too() -> None:
+    """With the proposals turned off Forgejo does not list them, and an open one still
+    receives the commits of the repository that this one was forked from."""
     forge = FakeOwnedForge()
-    forge.mirrors_off, forge.lists["push_mirrors"] = True, []
+    forge.units["has_pull_requests"] = False
+    _adapter(forge).take_repo(repo=_OWNED)  # type: ignore[arg-type]
+    assert forge.closed
+
+
+def test_a_server_without_mirrors_or_actions_has_none_to_close() -> None:
+    forge = FakeOwnedForge()
+    forge.missing = {
+        "push_mirrors": 400,
+        "actions/secrets": 404,
+        "actions/variables": 404,
+    }
+    for kind in forge.missing:
+        forge.lists[kind] = []
     _adapter(forge).take_repo(repo=_OWNED)  # type: ignore[arg-type]
     assert forge.owner == "root" and forge.closed
 
 
+@pytest.mark.parametrize(
+    "path", ["keys/11", "hooks/12", "push_mirrors/m1", "actions/secrets/S1"]
+)
+def test_what_is_gone_a_moment_before_it_is_ended_does_not_stop_the_take(
+    path: str,
+) -> None:
+    """The owner adds and deletes a webhook again and again."""
+    forge = FakeOwnedForge()
+    kind = path.rpartition("/")[0]
+    forge.before = {f"DELETE /repos/root/app-7-taking/{path}": forge.lists[kind].clear}
+    assert _adapter(forge).take_repo(repo=_OWNED) == "root/app-7"  # type: ignore[arg-type]
+    assert not forge.before and forge.closed
+
+
+def test_a_transfer_that_ended_meanwhile_does_not_stop_the_take() -> None:
+    forge = FakeOwnedForge()
+    forge.waits_for = "bob"
+
+    def ends() -> None:
+        forge.waits_for = ""
+
+    forge.before = {"POST /repos/alice/app-7-taking/transfer/reject": ends}
+    assert _adapter(forge).take_repo(repo=_OWNED) == "root/app-7"  # type: ignore[arg-type]
+    assert not forge.before and forge.closed
+
+
+@pytest.mark.parametrize("step", ["PATCH /repos/alice/app", "app-7-taking/transfer"])
+def test_a_repository_that_its_owner_renames_meanwhile_is_taken(step: str) -> None:
+    forge = FakeOwnedForge()
+
+    def rename() -> None:
+        forge.name = "other"
+
+    forge.before = {step: rename}
+    assert _adapter(forge).take_repo(repo=_OWNED) == "root/other-7"  # type: ignore[arg-type]
+    assert not forge.before and forge.closed
+
+
+def test_a_repository_that_changes_each_time_is_not_called_gone() -> None:
+    """``RepoNotFoundError`` says that there is nothing to take."""
+    forge = FakeOwnedForge()
+    real = forge.request
+
+    def moved(method, url, **kwargs):
+        if url.endswith("/transfer"):
+            return FakeResponse(404, {"message": "gone"}, "gone")
+        return real(method, url, **kwargs)
+
+    forge.request = moved  # type: ignore[method-assign, assignment]
+    with pytest.raises(SourceControlError) as error:
+        _adapter(forge).take_repo(repo=_OWNED)  # type: ignore[arg-type]
+    assert not isinstance(error.value, RepoNotFoundError)
+
+
+def test_another_repository_with_the_name_does_not_stop_the_take() -> None:
+    forge = FakeOwnedForge()
+    forge.names_taken = {"app-7-taking"}
+    taken = _adapter(forge).take_repo(repo=_OWNED)  # type: ignore[arg-type]
+    assert re.fullmatch(r"root/app-[0-9a-f]{8}-7", taken) and forge.closed
+
+
+def test_a_repository_that_is_gone_is_not_taken() -> None:
+    forge = FakeOwnedForge()
+    forge.owner = ""
+    with pytest.raises(RepoNotFoundError):
+        _adapter(forge).take_repo(repo=_OWNED)  # type: ignore[arg-type]
+
+
 def test_a_repository_that_was_taken_but_not_closed_is_finished() -> None:
+    """Also by an engine that started again: the name says that it is not closed."""
     forge = FakeOwnedForge()
     forge.after_transfer = [{"id": 13}]
     forge.fails = ["/keys/13"]
-    adapter = _adapter(forge)  # type: ignore[arg-type]
     with pytest.raises(SourceControlError):
-        adapter.take_repo(repo=_OWNED)
+        _adapter(forge).take_repo(repo=_OWNED)  # type: ignore[arg-type]
     assert forge.owner == "root" and not forge.closed
 
-    assert adapter.take_repo(repo=_OWNED) == "root/app-7"
+    listed = replace(_OWNED, name=forge.name, owner="root", owner_id="1")
+    done = replace(listed, id="8", name="app-8")
+    by_hand = replace(listed, id="9", name="app-7-taking")
+    alices = replace(listed, owner="alice", owner_id="4")
+    adapter = _adapter(forge)  # type: ignore[arg-type]
+    found = adapter.half_taken(repos=[done, by_hand, alices, listed])
+    assert found == [listed]
+
+    assert adapter.take_repo(repo=listed) == "root/app-7"
     assert forge.closed
 
 

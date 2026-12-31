@@ -135,6 +135,7 @@ CONNECTION = "ends the client's own connection"
 IN_PROCESS: dict[str, dict[str, str]] = {
     "source_control": {
         "find_user": "names a principal: the client has `own_forge_user`, for the verified caller only",
+        "half_taken": OWNER_READS_FORGE,
         "leave_teams": OWNER_READS_FORGE,
         "list_forge_users": OWNER_READS_FORGE,
         "name_held": OWNER_READS_FORGE,

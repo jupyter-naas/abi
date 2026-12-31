@@ -471,7 +471,10 @@ tokens that ABI minted:
   forge's own account. A git token can fork a repository, and a proposal in the fork goes
   on receiving the commits of the repository it came from, also after the access there
   ended. The repository gets the name `<name>-<number>`; its collaborators, keys,
-  webhooks and mirrors are deleted, and its content stays. One that IAM places in a
+  webhooks, mirrors, and the secrets and variables of its Actions are deleted, its open
+  proposals are closed, and its Actions are off. Its content stays. Until all that is
+  done its name ends with `-<number>-taking`: the next pass finishes it, also of an
+  engine that started again (its record then names no person). One that IAM places in a
   container is only reported (a warning in the log): other people use it by its name, so
   an administrator changes its owner;
 - a git token of ABI (`abi-…`) that nothing uses: revoked after a time of grace.
@@ -499,9 +502,10 @@ people of the first one, and would end their access. A copy of an installation (
 test, a restore) that still names the live forge must have `mode: "off"`.
 
 **When.** After each IAM change (its listener, and the store's revision for a change of
-another process) a check of who has less than before; every 5 minutes a sweep of
-each repository; every 15 minutes the sweep reads the tokens too. An access by hand on
-the forge ends at the next sweep.
+another process) a check of who has less than before, and of each repository that a
+person owns; every 5 minutes a sweep of each repository; every 15 minutes the sweep
+reads the tokens too. What changes on the forge with no change in IAM (an access by
+hand, a new fork) ends at the next of these that looks at it: at most 5 minutes.
 
 **A read error decides nothing.** What could not be read stays as it is, and the
 pass runs again after 10 s, then after longer waits:
@@ -569,7 +573,10 @@ environment that Nexus made before this version, on Coder or in a local director
 Nexus gives it no new one, so make the environment again. An OpenShell sandbox names
 its token itself, and keeps it.
 
-**Limits.** The last member of the forge's own team of owners stays in it. The sweep does
+**Limits.** Forgejo 9 and 11 have no call to remove a runner. One that the owner
+registered on a repository that was taken stays, with nothing new to run: a job that
+waited at that moment can still run, and sees what the repository had then. Do not turn
+the Actions of such a repository on again. The last member of the forge's own team of owners stays in it. The sweep does
 not know who made a deploy key, a webhook or a mirror of a repository that it does not
 take: a person whom somebody made its administrator by hand can leave one. Look at them
 on the forge when such a person leaves. A repository that somebody renames or moves on

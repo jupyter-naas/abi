@@ -539,48 +539,186 @@ def test_a_person_who_goes_on_renaming_their_account_loses_the_access(
     assert not bob.clones(live.app)  # nobody else keeps theirs for it either
 
 
-def test_a_fork_does_not_bring_the_commits_after_the_right_ended(live: Live) -> None:
+class Fork:
+    """A person's fork of ``app`` with all that its owner can open, and an open proposal
+    that follows ``main`` of ``app``."""
+
+    def __init__(self, live: Live, alice: Person, access: ForgeAccess) -> None:
+        self.live, self.alice, self.access = live, alice, access
+        made = self.ask("POST", f"/repos/{live.app}/forks", json={})
+        if made.status_code == 404:
+            pytest.skip("this forge has no forks (DISABLE_FORKS)")
+        assert made.status_code == 202, made.text
+        self.first, self.number = made.json()["full_name"], made.json()["id"]
+        until(lambda: alice.clones(self.first))
+        proposal = {"title": "follow", "head": f"{live.org}:main", "base": "main"}
+        until(lambda: self.owner("POST", "/pulls", json=proposal).ok)
+        assert self.owner("PATCH", "", json={"has_actions": True}).ok
+        assert self.webhook().ok
+        for path, sent in (
+            ("/actions/secrets/S1", {"json": {"data": "x"}}),
+            ("/actions/variables/V1", {"json": {"value": "x"}}),
+        ):
+            method = "PUT" if "secrets" in path else "POST"
+            assert self.owner(method, path, **sent).ok
+
+    def ask(self, method: str, path: str, **sent: Any) -> requests.Response:
+        """As the person, with their git token."""
+        return requests.request(
+            method,
+            f"{self.live.url}/api/v1{path}",
+            headers={"Authorization": f"token {self.alice.token}"},
+            timeout=30,
+            **sent,
+        )
+
+    def owner(self, method: str, path: str, **sent: Any) -> requests.Response:
+        return self.ask(method, f"/repos/{self.first}{path}", **sent)
+
+    def webhook(self) -> requests.Response:
+        config = {"url": "http://127.0.0.1:1/", "content_type": "json"}
+        return self.owner("POST", "/hooks", json={"type": "gitea", "config": config})
+
+    @property
+    def now(self) -> dict:
+        return self.live.api("GET", f"/repositories/{self.number}").json()
+
+    @property
+    def name(self) -> str:
+        return self.now["full_name"]
+
+    def follows(self) -> bool:
+        """Whether a new commit of ``app`` comes to the fork."""
+        pushed = self.live.api(
+            "POST",
+            f"/repos/{self.live.app}/contents/{secrets.token_hex(4)}.txt",
+            json={"content": "bGF0ZXI=", "message": "later", "branch": "main"},
+        )
+        commit = pushed.json()["commit"]["sha"]
+        end = time.monotonic() + 8
+        while time.monotonic() < end:
+            found = self.live.api("GET", f"/repos/{self.name}/git/refs/pull/1/head")
+            if commit in found.text:
+                return True
+            time.sleep(0.5)
+        return False
+
+    def assert_closed(self) -> None:
+        name = self.name
+        assert name.partition("/")[0] != self.alice.username
+        assert name.endswith(f"-{self.number}")
+        assert not self.alice.clones(self.first) and not self.alice.clones(name)
+        for what in (
+            "collaborators",
+            "keys",
+            "hooks",
+            "push_mirrors",
+            "actions/secrets",
+            "actions/variables",
+            "pulls?state=open",
+        ):
+            assert not self.live.api("GET", f"/repos/{name}/{what}").json(), what
+        assert not self.now["has_actions"]
+        assert not self.follows()
+
+
+@pytest.fixture
+def fork(live: Live) -> Iterator[Fork]:
+    """Its maker has no right to ``app`` any more, and nothing was swept since."""
     access = live.by_request()
     alice = Person(live, "alice")
     policy = alice.may(READS, live.app)
     alice.may(READS, live.docs)  # so that the token stays
     alice.starts(live.app, live.docs)
-    own: Any = {"headers": {"Authorization": f"token {alice.token}"}, "timeout": 30}
-    api = f"{live.url}/api/v1/repos"
-    forked = requests.post(f"{api}/{live.app}/forks", json={}, **own)
-    if forked.status_code == 404:
-        pytest.skip("this forge has no forks (DISABLE_FORKS)")
-    assert forked.status_code == 202, forked.text
-    fork, number = forked.json()["full_name"], forked.json()["id"]
-    until(lambda: alice.clones(fork))
-    head = f"{live.org}:main"
-    until(
-        lambda: (
-            requests.post(
-                f"{api}/{fork}/pulls",
-                json={"title": "follow", "head": head, "base": "main"},
-                **own,
-            ).ok
-        )
-    )
-
+    made = Fork(live, alice, access)
     alice.loses(policy)
-    report = access.sweep()
+    yield made
+    live.api("DELETE", f"/repos/{made.name}")
+
+
+@pytest.mark.parametrize(
+    "hides", [{}, {"has_pull_requests": False}, {"archived": True}]
+)
+def test_a_fork_does_not_bring_the_commits_after_the_right_ended(
+    live: Live, fork: Fork, hides: dict
+) -> None:
+    """Whatever its owner did to keep the proposal: Forgejo does not list the open ones
+    when proposals are turned off, and they still follow."""
+    assert fork.follows()
+    assert not hides or fork.owner("PATCH", "", json=hides).ok
+
+    report = fork.access.sweep()
 
     assert report.complete, report.failures
     assert {(c.kind, c.repo_id) for c in report.changes} == {
         ("remove_access", live.app),
-        ("take_repository", fork),
+        ("take_repository", fork.first),
     }
-    now = live.api("GET", f"/repositories/{number}").json()["full_name"]
+    fork.assert_closed()
+    assert fork.alice.clones(live.docs)
+    assert not fork.access.sweep().changes
+
+
+def test_a_fork_that_its_owner_changes_all_the_time_is_taken(
+    live: Live, fork: Fork
+) -> None:
+    """Webhooks that come and go, and a new name again and again: each one is a 404 for
+    a call of the sweep."""
+    done, turns = threading.Event(), [0, 0]
+
+    def hooks() -> None:
+        while not done.is_set():
+            made = fork.webhook()
+            if made.ok:
+                fork.owner("DELETE", f"/hooks/{made.json()['id']}")
+                turns[0] += 1
+
+    def names() -> None:
+        while not done.is_set():
+            found = fork.ask("GET", f"/repositories/{fork.number}")
+            if found.ok:
+                new = {"name": f"n{turns[1]}"}
+                fork.ask("PATCH", f"/repos/{found.json()['full_name']}", json=new)
+                turns[1] += 1
+
+    others = [threading.Thread(target=one) for one in (hooks, hooks, names)]
+    for one in others:
+        one.start()
     try:
-        assert not alice.clones(fork) and not alice.clones(now)
-        assert alice.clones(live.docs)
-        for what in ("collaborators", "keys", "hooks", "push_mirrors"):
-            assert not live.api("GET", f"/repos/{now}/{what}").json()
-        assert not access.sweep().changes
+        until(lambda: min(turns) > 2)
+        report = fork.access.sweep()
     finally:
-        live.api("DELETE", f"/repos/{now}")
+        done.set()
+        for one in others:
+            one.join(60)
+    # Taken, or said not to be: never a pass that is complete without it.
+    taken = [c.repo_id for c in report.changes if c.kind == "take_repository"]
+    assert bool(taken) == report.complete, report.failures
+    if not taken:
+        assert fork.access.sweep().complete
+    fork.assert_closed()
+
+
+def test_an_engine_that_starts_finishes_what_another_one_took(
+    live: Live, fork: Fork, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    adapter = fork.access.adapter
+
+    def stops(repo_id: str) -> bool:
+        raise ConnectionError("the engine stopped")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(adapter, "_close", stops)
+        assert not fork.access.sweep().complete
+    assert fork.name.endswith(f"-{fork.number}-taking")
+    assert live.api("GET", f"/repos/{fork.name}/hooks").json()
+
+    other = live.by_request()  # it knows nothing of the first one
+    report = other.sweep()
+
+    assert report.complete, report.failures
+    assert [c.kind for c in report.changes] == ["take_repository"]
+    fork.assert_closed()
 
 
 def test_a_forge_or_an_iam_that_does_not_answer_takes_nothing(

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from typing import Any, cast
@@ -78,6 +78,7 @@ class Forge(InMemoryAdapter):
         self.code: dict[str, dict[str, str]] = {}
         self.unbound: dict[str, str] = {}  # username -> email
         self.broken: set[str] = set()
+        self.half: set[str] = set()  # the ids of what was taken and not closed
         self.calls: list[str] = []
         self.before: dict[str, Callable[[], None]] = {}
 
@@ -148,6 +149,10 @@ class Forge(InMemoryAdapter):
     def take_repo(self, *, repo: Repo) -> str:
         self._call("take_repo")
         return super().take_repo(repo=repo)
+
+    def half_taken(self, *, repos: Sequence[Repo]) -> list[Repo]:
+        self._call("half_taken")
+        return [repo for repo in repos if repo.id in self.half]
 
     def rename(self, old: str, new: str) -> None:
         """The account ``old`` has the name ``new`` from now on, everywhere."""
@@ -819,6 +824,86 @@ def test_a_repository_that_was_taken_but_not_closed_is_finished(
     assert [c.kind for c in w.access.sweep().changes] == [TAKE]
     assert len(set(calls)) == 1 and len(calls) == 2
     assert not w.access.sweep().changes and len(calls) == 2
+
+
+def test_a_fork_is_taken_as_soon_as_a_right_ends(w: World) -> None:
+    """Not only at the next sweep of each repository."""
+    alice = w.person("alice")
+    policy = w.may(alice, READS, APP)
+    w.may(alice, READS, DOCS)
+    w.access.sweep()
+    fork = _fork(w)
+    w.lose(policy, alice)
+    assert (TAKE, fork) in [(c.kind, c.repo_id) for c in w.access.check().changes]
+
+
+def test_a_take_that_took_nothing_is_a_failure(
+    w: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An adapter that calls the repository gone, while the forge still shows it."""
+    w.person("alice")
+    fork = _fork(w)
+
+    def gone(*, repo: Repo) -> str:
+        raise RepoNotFoundError("not found")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(w.forge, "take_repo", gone)
+        report = w.access.sweep()
+    assert not report.complete and not report.changes
+    assert [c.repo_id for c in w.access.sweep().changes] == [fork]
+
+
+def test_a_repository_that_was_deleted_meanwhile_is_no_failure(w: World) -> None:
+    w.person("alice")
+    fork = _fork(w)
+
+    def deleted() -> None:
+        del w.forge._repos[fork]
+        raise RepoNotFoundError("not found")
+
+    w.forge.before["take_repo"] = deleted
+    report = w.access.sweep()
+    assert report.complete and not report.changes
+
+
+def test_an_engine_that_starts_finishes_a_take_that_was_cut_off(w: World) -> None:
+    """It does not know whose it was: the record names no person."""
+    w.person("alice")
+    _fork(w)
+    (repo,) = [r for r in w.forge.list_repos() if r.owner == "alice"]
+    InMemoryAdapter.take_repo(w.forge, repo=repo)
+    w.forge.half = {repo.id}
+    w.forge.broken = {"half_taken"}
+    assert not w.access.sweep().complete
+    w.forge.broken = {"take_repo"}
+    assert not w.access.sweep().complete
+    w.forge.broken = set()
+
+    (change,) = w.access.sweep().changes
+
+    assert (change.kind, change.username, change.person) == (TAKE, "in-memory", "")
+    assert w.events.published[-1].person is None
+
+
+def test_a_take_is_not_repeated_without_iam_when_the_list_misses_it(
+    w: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The take failed, the person got the right, and one list of the forge is short."""
+    alice = w.person("alice")
+    fork = _fork(w)
+    w.forge.broken = {"take_repo"}
+    assert not w.access.sweep().complete
+    w.forge.broken = set()
+    w.forge.calls.clear()
+    w.may(alice, WRITES, fork)
+    short = [r for r in InMemoryAdapter.list_repos(w.forge) if r.owner != "alice"]
+    with monkeypatch.context() as patch:
+        patch.setattr(w.forge, "list_repos", lambda: short)
+        w.access.sweep()
+    w.access.sweep()
+    assert "take_repo" not in w.forge.calls
+    assert fork in [f"{r.owner}/{r.name}" for r in w.forge.list_repos()]
 
 
 def test_a_take_that_failed_goes_on_only_when_iam_says_so_again(
