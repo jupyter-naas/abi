@@ -118,8 +118,10 @@ class ProposalMergeBlocked(_SourceControlEvent):
 
 
 class RepoChange(_SourceControlEvent):
-    """A repository was ensured, created or deleted, a collaborator added to it,
-    or one of its branches protected; ``operation`` names which."""
+    """A repository was ensured, created or deleted, a collaborator added to it or
+    removed from it, or one of its branches protected; ``operation`` names which.
+    A change made because the person's right changed names ``person`` and
+    ``reason``."""
 
     _class_uri: ClassVar[str] = f"{_NS}RepoChange"
     _name: ClassVar[str] = "RepoChange"
@@ -131,17 +133,21 @@ class RepoChange(_SourceControlEvent):
             "collaborator": f"{_NS}collaborator",
             "permission": f"{_NS}permission",
             "required_approvals": f"{_NS}requiredApprovals",
+            "person": f"{_NS}person",
+            "reason": f"{_NS}reason",
             "service_only": f"{_NS}serviceOnly",
         }
     )
     _object_properties: ClassVar[set[str]] = set()
 
-    operation: Annotated[str, Field(description="ensure_repo, create_repo, delete_repo, add_collaborator or set_branch_protection.")] | None = None
+    operation: Annotated[str, Field(description="ensure_repo, create_repo, delete_repo, add_collaborator, remove_collaborator or set_branch_protection.")] | None = None
     repo_id: Annotated[str, Field(description="Repository id (owner/name).")] | None = None
     branch: Annotated[str, Field(description="Protected branch (set_branch_protection).")] | None = None
-    collaborator: Annotated[str, Field(description="Forge username added (add_collaborator).")] | None = None
+    collaborator: Annotated[str, Field(description="Forge username added or removed (add_collaborator, remove_collaborator).")] | None = None
     permission: Annotated[str, Field(description="Permission granted (add_collaborator).")] | None = None
     required_approvals: Annotated[int, Field(description="Approvals required (set_branch_protection).")] | None = None
+    person: Annotated[str, Field(description="Principal whose access changed, when its right did.")] | None = None
+    reason: Annotated[str, Field(description="Why the access changed: no_right, read_only, suspended or removed.")] | None = None
     service_only: Annotated[bool, Field(description="Only ABI's own account pushes and merges there (set_branch_protection).")] | None = None
 
 
@@ -251,17 +257,27 @@ class RepoTokenRevoked(_SourceControlEvent):
 
 class GitTokenRevoked(_SourceControlEvent):
     """A git token of a forge user was revoked, by its name: whose and which,
-    never the token."""
+    never the token. With ``person`` and ``reason`` when its owner did not ask:
+    their right ended, or no sandbox uses it."""
 
     _class_uri: ClassVar[str] = f"{_NS}GitTokenRevoked"
     _name: ClassVar[str] = "GitTokenRevoked"
     _property_uris: ClassVar[dict] = _common_uris(
-        {"username": f"{_NS}username", "token_name": f"{_NS}tokenName"}
+        {
+            "username": f"{_NS}username",
+            "token_name": f"{_NS}tokenName",
+            "person": f"{_NS}person",
+            "reason": f"{_NS}reason",
+            "repo_id": f"{_NS}repoId",
+        }
     )
     _object_properties: ClassVar[set[str]] = set()
 
     username: Annotated[str, Field(description="Forge username the token was for.")] | None = None
     token_name: Annotated[str, Field(description="Name of the token revoked.")] | None = None
+    person: Annotated[str, Field(description="Principal whose token it was.")] | None = None
+    reason: Annotated[str, Field(description="Why: no_right, suspended, removed or unused.")] | None = None
+    repo_id: Annotated[str, Field(description="Repository whose lost right ended the token, if one alone did.")] | None = None
 
 
 class ProposalUpdated(_SourceControlEvent):

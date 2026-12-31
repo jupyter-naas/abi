@@ -448,9 +448,9 @@ coding_environment_adapter:
 - **Limit: a delete by another principal** (an administrator, not the engine)
   cannot revoke the owner's tokens: `revoke_git_token` reaches the caller's own tokens only. The
   sandbox and its git provider are deleted, and the token names are only in a
-  warning of the engine log (`... its git tokens <names> stay until their
-  owner revokes them`). The owner (or a forge administrator) revokes them in
-  the forge.
+  warning of the engine log. No sandbox holds them then, so the engine that
+  serves revokes them after its time of grace (`source_control/AGENTS.md`,
+  "Access ends with the right").
 - **Processes (`open_process`).** The service checks `Exec`, then the adapter
   starts the process over the gateway's interactive exec stream and returns a
   `SandboxProcess`: `write`, `close_stdin`, `read` (stdout, stderr, then one
@@ -550,7 +550,8 @@ agent session's: the engine on behalf of the session's owner):
   anything is minted or made.
 - **The provider** has the label `abi.kind=git` and the annotation
   `abi.git-kind` (`user`, `repo`, `bot`); a `user` token's name is in
-  `abi.git-token` (`git_token_names`), a `bot` token's key in `abi.secret`. A
+  `abi.git-token` (`git_token_names`; `held_git_tokens()`, in process only, gives
+  those of every sandbox to the engine, which revokes the others), a `bot` token's key in `abi.secret`. A
   `repo` token's value is nowhere but in the provider and in the memory of
   the process that minted it. `git_grant(workspace_id)` reads the sandbox's
   repository and its credential's kind and provider, never a value.

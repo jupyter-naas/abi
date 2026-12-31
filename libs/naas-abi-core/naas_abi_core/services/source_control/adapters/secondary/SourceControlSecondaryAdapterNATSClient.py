@@ -39,6 +39,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     BranchNameConflictError,
     BranchNotFoundError,
     Check,
+    Collaborator,
     Comment,
     Commit,
     ContentEntry,
@@ -46,6 +47,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     DiffFile,
     FileContent,
     FileWrite,
+    ForgeUser,
     GitToken,
     HeadMovedError,
     ISourceControlAdapter,
@@ -442,6 +444,38 @@ class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapt
         )
         if response.HasField("error"):
             _raise_for_error(response.error)
+
+    def remove_collaborator(self, *, repo_id: str, username: str) -> None:
+        response = self._call(
+            f"{SUBJECT_PREFIX}.remove_collaborator",
+            source_control_pb2.RemoveCollaboratorRequest(
+                context=self._context(), repo_id=repo_id, username=username
+            ),
+            source_control_pb2.RemoveCollaboratorResponse,
+        )
+        if response.HasField("error"):
+            _raise_for_error(response.error)
+
+    def list_collaborators(self, *, repo_id: str) -> list[Collaborator]:
+        response = self._call(
+            f"{SUBJECT_PREFIX}.list_collaborators",
+            source_control_pb2.ListCollaboratorsRequest(
+                context=self._context(), repo_id=repo_id
+            ),
+            source_control_pb2.ListCollaboratorsResponse,
+        )
+        if response.HasField("error"):
+            _raise_for_error(response.error)
+        return [
+            Collaborator(c.username, c.permission, tuple(c.teams))
+            for c in response.collaborators.collaborators
+        ]
+
+    def list_forge_users(self) -> list[ForgeUser]:
+        raise NotImplementedError(
+            "list_forge_users is not served over NATS: only the engine that "
+            "owns the forge compares its users with IAM"
+        )
 
     def list_contents(
         self, *, repo_id: str, path: str = "", ref: str | None = None
@@ -946,6 +980,20 @@ class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapt
         )
         if response.HasField("error"):
             _raise_for_error(response.error)
+
+    def list_git_tokens(
+        self, *, user_id: str = "", external_id: str | None = None
+    ) -> list[str]:
+        # The owner lists the names of the call's user's tokens only.
+        del user_id, external_id
+        response = self._call(
+            f"{SUBJECT_PREFIX}.list_git_tokens",
+            source_control_pb2.ListGitTokensRequest(context=self._context()),
+            source_control_pb2.ListGitTokensResponse,
+        )
+        if response.HasField("error"):
+            _raise_for_error(response.error)
+        return list(response.tokens.names)
 
     def mint_repo_token(
         self, *, repo_id: str, permission: str = "write", ttl_seconds: int = 3600

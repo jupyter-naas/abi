@@ -47,7 +47,8 @@ def _action(
 
 CATALOG = ActionCatalog(
     service=SERVICE,
-    version=3,
+    # 4: RemoveCollaborator, ListCollaborators, ListGitTokens.
+    version=4,
     resource_types=(
         ResourceType(
             "repo",
@@ -94,6 +95,14 @@ CATALOG = ActionCatalog(
             "add_collaborator",
             events=event_types(EVENTS, "RepoChange"),
         ),
+        _action(
+            "RemoveCollaborator",
+            "admin",
+            ("repo",),
+            "remove_collaborator",
+            events=event_types(EVENTS, "RepoChange"),
+        ),
+        _action("ListCollaborators", "list", ("repo",), "list_collaborators"),
         _action(
             "SetBranchProtection",
             "admin",
@@ -205,6 +214,13 @@ CATALOG = ActionCatalog(
             ("forge_user",),
             "revoke_git_token",
             events=event_types(EVENTS, "GitTokenRevoked"),
+        ),
+        _action(
+            "ListGitTokens",
+            "list",
+            ("forge_user",),
+            "list_git_tokens",
+            description="The names of the git tokens ABI minted, never a token.",
         ),
     ),
 )

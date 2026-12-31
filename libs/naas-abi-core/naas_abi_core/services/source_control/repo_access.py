@@ -12,13 +12,14 @@ given here, and only here:
 * a repository of a named forge (``<forge>:<owner>/<name>``) needs no grant: its clone
   takes a token for that one repository.
 
-Nothing takes an access away when the person loses the right: the port has no removal
-yet. IAM still refuses each ``source_control`` call of theirs, and the next grant (at
-their next clone) gives what they still may.
+When the person loses the right, ``forge_access.py`` takes the access away again, in the
+engine that serves: after each IAM change and in a regular sweep. It asks IAM by the same
+rule (``access_to_all``), and it revokes the person's git tokens when no right is left.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Literal
 
 from naas_abi_core.engine.call_context import as_service_account
@@ -53,6 +54,21 @@ def repository_access(iam: IIAMService, repo_id: str) -> Access | None:
     if iam.authorize("source_control:ListContents", name).allowed:
         return READ
     return None
+
+
+def access_to_all(iam: IIAMService, repo_ids: Iterable[str]) -> dict[str, Access]:
+    """``repository_access`` for many repositories in one question; one that the
+    principal may not reach is left out."""
+    guard = ServiceGuard(CATALOG, lambda: iam)
+    names = {repo_id: guard.name("repo", repo_key(repo_id)) for repo_id in repo_ids}
+    resources = list(names.values())
+    write = set(iam.filter("source_control:UpsertFile", resources).allowed)
+    read = set(iam.filter("source_control:ListContents", resources).allowed)
+    return {
+        repo_id: WRITE if name in write else READ
+        for repo_id, name in names.items()
+        if name in write or name in read
+    }
 
 
 def grant_repository_access(

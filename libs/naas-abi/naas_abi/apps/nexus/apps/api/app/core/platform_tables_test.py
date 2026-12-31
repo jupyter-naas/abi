@@ -107,6 +107,7 @@ def test_registry_lists_every_nexus_table_by_section() -> None:
         ("Files", "file_archive_jobs"),
         ("Workflows", "workflow_run_owners"),
         ("Code", "coding_environments"),
+        ("Code", "coding_git_tokens"),
         ("Maps", "maps_layouts"),
         ("Maps", "maps_feed_layers"),
         ("Maps", "maps_basemaps"),

@@ -5,6 +5,10 @@ status as JSON (owner, template, phase, created), delete deletes it.
 ``templates/<template id>`` is read-only. Wraps the engine's
 ``CodingEnvironmentService`` (sync, so calls run in a worker thread). A backend
 that cannot list every user's workspaces still opens one by its id.
+
+A deletion also drops what Nexus recorded about the environment (``ending``): else the git
+token of its clone would count as in use for ever. So does the deletion of one that is gone
+already, which answers "not found".
 """
 
 from __future__ import annotations
@@ -12,6 +16,8 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager, nullcontext
+from functools import partial
 from typing import Any, TypeVar
 
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.port import SourceUnavailable
@@ -35,6 +41,7 @@ from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     WorkspaceStatus,
     WorkspaceTemplate,
 )
+from sqlalchemy.exc import SQLAlchemyError
 
 SERVICE = "coding_environment"
 ENVIRONMENTS = "environments"
@@ -44,6 +51,10 @@ ENVIRONMENT_ACTIONS: tuple[Action, ...] = ("read", "delete")
 TEMPLATE_ACTIONS: tuple[Action, ...] = ("read",)
 
 T = TypeVar("T")
+
+
+def _raise(exc: Exception) -> None:
+    raise exc
 
 
 def _matches(name: str, query: str | None) -> bool:
@@ -91,8 +102,13 @@ class CodingEnvironmentResources:
     # Search filters the listing the orchestrator already returned: no extra calls.
     capabilities = ResourceCapabilities(browse=True, lookup=True, search=True)
 
-    def __init__(self, coding_environment: Any) -> None:
+    def __init__(
+        self,
+        coding_environment: Any,
+        ending: Callable[[str], AbstractAsyncContextManager[Any]] | None = None,
+    ) -> None:
         self._ce = coding_environment
+        self._ending = ending or (lambda _environment_id: nullcontext())
 
     def _guard(self, resource_id: str, call: Callable[[], T]) -> T:
         try:
@@ -224,10 +240,18 @@ class CodingEnvironmentResources:
             }
         return ResourceDetail(entry, text_preview(_json(body)), view=view)
 
-    def _delete(self, resource_id: str) -> None:
+    def _deletable(self, resource_id: str) -> str:
         kind, key = self._split(resource_id)
         if kind != ENVIRONMENTS or not key:
             raise UnsupportedOperation(SERVICE, "delete templates")
+        return key
+
+    def remembers(self, resource_id: str) -> bool:
+        """Nexus records environments (``ending``), not templates."""
+        kind, _, key = resource_id.partition("/")
+        return kind == ENVIRONMENTS and bool(key) and "/" not in key
+
+    def _delete(self, key: str) -> None:
         self._ce.get_status(workspace_id=key)
         self._ce.delete(workspace_id=key)
 
@@ -255,4 +279,13 @@ class CodingEnvironmentResources:
         raise UnsupportedOperation(SERVICE, "write")
 
     async def delete(self, resource_id: str) -> None:
-        await self._run(resource_id, lambda: self._delete(resource_id))
+        key = self._deletable(resource_id)
+        try:
+            async with self._ending(key):
+                await asyncio.to_thread(self._delete, key)
+        except SQLAlchemyError as exc:
+            raise SourceUnavailable(
+                SERVICE, f"Nexus's record of the environment: {type(exc).__name__}"
+            ) from exc
+        except Exception as exc:  # noqa: BLE001 - as the service's other errors
+            self._guard(resource_id, partial(_raise, exc))

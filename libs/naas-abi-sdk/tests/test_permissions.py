@@ -132,7 +132,8 @@ def test_defaults_grant_no_admin_action_and_no_kept_mail():
     assert statements["UseSourceControl"]["actions"] == ["source_control:*"]
     assert statements["NoSourceControlAdmin"]["effect"] == "Deny"
     assert statements["NoSourceControlAdmin"]["actions"] == [
-        "source_control:AddCollaborator"
+        "source_control:AddCollaborator",
+        "source_control:RemoveCollaborator",
     ]
 
 

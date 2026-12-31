@@ -219,6 +219,40 @@ class GitToken:
     token: str = field(repr=False)
 
 
+# What a forge lets a user do with a repository, from the least to the most.
+ACCESS_LEVELS = ("read", "write", "admin")
+# Every git token that ABI mints for a forge user has a name that starts so: a
+# token with another name is a person's own, and ABI never revokes it.
+GIT_TOKEN_PREFIX = "abi-"
+
+
+@dataclass(frozen=True)
+class Collaborator:
+    """A forge user that a repository is open to, and how."""
+
+    username: str
+    permission: str  # one of ACCESS_LEVELS
+    # The teams of the forge that give the access. Empty: the user is a direct
+    # collaborator only.
+    teams: tuple[str, ...] = ()
+    # With ``teams``: what the user may do on the code. ``permission`` is the most in
+    # any part of the repository (the wiki, the issues). Empty: nothing, or the
+    # adapter does not say. In process only: it does not go over NATS.
+    code: str = ""
+
+
+@dataclass(frozen=True)
+class ForgeUser:
+    """A forge user that ABI made (``ensure_user``) or minted tokens for."""
+
+    username: str
+    # The principal it is bound to. Empty when the forge does not tell: the account
+    # predates the binding (only its email says whose it is), or its own name is the
+    # principal's id.
+    external_id: str = ""
+    email: str = ""
+
+
 # ---------------------------------------------------------------------------
 # Normalized error taxonomy (part of the port contract)
 # ---------------------------------------------------------------------------
@@ -427,6 +461,35 @@ class ISourceControlAdapter(ABC):
         """What the forge says that ``username`` may do with the repository:
         ``read``, ``write`` or ``admin`` (its owner too), None for nothing. Only an
         adapter with ``acts_as_users`` has it."""
+        raise NotImplementedError()
+
+    @abstractmethod
+    def remove_collaborator(self, *, repo_id: str, username: str) -> None:
+        """Take the access to ``repo_id`` that ``username`` has as a collaborator.
+        A user without access, or that the forge does not have, is not an error.
+        Not reached: a repository that the user owns, an administrator of the
+        forge, and what a team gives (``leave_teams``)."""
+        raise NotImplementedError()
+
+    def leave_teams(self, *, repo_id: str, username: str) -> None:
+        """Take ``username`` out of each team that opens ``repo_id``. Such a team
+        can open other repositories too, and the user loses these as well. Only a
+        forge whose ``list_collaborators`` names teams has it."""
+        raise NotImplementedError("leave_teams is not supported: no teams are known")
+
+    @abstractmethod
+    def list_collaborators(self, *, repo_id: str) -> list[Collaborator]:
+        """The forge users ``repo_id`` is open to, each once with the most that
+        it may do: its collaborators, and the members of its teams. Never cut
+        short: a list that cannot be read whole is an error."""
+        raise NotImplementedError()
+
+    @abstractmethod
+    def list_forge_users(self) -> list[ForgeUser]:
+        """The forge users that are ABI's: made by ``ensure_user``, or minted a
+        token for before the accounts were bound to principals. Never an account
+        that someone made on the forge, and never an administrator. A forge
+        where ABI has no accounts raises NotImplementedError."""
         raise NotImplementedError()
 
     @abstractmethod
@@ -702,6 +765,15 @@ class ISourceControlAdapter(ABC):
         that is gone already is not an error: False then. None: the adapter
         cannot tell (a client of the owner, which records it). ``external_id``:
         the principal that the user is bound to."""
+        raise NotImplementedError()
+
+    @abstractmethod
+    def list_git_tokens(
+        self, *, user_id: str, external_id: str | None = None
+    ) -> list[str]:
+        """The names of the git tokens that ABI minted for the forge user
+        ``user_id`` and that are not revoked (``GIT_TOKEN_PREFIX``); never a
+        token, and never the name of one that a person made."""
         raise NotImplementedError()
 
     @abstractmethod

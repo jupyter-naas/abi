@@ -397,6 +397,22 @@ class CodingEnvironmentModel(Base):
     created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
 
 
+class CodingGitTokenModel(Base):
+    """A git token that Nexus gave out, by its name; never the token (migration 0093).
+
+    In use while its environment exists, or until ``expires_at`` when a person took it
+    for their own computer (``coding_environment/git_tokens.py``).
+    """
+
+    __tablename__ = "coding_git_tokens"
+
+    name = Column(String(255), primary_key=True)
+    user_id = Column(String(255), nullable=False)
+    environment_id = Column(String(255), nullable=True, index=True)
+    created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)
+    expires_at = Column(DateTime(timezone=False), nullable=True)
+
+
 class InferenceServerModel(Base):
     """Generic inference server model (Ollama, vLLM, llama.cpp, custom, etc.)"""
 

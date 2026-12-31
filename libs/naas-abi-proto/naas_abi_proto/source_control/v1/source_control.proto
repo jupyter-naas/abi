@@ -24,6 +24,8 @@
 //   abi.svc.source_control.v1.list_repos
 //   abi.svc.source_control.v1.delete_repo
 //   abi.svc.source_control.v1.add_collaborator
+//   abi.svc.source_control.v1.remove_collaborator
+//   abi.svc.source_control.v1.list_collaborators
 //   abi.svc.source_control.v1.list_contents
 //   abi.svc.source_control.v1.get_file
 //   abi.svc.source_control.v1.upsert_file
@@ -50,6 +52,7 @@
 //   abi.svc.source_control.v1.mint_git_token
 //   abi.svc.source_control.v1.mint_revocable_git_token
 //   abi.svc.source_control.v1.revoke_git_token
+//   abi.svc.source_control.v1.list_git_tokens
 //   abi.svc.source_control.v1.mint_repo_token
 //   abi.svc.source_control.v1.revoke_repo_token
 syntax = "proto3";
@@ -355,6 +358,41 @@ message AddCollaboratorRequest {
 message AddCollaboratorResponse {
   // Empty on success -- the error, if any, is the whole signal.
   optional abi.common.v1.CallError error = 1;
+}
+
+// ---------------------------------------------------------------------------
+// remove_collaborator, list_collaborators
+// ---------------------------------------------------------------------------
+
+// Takes the access that the forge gives a user, as a collaborator and through
+// its teams. A user without access is not an error.
+message RemoveCollaboratorRequest {
+  abi.common.v1.CallContext context = 1;
+  string repo_id = 2;
+  string username = 3;
+}
+message RemoveCollaboratorResponse {
+  optional abi.common.v1.CallError error = 1;
+}
+
+// A forge user a repository is open to, with the most that it may do.
+message Collaborator {
+  string username = 1;
+  string permission = 2;  // read | write | admin
+  repeated string teams = 3;  // the forge's teams that give it, if any
+}
+message Collaborators {
+  repeated Collaborator collaborators = 1;
+}
+message ListCollaboratorsRequest {
+  abi.common.v1.CallContext context = 1;
+  string repo_id = 2;
+}
+message ListCollaboratorsResponse {
+  oneof result {
+    Collaborators collaborators = 1;
+    abi.common.v1.CallError error = 2;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -819,6 +857,24 @@ message RevokeGitTokenRequest {
 }
 message RevokeGitTokenResponse {
   optional abi.common.v1.CallError error = 1;
+}
+
+// ---------------------------------------------------------------------------
+// list_git_tokens: the names of the tokens that ABI minted for the caller's own
+// forge user and that are not revoked. Never a token.
+// ---------------------------------------------------------------------------
+
+message ListGitTokensRequest {
+  abi.common.v1.CallContext context = 1;
+}
+message GitTokenNames {
+  repeated string names = 1;
+}
+message ListGitTokensResponse {
+  oneof result {
+    GitTokenNames tokens = 1;
+    abi.common.v1.CallError error = 2;
+  }
 }
 
 // ---------------------------------------------------------------------------

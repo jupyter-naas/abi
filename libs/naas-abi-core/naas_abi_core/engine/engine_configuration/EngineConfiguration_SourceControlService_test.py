@@ -25,6 +25,9 @@ from naas_abi_core.services.source_control.adapters.secondary.LocalGitAdapter im
 from naas_abi_core.services.source_control.adapters.secondary.SourceControlSecondaryAdapterNATSClient import (
     SourceControlSecondaryAdapterNATSClient,
 )
+from naas_abi_core.services.source_control.forge_access_host import (
+    ForgeAccessSettings,
+)
 from naas_abi_core.services.source_control.SourceControlPorts import (
     ISourceControlAdapter,
 )
@@ -438,3 +441,27 @@ def test_forges_must_be_a_map():
                 "forges": ["github"],
             }
         )
+
+
+def test_the_forge_follows_iam_unless_the_configuration_says_otherwise():
+    adapter = SourceControlAdapterConfiguration(adapter="in_memory", config={})
+    default = SourceControlServiceConfiguration(source_control_adapter=adapter)
+    assert default.forge_access.settings() == ForgeAccessSettings()
+    assert default.forge_access.mode == "enforce"
+
+    report = SourceControlServiceConfiguration.model_validate(
+        {
+            "source_control_adapter": {"adapter": "in_memory", "config": {}},
+            "forge_access": {"mode": "report", "sweep_seconds": 60},
+        }
+    )
+    settings = report.forge_access.settings()
+    assert (settings.mode, settings.sweep_seconds) == ("report", 60)
+    for wrong in ({"mode": "dry"}, {"token_grace_seconds": 0}, {"every": 1}):
+        with pytest.raises(ValueError):
+            SourceControlServiceConfiguration.model_validate(
+                {
+                    "source_control_adapter": {"adapter": "in_memory", "config": {}},
+                    "forge_access": wrong,
+                }
+            )
