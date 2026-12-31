@@ -16,6 +16,8 @@ tests (`source_control/adapters/secondary/*_live_test.py`), with the same scratc
 - GitLab: `SOURCE_CONTROL_LIVE_GITLAB_TOKEN`, `SOURCE_CONTROL_LIVE_GITLAB_PROJECT`, and
   `SOURCE_CONTROL_LIVE_GITLAB_API_URL` (optional, `https://gitlab.com/api/v4` by default).
 
+On Forgejo, the test of who landed a task makes a forge user, so it needs an administrator's token.
+
 The repository has a `main` branch and no protection that stops the bot. The scenarios merge into `main`: never point
 them at a repository that matters. Each run writes its own file (`landing-live/<run>.py`) on a branch of its own (the
 task's title has the run's id), and closes its pull request and deletes its branch when it fails.
@@ -58,6 +60,7 @@ from naas_abi_core.services.work.tests.landing_world import (
     landing_world,
     lands_after_a_review_round,
     lands_once_the_qa_helper_stopped,
+    the_forge_shows_who_opened_and_who_merged_it,
 )
 
 
@@ -151,6 +154,13 @@ def test_live_a_task_lands_through_its_pull_request_after_a_review_round(
     world: World, live
 ):
     lands_after_a_review_round(world, live[0])
+
+
+@pytest.mark.parametrize("forge_user", [True, False], ids=["a user", "no user"])
+def test_live_the_forge_shows_who_opened_and_who_merged_a_task(
+    world: World, live, forge_user: bool
+):
+    the_forge_shows_who_opened_and_who_merged_it(world, live[0], forge_user)
 
 
 def test_live_a_qa_helper_still_working_at_done_stops_and_the_task_lands(

@@ -90,6 +90,19 @@ class Masters:
         return None
 
 
+class Gates:
+    """`steps`: what the landing of a task needs from its column; empty: nothing lands from there."""
+
+    def __init__(self) -> None:
+        self.steps: tuple[str, ...] = ()
+        self.error: Exception | None = None
+
+    async def landing_steps(self, task_id: int) -> tuple[str, ...]:
+        if self.error is not None:
+            raise self.error
+        return self.steps
+
+
 @pytest.fixture
 def world():
     approvers = InMemoryRequestApprovers(
@@ -108,10 +121,12 @@ def world():
         requests=requests,
         master=masters,
         clock=lambda: NOW,
+        landing=(gates := Gates()),
     )
     return dataclasses.make_dataclass(
-        "World", ["needs_you", "inbox", "store", "requests", "masters", "approvers"]
-    )(needs_you, inbox, store, requests, masters, approvers)
+        "World",
+        ["needs_you", "inbox", "store", "requests", "masters", "approvers", "gates"],
+    )(needs_you, inbox, store, requests, masters, approvers, gates)
 
 
 def wait(
@@ -320,6 +335,106 @@ async def test_a_wait_on_no_person_with_no_approver_waits_for_one(world):
     await synced(world, [wait(kind=WaitKind.HELD, person=None)])
     [item] = world.inbox.items.values()
     assert item.recipients == (BOB,)
+
+
+LANDS = ("move:done", "land")  # a task in QA of a project with a repository
+APPROVED = ("move:done", "approve:done")  # and of one with none
+NOT_THEIRS = "Its person may not land it: it also went to the people who may."
+
+
+@pytest.mark.parametrize("steps", [LANDS, APPROVED])
+@pytest.mark.parametrize("kind", [WaitKind.READY, WaitKind.VOTE, WaitKind.ENDED])
+async def test_a_task_its_person_may_not_land_waits_on_who_may_too(world, kind, steps):
+    """Ann may move the task, and not land it. Ada may, and so may Bob, who doesn't see this one."""
+    world.gates.steps = steps
+    world.approvers.rights[BOB] = {"*"}
+    world.approvers.blind = {(BOB, 44)}
+    world.approvers.rights["usr_cat"] = {"move"}  # sees it, and may not land it either
+    await world.needs_you.adopt()
+    await synced(world, [wait(kind=kind)])
+
+    [item] = world.inbox.items.values()
+    assert item.recipients == (ADA, ANN)
+    assert item.body.endswith(f"\n{NOT_THEIRS}")
+    await synced(world, [])  # it landed: the key closes for both
+    assert world.inbox.of(ANN) == [] and world.inbox.of(ADA) == []
+
+
+async def test_a_failed_landing_waits_on_who_may_land_too(world):
+    await world.needs_you.adopt()
+    await synced(world, [wait(kind=WaitKind.LANDING)])
+    [item] = world.inbox.items.values()
+    assert item.recipients == (ADA, ANN)
+
+
+@pytest.mark.parametrize("steps", [LANDS, APPROVED])
+async def test_a_task_its_person_may_land_waits_on_them_alone(world, steps):
+    world.gates.steps = steps
+    world.approvers.rights[ANN] = {"move", "land", "approve"}
+    await world.needs_you.adopt()
+    await synced(world, [wait(), wait(kind=WaitKind.LANDING)])
+    items = world.inbox.items.values()
+    assert [item.recipients for item in items] == [(ANN,), (ANN,)]
+    assert not any(NOT_THEIRS in item.body for item in items)
+
+
+@pytest.mark.parametrize(
+    ("kind", "steps"),
+    [
+        (WaitKind.READY, ()),  # in Scoping: no approval leads to Done from there
+        (WaitKind.HELD, LANDS),
+        (WaitKind.START, LANDS),
+        (WaitKind.BACKGROUND, LANDS),
+    ],
+)
+async def test_a_wait_for_something_else_than_the_landing_is_its_person_s(
+    world, kind, steps
+):
+    world.gates.steps = steps
+    await world.needs_you.adopt()
+    await synced(world, [wait(kind=kind)])
+    [item] = world.inbox.items.values()
+    assert item.recipients == (ANN,)
+
+
+async def test_a_task_that_nobody_may_land_waits_on_its_person(world):
+    world.gates.steps = LANDS
+    world.approvers.rights = {ANN: {"move"}}
+    await world.needs_you.adopt()
+    await synced(world, [wait()])
+    [item] = world.inbox.items.values()
+    assert item.recipients == (ANN,) and NOT_THEIRS not in item.body
+
+
+async def test_rights_not_read_take_a_landing_s_item_from_nobody(world):
+    world.gates.steps = LANDS
+    world.gates.error = ConnectionError("no answer")
+    await world.needs_you.adopt()
+    await synced(world, [wait()])
+    [item] = world.inbox.items.values()
+    assert item.recipients == (ANN,)  # not read yet: she has it at least
+
+    world.gates.error = None
+    await world.needs_you.sync()
+    [both] = world.inbox.items.values()
+    assert both.recipients == (ADA, ANN) and both.key == item.key
+    sent = len(world.inbox.sent)
+    world.gates.error = ConnectionError("no answer")
+    await world.needs_you.sync()
+    [kept] = world.inbox.items.values()
+    assert kept == both and len(world.inbox.sent) == sent
+
+
+async def test_a_person_who_gets_the_right_to_land_keeps_the_item_alone(world):
+    world.gates.steps = LANDS
+    await world.needs_you.adopt()
+    await synced(world, [wait()])
+    await world.needs_you.settled()
+    world.approvers.rights[ANN] = {"*"}
+    await world.needs_you.sync()
+    assert world.inbox.of(ADA) == []
+    [item] = world.inbox.of(ANN)
+    assert NOT_THEIRS not in item.body
 
 
 async def test_a_key_is_never_used_again(world):

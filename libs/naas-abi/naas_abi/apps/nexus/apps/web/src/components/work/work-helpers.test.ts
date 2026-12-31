@@ -2,11 +2,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { moveRowFocus } from './row-focus';
-import { upsertProject } from './workspace-work';
+import { upsertProject, type WorkspaceWork } from './workspace-work';
 import { WorkApiError } from '@/lib/work/api';
-import { projectWriteError } from '@/app/workspace/[workspaceId]/work/projects/projects';
+import { ProjectRow, projectWriteError } from '@/app/workspace/[workspaceId]/work/projects/projects';
 import { taskChangeReads } from '@/components/work/task-panel/use-task-detail';
 import type { Project } from '@/lib/work/types';
+import { mount } from '@/lib/testing/mount';
 import { registerTestCatalog } from '@/i18n/testing';
 
 registerTestCatalog();
@@ -51,6 +52,21 @@ describe('upsertProject', () => {
     const list = [project(1, 'Beta'), project(2, 'delta')];
     expect(upsertProject(list, project(3, 'alpha')).map((p) => p.id)).toEqual([3, 1, 2]);
     expect(upsertProject(list, project(2, 'Aardvark')).map((p) => p.name)).toEqual(['Aardvark', 'Beta']);
+  });
+});
+
+describe('ProjectRow', () => {
+  it('says why a branch its tasks land on is not protected, and only then', async () => {
+    const shared = { workspaceId: 'ws' } as WorkspaceWork;
+    const project = { id: 1, name: 'web', workflow_id: null, allowed: ['GetProject'] } as unknown as Project;
+    const row = (unprotected: string | null) =>
+      mount(ProjectRow, { shared, project: { ...project, unprotected }, workflows: [], onRename: () => {} });
+    const refused = await row('main in acme/web is not protected: Upgrade to GitHub Pro.');
+    expect(document.querySelector('[role="status"]')?.textContent).toMatch(/Upgrade to GitHub Pro\..*tries again/);
+    await refused.unmount();
+    const held = await row(null);
+    expect(document.querySelector('[role="status"]')).toBeNull();
+    await held.unmount();
   });
 });
 

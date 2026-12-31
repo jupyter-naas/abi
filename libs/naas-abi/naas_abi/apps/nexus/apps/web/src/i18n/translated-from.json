@@ -6365,8 +6365,15 @@
         "columns": {
           "feature": "Feature",
           "access": "Access",
+          "who": "Who gets it",
           "key": "Key",
           "offeredHere": "Offered here"
+        },
+        "who": {
+          "admin": "Workspace admins",
+          "member": "Members",
+          "viewer": "Viewers",
+          "external_viewer": "External viewers"
         },
         "search": {
           "notOffered": "not offered",
@@ -6375,8 +6382,8 @@
         "choices": {
           "offer": {
             "everyone": {
-              "label": "Everyone",
-              "hint": "Offered by the workspace: everyone in it, newcomers included."
+              "label": "Offered",
+              "hint": "Offered by the workspace: to each person whose level has it, newcomers included."
             },
             "nobody": {
               "label": "Nobody",
@@ -10892,7 +10899,7 @@
       "offerItem": "Offer {label}",
       "aria": "Workspace offer",
       "title": "What this workspace offers",
-      "intro": "Everyone in {who} reaches what is on here; their level (Viewer, Member, Workspace admin) decides what they may do with it. It is also the workspace’s ceiling: nothing given here reaches beyond it. A module added to the platform is offered nowhere until it is turned on here.",
+      "intro": "What is on here is offered in {who}. Each person’s level (Viewer, Member, Workspace admin) decides which of the features they get and what they may do with the rest. It is also the workspace’s ceiling: nothing given here reaches beyond it. A module added to the platform is offered nowhere until it is turned on here.",
       "readOnly": "Read-only: IAM does not let you change {name}.",
       "noPolicy": "This workspace has no access policy yet.",
       "features": {
@@ -11586,7 +11593,7 @@
         "title": "Held by",
         "description": "Who holds it, at every level you may list.",
         "region": "Who holds it",
-        "bound": "Everyone in {name} reaches what is offered here: this is the workspace’s offer, changed in the workspace’s settings (Features, Files, Agents, Apps, Workflows, Models, Search, Graphs, Maps, Ontologies). Read-only.",
+        "bound": "This is what {name} offers. Each person’s level decides which of the features they get. Change it in the workspace’s settings (Features, Files, Agents, Apps, Workflows, Models, Search, Graphs, Maps, Ontologies). Read-only.",
         "none": "Attached nowhere you may list.",
         "columns": {
           "scopeHint": "Where it applies"

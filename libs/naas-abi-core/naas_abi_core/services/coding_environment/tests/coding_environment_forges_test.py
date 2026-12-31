@@ -10,6 +10,7 @@ that forge's in-memory adapter with ``<owner>/<name>``."""
 
 from __future__ import annotations
 
+import asyncio
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -18,6 +19,12 @@ from typing import Any
 
 import pytest
 from naas_abi_core import logger
+from naas_abi_core.engine.call_context import (
+    CallContext,
+    as_service_account,
+    service_account,
+    user,
+)
 from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellAdapter import (
     FORGE_GIT_PROFILE_PREFIX,
     GIT_TOKEN_ENV,
@@ -257,6 +264,7 @@ def test_a_forge_with_no_repository_token_gives_its_bot_token_by_a_secret_grant(
     assert dict(provider.credentials) == {GIT_TOKEN_ENV: BOT_VALUE}
     assert dict(provider.metadata.annotations) == {
         "abi.git-kind": GIT_BOT_TOKEN,
+        "abi.git-principal": alice.id,
         "abi.secret": BOT_KEY,
     }
     with _for(world, alice):
@@ -478,3 +486,25 @@ def test_no_token_in_a_repr_or_a_launch_spec(world):
     (clone,) = world.state.clones
     assert token not in " ".join(clone)
     _no_value_in_logs(world, token)
+
+
+@pytest.mark.parametrize("repository", ["github:acme/app", "gitlab:acme/app"])
+def test_a_loan_on_a_named_forge_keeps_the_owner_out_of_a_new_engine(world, repository):
+    """The token of a named forge has no name and no user: the sandbox says whom it was made for all the same."""
+    alice, bob = _owner(world, "alice", "Use"), _owner(world, "bob", "Use")
+    env = _provision(world, alice, repository=repository)
+    lender = CallContext(principal=service_account("engine"), on_behalf_of=user(bob.id))
+    with as_service_account("engine"):
+        world.ce.revoke_git_credential(workspace_id=env)
+        world.ce.hold(workspace_id=env)
+        world.ce.lend_git_credential(
+            workspace_id=env, repository=repository, lender=lender
+        )
+    world.ce._uses.clear()  # a new engine
+    with _for(world, alice), pytest.raises(ProvisionFailedError, match="being saved"):
+        asyncio.run(world.ce.open_process(workspace_id=env, argv=["true"]))
+    with as_service_account("engine"):
+        world.ce.revoke_git_credential(workspace_id=env)
+    assert _provision(world, alice, repository=repository) == env
+    with _for(world, alice):
+        asyncio.run(world.ce.open_process(workspace_id=env, argv=["true"]))

@@ -4,6 +4,7 @@ import {
   MIN_ACCENT_CONTRAST,
   accentProblem,
   contrastOnWhite,
+  foregroundOn,
   readableAccent,
   readableAccentChoices,
 } from './accent-contrast';
@@ -29,6 +30,12 @@ describe('accent contrast', () => {
     expect(accentProblem('#0055AA')).toBeNull();
     expect(accentProblem('')).toBeNull();
     expect(accentProblem('red')).toBeNull();
+  });
+
+  it('writes in ink on a pale color, and in white on a dark one', () => {
+    expect(foregroundOn('#4ADE80')).toBe('240 6% 10%');
+    expect(foregroundOn('#0055AA')).toBe('0 0% 100%');
+    expect(foregroundOn('not a color')).toBe('0 0% 100%');
   });
 
   it('names the ratio and the fix of a pale accent', () => {

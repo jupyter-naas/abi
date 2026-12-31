@@ -346,6 +346,16 @@
     },
     "codeEditor": {
       "loading": "Editor wird geladen…"
+    },
+    "stateSign": {
+      "need": "Wartet auf Sie",
+      "run": "Arbeitet",
+      "fail": "Fehlgeschlagen",
+      "done": "Erledigt",
+      "wait": "Wartet"
+    },
+    "stageProgress": {
+      "passed": "Abgeschlossen"
     }
   },
   "shell": {
@@ -6336,8 +6346,15 @@
         "columns": {
           "feature": "Funktion",
           "access": "Zugriff",
+          "who": "Wer sie erhält",
           "key": "Schlüssel",
           "offeredHere": "Hier angeboten"
+        },
+        "who": {
+          "admin": "Workspace-Administratoren",
+          "member": "Mitglieder",
+          "viewer": "Betrachter",
+          "external_viewer": "Externe Betrachter"
         },
         "search": {
           "notOffered": "nicht angeboten",
@@ -6346,8 +6363,8 @@
         "choices": {
           "offer": {
             "everyone": {
-              "label": "Alle",
-              "hint": "Vom Workspace angeboten: für alle darin, auch für neue Mitglieder."
+              "label": "Angeboten",
+              "hint": "Vom Workspace angeboten: für alle, deren Ebene sie enthält, auch für neue Mitglieder."
             },
             "nobody": {
               "label": "Niemand",
@@ -10496,6 +10513,26 @@
           "ltr": {
             "label": "Von links nach rechts",
             "use": "Eine Zahl mit Einheit, ein Verhältnis, ein Bereich, eine Version, eine Kennung, ein Pfad oder eine URL in einem Text, der von rechts nach links gelesen werden kann: In jeder Sprache gleich zu lesen. ltrText für eine Zeichenkette."
+          },
+          "skeleton": {
+            "label": "Platzhalter",
+            "use": "Eine Seite oder ein Bereich, der lädt, in der Form dessen gezeichnet, was kommt, damit nichts springt. SkeletonGroup sagt einem Screenreader einmal, dass geladen wird. Bei reduzierter Bewegung bewegt sich nichts."
+          },
+          "state-sign": {
+            "label": "Statuszeichen",
+            "use": "Der Status einer Aufgabe, eines Agenten oder einer Prüfung: wartet auf Sie, arbeitet, fehlgeschlagen, erledigt, wartet. Die einzigen runden Formen der Plattform. Bernstein steht nur für das, was auf den Leser wartet."
+          },
+          "stage-progress": {
+            "label": "Fortschritt der Phasen",
+            "use": "Wie weit eine Aufgabe ist: StageSegments auf einer Karte, StageLine mit dem Namen jeder Phase oben in der Aufgabe."
+          },
+          "request-card": {
+            "label": "Anfragekarte",
+            "use": "Was auf eine Person wartet: was gefragt wird, warum, der genaue Befehl, dann die Antworten. tone fail: Arbeit, die angehalten hat, mit dem Weg weiter. tone wait: Es wartet auf eine andere Person."
+          },
+          "side-sheet": {
+            "label": "Seitenbereich",
+            "use": "Ein Detail neben der Seite: Es nimmt seine eigene Breite ein und verdeckt nichts; auf einem Telefon füllt es den Bildschirm. Es ist kein Dialog: Die Seite bleibt bedienbar."
           }
         },
         "demo": {
@@ -10542,7 +10579,11 @@
             "confirm": "Bestätigung",
             "tones": "Töne",
             "ltr": "isoliert",
-            "ltrBare": "nicht isoliert"
+            "ltrBare": "nicht isoliert",
+            "skeleton": "Platzhalter",
+            "signs": "Zeichen",
+            "segments": "Segmente",
+            "stages": "Phasen"
           },
           "primary": "Primär",
           "secondary": "Sekundär",
@@ -10624,7 +10665,30 @@
           "toastArchiveReady": "Das Archiv reports.zip ist bereit (1,2 GB)",
           "toastArchiveDetail": "Verfügbar bis 14:30 (24 h).",
           "toastDownloading": "reports.zip wird heruntergeladen",
-          "withAction": "Mit einer Aktion"
+          "withAction": "Mit einer Aktion",
+          "stages": {
+            "at": "Eine Phase von sechs",
+            "label": "Phasen",
+            "plan": "Planung",
+            "build": "Umsetzung",
+            "review": "Prüfung",
+            "done": "Erledigt"
+          },
+          "request": {
+            "title": "Umsetzung möchte einen Befehl ausführen",
+            "reason": "Die Korrektur pushen, damit die Prüfung beginnen kann.",
+            "allow": "Einmal erlauben",
+            "reject": "Ablehnen",
+            "failTitle": "Die Arbeit wurde nicht übernommen",
+            "failReason": "Eine andere Aufgabe hat dieselben Zeilen geändert.",
+            "again": "Erneut versuchen",
+            "waitTitle": "Umsetzung wartet auf die Person, der die Sitzung gehört",
+            "waitReason": "Nur die Person, der die Sitzung gehört, kann antworten."
+          },
+          "sheet": {
+            "page": "Die Seite bleibt bedienbar.",
+            "title": "Ein Detail neben der Seite"
+          }
         }
       },
       "language": {
@@ -10863,7 +10927,7 @@
       "offerItem": "{label} anbieten",
       "aria": "Workspace-Angebot",
       "title": "Was dieser Workspace anbietet",
-      "intro": "Alle in {who} haben Zugriff auf das, was hier eingeschaltet ist; ihre Ebene (Betrachter, Mitglied, Workspace-Administrator) legt fest, was sie damit tun dürfen. Das Angebot ist zugleich die Obergrenze des Workspace: Nichts, was hier vergeben wird, geht darüber hinaus. Ein der Plattform hinzugefügtes Modul wird erst angeboten, wenn es hier eingeschaltet wird.",
+      "intro": "Was hier eingeschaltet ist, wird in {who} angeboten. Die Ebene jeder Person (Betrachter, Mitglied, Workspace-Administrator) legt fest, welche Funktionen sie erhält und was sie mit dem Übrigen tun darf. Das Angebot ist zugleich die Obergrenze des Workspace: Nichts, was hier vergeben wird, geht darüber hinaus. Ein der Plattform hinzugefügtes Modul wird erst angeboten, wenn es hier eingeschaltet wird.",
       "readOnly": "Schreibgeschützt: IAM erlaubt Ihnen nicht, {name} zu ändern.",
       "noPolicy": "Dieser Workspace hat noch keine Zugriffsrichtlinie.",
       "features": {
@@ -11557,7 +11621,7 @@
         "title": "Inhaber",
         "description": "Wer sie hat, auf allen Ebenen, die Sie auflisten dürfen.",
         "region": "Wer sie hat",
-        "bound": "Alle in {name} haben Zugriff auf das, was hier angeboten wird: Dies ist das Angebot des Workspace, das in seinen Einstellungen geändert wird (Funktionen, Dateien, Agenten, Apps, Workflows, Modelle, Suche, Graphen, Karten, Ontologien). Schreibgeschützt.",
+        "bound": "Das ist das Angebot von {name}. Die Ebene jeder Person legt fest, welche Funktionen sie erhält. Das Angebot wird in den Workspace-Einstellungen geändert (Funktionen, Dateien, Agenten, Apps, Workflows, Modelle, Suche, Graphen, Karten, Ontologien). Schreibgeschützt.",
         "none": "Nirgends zugewiesen, wo Sie auflisten dürfen.",
         "columns": {
           "scopeHint": "Wo sie gilt"
@@ -12497,6 +12561,160 @@
           "gallery": "Galerie"
         }
       }
+    }
+  },
+  "work": {
+    "board": {
+      "search": "Aufgaben suchen",
+      "needYou": "{count, plural, one {# wartet auf Sie} other {# warten auf Sie}}",
+      "notRead": "Das Board konnte nicht gelesen werden.",
+      "clearFilters": "Filter löschen",
+      "allTasks": "Alle Aufgaben",
+      "ownOrder": "Um eine Aufgabe von Hand einzuordnen, setzen Sie die Sortierung der Ansicht zurück",
+      "archivedOne": "#{id} archiviert",
+      "fields": {
+        "stage": "Phase",
+        "subtasks": "Teilaufgaben",
+        "updated": "Letzte Änderung",
+        "agent": "Agent"
+      },
+      "name": "Board"
+    },
+    "task": {
+      "where": "Wo diese Aufgabe steht",
+      "previousKey": "Vorherige Aufgabe ([)",
+      "nextKey": "Nächste Aufgabe (])",
+      "tryAgain": "Erneut versuchen",
+      "isArchived": "Diese Aufgabe ist archiviert.",
+      "mayNot": "{title}: Das dürfen Sie nicht. {detail}"
+    },
+    "landing": {
+      "checks": {
+        "each": "Jede Prüfung"
+      },
+      "head": "Commit",
+      "failed": {
+        "title": "Die Arbeit wurde nicht übernommen",
+        "noReason": "Die Forge hat keinen Grund genannt.",
+        "sendBack": "Zurück an {column}",
+        "tryAgain": "Erneut versuchen",
+        "discard": "Arbeit verwerfen",
+        "note": "Die Arbeit wurde nicht übernommen: {reason}",
+        "notSentBack": "Die Aufgabe wurde nicht zurückgeschickt"
+      },
+      "number": "Nummer",
+      "base": "Nach",
+      "opensAt": "Wird bei {column} geöffnet"
+    },
+    "needs": {
+      "answer": "Wartet auf Ihre Antwort",
+      "byHand": "Starten Sie den Agenten in {column}",
+      "approve": "Wartet auf Ihre Freigabe",
+      "gate": "Wartet darauf, dass Sie sie verschieben"
+    },
+    "runs": {
+      "title": "Agenten",
+      "showEvents": "Sitzung ansehen",
+      "backToTask": "Zurück zur Aufgabe",
+      "earlier": "{count, plural, one {# früheren anzeigen} other {# frühere anzeigen}}"
+    },
+    "history": {
+      "made": "Die Aufgabe wurde erstellt",
+      "madeByYou": "Sie haben die Aufgabe erstellt",
+      "agentStarted": "{agent} hat begonnen",
+      "agentEnded": "{agent} ist fertig",
+      "agentStopped": "{agent} wurde angehalten",
+      "agentFailed": "{agent} ist fehlgeschlagen"
+    },
+    "changes": {
+      "none": {
+        "nothing": "Es gibt noch keine Änderung.",
+        "landed": "Die Arbeit wurde übernommen: Ihre Änderungen sind auf dem Hauptbranch.",
+        "gone": "Der Branch dieser Aufgabe existiert nicht mehr, daher können ihre Änderungen nicht angezeigt werden.",
+        "noRepository": "Das Projekt dieser Aufgabe nennt kein Repository, daher gibt es keine Änderungen anzuzeigen.",
+        "unpushed": "Der Agent hat seine Arbeit noch nicht gepusht. Danach erscheinen die Änderungen hier."
+      },
+      "filesChanged": "Geänderte Dateien",
+      "fileCount": "{count, plural, one {# Datei geändert} other {# Dateien geändert}}",
+      "commentShort": "Klicken Sie auf eine Zeilennummer, um die Zeile zu kommentieren.",
+      "whatMustChange": "Was muss sich ändern?",
+      "notSent": "{count, plural, one {# Kommentar, nicht gesendet} other {# Kommentare, nicht gesendet}}",
+      "discard": "Verwerfen",
+      "sendBackTo": "Zurück an {column}",
+      "roundComments": "{from}, {count, plural, one {# Kommentar} other {# Kommentare}}",
+      "pull": "{merge, select, yes {Pull Request #{number} kann gemergt werden.} no {Pull Request #{number} hat Konflikte.} merged {Pull Request #{number} ist gemergt.} closed {Pull Request #{number} ist geschlossen.} other {Pull Request #{number} ist offen.}}",
+      "pullChecks": "Prüfungen: {checks}."
+    },
+    "card": {
+      "subtasksDone": "{done} von {count, plural, one {# Teilaufgabe} other {# Teilaufgaben}} erledigt",
+      "stageOf": "Phase {at} von {total}: {stage}",
+      "stages": "Phasen",
+      "newTask": "Neue Aufgabe",
+      "newTaskIn": "Neue Aufgabe in {column}",
+      "ownerYou": "Sie",
+      "ownerOther": "Eine andere Person",
+      "made": "Erstellt {date}"
+    },
+    "newTask": {
+      "create": "⌘/Strg+Eingabe",
+      "createTask": "Aufgabe erstellen",
+      "stage": "Phase",
+      "stageStart": "Wo ihr Workflow beginnt",
+      "addFiles": "Dateien hinzufügen",
+      "removeFile": "{name} weglassen",
+      "filesNotAdded": "{count, plural, one {# Datei wurde} other {# Dateien wurden}} nicht zu #{id} hinzugefügt"
+    },
+    "notes": {
+      "write": "Notiz schreiben"
+    },
+    "subtasks": {
+      "done": "{done} von {count} erledigt"
+    },
+    "line": {
+      "plans": "Plant die Arbeit",
+      "builds": "Setzt um",
+      "reviews": "Prüft",
+      "helps": "Hilft",
+      "lands": "Übernimmt die Arbeit",
+      "works": "{agent} arbeitet",
+      "failed": "{agent} ist fehlgeschlagen",
+      "stopped": "{agent} wurde angehalten",
+      "waitsForOwner": "{agent} wartet auf die Person, der die Sitzung gehört",
+      "waitsForPlace": "Wartet auf einen freien Platz",
+      "held": "Angehalten: {reason}"
+    },
+    "request": {
+      "waitsForOwner": "{agent} wartet auf die Person, der die Sitzung gehört",
+      "waitsForOwnerDetail": "Nur die Person, der die Sitzung gehört, kann antworten.",
+      "waitsForYou": "{agent} wartet auf Ihre Antwort",
+      "openSession": "Sitzung öffnen",
+      "wantsToRun": "{agent} möchte einen Befehl ausführen",
+      "asksPermission": "{agent} bittet um Ihre Erlaubnis",
+      "asks": "{agent} hat eine Frage",
+      "wantsAccess": "{agent} möchte Netzwerkzugriff",
+      "openLink": "Link öffnen",
+      "moveTo": "Nach {column} verschieben",
+      "seeChanges": "Änderungen ansehen",
+      "approve": {
+        "title": "Diese Aufgabe wartet auf Ihre Freigabe",
+        "detail": "Sehen Sie sich die Änderungen an, dann geben Sie die Arbeit frei oder schicken sie zurück."
+      },
+      "gate": {
+        "title": "Diese Aufgabe wartet darauf, dass Sie sie verschieben",
+        "detail": "Kein Agent holt sie aus {column}: Der nächste Schritt liegt bei Ihnen."
+      },
+      "byHand": {
+        "title": "Diese Aufgabe wartet darauf, dass Sie ihren Agenten starten",
+        "detail": "Die Agenten von {column} werden von Hand gestartet."
+      },
+      "held": {
+        "title": "Diese Aufgabe ist angehalten"
+      }
+    },
+    "details": {
+      "title": "Details",
+      "workflow": "Workflow",
+      "subtaskOf": "Teilaufgabe von"
     }
   }
 }

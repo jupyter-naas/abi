@@ -846,18 +846,24 @@ class ListChecksResponse(_message.Message):
     def __init__(self, checks: _Optional[_Union[Checks, _Mapping]] = ..., error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
 
 class SetBranchProtectionRequest(_message.Message):
-    __slots__ = ("context", "repo_id", "branch", "required_approvals", "required_checks")
+    __slots__ = ("context", "repo_id", "branch", "required_approvals", "required_checks", "service_only", "keep_approvals", "keep_checks")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]
     REPO_ID_FIELD_NUMBER: _ClassVar[int]
     BRANCH_FIELD_NUMBER: _ClassVar[int]
     REQUIRED_APPROVALS_FIELD_NUMBER: _ClassVar[int]
     REQUIRED_CHECKS_FIELD_NUMBER: _ClassVar[int]
+    SERVICE_ONLY_FIELD_NUMBER: _ClassVar[int]
+    KEEP_APPROVALS_FIELD_NUMBER: _ClassVar[int]
+    KEEP_CHECKS_FIELD_NUMBER: _ClassVar[int]
     context: _common_pb2.CallContext
     repo_id: str
     branch: str
     required_approvals: int
     required_checks: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., repo_id: _Optional[str] = ..., branch: _Optional[str] = ..., required_approvals: _Optional[int] = ..., required_checks: _Optional[_Iterable[str]] = ...) -> None: ...
+    service_only: bool
+    keep_approvals: bool
+    keep_checks: bool
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., repo_id: _Optional[str] = ..., branch: _Optional[str] = ..., required_approvals: _Optional[int] = ..., required_checks: _Optional[_Iterable[str]] = ..., service_only: bool = ..., keep_approvals: bool = ..., keep_checks: bool = ...) -> None: ...
 
 class SetBranchProtectionResponse(_message.Message):
     __slots__ = ("error",)

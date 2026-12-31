@@ -1066,6 +1066,7 @@ class Coordinators:
                 # Switched off or halted, or its thread ended, while it started.
                 await self._stop_quietly(chat, runtime, halted=True)
         self._changed()
+        self._spawn(self._ended_unheard(chat))
         # What woke it, once it takes input.
         self._spawn(self._deliver(chat))
 
@@ -1516,6 +1517,19 @@ class Coordinators:
             runtime.starting = runtime.launching = True
             runtime.resuming = self._resuming(chat, launch)
         await self._launch(chat, launch, None)
+
+    async def _ended_unheard(self, chat: ChatKey) -> None:
+        """After a start: its session may have failed before it was saved here, and that report was no one's. Only one
+        that ended is looked at: one that is up is no news, and keeps the wait after the failures before it. Under its
+        lock, as each read of its session: a read dates what it sees, and one between a prompt and its `sent_at` would
+        date the end of that turn before the prompt."""
+        async with self._runtime(chat).lock:
+            current = await self._sessions.get(chat.coordinator, chat.thread)
+            if current is None or not current.live:
+                return
+            seen = await self._seen(current)
+        if seen is not None and seen.ended:
+            await self._reconcile(chat)
 
     async def _reconcile(self, chat: ChatKey) -> None:
         """What the service says of its session now: ended (closed, failed or unknown), it is no longer live, and with

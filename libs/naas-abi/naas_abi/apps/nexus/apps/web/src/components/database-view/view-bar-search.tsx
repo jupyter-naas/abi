@@ -21,6 +21,8 @@ export function ViewBarSearch({
   className,
   children,
   onExpandedChange,
+  compact = false,
+  focusKey = 0,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -30,17 +32,22 @@ export function ViewBarSearch({
   className?: string;
   /** Drawn under the open field (Graph Explore's hits). */
   children?: ReactNode;
-  /** True while a phone shows the field instead of the icon. */
+  /** True while a phone (or a `compact` bar) shows the field instead of the icon. */
   onExpandedChange?: (expanded: boolean) => void;
+  /** An icon that opens the field on any screen, as on a phone (a bar beside an open detail). */
+  compact?: boolean;
+  /** The field takes the focus each time this grows (a page's "/" key). */
+  focusKey?: number;
 }) {
   const tc = useTranslations('common');
   const isMobile = useIsMobile();
   const shown = placeholder ?? tc('search');
   const [open, setOpen] = useState(false);
   const input = useRef<HTMLInputElement>(null);
-  const showField = !isMobile || open || value.length > 0;
+  const folds = isMobile || compact;
+  const showField = !folds || open || value.length > 0;
   const name = ariaLabel ?? shown;
-  const expanded = isMobile && showField;
+  const expanded = folds && showField;
 
   useEffect(() => {
     onExpandedChange?.(expanded);
@@ -49,6 +56,14 @@ export function ViewBarSearch({
   useEffect(() => {
     if (open && showField) input.current?.focus();
   }, [open, showField]);
+
+  const lastFocus = useRef(focusKey);
+  useEffect(() => {
+    if (focusKey === lastFocus.current) return;
+    lastFocus.current = focusKey;
+    setOpen(true);
+    input.current?.focus();
+  }, [focusKey]);
 
   if (!showField) {
     return (
@@ -69,7 +84,10 @@ export function ViewBarSearch({
           if (!value && !event.currentTarget.parentElement?.contains(event.relatedTarget as Node)) setOpen(false);
         }}
         onKeyDown={(event) => {
-          if (event.key === 'Escape' && !value) {
+          if (event.key === 'Escape' && value) {
+            event.preventDefault();
+            onChange('');
+          } else if (event.key === 'Escape') {
             setOpen(false);
             input.current?.blur();
           }

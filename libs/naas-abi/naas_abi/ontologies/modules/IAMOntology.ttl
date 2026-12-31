@@ -1147,7 +1147,7 @@
 
 <http://ontology.naas.ai/abi/service/work> a owl:NamedIndividual , abi:Service ;
     rdfs:label "work"@en ;
-    skos:definition "The work service of the ABI platform (a kernel service of the engine): the publisher of the work IAM action catalog, 35 actions."@en ;
+    skos:definition "The work service of the ABI platform (a kernel service of the engine): the publisher of the work IAM action catalog, 36 actions."@en ;
     abi:hasAction <http://ontology.naas.ai/abi/action/work/AddFile> ,
         <http://ontology.naas.ai/abi/action/work/AddNote> ,
         <http://ontology.naas.ai/abi/action/work/ApproveRequest> ,
@@ -1177,6 +1177,7 @@
         <http://ontology.naas.ai/abi/action/work/MoveTask> ,
         <http://ontology.naas.ai/abi/action/work/StartRun> ,
         <http://ontology.naas.ai/abi/action/work/StopRun> ,
+        <http://ontology.naas.ai/abi/action/work/TakeOverWork> ,
         <http://ontology.naas.ai/abi/action/work/TalkToCoordinator> ,
         <http://ontology.naas.ai/abi/action/work/UpdateCoordinatorSettings> ,
         <http://ontology.naas.ai/abi/action/work/UpdateProject> ,
@@ -1213,6 +1214,7 @@
 <http://ontology.naas.ai/abi/action/work/MoveTask> abi:isActionOf <http://ontology.naas.ai/abi/service/work> .
 <http://ontology.naas.ai/abi/action/work/StartRun> abi:isActionOf <http://ontology.naas.ai/abi/service/work> .
 <http://ontology.naas.ai/abi/action/work/StopRun> abi:isActionOf <http://ontology.naas.ai/abi/service/work> .
+<http://ontology.naas.ai/abi/action/work/TakeOverWork> abi:isActionOf <http://ontology.naas.ai/abi/service/work> .
 <http://ontology.naas.ai/abi/action/work/TalkToCoordinator> abi:isActionOf <http://ontology.naas.ai/abi/service/work> .
 <http://ontology.naas.ai/abi/action/work/UpdateCoordinatorSettings> abi:isActionOf <http://ontology.naas.ai/abi/service/work> .
 <http://ontology.naas.ai/abi/action/work/UpdateProject> abi:isActionOf <http://ontology.naas.ai/abi/service/work> .

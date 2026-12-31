@@ -184,6 +184,8 @@ class InMemoryRuns:
         if session.state is SessionState.FAILED:
             # As the service says it: a failed session never runs again.
             raise SessionGone(f"Session {session_id} is failed")
+        if session_id in self.closed:
+            raise SessionGone(f"Session {session_id} is closed")
         if session.state.ended:
             self._take_place()
         session.state = (

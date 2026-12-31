@@ -346,6 +346,16 @@
     },
     "codeEditor": {
       "loading": "편집기를 불러오는 중…"
+    },
+    "stateSign": {
+      "need": "내 응답 필요",
+      "run": "작업 중",
+      "fail": "실패",
+      "done": "완료",
+      "wait": "대기 중"
+    },
+    "stageProgress": {
+      "passed": "통과함"
     }
   },
   "shell": {
@@ -6336,8 +6346,15 @@
         "columns": {
           "feature": "기능",
           "access": "액세스",
+          "who": "사용할 수 있는 사람",
           "key": "키",
           "offeredHere": "여기에서 제공"
+        },
+        "who": {
+          "admin": "워크스페이스 관리자",
+          "member": "멤버",
+          "viewer": "뷰어",
+          "external_viewer": "외부 뷰어"
         },
         "search": {
           "notOffered": "제공되지 않음",
@@ -6346,8 +6363,8 @@
         "choices": {
           "offer": {
             "everyone": {
-              "label": "모든 사용자",
-              "hint": "워크스페이스에서 제공됨: 새 멤버를 포함한 모든 사용자가 사용할 수 있습니다."
+              "label": "제공됨",
+              "hint": "워크스페이스에서 제공됨: 새 멤버를 포함해 수준에 이 기능이 포함된 사용자가 사용할 수 있습니다."
             },
             "nobody": {
               "label": "아무도 없음",
@@ -10496,6 +10513,26 @@
           "ltr": {
             "label": "왼쪽에서 오른쪽",
             "use": "오른쪽에서 왼쪽으로 읽힐 수 있는 텍스트 안의 단위가 붙은 숫자, 비율, 범위, 버전, 식별자, 경로 또는 URL: 모든 언어에서 똑같이 읽힙니다. 문자열에는 ltrText를 사용합니다."
+          },
+          "skeleton": {
+            "label": "스켈레톤",
+            "use": "불러오는 중인 페이지나 창을 곧 나타날 내용의 모양으로 그려 화면이 흔들리지 않게 합니다. SkeletonGroup은 불러오는 중임을 스크린 리더에 한 번만 알립니다. 동작 줄이기 설정에서는 움직이지 않습니다."
+          },
+          "state-sign": {
+            "label": "상태 표시",
+            "use": "작업, 에이전트 또는 검사의 상태: 내 응답 필요, 작업 중, 실패, 완료, 대기 중. 플랫폼에서 유일한 둥근 모양입니다. 호박색은 읽는 사람을 기다리는 항목에만 씁니다."
+          },
+          "stage-progress": {
+            "label": "단계 진행률",
+            "use": "작업이 어디까지 왔는지 보여 줍니다. 카드에는 StageSegments, 작업 위쪽에는 각 단계 이름이 있는 StageLine을 씁니다."
+          },
+          "request-card": {
+            "label": "요청 카드",
+            "use": "사람을 기다리는 항목: 무엇을 요청하는지, 이유, 정확한 명령, 그리고 답변입니다. tone fail: 멈춘 작업과 다음 방법. tone wait: 다른 사람을 기다립니다."
+          },
+          "side-sheet": {
+            "label": "측면 시트",
+            "use": "페이지 옆의 세부 정보입니다. 자체 너비를 차지하고 아무것도 가리지 않으며, 휴대폰에서는 화면을 채웁니다. 대화 상자가 아니므로 페이지를 계속 쓸 수 있습니다."
           }
         },
         "demo": {
@@ -10542,7 +10579,11 @@
             "confirm": "확인",
             "tones": "톤",
             "ltr": "분리됨",
-            "ltrBare": "분리되지 않음"
+            "ltrBare": "분리되지 않음",
+            "skeleton": "스켈레톤",
+            "signs": "표시",
+            "segments": "구간",
+            "stages": "단계"
           },
           "primary": "기본",
           "secondary": "보조",
@@ -10624,7 +10665,30 @@
           "toastArchiveReady": "reports.zip 압축 파일이 준비되었습니다(1.2GB)",
           "toastArchiveDetail": "14:30까지(24시간) 사용할 수 있습니다.",
           "toastDownloading": "reports.zip 다운로드 중",
-          "withAction": "작업 포함"
+          "withAction": "작업 포함",
+          "stages": {
+            "at": "여섯 단계 중 하나",
+            "label": "단계",
+            "plan": "계획",
+            "build": "구축",
+            "review": "검토",
+            "done": "완료"
+          },
+          "request": {
+            "title": "구축 에이전트가 명령을 실행하려고 합니다",
+            "reason": "검토를 시작할 수 있도록 수정 사항을 푸시합니다.",
+            "allow": "한 번 허용",
+            "reject": "거부",
+            "failTitle": "작업이 반영되지 않았습니다",
+            "failReason": "다른 작업이 같은 줄을 변경했습니다.",
+            "again": "다시 시도",
+            "waitTitle": "구축 에이전트가 소유자를 기다립니다",
+            "waitReason": "세션의 소유자만 답할 수 있습니다."
+          },
+          "sheet": {
+            "page": "페이지를 계속 쓸 수 있습니다.",
+            "title": "페이지 옆의 세부 정보"
+          }
         }
       },
       "language": {
@@ -10863,7 +10927,7 @@
       "offerItem": "{label} 제공",
       "aria": "워크스페이스 제공 항목",
       "title": "이 워크스페이스가 제공하는 항목",
-      "intro": "{who}의 모든 사용자는 여기에서 켜져 있는 항목에 액세스할 수 있으며, 수준(뷰어, 멤버, 워크스페이스 관리자)에 따라 할 수 있는 작업이 결정됩니다. 이 설정은 워크스페이스의 상한이기도 하므로 여기에서 부여한 권한은 이를 넘을 수 없습니다. 플랫폼에 추가된 모듈은 여기에서 켤 때까지 제공되지 않습니다.",
+      "intro": "여기에서 켜져 있는 항목은 {who}에서 제공됩니다. 각 사용자의 수준(뷰어, 멤버, 워크스페이스 관리자)에 따라 사용할 수 있는 기능과 나머지 항목으로 할 수 있는 작업이 결정됩니다. 이 설정은 워크스페이스의 상한이기도 하므로 여기에서 부여한 권한은 이를 넘을 수 없습니다. 플랫폼에 추가된 모듈은 여기에서 켤 때까지 제공되지 않습니다.",
       "readOnly": "읽기 전용: IAM에서 {name}의 변경을 허용하지 않습니다.",
       "noPolicy": "이 워크스페이스에 아직 액세스 정책이 없습니다.",
       "features": {
@@ -11557,7 +11621,7 @@
         "title": "보유 대상",
         "description": "내가 볼 수 있는 모든 수준에서 이 정책을 가진 대상입니다.",
         "region": "정책을 가진 대상",
-        "bound": "{name}의 모든 사용자는 여기에서 제공되는 항목에 액세스할 수 있습니다. 워크스페이스의 제공 항목이며 워크스페이스 설정(기능, 파일, 에이전트, 앱, 워크플로, 모델, 검색, 그래프, 지도, 온톨로지)에서 변경합니다. 읽기 전용입니다.",
+        "bound": "{name}에서 제공하는 항목입니다. 각 사용자의 수준에 따라 사용할 수 있는 기능이 결정됩니다. 워크스페이스 설정(기능, 파일, 에이전트, 앱, 워크플로, 모델, 검색, 그래프, 지도, 온톨로지)에서 변경합니다. 읽기 전용입니다.",
         "none": "내가 볼 수 있는 위치 중 연결된 곳이 없습니다.",
         "columns": {
           "scopeHint": "적용 위치"
@@ -12497,6 +12561,160 @@
           "gallery": "갤러리"
         }
       }
+    }
+  },
+  "work": {
+    "board": {
+      "search": "작업 검색",
+      "needYou": "{count, plural, other {#개가 내 응답 필요}}",
+      "notRead": "보드를 읽지 못했습니다.",
+      "clearFilters": "필터 지우기",
+      "allTasks": "모든 작업",
+      "ownOrder": "작업을 직접 배치하려면 보기의 정렬을 초기화하세요",
+      "archivedOne": "#{id} 보관됨",
+      "fields": {
+        "stage": "단계",
+        "subtasks": "하위 작업",
+        "updated": "마지막 변경",
+        "agent": "에이전트"
+      },
+      "name": "보드"
+    },
+    "task": {
+      "where": "이 작업의 현재 위치",
+      "previousKey": "이전 작업 ([)",
+      "nextKey": "다음 작업 (])",
+      "tryAgain": "다시 시도",
+      "isArchived": "이 작업은 보관되었습니다.",
+      "mayNot": "{title}: 이 작업을 할 권한이 없습니다. {detail}"
+    },
+    "landing": {
+      "checks": {
+        "each": "각 검사"
+      },
+      "head": "커밋",
+      "failed": {
+        "title": "작업이 반영되지 않았습니다",
+        "noReason": "코드 저장소 서비스가 이유를 알려 주지 않았습니다.",
+        "sendBack": "{column}(으)로 돌려보내기",
+        "tryAgain": "다시 시도",
+        "discard": "작업물 버리기",
+        "note": "작업이 반영되지 않았습니다: {reason}",
+        "notSentBack": "작업을 돌려보내지 못했습니다"
+      },
+      "number": "번호",
+      "base": "대상",
+      "opensAt": "{column}에서 열림"
+    },
+    "needs": {
+      "answer": "내 답변을 기다림",
+      "byHand": "{column}에서 에이전트를 시작하세요",
+      "approve": "내 승인을 기다림",
+      "gate": "내가 옮기기를 기다림"
+    },
+    "runs": {
+      "title": "에이전트",
+      "showEvents": "세션 보기",
+      "backToTask": "작업으로 돌아가기",
+      "earlier": "{count, plural, other {이전 #개 표시}}"
+    },
+    "history": {
+      "made": "작업이 생성되었습니다",
+      "madeByYou": "내가 작업을 만들었습니다",
+      "agentStarted": "{agent} 시작됨",
+      "agentEnded": "{agent} 종료됨",
+      "agentStopped": "{agent} 중지됨",
+      "agentFailed": "{agent} 실패"
+    },
+    "changes": {
+      "none": {
+        "nothing": "아직 변경 사항이 없습니다.",
+        "landed": "작업이 반영되었습니다. 변경 사항은 기본 브랜치에 있습니다.",
+        "gone": "이 작업의 브랜치가 더 이상 없어 변경 사항을 표시할 수 없습니다.",
+        "noRepository": "이 작업의 프로젝트에 저장소가 지정되지 않아 표시할 변경 사항이 없습니다.",
+        "unpushed": "에이전트가 아직 작업물을 푸시하지 않았습니다. 푸시하면 변경 사항이 여기에 표시됩니다."
+      },
+      "filesChanged": "변경된 파일",
+      "fileCount": "{count, plural, other {파일 #개 변경됨}}",
+      "commentShort": "줄 번호를 클릭하면 댓글을 달 수 있습니다.",
+      "whatMustChange": "무엇을 바꿔야 하나요?",
+      "notSent": "{count, plural, other {보내지 않은 댓글 #개}}",
+      "discard": "버리기",
+      "sendBackTo": "{column}(으)로 돌려보내기",
+      "roundComments": "{from}, {count, plural, other {댓글 #개}}",
+      "pull": "{merge, select, yes {풀 리퀘스트 #{number}을(를) 병합할 수 있습니다.} no {풀 리퀘스트 #{number}에 충돌이 있습니다.} merged {풀 리퀘스트 #{number}이(가) 병합되었습니다.} closed {풀 리퀘스트 #{number}이(가) 닫혔습니다.} other {풀 리퀘스트 #{number}이(가) 열려 있습니다.}}",
+      "pullChecks": "검사: {checks}."
+    },
+    "card": {
+      "subtasksDone": "{count, plural, other {하위 작업 #개}} 중 {done}개 완료",
+      "stageOf": "{total}단계 중 {at}단계: {stage}",
+      "stages": "단계",
+      "newTask": "새 작업",
+      "newTaskIn": "{column}에 새 작업",
+      "ownerYou": "나",
+      "ownerOther": "다른 사람",
+      "made": "{date} 생성"
+    },
+    "newTask": {
+      "create": "⌘/Ctrl+Enter",
+      "createTask": "작업 만들기",
+      "stage": "단계",
+      "stageStart": "워크플로가 시작되는 곳",
+      "addFiles": "파일 추가",
+      "removeFile": "{name} 빼기",
+      "filesNotAdded": "{count, plural, other {파일 #개}}를 #{id}에 추가하지 못했습니다"
+    },
+    "notes": {
+      "write": "메모 작성"
+    },
+    "subtasks": {
+      "done": "{count}개 중 {done}개 완료"
+    },
+    "line": {
+      "plans": "작업 계획 중",
+      "builds": "구축 중",
+      "reviews": "검토 중",
+      "helps": "돕는 중",
+      "lands": "작업 반영 중",
+      "works": "{agent} 작업 중",
+      "failed": "{agent} 실패",
+      "stopped": "{agent} 중지됨",
+      "waitsForOwner": "{agent}이(가) 소유자를 기다립니다",
+      "waitsForPlace": "빈자리를 기다림",
+      "held": "보류됨: {reason}"
+    },
+    "request": {
+      "waitsForOwner": "{agent}이(가) 소유자를 기다립니다",
+      "waitsForOwnerDetail": "세션의 소유자만 답할 수 있습니다.",
+      "waitsForYou": "{agent}이(가) 내 답변을 기다립니다",
+      "openSession": "세션 열기",
+      "wantsToRun": "{agent}이(가) 명령을 실행하려고 합니다",
+      "asksPermission": "{agent}이(가) 허락을 구합니다",
+      "asks": "{agent}이(가) 질문했습니다",
+      "wantsAccess": "{agent}이(가) 네트워크 접근을 요청합니다",
+      "openLink": "링크 열기",
+      "moveTo": "{column}(으)로 이동",
+      "seeChanges": "변경 사항 보기",
+      "approve": {
+        "title": "이 작업은 내 승인을 기다립니다",
+        "detail": "변경 사항을 확인한 뒤 작업을 승인하거나 돌려보내세요."
+      },
+      "gate": {
+        "title": "이 작업은 내가 옮기기를 기다립니다",
+        "detail": "{column}에서 옮기는 에이전트가 없습니다. 다음 단계는 직접 진행해야 합니다."
+      },
+      "byHand": {
+        "title": "이 작업은 내가 에이전트를 시작하기를 기다립니다",
+        "detail": "{column}의 에이전트는 직접 시작합니다."
+      },
+      "held": {
+        "title": "이 작업은 보류 중입니다"
+      }
+    },
+    "details": {
+      "title": "세부 정보",
+      "workflow": "워크플로",
+      "subtaskOf": "상위 작업"
     }
   }
 }

@@ -346,6 +346,16 @@
     },
     "codeEditor": {
       "loading": "Chargement de l’éditeur…"
+    },
+    "stateSign": {
+      "need": "Vous attend",
+      "run": "Au travail",
+      "fail": "Échec",
+      "done": "Terminé",
+      "wait": "En attente"
+    },
+    "stageProgress": {
+      "passed": "Passée"
     }
   },
   "shell": {
@@ -1042,7 +1052,6 @@
         "noProject": "Aucun projet pour l’instant",
         "view": {
           "board": "Tableau",
-          "list": "Liste",
           "projects": "Projets",
           "workflows": "Workflows",
           "schedules": "Planifications",
@@ -6558,13 +6567,21 @@
         "agentNote": "Son agent {agent} l’accompagne, utilisé dès que Agents est au moins en Lecture.",
         "names": {
           "agents": "Agents",
-          "skills": "Compétences"
+          "skills": "Compétences",
+          "agent_session_logins": "Connexions personnelles"
         },
         "columns": {
           "feature": "Fonctionnalité",
           "access": "Accès",
+          "who": "Qui y a accès",
           "key": "Clé",
           "offeredHere": "Proposée ici"
+        },
+        "who": {
+          "admin": "Administrateurs de l’espace de travail",
+          "member": "Membres",
+          "viewer": "Lecteurs",
+          "external_viewer": "Lecteurs externes"
         },
         "search": {
           "notOffered": "non proposée",
@@ -6573,8 +6590,8 @@
         "choices": {
           "offer": {
             "everyone": {
-              "label": "Tout le monde",
-              "hint": "Proposée par l’espace de travail : tout le monde y a accès, nouveaux venus compris."
+              "label": "Proposée",
+              "hint": "Proposée par l’espace de travail : à chaque personne dont le niveau la comprend, nouveaux venus compris."
             },
             "nobody": {
               "label": "Personne",
@@ -10782,6 +10799,26 @@
           "ltr": {
             "label": "De gauche à droite",
             "use": "Un chiffre avec son unité, un rapport, une plage, une version, un identifiant, un chemin ou une URL dans un texte qui peut se lire de droite à gauche : il se lit de même dans toutes les langues. ltrText pour une chaîne."
+          },
+          "skeleton": {
+            "label": "Squelette",
+            "use": "Une page ou un volet qui se charge, dessiné dans la forme de ce qui arrive, pour que rien ne saute. SkeletonGroup dit une seule fois à un lecteur d’écran que cela charge. Il ne bouge pas quand les animations sont réduites."
+          },
+          "state-sign": {
+            "label": "Signe d’état",
+            "use": "L’état d’une tâche, d’un agent ou d’un contrôle : vous attend, au travail, échec, terminé, en attente. Les seules formes rondes de la plateforme. L’ambre est réservé à ce qui attend le lecteur."
+          },
+          "stage-progress": {
+            "label": "Avancement des étapes",
+            "use": "Où en est une tâche : StageSegments sur une carte, StageLine avec le nom de chaque étape en haut de la tâche."
+          },
+          "request-card": {
+            "label": "Carte de demande",
+            "use": "Ce qui attend une personne : ce qui est demandé, pourquoi, la commande exacte, puis les réponses. tone fail : un travail arrêté, avec la suite possible. tone wait : cela attend une autre personne."
+          },
+          "side-sheet": {
+            "label": "Volet latéral",
+            "use": "Un détail à côté de la page : il prend sa propre largeur et ne couvre rien ; sur un téléphone, il prend l’écran. Ce n’est pas une fenêtre modale : la page reste utilisable."
           }
         },
         "demo": {
@@ -10830,7 +10867,11 @@
             "ltr": "isolé",
             "ltrBare": "non isolé",
             "side": "côté",
-            "onIcon": "sur une icône"
+            "onIcon": "sur une icône",
+            "skeleton": "squelette",
+            "signs": "signes",
+            "segments": "segments",
+            "stages": "étapes"
           },
           "primary": "Principal",
           "secondary": "Secondaire",
@@ -10914,7 +10955,30 @@
           "toastDownloading": "Téléchargement de reports.zip",
           "withAction": "Avec une action",
           "sideRight": "droite",
-          "dialogRight": "Boîte de dialogue · droite"
+          "dialogRight": "Boîte de dialogue · droite",
+          "stages": {
+            "at": "Une étape sur six",
+            "label": "Étapes",
+            "plan": "Plan",
+            "build": "Construction",
+            "review": "Revue",
+            "done": "Terminé"
+          },
+          "request": {
+            "title": "Construction veut exécuter une commande",
+            "reason": "Pousser le correctif, pour que la revue puisse commencer.",
+            "allow": "Autoriser une fois",
+            "reject": "Refuser",
+            "failTitle": "Le travail n’a pas été intégré",
+            "failReason": "Une autre tâche a modifié les mêmes lignes.",
+            "again": "Réessayer",
+            "waitTitle": "Construction attend son propriétaire",
+            "waitReason": "Seule la personne à qui appartient la session peut répondre."
+          },
+          "sheet": {
+            "page": "La page reste utilisable.",
+            "title": "Un détail à côté de la page"
+          }
         }
       },
       "language": {
@@ -11278,7 +11342,7 @@
       "offerItem": "Offrir {label}",
       "aria": "Offre de l’espace de travail",
       "title": "Ce qu’offre cet espace de travail",
-      "intro": "Toute personne de {who} accède à ce qui est activé ici ; son niveau (Lecteur, Membre, Administrateur de l’espace de travail) décide de ce qu’elle peut en faire. C’est aussi le plafond de l’espace de travail : rien de ce qui est donné ici ne va au-delà. Un module ajouté à la plateforme n’est offert nulle part tant qu’il n’est pas activé ici.",
+      "intro": "Ce qui est activé ici est proposé dans {who}. Le niveau de chaque personne (Lecteur, Membre, Administrateur de l’espace de travail) décide des fonctionnalités qu’elle obtient et de ce qu’elle peut faire du reste. C’est aussi le plafond de l’espace de travail : rien de ce qui est donné ici ne va au-delà. Un module ajouté à la plateforme n’est offert nulle part tant qu’il n’est pas activé ici.",
       "readOnly": "Lecture seule : IAM ne vous permet pas de modifier {name}.",
       "noPolicy": "Cet espace de travail n’a pas encore de permission d’accès.",
       "features": {
@@ -11978,7 +12042,7 @@
         "title": "Détenue par",
         "description": "Qui la détient, à chaque niveau que vous pouvez lister.",
         "region": "Qui la détient",
-        "bound": "Tous les membres de {name} ont accès à ce qui est proposé ici : c’est l’offre de l’espace de travail, modifiée dans ses paramètres (Fonctionnalités, Fichiers, Agents, Applications, Workflows, Modèles, Recherche, Graphes, Cartes, Ontologies). Lecture seule.",
+        "bound": "Voici ce que propose {name}. Le niveau de chaque personne décide des fonctionnalités qu’elle obtient. L’offre se modifie dans les paramètres de l’espace de travail (Fonctionnalités, Fichiers, Agents, Applications, Workflows, Modèles, Recherche, Graphes, Cartes, Ontologies). Lecture seule.",
         "none": "Attachée nulle part que vous puissiez lister.",
         "columns": {
           "scopeHint": "Où elle s’applique"
@@ -13197,6 +13261,7 @@
       "mayNotMove": "Vous ne pouvez pas déplacer #{id}",
       "notMoved": "#{id} n’a pas été déplacée",
       "approvesStage": "Un déplacement vers {label} approuve une étape : vous ne pouvez pas l’approuver.",
+      "landsTask": "Un déplacement vers {label} intègre la tâche : vous n’avez pas le droit de fusionner dans son dépôt. Un administrateur peut vous le donner.",
       "notTaken": "Cette colonne ne l’accepte pas",
       "notArchived": "#{id} n’a pas été archivée",
       "notFinal": "#{id} n’est pas dans une colonne finale",
@@ -13204,16 +13269,13 @@
       "mayNotArchive": "Vous ne pouvez pas archiver #{id}",
       "allProjects": "Tous les projets",
       "title": "Travail",
-      "filters": "Filtres du tableau",
-      "search": "Rechercher des tâches (/)",
+      "search": "Rechercher des tâches",
       "project": "Projet",
       "mine": "Les miennes",
       "needsYou": "En attente de vous",
       "needsYouKey": "En attente de vous (f)",
       "hideDone": "Masquer les terminées",
-      "hideDoneKey": "Masquer les terminées (d)",
       "archived": "Archivées",
-      "viewKey": "Vue (v)",
       "newTask": "Nouvelle tâche",
       "newTaskKey": "Nouvelle tâche (n)",
       "loading": "Chargement du tableau…",
@@ -13244,7 +13306,20 @@
         "toggleDone": "Masquer ou afficher les terminées",
         "nextView": "Vue suivante",
         "close": "Fermer le panneau, ou effacer"
-      }
+      },
+      "needYou": "{count, plural, one {# vous attend} other {# vous attendent}}",
+      "notRead": "Le tableau n’a pas été lu.",
+      "clearFilters": "Effacer les filtres",
+      "allTasks": "Toutes les tâches",
+      "ownOrder": "Pour placer une tâche à la main, réinitialisez le tri de la vue",
+      "archivedOne": "#{id} archivée",
+      "fields": {
+        "stage": "Étape",
+        "subtasks": "Sous-tâches",
+        "updated": "Dernier changement",
+        "agent": "Agent"
+      },
+      "name": "Tableau"
     },
     "projects": {
       "errors": {
@@ -13270,7 +13345,8 @@
       "made": "Projet créé",
       "renamed": "Projet renommé",
       "renameTitle": "Renommer le projet",
-      "make": "Créer le projet"
+      "make": "Créer le projet",
+      "unprotectedRetry": "La plateforme réessaie toutes les quelques minutes."
     },
     "workflows": {
       "next": "Workflow suivant",
@@ -13639,23 +13715,25 @@
       "approveTo": "Approuver, vers {column}",
       "notApproved": "L’étape n’a pas été approuvée",
       "notDeleted": "La tâche n’a pas été supprimée",
-      "fullSize": "Pleine taille",
       "openFull": "Ouvrir en pleine taille",
       "closeKey": "Fermer le panneau (Échap)",
       "editTitle": "Modifier le titre",
-      "archived": "Archivée",
       "actions": "Actions sur la tâche",
-      "approve": "Approuver",
-      "approveMenu": "Approuver…",
       "unarchive": "Désarchiver",
       "notUnarchived": "La tâche n’a pas été remise",
       "notArchived": "La tâche n’a pas été archivée",
       "archiveTitle": "Archiver #{id} ?",
+      "checkingArchive": "Vérification du bac à sable…",
       "delete": "Supprimer la tâche",
       "deleteTitle": "Supprimer #{id} ?",
-      "deleteDetail": "La tâche, ses notes, ses fichiers et son historique disparaissent définitivement. Ses sessions d’agents restent.",
-      "deleteAll": "La tâche, ses notes, ses fichiers et son historique disparaissent définitivement.",
-      "taskNumber": "Tâche #{id}"
+      "deleteDetail": "La tâche, ses notes, ses fichiers et son historique disparaissent définitivement. Ses sessions d’agents sont fermées, et leurs bacs à sable sont supprimés.",
+      "taskNumber": "Tâche #{id}",
+      "where": "Où en est cette tâche",
+      "previousKey": "Tâche précédente ([)",
+      "nextKey": "Tâche suivante (])",
+      "tryAgain": "Réessayer",
+      "isArchived": "Cette tâche est archivée.",
+      "mayNot": "{title} : vous n’en avez pas le droit. {detail}"
     },
     "panel": {
       "kinds": {
@@ -13890,7 +13968,8 @@
         "pendingCount": "{count} en cours",
         "passingCount": "{count, plural, one {# réussie} other {# réussies}}",
         "skippedCount": "{count, plural, one {# ignorée} other {# ignorées}}",
-        "title": "Vérifications"
+        "title": "Vérifications",
+        "each": "Chaque contrôle"
       },
       "discard": {
         "title": "Abandonner le travail de cette tâche ?",
@@ -13903,7 +13982,7 @@
       "nothingToLand": "Rien à intégrer : le projet n’indiquait aucun dépôt quand cette tâche s’est terminée. Le travail est seulement dans le bac à sable et les fichiers de la tâche.",
       "notOpened": "Elle ne s’est pas ouverte : {reason}",
       "branch": "Branche",
-      "head": "Dernier commit",
+      "head": "Commit",
       "merge": "Fusion",
       "readFrom": "Lu sur la forge",
       "starting": "Démarrage",
@@ -13922,12 +14001,52 @@
         "discard": "Son travail n’a pas été abandonné",
         "openAgain": "La pull request ne s’est pas ouverte"
       },
-      "into": "<code>{head}</code> vers <code>{base}</code>",
-      "asCommit": "sous <code>{commit}</code>"
+      "asCommit": "sous <code>{commit}</code>",
+      "failed": {
+        "title": "Le travail n’a pas été intégré",
+        "noReason": "La forge n’a donné aucune raison.",
+        "sendBack": "Renvoyer à {column}",
+        "tryAgain": "Réessayer",
+        "discard": "Abandonner le travail",
+        "note": "Le travail n’a pas été intégré : {reason}",
+        "notSentBack": "La tâche n’a pas été renvoyée"
+      },
+      "number": "Numéro",
+      "base": "Vers",
+      "opensAt": "S’ouvre à {column}"
+    },
+    "kept": {
+      "only_copy": "Le bac à sable de cette tâche est conservé : il n’a pas de copie d’un dépôt, donc son travail n’est nulle part ailleurs. Il part quand la tâche est archivée ou supprimée.",
+      "nothingToLand": "Le bac à sable part quand la tâche est archivée ou supprimée.",
+      "unpushed": "Le bac à sable de cette tâche est conservé : il contient du travail qui n’est pas sur la forge. Il part quand la tâche est archivée ou supprimée.",
+      "unread": "Le bac à sable de cette tâche est conservé : impossible de vérifier s’il contient du travail qui n’est pas sur la forge. La vérification sera refaite.",
+      "landing": "Le bac à sable de cette tâche est conservé jusqu’à la fin de son intégration.",
+      "failed": "Le bac à sable de cette tâche est conservé : son intégration a échoué. Il part quand le travail est intégré ou abandonné, ou quand la tâche est archivée ou supprimée.",
+      "conflict": "Le bac à sable de cette tâche est conservé : son intégration est en conflit. Il part quand le travail est intégré ou abandonné, ou quand la tâche est archivée ou supprimée.",
+      "not_landed": "Le bac à sable de cette tâche est conservé : son travail n’est pas intégré. Il part quand le travail est intégré ou abandonné, ou quand la tâche est archivée ou supprimée.",
+      "in_work": "Le bac à sable de cette tâche est conservé : la tâche n’est pas terminée. Il part quand le travail est intégré ou abandonné, ou quand la tâche est archivée ou supprimée.",
+      "other": "Le bac à sable de cette tâche est conservé jusqu’à ce que le sort de son travail soit réglé.",
+      "left": "La personne dont l’agent y travaillait n’a plus de rôle dans cet espace de travail. L’agent est arrêté, et ses clés et ses connexions sont retirées.",
+      "leftTitle": "Le travail de cette tâche attend un administrateur",
+      "adminCan": "Un administrateur de l’espace de travail peut reprendre le travail.",
+      "takeOver": "Reprendre le travail",
+      "taking": "La reprise du travail est en cours…",
+      "refused": "Le travail n’a pas été repris : {reason}",
+      "confirm": {
+        "title": "Reprendre le travail de #{id} ?",
+        "detail": "Le travail du bac à sable est enregistré à votre nom : sur la branche de la tâche, ou dans les fichiers de la tâche s’il ne peut pas aller sur la branche. La tâche devient la vôtre. L’ancien bac à sable part quand tout son travail est enregistré.\nVous n’obtenez ni la conversation ni les connexions de la personne qui est partie."
+      },
+      "took": "Vous avez repris le travail",
+      "takingLong": "La reprise du travail est encore en cours. Cette page indique quand elle se termine.",
+      "onBranch": "Il est sur la branche {branch}. La prochaine exécution part de là.",
+      "inFile": "Il est dans les fichiers de la tâche : {file}.",
+      "allThere": "La forge a déjà tout son dernier commit : il n’y avait rien à enregistrer.",
+      "stays": "Seul l’ancien bac à sable contient encore : {rest}. Ce bac à sable est conservé."
     },
     "onlyCopy": {
       "checking": "Vérification : la seule copie de son travail part-elle aussi…",
       "own": "Rien de cette tâche n’a été intégré, car le projet n’indiquait aucun dépôt. La seule copie de son travail, dans son bac à sable et ses fichiers, part aussi.",
+      "unpushed": "Un bac à sable de cette tâche contient du travail qui n’est pas sur la forge : des commits non poussés ou des fichiers non validés. Ce travail part aussi. Vous ne pourrez pas le récupérer.",
       "subtasks": "{count, plural, one {La seule copie du travail de # sous-tâche part aussi.} other {La seule copie du travail de # sous-tâches part aussi.}}",
       "unread": "Impossible de vérifier si la seule copie de son travail part aussi. Regardez d’abord la tâche."
     },
@@ -13942,10 +14061,10 @@
       "notMoved": "#{id} n’a pas été déplacée"
     },
     "needs": {
-      "answer": "Son agent attend votre réponse.",
-      "byHand": "Démarrez son agent dans {column}.",
-      "approve": "Approuvez-la dans {column}.",
-      "gate": "Vous attend dans {column}."
+      "answer": "Attend votre réponse",
+      "byHand": "Démarrez son agent dans {column}",
+      "approve": "Attend votre approbation",
+      "gate": "Attend que vous la déplaciez"
     },
     "runs": {
       "mark": {
@@ -13966,19 +14085,15 @@
         "stopped": "Arrêté",
         "exited": "Terminé"
       },
-      "last": "Dernière exécution : {status}",
-      "live": "{count, plural, one {# agent en cours} other {# agents en cours}}",
       "notStopped": "L’exécution n’a pas été arrêtée",
       "stillLive": "Elle est toujours active.",
       "stoppedNow": "L’exécution a été arrêtée",
       "notStarted": "L’agent n’a pas démarré",
-      "title": "Exécutions",
+      "title": "Agents",
       "start": "Démarrer {agent}",
       "none": "Aucun agent n’a encore travaillé sur cette tâche.",
-      "runsIn": "Exécutions dans {column}",
       "noSession": "Pas encore de session d’agent",
-      "hideEvents": "Masquer ses événements",
-      "showEvents": "Afficher ses événements",
+      "showEvents": "Voir sa session",
       "openSession": "Ouvrir la session",
       "stop": "Arrêter",
       "stopTitle": "Arrêter cette exécution ?",
@@ -13987,7 +14102,9 @@
       "ahead": "{count, plural, one {# agent passe avant lui.} other {# agents passent avant lui.}} Il démarre automatiquement.",
       "waitEnded": "L’agent n’attend plus",
       "endWaitTitle": "Arrêter cette attente ?",
-      "endWaitDetail": "{agent} ne démarrera plus automatiquement."
+      "endWaitDetail": "{agent} ne démarrera plus automatiquement.",
+      "backToTask": "Retour à la tâche",
+      "earlier": "{count, plural, one {Afficher # plus ancien} other {Afficher # plus anciens}}"
     },
     "author": {
       "agent": "Agent",
@@ -14029,9 +14146,14 @@
       "landingOn": "intégration activée",
       "landingOff": "intégration désactivée",
       "title": "Historique",
-      "none": "Les déplacements, modifications et archivages s’affichent ici, avec leur auteur.",
       "earlier": "{count, plural, one {Afficher # plus ancien} other {Afficher # plus anciens}}",
-      "line": "<who>{author}</who> : {what}"
+      "line": "<who>{author}</who> : {what}",
+      "made": "La tâche a été créée",
+      "madeByYou": "Vous avez créé la tâche",
+      "agentStarted": "{agent} a démarré",
+      "agentEnded": "{agent} a terminé",
+      "agentStopped": "{agent} a été arrêté",
+      "agentFailed": "{agent} a échoué"
     },
     "changes": {
       "renamedOld": "(ancien)",
@@ -14081,11 +14203,8 @@
       "removeDraft": "Supprimer le brouillon sur {place}",
       "roundNote": "La note du tour (Markdown)",
       "roundNotePlaceholder": "Ce que l’agent doit changer (Markdown)",
-      "sendBack": "Renvoyer avec les commentaires",
       "discardDrafts": "Abandonner les brouillons",
-      "goesBackTo": "La tâche retourne à {column} avec cette note et ses commentaires.",
       "cannotSendBack": "La tâche ne peut pas être renvoyée depuis {column} : ces brouillons restent dans ce navigateur.",
-      "discardThem": "Les abandonner",
       "rounds": "Tours de revue",
       "noRound": "Aucun tour pour l’instant : personne n’a renvoyé la tâche.",
       "loadingRounds": "Lecture des tours…",
@@ -14093,13 +14212,26 @@
       "sentBackFrom": "Renvoyée depuis {column} par {author}",
       "lineComments": "Commentaires de ligne",
       "onCommit": "sur {commit}",
-      "title": "Modifications",
       "moved": "La branche est passée à <code>{commit}</code> depuis la lecture de ce diff.",
-      "at": "à <code>{commit}</code>",
-      "sinceRound": "depuis le tour {number}",
-      "against": "par rapport à <code>{base}</code>",
       "commentHint": "Cliquez sur un numéro de ligne pour la commenter ; Maj+clic sur un autre numéro du même côté pour une plage.",
-      "newSideOnly": "Depuis un tour, les commentaires vont seulement du côté nouveau."
+      "newSideOnly": "Depuis un tour, les commentaires vont seulement du côté nouveau.",
+      "none": {
+        "nothing": "Il n’y a pas encore de changement.",
+        "landed": "Le travail est intégré : ses modifications sont sur la branche principale.",
+        "gone": "La branche de cette tâche n’existe plus : ses modifications ne peuvent pas s’afficher.",
+        "noRepository": "Le projet de cette tâche ne nomme aucun dépôt : il n’y a pas de changement à afficher.",
+        "unpushed": "L’agent n’a pas encore poussé son travail. Les modifications s’afficheront ici ensuite."
+      },
+      "filesChanged": "Fichiers modifiés",
+      "fileCount": "{count, plural, one {# fichier modifié} other {# fichiers modifiés}}",
+      "commentShort": "Cliquez sur un numéro de ligne pour la commenter.",
+      "whatMustChange": "Que faut-il changer ?",
+      "notSent": "{count, plural, one {# commentaire non envoyé} other {# commentaires non envoyés}}",
+      "discard": "Abandonner",
+      "sendBackTo": "Renvoyer à {column}",
+      "roundComments": "{from}, {count, plural, one {# commentaire} other {# commentaires}}",
+      "pull": "{merge, select, yes {La pull request #{number} peut fusionner.} no {La pull request #{number} a des conflits.} merged {La pull request #{number} est fusionnée.} closed {La pull request #{number} est fermée.} other {La pull request #{number} est ouverte.}}",
+      "pullChecks": "Contrôles : {checks}."
     },
     "errors": {
       "notFound": "Introuvable",
@@ -14113,34 +14245,47 @@
       "offline": "Travail est injoignable. Vérifiez votre connexion."
     },
     "card": {
-      "held": "En attente",
       "after": "Après {tasks}",
       "landsAfter": "Intégrée après {tasks}",
       "comesAfter": "Vient après {tasks}",
       "showSubtasks": "{count, plural, one {Afficher la sous-tâche de #{id}} other {Afficher les # sous-tâches de #{id}}}",
       "hideSubtasks": "Masquer les sous-tâches de #{id}",
-      "noTask": "Aucune tâche",
       "draggable": "tâche déplaçable",
       "tasks": "Tâches",
       "columnTasks": "{column}, {count, plural, one {# tâche} other {# tâches}}",
       "showMore": "En afficher {count} de plus sur {more}",
       "task": "tâche",
-      "subtasks": "{count, plural, one {# sous-tâche} other {# sous-tâches}}"
+      "subtasks": "{count, plural, one {# sous-tâche} other {# sous-tâches}}",
+      "subtasksDone": "{done} sur {count, plural, one {# sous-tâche terminée} other {# sous-tâches terminées}}",
+      "stageOf": "Étape {at} sur {total} : {stage}",
+      "stages": "Étapes",
+      "newTask": "Nouvelle tâche",
+      "newTaskIn": "Nouvelle tâche dans {column}",
+      "ownerYou": "Vous",
+      "ownerOther": "Une autre personne",
+      "made": "Créée {date}"
     },
     "move": {
       "mayNot": "Vous ne pouvez pas déplacer cette tâche.",
       "approves": "Ce déplacement approuve une étape : vous ne pouvez pas l’approuver.",
+      "lands": "Ce déplacement intègre la tâche : vous n’avez pas le droit de fusionner dans son dépôt. Un administrateur peut vous le donner.",
       "title": "Déplacer #{id} vers…",
       "here": "Ici"
     },
     "newTask": {
       "title": "Nouvelle tâche",
-      "create": "⌘/Ctrl+Entrée pour créer",
+      "create": "⌘/Ctrl+Entrée",
       "mayNot": "Vous ne pouvez créer de tâche dans aucun projet de cet espace de travail.",
       "project": "Projet",
       "titlePlaceholder": "Ce qu’il faut faire",
       "markdown": "Markdown.",
-      "descriptionPlaceholder": "De quoi il s’agit, ce que « terminé » veut dire"
+      "descriptionPlaceholder": "De quoi il s’agit, ce que « terminé » veut dire",
+      "createTask": "Créer la tâche",
+      "stage": "Étape",
+      "stageStart": "Là où commence son workflow",
+      "addFiles": "Ajouter des fichiers",
+      "removeFile": "Retirer {name}",
+      "filesNotAdded": "{count, plural, one {# fichier n’a pas été ajouté} other {# fichiers n’ont pas été ajoutés}} à #{id}"
     },
     "drag": {
       "task": "la tâche #{id}",
@@ -14180,11 +14325,13 @@
       "none": "Aucune note pour l’instant.",
       "new": "Nouvelle note (Markdown)",
       "placeholder": "Ajouter une note (Markdown, Ctrl+Entrée l’ajoute)",
-      "add": "Ajouter la note"
+      "add": "Ajouter la note",
+      "write": "Écrire une note"
     },
     "subtasks": {
       "title": "Sous-tâches",
-      "notOnBoard": "Pas sur le tableau"
+      "notOnBoard": "Pas sur le tableau",
+      "done": "{done} sur {count} terminées"
     },
     "stale": {
       "keepMine": "Garder la mienne",
@@ -14210,6 +14357,52 @@
       "atMost": "Un commentaire a au plus {max} caractères.",
       "add": "Ajouter le commentaire",
       "removeDraft": "Supprimer le brouillon sur {place}"
+    },
+    "line": {
+      "plans": "Prépare le travail",
+      "builds": "Construit",
+      "reviews": "Relit",
+      "helps": "Aide",
+      "lands": "Intègre le travail",
+      "works": "{agent} travaille",
+      "failed": "{agent} a échoué",
+      "stopped": "{agent} a été arrêté",
+      "waitsForOwner": "{agent} attend son propriétaire",
+      "waitsForPlace": "Attend une place libre",
+      "held": "En attente : {reason}"
+    },
+    "request": {
+      "waitsForOwner": "{agent} attend son propriétaire",
+      "waitsForOwnerDetail": "Seule la personne à qui appartient la session peut répondre.",
+      "waitsForYou": "{agent} attend votre réponse",
+      "openSession": "Ouvrir la session",
+      "wantsToRun": "{agent} veut exécuter une commande",
+      "asksPermission": "{agent} demande votre autorisation",
+      "asks": "{agent} a une question",
+      "wantsAccess": "{agent} demande un accès réseau",
+      "openLink": "Ouvrir le lien",
+      "moveTo": "Déplacer vers {column}",
+      "seeChanges": "Voir les modifications",
+      "approve": {
+        "title": "Cette tâche attend votre approbation",
+        "detail": "Regardez les modifications, puis approuvez le travail ou renvoyez-le."
+      },
+      "gate": {
+        "title": "Cette tâche attend que vous la déplaciez",
+        "detail": "Aucun agent ne la sort de {column} : la suite vous revient."
+      },
+      "byHand": {
+        "title": "Cette tâche attend que vous démarriez son agent",
+        "detail": "Les agents de {column} se démarrent à la main."
+      },
+      "held": {
+        "title": "Cette tâche est en attente"
+      }
+    },
+    "details": {
+      "title": "Détails",
+      "workflow": "Workflow",
+      "subtaskOf": "Sous-tâche de"
     }
   }
 }

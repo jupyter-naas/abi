@@ -94,6 +94,10 @@ COMPARE_MAX_FILES = 300
 # How often get_proposal reads again while GitHub computes ``mergeable``.
 MERGEABLE_READS = 3
 MERGEABLE_PAUSE_SECONDS = 1.0
+_NO_USERS = (
+    "The GitHub adapter has one login (the app or the token) and no user accounts: "
+    "it cannot act as a user"
+)
 # Just after a push, GitHub can answer a merge with 405 "Base branch was
 # modified. Review and try the merge again." or "Pull Request is not
 # mergeable" while it still shows the head from before the push: nothing
@@ -237,6 +241,83 @@ class _Response:
         self.headers = headers
 
 
+# The other settings of a protection that its PUT takes, each on or off.
+_FLAGS = (
+    "required_linear_history",
+    "required_conversation_resolution",
+    "lock_branch",
+    "block_creations",
+    "allow_fork_syncing",
+)
+# Those that open the branch to who may write in the repository: never kept for
+# the service only.
+_OPENINGS = ("allow_force_pushes", "allow_deletions")
+
+
+def _enabled(setting: Any) -> bool:
+    return isinstance(setting, dict) and bool(setting.get("enabled"))
+
+
+def _status_checks(checks: Any) -> dict | None:
+    """The checks of a protection as its PUT takes them; None: none required."""
+    if not isinstance(checks, dict):
+        return None
+    strict = bool(checks.get("strict"))
+    if pinned := [c for c in checks.get("checks") or [] if isinstance(c, dict)]:
+        # Each with the App that must give it (-1: any App may).
+        return {
+            "strict": strict,
+            "checks": [
+                {
+                    "context": str(c.get("context")),
+                    "app_id": -1 if c.get("app_id") is None else c["app_id"],
+                }
+                for c in pinned
+            ],
+        }
+    names = [str(c) for c in checks.get("contexts") or []]
+    # Strict with no check still asks for a branch that is up to date.
+    return {"strict": strict, "contexts": names} if names or strict else None
+
+
+def _names(found: Any, key: str) -> list[str]:
+    return [str(f[key]) for f in found or [] if isinstance(f, dict) and f.get(key)]
+
+
+def _restrictions(found: Any) -> dict[str, list[str]] | None:
+    """Who may push to a branch, as a protection's PUT takes it; None: anyone."""
+    if not isinstance(found, dict):
+        return None
+    return {
+        "users": _names(found.get("users"), "login"),
+        "teams": _names(found.get("teams"), "slug"),
+        "apps": _names(found.get("apps"), "slug"),
+    }
+
+
+def _reviews(reviews: Any) -> dict | None:
+    """The reviews of a protection as its PUT takes them; None: none required.
+    What a GET gives beside them (URLs) is no field of the PUT. No approval
+    required is still a pull request required."""
+    if not isinstance(reviews, dict):
+        return None
+    count = int(reviews.get("required_approving_review_count") or 0)
+    kept: dict[str, Any] = {"required_approving_review_count": count}
+    kept |= {
+        key: reviews[key]
+        for key in (
+            "dismiss_stale_reviews",
+            "require_code_owner_reviews",
+            "require_last_push_approval",
+        )
+        if reviews.get(key)
+    }
+    for key in ("dismissal_restrictions", "bypass_pull_request_allowances"):
+        if (names := _restrictions(reviews.get(key))) is not None:
+            kept[key] = names
+    return kept
+
+
 class GitHubAdapter(ISourceControlAdapter):
     """Secondary adapter for GitHub over its REST API (one bot).
 
@@ -294,6 +375,7 @@ class GitHubAdapter(ISourceControlAdapter):
         # owner (lowercase) -> installation id
         self._installations: dict[str, str] = {}
         self._login: str | None = None
+        self._slug: str | None = None
         # Masked in every message; each request also masks its own bearer.
         self._masked: tuple[str, ...] = tuple(
             _secret_strings(private_key) + _secret_strings(token)
@@ -1214,7 +1296,10 @@ class GitHubAdapter(ISourceControlAdapter):
         source_branch: str,
         target_branch: str,
         reviewers: list[str] | None = None,
+        as_user: str | None = None,
     ) -> Proposal:
+        if as_user is not None:
+            raise NotImplementedError(_NO_USERS)
         owner, _ = self._split(repo_id)
         try:
             pull = self._on(
@@ -1469,30 +1554,72 @@ class GitHubAdapter(ISourceControlAdapter):
         *,
         repo_id: str,
         branch: str,
-        required_approvals: int,
-        required_checks: list[str],
+        required_approvals: int | None = None,
+        required_checks: list[str] | None = None,
+        service_only: bool = False,
     ) -> None:
-        payload: dict[str, Any] = {
-            "required_status_checks": (
-                {"strict": False, "contexts": list(required_checks)}
-                if required_checks
-                else None
-            ),
-            "enforce_admins": None,
-            "required_pull_request_reviews": (
-                {"required_approving_review_count": int(required_approvals)}
+        # The PUT replaces the whole protection: what it keeps is read first.
+        old = self._protection(repo_id, branch)
+        checks = old.get("required_status_checks")
+        if required_checks is not None:
+            checks = {"strict": False, "contexts": list(required_checks)}
+        reviews = old.get("required_pull_request_reviews")
+        if required_approvals is not None:
+            reviews = (
+                {
+                    **(reviews or {}),
+                    "required_approving_review_count": int(required_approvals),
+                }
                 if required_approvals
                 else None
-            ),
-            "restrictions": None,
-        }
+            )
+        restrictions = _restrictions(old.get("restrictions"))
+        if service_only:
+            restrictions = {"users": [], "teams": [], "apps": []}
+            if self._auth == AUTH_APP:
+                restrictions["apps"] = [self._app_slug()]
+            else:
+                restrictions["users"] = [self._own_login()]
+        enforced = service_only or _enabled(old.get("enforce_admins"))
+        kept = _FLAGS if service_only else (*_FLAGS, *_OPENINGS)
         self._on(
             "PUT",
             repo_id,
             f"/branches/{_segs(branch)}/protection",
-            json=payload,
+            json={
+                "required_status_checks": _status_checks(checks),
+                "enforce_admins": enforced or None,
+                "required_pull_request_reviews": _reviews(reviews),
+                "restrictions": restrictions,
+                **{rule: True for rule in kept if _enabled(old.get(rule))},
+            },
             not_found=BranchNotFoundError,
         )
+
+    def _protection(self, repo_id: str, branch: str) -> dict:
+        """The branch's protection as GitHub gives it; empty without one (GitHub
+        answers 404 for it and for a branch it has not: the PUT tells them
+        apart)."""
+        try:
+            found = self._on(
+                "GET",
+                repo_id,
+                f"/branches/{_segs(branch)}/protection",
+                not_found=BranchNotFoundError,
+            )
+        except BranchNotFoundError:
+            return {}
+        return found if isinstance(found, dict) else {}
+
+    def _app_slug(self) -> str:
+        """The name GitHub gives the App, as a protection names it."""
+        if self._slug is None:
+            app = self._app_request("GET", "/app", not_found=AccessDeniedError)
+            slug = str((app or {}).get("slug") or "")
+            if not slug:
+                raise SourceControlError("GitHub did not name the App")
+            self._slug = slug
+        return self._slug
 
     def merge(
         self,
@@ -1501,7 +1628,10 @@ class GitHubAdapter(ISourceControlAdapter):
         number: int,
         method: str = "merge",
         head_sha: str | None = None,
+        as_user: str | None = None,
     ) -> MergeResult:
+        if as_user is not None:
+            raise NotImplementedError(_NO_USERS)
         if method not in _MERGE_METHODS:
             raise ValidationError(f"Unknown merge method: {method!r}")
         self._mergeable_on(repo_id, number, self._pull(repo_id, number), head_sha)

@@ -61,6 +61,9 @@ message Project {
   int64 version = 12;
   // The source_control id of the repository its tasks land in (acme/app, github:acme/app); unset: none.
   optional string repository = 13;
+  // Why a branch its tasks land on is not protected on the forge; unset: each one is, or it has no repository.
+  // The work service tries again.
+  optional string unprotected = 14;
 }
 
 // Every field is sent: a reader takes them as they are (no proto default).
@@ -114,6 +117,9 @@ message Task {
   int64 version = 19;
   // How many times each text field was edited (TaskChanges.versions).
   map<string, int64> edits = 20;
+  // Its landing is on and it has not landed: with a repository, a move into the column that lands lands it.
+  // Unset: an older engine, which does not say.
+  optional bool lands = 21;
 }
 
 message NewTask {
@@ -236,6 +242,30 @@ message TaskDetail {
   repeated TaskLink links = 4;  // the tasks it comes after
   repeated TaskEvent history = 5;
   repeated TaskRun runs = 6;
+  repeated KeptSandbox kept = 7;  // the sandboxes that stay, and why
+}
+
+// The sandbox of a run that stays once its task finished, or once its person left the workspace.
+message KeptSandbox {
+  string run_id = 1;
+  string agent = 2;
+  // only_copy, unpushed, unread, landing, failed, conflict, not_landed, in_work. Unset: not looked into yet.
+  optional string why = 3;
+  bool left = 4;  // its person has no role in the workspace any more
+  bool taking = 5;  // its work is being taken over now
+  optional string refused = 6;  // why the last take-over did not end
+  // Whether it holds work that is nowhere else: check_sandboxes alone says it. Unset: not known.
+  optional bool only_copy = 7;
+}
+
+// What a take-over saved: a commit on the branch, or a file of the task.
+message TakeOver {
+  int64 task_id = 1;
+  bool running = 2;  // it goes on: the task's kept sandboxes follow it
+  optional string branch = 3;
+  optional string commit = 4;
+  optional string file = 5;
+  repeated string left = 6;  // what stays only in the old sandbox, which is then kept
 }
 
 // -- Landing ---------------------------------------------------------------------
@@ -689,6 +719,28 @@ message DiscardLandingRequest {
 message DiscardLandingResponse {
   abi.common.v1.CallError error = 1;
   Landing landing = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+message CheckSandboxesRequest {
+  abi.common.v1.CallContext context = 1;
+  int64 task_id = 2;
+}
+
+message CheckSandboxesResponse {
+  abi.common.v1.CallError error = 1;
+  repeated KeptSandbox sandboxes = 2;
+  optional ConflictDetail conflict_detail = 15;
+}
+
+message TakeOverWorkRequest {
+  abi.common.v1.CallContext context = 1;
+  int64 task_id = 2;
+}
+
+message TakeOverWorkResponse {
+  abi.common.v1.CallError error = 1;
+  TakeOver taken = 2;
   optional ConflictDetail conflict_detail = 15;
 }
 

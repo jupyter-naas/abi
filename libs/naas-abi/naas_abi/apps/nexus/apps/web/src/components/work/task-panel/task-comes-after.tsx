@@ -5,7 +5,7 @@
  * and remove one. At most ten.
  */
 import { useEffect, useId, useRef, useState } from 'react';
-import { Link2, Plus, X } from 'lucide-react';
+import { Plus, X } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -13,6 +13,7 @@ import { columnOf } from '@/lib/work/board-model';
 import { afterCandidates, MAX_COMES_AFTER } from '@/lib/work/task-panel';
 import { may, type Task, type WorkflowDefinition } from '@/lib/work/types';
 import type { PanelState } from './panel-state';
+import { Section } from './section';
 
 export function TaskComesAfter({
   panel,
@@ -74,10 +75,26 @@ export function TaskComesAfter({
 
   if (links.length === 0 && !canLink) return null;
   return (
-    <section className="work-panel-section" aria-labelledby="work-panel-after">
-      <h2 id="work-panel-after" className="work-panel-section-title">
-        {t('title')}{' '} {links.length > 0 && <span className="work-panel-count">{links.length}</span>}
-      </h2>
+    <Section
+      title={t('title')}
+      count={links.length > 0 ? links.length : null}
+      testId="work-comes-after"
+      action={
+        canLink && !picking ? (
+          <Button
+            size="icon"
+            variant="ghost"
+            disabled={full}
+            aria-label={t('add')}
+            title={full ? t('atMost', { max: MAX_COMES_AFTER }) : t('add')}
+            onClick={() => setPicking(true)}
+            data-testid="work-after-add"
+          >
+            <Plus size={14} aria-hidden="true" />
+          </Button>
+        ) : undefined
+      }
+    >
       {links.length === 0 ? (
         <p className="work-panel-none">{t('none')}</p>
       ) : (
@@ -93,9 +110,8 @@ export function TaskComesAfter({
                   disabled={item.title === null}
                   onClick={() => panel.onOpen(item.other_id)}
                 >
-                  <Link2 size={12} aria-hidden="true" />
                   <span className="work-panel-row-id">#{item.other_id}</span>
-                  <span className="work-panel-row-title">{item.title ?? t('hidden')}</span>
+                  <span className="work-panel-row-title own-direction">{item.title ?? t('hidden')}</span>
                   {item.project && <span className="work-panel-row-meta">{item.project}</span>}
                   {column && <span className="work-panel-row-meta">{column}</span>}
                 </button>
@@ -114,15 +130,6 @@ export function TaskComesAfter({
             );
           })}
         </ul>
-      )}
-      {canLink && !picking && (
-        <div className="work-panel-actions">
-          <Button size="sm" variant="secondary" disabled={full} onClick={() => setPicking(true)} data-testid="work-after-add">
-            <Plus size={12} aria-hidden="true" />
-            {t('add')}
-          </Button>
-          {full && <span className="work-panel-hint">{t('atMost', { max: MAX_COMES_AFTER })}</span>}
-        </div>
       )}
       {canLink && picking && (
         <div className="work-panel-picker">
@@ -167,7 +174,7 @@ export function TaskComesAfter({
                     data-testid="work-after-candidate"
                   >
                     <span className="work-panel-row-id">#{other.id}</span>
-                    <span className="work-panel-row-title">{other.title}</span>
+                    <span className="work-panel-row-title own-direction">{other.title}</span>
                     <span className="work-panel-row-meta">
                       {columnOf(definitionOf(other), other.stage)?.label ?? other.stage}
                     </span>
@@ -178,6 +185,6 @@ export function TaskComesAfter({
           )}
         </div>
       )}
-    </section>
+    </Section>
   );
 }

@@ -2,13 +2,13 @@
 
 /**
  * The Work panel: "New task" for those who may make one, the views (`WORK_VIEWS`: Board,
- * List, Projects, Workflows, Schedules), then the workspace's projects. A project's row opens the board
+ * Projects, Workflows, Schedules), then the workspace's projects. A project's row opens the board
  * of that project (in the view open, else the Board). On a phone, it is the Work list
  * (`workspace-layout.tsx`).
  */
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
-import { BotMessageSquare, CalendarClock, Columns3, Folder, List, Plus, Workflow as WorkflowIcon, type LucideIcon } from 'lucide-react';
+import { BotMessageSquare, CalendarClock, Columns3, Folder, Plus, Workflow as WorkflowIcon, type LucideIcon } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useText } from '@/i18n/message';
 import { useWorkspaceWork } from '@/components/work/workspace-work';
@@ -22,7 +22,6 @@ import '@/components/work/work.css';
 
 const ICONS: Record<WorkView['icon'], LucideIcon> = {
   columns: Columns3,
-  list: List,
   folder: Folder,
   workflow: WorkflowIcon,
   schedule: CalendarClock,
@@ -50,7 +49,9 @@ export function WorkSection() {
       {canCreateTask && (
         <Link
           href={workPath(workspaceId, { ...query, project: newTaskProject, task: null, newTask: true })}
-          className="shell-sidebar-home"
+          className="shell-sidebar-home work-section-new"
+          // The board has its own "New task" at its top: beside it, this one goes.
+          data-on-board={route.page === 'board' ? '' : undefined}
           data-testid="work-new-task"
         >
           <Plus size={14} aria-hidden="true" />

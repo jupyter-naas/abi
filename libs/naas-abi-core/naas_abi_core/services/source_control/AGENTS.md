@@ -10,6 +10,7 @@ Manage repositories, files, branches, proposals, reviews, and checks through int
 - `SourceControlService.py`: service orchestration, routing to forges and event publication.
 - `SourceControlFactory.py`: composition helpers.
 - `names.py`: what a repository id (with its forge), file path, ref, commit and username may be.
+- `opener.py`: the line that names the person in the text of a proposal that the bot opened (below).
 - `repo_access.py`: the one rule that gives a person's forge user access to a repository (below).
 - `adapters/primary/`: NATS RPC server.
 - `adapters/secondary/`: local/provider implementations and NATS RPC client.
@@ -25,6 +26,16 @@ removes a repository irreversibly (RepoNotFoundError when missing; Forgejo
 `DELETE /repos/{owner}/{repo}`, local git removes the checkout). Delete a file with
 `upsert_files([FileWrite(path, b"", delete=True)], ...)`: one commit, and the
 `delete` flag crosses NATS (`FileWrite.delete`, field 4).
+
+### Branch protection
+
+`set_branch_protection(repo_id=..., branch=..., required_approvals=None,
+required_checks=None, service_only=False)` makes the protection of a branch, or
+changes the one it has: safe to repeat. None keeps the approvals or the checks
+that the protection has, and each other thing that it asks for. `service_only`: only the forge account of the adapter
+pushes to the branch and merges into it, administrators of the repository too;
+a call without it never takes it off. Over NATS, `keep_approvals` and
+`keep_checks` say None, so a request of an older client keeps its meaning.
 
 ### Repository tokens
 
@@ -76,6 +87,70 @@ can still show the old head and answer the merge with 405 ("Base branch was
 modified. Review and try the merge again." or "Pull Request is not
 mergeable"): the adapter then reads the pull request again and gives
 `ProposalHeadChangedError` once the head moved (see "GitHub adapter").
+
+### Who opens and merges a proposal
+
+`create_proposal` and `merge` act as the forge user of the **call's person**, on a
+forge where the adapter can (`acts_as_users`: Forgejo and InMemory). The proposal, its
+merge and its merge commit then show that person. Else the forge's own account (the
+bot) acts. This is for each caller, in process and over NATS.
+
+- **The person is the call's verified user** (`CallContext.user`), never a request
+  field: the service has no argument for it, and the NATS messages have none. For an
+  agent's account that acts for a person, it is that person. An account that acts for
+  no one is no person: the bot acts. Only the port has `as_user`, which the service
+  alone fills. The NATS client refuses it (`NotImplementedError`): the owning service
+  reads the person of the verified caller.
+- **The order.** IAM decides the operation (`CreateProposal`, `Merge`). Then the
+  service reads the forge user bound to the person's id (`find_user`), and asks IAM
+  if the person may write to the repository, with the person's own rights: an agent's
+  account with fewer rights does not lower the access of its person. Then it reads
+  what the forge lets that user do (`permission_of`). Below `write`, it gives write
+  access by the one rule (`grant_repository_access`, `need=WRITE`). It does not touch
+  `write` or more: an administrator of the repository stays one. Then the forge user
+  acts.
+- **The bot acts** when an answer says so: the forge has no user accounts (GitHub,
+  GitLab) or is a named forge, the person has no forge user, IAM does not let them
+  write to the repository (nothing is granted), the forge refuses that user
+  (`AccessDeniedError`), or the adapter's token may not read the forge's users (403:
+  it is not an administrator's). A refusal of the merge itself (approvals, checks, a
+  head that moved, a conflict) is raised at once, and the bot does not try again.
+- **On a branch where tasks land, the bot merges.** Its protection (`service_only`) lets
+  only the bot push and merge there, so the forge refuses the person's own merge, and the
+  bot does it: the person needs `Merge` in IAM, as for each merge. The proposal still
+  shows the person as its author, and the approvals and checks of the branch still hold.
+- **An error that is no answer never changes who acts.** When the forge or IAM does not
+  answer (no connection, a timeout, a 5xx, 429, a refused login), the call raises and
+  the bot does nothing. The caller tries again.
+- **The bot's proposals name the person.** The text ends with "Opened for <name>."
+  (`opener.py`): the display name from IAM, else the part of the email before the `@`,
+  never the email, also when the display name has one in it (`without_emails`,
+  `services/iam/person_name.py`). The name is plain text: what a forge acts on is
+  removed or broken (`@`, `#12`, `GH-12`, links, `www.` hosts, markup, new lines). The
+  name is read before the proposal opens. A caller
+  that replaces the text keeps the line: `with_opener(new, opener_of(old))`.
+- `update_proposal`, `add_comment`, `submit_review` and `delete_branch` stay the
+  bot's.
+- **A person does not approve their own proposal.** The forge refuses an approval by
+  the author, but the bot submits each review, so the forge cannot see that the
+  person is the author. `submit_review` checks it: an approval (each event that is not
+  a comment or a request for changes) is `ValidationError` (422) when a forge user
+  bound to the call's person opened the proposal, also when an agent's account acts for
+  them. The adapter answers it (`opened_by`) with the forge's id of the two accounts,
+  never with usernames: a person can rename their own forge user at any moment, also
+  between two reads. If the forge user or the proposal cannot be read, or an answer has
+  no id, the call raises and approves nothing.
+  So on Forgejo an approval needs an administrator's token. The forge itself still
+  refuses an approval of a proposal that the bot opened.
+- **Over NATS**, `create_proposal` and `submit_review` have a deadline of 30 s
+  (`AS_PERSON_TIMEOUT_SECONDS`), as they are up to five calls of the forge, and `merge`
+  one of 45 s (`MERGE_TIMEOUT_SECONDS`); or the client's own when it is longer.
+- The merge commit has the name and the email of the forge user, as Forgejo writes
+  them. A forge user that a forge administrator blocked (`prohibit_login`) still opens
+  and merges this way: take the person's rights away in IAM.
+- Tests: `tests/source_control_as_person_test.py`, `opener_test.py`,
+  `ForgejoAdapter_test.py` and, on a real Forgejo with an administrator's token,
+  `ForgejoAdapter_live_test.py`.
 
 ### Update a proposal
 
@@ -263,6 +338,17 @@ Actions by resource (the NATS subject is the operation under
   NATS client's `find_user` asks it for the call's own principal only, and
   refuses any other (`NotImplementedError`). Its subject is in the catalog's
   `EnsureUser` action, so a module that holds `EnsureUser` may call it.
+- **A write where the work service lands tasks needs the right to merge.**
+  At each write the service asks the work service of its engine
+  (`services.work.tasks_land_on`), which is the service itself with or without
+  NATS, and which answers before it serves too. `UpsertFile`, `UpsertFiles`, `CreateBranch` and
+  `DeleteBranch` on such a branch also need `Merge` on `proposal/<repo>/-`: a
+  write there is a landing with no pull request. A caller who may merge is not
+  asked about (one more check, no read). When the work service can't say it, the write is
+  refused for now (503), never let through. Nexus's own publishing calls as
+  `api`, which may merge. A NATS facade does not check: the owner does. A write
+  names its branch without `refs/`: a forge may read `refs/heads/main` as
+  `main`.
 - **The principal is the call's**, never a request field: the call's user, or the
   actor when the call is on behalf of no one. `ensure_user` binds the forge user to
   it (`ISourceControlAdapter.find_user`, persisted by Forgejo in the user's local
@@ -397,6 +483,35 @@ in its message.
 - Forgejo and LocalGit raise `NotImplementedError` for `mint_repo_token`
   and `revoke_repo_token`; GitLab mints one only with `repo_tokens: true`
   (see "GitLab adapter").
+- Forgejo: `set_branch_protection` changes the rule named as the branch
+  (`PATCH /branch_protections/{name}`) when there is one, else makes it (a
+  second `POST` is a 403 "Branch protection already exist"). A branch that a
+  pattern rule holds (`release/*`) gets its own rule, which wins over the
+  pattern: it starts with all that the pattern asks for (approvals, checks,
+  files). A later change of the pattern does not reach it. A branch that is
+  not there gets no rule (`BranchNotFoundError`): Forgejo names the pattern
+  that holds a branch only when it exists, and a rule made before would take
+  the approvals of that pattern from it the day it comes. `service_only`
+  puts the token's account (`GET /user`) alone on the push and merge
+  whitelists, with `apply_to_admins`. The approvals that the rule asks for hold
+  for the account's own merge too.
+- Forgejo: the rule of `service_only` is a pattern that holds the one branch
+  (`[m]ain`, special characters escaped), not the branch's name. Forgejo 11
+  lets a write collaborator rename a branch (`PATCH /branches/{name}`), and a
+  rule of the exact name goes with it: another branch could then take the name
+  with no protection. Forgejo refuses to rename a branch that a pattern holds.
+  A rule of the exact name gives its settings to the pattern and is deleted.
+  The exact name wins over each pattern, and between patterns the older one
+  wins. So when an older pattern (`release/*`) holds the branch, the rule of
+  the exact name is kept, or made, beside ours. The branch is then protected,
+  but it can be renamed on Forgejo 11: there `set_branch_protection` raises
+  `SourceControlError`, until a forge administrator deletes the older pattern
+  and makes it again. Forgejo 9 has no rename call (405), so no error. A branch
+  name with no ASCII letter or digit is a `ValidationError`. A call without
+  `service_only` changes the rules that exist, else makes one of the exact name.
+  Verified on Forgejo 9.0.3 and 11.0.16: a write collaborator's commit, push,
+  merge and rename are refused, the account's own writes pass, and the other
+  branches stay open.
 - LocalGit: no proposals, no checks, no workflow runs and no repository tokens.
   A write checks its branch out and puts HEAD back on the branch it was on (the
   default branch), so a read with no ref reads the default branch. A write
@@ -435,11 +550,23 @@ adapter test class runs (subclass `GenericSourceControlSecondaryAdapterTest`):
   GitHub runs it live in `GitHubAdapter_live_test.py` (see "GitHub adapter").
   GitLab can run it live in `GitLabAdapter_live_test.py`, but that run has not
   been done yet (see "GitLab adapter"). Forgejo runs it live in
-  `ForgejoAdapter_live_test.py` (with a branch diff, see "Forgejo diff", and
-  a merge conflict, `test_live_merge_conflict`). It
+  `ForgejoAdapter_live_test.py` (with a branch diff, see "Forgejo diff",
+  a merge conflict, `test_live_merge_conflict`, and a proposal as a user and the rules
+  of a protected branch, which need an administrator's token). It
   passes on Forgejo 9.0.3 and 11.0.16 with the token of a user who is not an
   administrator (the repository token step is skipped). See "Forgejo answers
   of the landing scenario".
+
+### Forgejo: acting as a user
+
+With `as_user`, `create_proposal` and `merge` send the administrator's token and the
+header `Sudo: <username>`. Forgejo then does the request as that user, with the user's
+rights. Checked live on 9.0.3 and 11.0.16: what it refuses to that user is
+`AccessDeniedError`, and nothing was done: 404 (a private repository they cannot reach,
+a user who is gone), 403 (a token that is not an administrator's), and 405 "User not
+allowed to merge PR" (no write access, or not in the merge whitelist of the branch).
+Another 405 is the merge's own refusal, as before. `find_user` takes only a list as an
+answer: anything else is `SourceControlError`, not "no user".
 
 ### Forgejo answers of the landing scenario
 
@@ -510,7 +637,7 @@ the port's contract (checked live on both versions):
   rebases. A conflict's merge takes about 8.3 seconds (live: 7.5 s of waits,
   then the reads).
 - **The deadline of a merge over NATS.** `SourceControlSecondaryAdapterNATSClient`
-  gives `merge` a deadline of `MERGE_TIMEOUT_SECONDS` (30 s), or the client's
+  gives `merge` a deadline of `MERGE_TIMEOUT_SECONDS` (45 s), or the client's
   own `timeout_seconds` when it is longer; the other calls keep the client's
   (10 s by default). With 10 s, a merge that goes through at its last try or a
   conflict's reads can pass the deadline while the forge merged: the caller
@@ -672,7 +799,7 @@ source_control:
 | `submit_review` | `POST /pulls/{n}/reviews` with `APPROVE`, `REQUEST_CHANGES` or `COMMENT`. 422 "Can not approve your own pull request": `AccessDeniedError` with that reason |
 | `list_checks` | On the head commit: `GET /commits/{sha}/check-runs` (not completed: pending; success, neutral, skipped: success, `conclusion` the forge's word; else failure) and `GET /commits/{sha}/status` (success; pending; failure or error: failure) |
 | `list_workflow_runs` | `GET /actions/runs?per_page=<limit>` (`status`: the conclusion once completed; `workflow_id`: the workflow file) |
-| `set_branch_protection` | `PUT /branches/{b}/protection` (required approving reviews, required status check contexts). 403 on a plan without protection: `AccessDeniedError` with GitHub's reason |
+| `set_branch_protection` | `GET`, then `PUT /branches/{b}/protection` (required approving reviews, required status check contexts; `service_only`: `restrictions` to the token's user or the App, and `enforce_admins`). The `PUT` replaces the whole protection, so what the call does not name is sent as it was read: a pull request required with 0 approvals, the App of each check, `lock_branch`, `block_creations`. `service_only` does not keep `allow_force_pushes` and `allow_deletions`: they are for each writer. With `enforce_admins`, the approvals and the checks required, and a lock, stop ABI's own merge until they are met or taken off: ABI gets no bypass. Only a repository of an organization takes `restrictions`: else GitHub's refusal is the error. 403 on a plan without protection: `AccessDeniedError` with GitHub's reason |
 | `merge` | `GET /pulls/{n}` (not open: `MergeBlockedError`; another head: `ProposalHeadChangedError`), then `PUT /pulls/{n}/merge` with `merge_method` (`merge`, `squash`, `rebase`) and `sha` = `head_sha`. 409: `ProposalHeadChangedError`. 405: nothing merged; `GET /pulls/{n}` again: another head is `ProposalHeadChangedError`, `mergeable` false is `MergeConflictError`. Else, for the 405s that GitHub gives while it still works on a push ("Base branch was modified. Review and try the merge again.", "Pull Request is not mergeable"; `_MERGE_RETRY_REASONS`), the same merge (still pinned to `head_sha`) after 0.5, 1, 2 and 4 seconds (`MERGE_RETRY_WAITS`). After the last wait, or for any other 405 (a branch rule): `MergeBlockedError` with GitHub's reason. Live, the merge pinned to the head read before a push got 405 "Pull Request is not mergeable", and the read after it showed the new head |
 | `mint_repo_token` | `auth: app`: `POST /app/installations/{id}/access_tokens` with `repositories: [<name>]` and `permissions: {contents: <read or write>, metadata: read}`; username `x-access-token`; `expires_at` is GitHub's (1 hour at most, whatever `ttl_seconds`). `auth: token`: `NotImplementedError` (the sandbox gets the one token through the secret grant) |
 | `revoke_repo_token` | `auth: app`: `GET /installation/repositories` with that token (401, or another repository: nothing to revoke), then `DELETE /installation/token` with it (401: revoked already). `auth: token`: `NotImplementedError` |
@@ -756,7 +883,7 @@ source_control:
 | `submit_review` | See "Reviews on GitLab" |
 | `list_checks` | The jobs of the head pipeline (`head_pipeline.id`, then `GET /projects/{id}/pipelines/{pipeline}/jobs`, all pages). See "Checks on GitLab" |
 | `list_workflow_runs` | `GET /projects/{id}/pipelines?per_page=<limit>`: `name` (else `pipeline`), `workflow_id` `.gitlab-ci.yml`, `run_number` (`iid`), `event` (`source`), `head_branch` (`ref`), `head_sha` (`sha`), `url` (`web_url`) |
-| `set_branch_protection` | `GET /projects/{id}/protected_branches/{branch}`; a protection that is not push 40, merge 30: `DELETE`, then `POST /projects/{id}/protected_branches` (push 40, merge 30). See "Protection on GitLab" |
+| `set_branch_protection` | `GET /projects/{id}/protected_branches/{branch}`; a protection that lets in more than push 40, merge 30 (`service_only`: merge 40): `PATCH`, or `DELETE`, then `POST /projects/{id}/protected_branches`. See "Protection on GitLab" |
 | `merge` | Reads the merge request first (not open: `MergeBlockedError`; another head than `head_sha`: `ProposalHeadChangedError`, nothing sent), then `PUT …/merge_requests/{iid}/merge` with `sha` = `head_sha`. 409 "SHA does not match HEAD" is `ProposalHeadChangedError`; 406, or 422 "cannot be merged", is `MergeConflictError`; 405 is `MergeBlockedError` with GitLab's reason and the `detailed_merge_status` |
 | `mint_repo_token` | `repo_tokens: true`: `POST /projects/{id}/access_tokens`. See "Repository tokens on GitLab". `repo_tokens: false`: `NotImplementedError` |
 | `revoke_repo_token` | `repo_tokens: true`: `DELETE /personal_access_tokens/self` with that token. `repo_tokens: false`: `NotImplementedError` |
@@ -784,11 +911,27 @@ GitLab limits:
   `canceling` fail; any other status is pending. The jobs list has no bridge
   (trigger) jobs: when the pipeline failed and no job check fails, one more
   check, `pipeline`, fails.
-- **Protection on GitLab.** A protection that is already push 40 and merge 30
-  (roles only, no force push) stays as it is. Another one is deleted and
-  made again; when GitLab refuses the new one (429, 5xx, a network error),
-  the adapter tries once to put the old one back, then raises the first
-  error. GitLab cannot require named checks: with `required_checks` the
+- **Protection on GitLab.** The adapter asks for push 40 and merge 30, or merge
+  40 with `service_only`: ABI gives people and repository tokens Developer (30)
+  at most, so only its own account and the project's Maintainers pass (GitLab
+  names one account only on Premium). A level that is stricter ("No one",
+  administrators) stays, and a protection that lets in nobody else is not
+  touched. When the ABI account can then not merge, GitLab's refusal says it.
+  With `service_only`, people, groups and deploy keys that the protection names
+  go; a list that held names only gets the adapter's own account.
+  The levels change in place (`PATCH`): the approval rules that name the
+  protection stay on it, and the branch is never open. Verified on GitLab
+  19.7 with no license; its documentation says that this needs Premium. A
+  GitLab that can't do it (4xx, or a level that did not change) gets the
+  protection deleted and made again; when it refuses the new one (429, 5xx, a
+  network error), the adapter tries once to put the old one back, then raises
+  the first error. A protection with a part that this would lose (an approval
+  rule that names it, the code owners' approval, a name, who may unprotect) is
+  never replaced: each call is the error. GitLab applies the most permissive of the rules that
+  hold a branch, so with `service_only` a pattern (`release/*`) or a rule of
+  the group that lets others in is an error that names it: the adapter does not
+  change that rule.
+  GitLab cannot require named checks: with `required_checks` the
   adapter turns on the project setting `only_allow_merge_if_pipeline_succeeds`
   (project-wide; an empty list leaves it as it is). `required_approvals` above
   0 is an approval rule (`abi <branch>`, `/projects/{id}/approval_rules`),
@@ -826,9 +969,11 @@ GitLab limits:
   `SOURCE_CONTROL_LIVE_GITLAB_PROJECT` are set (`SOURCE_CONTROL_LIVE_GITLAB_API_URL`
   for another GitLab than gitlab.com), with `repo_tokens: false`. Else it is
   skipped.
-- **Not run live yet.** The GitLab landing scenario has not run on a real
-  GitLab. The adapter is checked only against the fake GitLab answers of
-  `GitLabAdapter_test.py`. Run the live test before you depend on GitLab.
+- **Live, in part.** The protection of a branch ran on GitLab 19.7 with no
+  license (`test_live_branch_protection_for_the_service_only`). The landing
+  scenario, and what only Premium has (approval rules, names on a protection),
+  are checked only against the fake GitLab answers of `GitLabAdapter_test.py`.
+  Run the live test before you depend on GitLab.
 
 `get_diff(base, head)` reads like Forgejo's compare (`base...head`, from the merge
 base) on Forgejo and local git: one `DiffFile` per file with its status (`added`,

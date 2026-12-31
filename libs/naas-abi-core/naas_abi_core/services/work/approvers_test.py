@@ -5,9 +5,16 @@ from naas_abi_core.services.work.approvers import (
     InMemoryRequestApprovers,
     RequestApprovers,
     approvers_of,
+    right_named,
 )
 
 pytestmark = pytest.mark.anyio
+
+
+LANDS = (
+    "land: the right to merge into the task's repository, source_control:Merge, or work:ApproveStage when its project "
+    "names no repository"
+)
 
 
 def port() -> InMemoryRequestApprovers:
@@ -43,7 +50,7 @@ async def test_a_step_that_needs_a_right_its_person_lacks_goes_to_the_project_s_
     assert who.may_decline("ann") and who.may_decline("bob")
     assert not who.may_approve("eve") and not who.may_decline("eve")
     assert who.refusal(7, "ann", approve=True) == (
-        "Request 7 needs a right ann doesn't hold (land): one of the project's request approvers settles it."
+        f"Request 7 needs a right ann doesn't hold ({LANDS}): one of the project's request approvers settles it."
     )
     # The port is asked once per step, and for the project's approvers only once a step needs them.
     assert asked.asked == [("ann", 3, "move:done"), ("ann", 3, "land")]
@@ -64,8 +71,27 @@ async def test_a_step_nobody_could_approve_says_why():
 
     assert who.others == frozenset() and not who.may_approve("ann")
     assert who.nobody == (
-        "It needs a right ann doesn't hold (land), and no one approves requests on this project or in the "
-        "organisation: an admin gives someone that right (`work:ApproveRequest`) first."
+        f"It needs a right ann doesn't hold ({LANDS}), and no one approves requests on this project or in the organisation: an admin gives someone that right (`work:ApproveRequest`) first."
     )
     assert (await approvers_of(port(), "ann", 3, ["land"])).nobody is None
     assert (await approvers_of(port(), "ann", 4, ["move:done"])).nobody is None
+
+
+@pytest.mark.parametrize(
+    ("step", "lands"),
+    [
+        ("land", True),
+        ("landing:off", True),
+        ("git:push", True),
+        ("api:POST /api/work/tasks/9/land", True),
+        ("api:POST /api/work/tasks/9/landing/discard?x=1", True),
+        ("api:POST /api/work/tasks/9/pull-request/", True),
+        ("api:GET /api/work/tasks/9/pull-request", False),
+        ("api:POST /api/work/tasks/9/notes", False),
+        ("move:review", False),
+    ],
+)
+def test_a_refusal_names_the_right_to_merge_for_each_step_that_lands(step, lands):
+    named = right_named(step)
+    assert named.startswith(step)
+    assert ("source_control:Merge" in named) is lands

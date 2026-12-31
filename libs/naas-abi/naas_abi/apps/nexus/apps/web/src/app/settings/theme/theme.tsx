@@ -11,6 +11,11 @@ import { CopyButton } from '@/components/ui/copy-button';
 import { Dialog, type DialogSide, type DialogSize } from '@/components/ui/dialog';
 import { useConfirm, usePrompt } from '@/components/ui/dialogs';
 import { EmptyState } from '@/components/ui/empty-state';
+import { RequestCard } from '@/components/ui/request-card';
+import { SideSheet } from '@/components/ui/side-sheet';
+import { Skeleton, SkeletonGroup } from '@/components/ui/skeleton';
+import { StageLine, StageSegments } from '@/components/ui/stage-progress';
+import { SIGN_STATES, STATE_TEXT, StateSign } from '@/components/ui/state-sign';
 import { Field } from '@/components/ui/field';
 import { useHoverTip } from '@/components/ui/hover-tip';
 import { Input, Select, Textarea } from '@/components/ui/input';
@@ -136,6 +141,7 @@ export default function ThemePage() {
   const tk = useTranslations('settings.platform.theme.kit');
   const d = useTranslations('settings.platform.theme.demo');
   const tc = useTranslations('common');
+  const signs = useTranslations('ui.stateSign');
   const menu = useMemo(() => menuItems((key) => d(key as never)), [d]);
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState<'all' | 'mine' | 'shared'>('all');
@@ -279,6 +285,59 @@ export default function ThemePage() {
             <Progress label={d('waitingToStart')} />
           </div>
         </Row>
+        <Row label={d('rows.skeleton')}>
+          <SkeletonGroup label={d('loadingMembers')} className="w-64">
+            <Skeleton className="w-24" />
+            <Skeleton className="mt-3 h-4" />
+            <Skeleton className="mt-3 w-40" />
+          </SkeletonGroup>
+        </Row>
+      </Specimen>
+
+      <Specimen id="states" entries={sections.states}>
+        <Row label={d('rows.signs')}>
+          {SIGN_STATES.map((state) => (
+            <span key={state} className="inline-flex items-center gap-1.5 text-sm">
+              <StateSign state={state} hidden />
+              <span className={STATE_TEXT[state]}>{signs(state)}</span>
+            </span>
+          ))}
+        </Row>
+        <Row label={d('rows.segments')}>
+          <StageSegments className="w-64" total={6} at={2} state="need" label={d('stages.at')} />
+          <StageSegments className="w-64" total={6} at={4} state="run" label={d('stages.at')} />
+        </Row>
+        <Row label={d('rows.stages')}>
+          <StageLine
+            className="w-full max-w-lg"
+            label={d('stages.label')}
+            current="review"
+            steps={[
+              { id: 'plan', name: d('stages.plan'), state: 'done' },
+              { id: 'build', name: d('stages.build'), state: 'done' },
+              { id: 'review', name: d('stages.review'), state: 'need' },
+              { id: 'done', name: d('stages.done'), state: 'wait' },
+            ]}
+          />
+        </Row>
+      </Specimen>
+
+      <Specimen id="requests" entries={sections.requests}>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <RequestCard
+            title={d('request.title')}
+            reason={d('request.reason')}
+            command="git push origin fix/export"
+            actions={
+              <>
+                <Button size="sm">{d('request.allow')}</Button>
+                <Button size="sm" variant="ghost">{d('request.reject')}</Button>
+              </>
+            }
+          />
+          <RequestCard tone="fail" title={d('request.failTitle')} reason={d('request.failReason')} actions={<Button size="sm">{d('request.again')}</Button>} />
+          <RequestCard tone="wait" title={d('request.waitTitle')} reason={d('request.waitReason')} />
+        </div>
       </Specimen>
 
       <Specimen id="cards" entries={sections.cards}>
@@ -403,6 +462,15 @@ export default function ThemePage() {
 
       <Specimen id="split" entries={sections.split}>
         <SplitDemo />
+      </Specimen>
+
+      <Specimen id="side-sheet" entries={sections['side-sheet']}>
+        <div className="flex h-56 border border-border phone:relative phone:[&>aside]:absolute phone:[&>aside]:z-0">
+          <p className="flex-1 p-4 text-sm text-muted-foreground">{d('sheet.page')}</p>
+          <SideSheet label={d('sheet.title')}>
+            <p className="p-4 text-sm">{d('sheet.title')}</p>
+          </SideSheet>
+        </div>
       </Specimen>
 
       <Specimen id="dialogs" entries={sections.dialogs}>

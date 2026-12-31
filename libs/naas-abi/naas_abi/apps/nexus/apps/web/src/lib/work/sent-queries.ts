@@ -1,5 +1,5 @@
 /**
- * The board's queries that the page sent to the URL (`router.replace`) and that the URL has
+ * The board's queries that the page sent to the URL (`replaceQuery`) and that the URL has
  * not given back yet. A navigation builds on the newest of them, not on the URL: two
  * navigations close together (the search's write, then a filter key) both hold, and the second
  * does not undo the first.

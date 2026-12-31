@@ -54,6 +54,17 @@ class ItemPlaces(Protocol):
 
 
 @runtime_checkable
+class LandingGates(Protocol):
+    """The organisation's boards, for a task that waits for its landing."""
+
+    async def landing_steps(self, task_id: int) -> tuple[str, ...]:
+        """The steps of a person's approval that takes the task from where it is to the column that lands, as
+        `RequestApprovers` checks them: its move, and `land` where that lands it, else the approval of the column (a
+        project with no repository). None when no approval leads there from its column, or for no such task."""
+        ...
+
+
+@runtime_checkable
 class CoordinatorRequestSource(Protocol):
     """The coordinators' requests of the organisation (`coordinators.domain.requests.Requests`)."""
 

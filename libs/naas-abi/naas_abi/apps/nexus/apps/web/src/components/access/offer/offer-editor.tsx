@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { useTranslations } from 'next-intl';
+import { useFormatter, useTranslations } from 'next-intl';
 import {
   OFFER_KINDS,
   WHOLE_MODULE,
@@ -30,7 +30,7 @@ import {
   createFeatureAccessApi,
   type FeatureAccessApi,
 } from '@/app/workspace/[workspaceId]/settings/features/feature-access-api';
-import type { FeatureAccessState, FeatureRow } from '@/app/workspace/[workspaceId]/settings/features/feature-access-model';
+import { whoGets, type FeatureAccessState, type FeatureRow } from '@/app/workspace/[workspaceId]/settings/features/feature-access-model';
 import {
   draftKey,
   featureChanges,
@@ -153,7 +153,7 @@ export type WorkspaceOfferEditorProps = {
  * "<W> access" as the workspace's offer, shown by part on the workspace's settings pages (`parts`;
  * Agents, Apps, Workflows and Models show theirs through `WorkspaceOfferPart`): its features, then
  * its agents, apps, workflows and pipelines by module, each a toggle (a module offered whole, or
- * item by item). Everyone in "<W> workspace" reaches what is on; their level decides what they
+ * item by item). What is on is offered in "<W> workspace"; each person's level decides what they
  * do with it. Each toggle is saved at once, as the caller: a write of "<W> access" (`PUT
  * /offer`) or, for a feature, General's (`PUT /feature-access`, Everyone or Nobody), which
  * writes the same policy. IAM says what may change: the policy's `editable`, a feature row's
@@ -175,6 +175,7 @@ export function WorkspaceOfferEditor({
 }: WorkspaceOfferEditorProps) {
   const text = useText();
   const t = useTranslations('access.offer');
+  const format = useFormatter();
   const tc = useTranslations('common');
   const kindLabel = useOfferKindLabel();
   // A string, so that a page's new array of the same parts reads nothing again.
@@ -451,6 +452,11 @@ export function WorkspaceOfferEditor({
       <li key={row.key} className="access-offer-row" data-offer-feature={row.key}>
         <OfferSwitch label={t('offerItem', { label })} on={on} disabled={disabled} onChange={(next) => toggleFeature(row.key, label, next)} />
         <span className="access-offer-name">{label}</span>
+        {on && row.levels && (
+          <span className="access-offer-note" data-offer-who="">
+            {format.list(whoGets(row, null).map(text), { type: 'unit' })}
+          </span>
+        )}
         {!row.offered && <span className="access-offer-note">{t('features.notOffered')}</span>}
         {row.offered && !row.editable && row.reason && <span className="access-offer-note">{row.reason}</span>}
         {featureErrors[row.key] && (

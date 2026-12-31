@@ -868,9 +868,9 @@ async def test_remind_restart_and_resume_reach_the_runs(agents):
     await agents.run("resume", {"task": 44})
 
     assert agents.tasks.done == [
-        ("remind", "s7"),
+        ("remind", 44, "s7"),
         ("restart", 44, "review"),
-        ("resume", "s5"),
+        ("resume", 44, "s5"),
     ]
     assert [text for text, _ in await agents.actions()] == [
         "Reminded #44's Builder.",
@@ -898,7 +898,7 @@ async def test_resume_takes_the_session_of_an_ended_wait_whose_agent_exited(agen
 
     await agents.run("resume", {"task": 44})
 
-    assert agents.tasks.done == [("resume", "s6")]
+    assert agents.tasks.done == [("resume", 44, "s6")]
     assert [text for text, _ in await agents.actions()] == ["Resumed #44's Builder."]
 
 
@@ -940,7 +940,50 @@ async def test_resume_names_the_agent_when_its_column_has_several_ended_sessions
         await agents.run("resume", {"task": 44})
     await agents.run("resume", {"task": 44, "agent": "build"})
 
-    assert agents.tasks.done == [("resume", "s6")]
+    assert agents.tasks.done == [("resume", 44, "s6")]
+
+
+@pytest.mark.parametrize("named", ["build", "Builder", "a7", " A7 "])
+async def test_an_agent_is_named_by_its_id_its_label_or_its_session(agents, named):
+    """`remind`, `restart` and `resume` take the names `tell` and `answer` do."""
+    builder = SessionView(
+        "s7", "build", "Builder", "in_progress", "running", "a7", owner="ann"
+    )
+    reviewer = SessionView(
+        "s8", "review", "Reviewer", "in_progress", "running", "a8", owner="ann"
+    )
+    for op, status in (
+        ("remind", "running"),
+        ("restart", "failed"),
+        ("resume", "exited"),
+    ):
+        both = tuple(dataclasses.replace(s, status=status) for s in (reviewer, builder))
+        agents.tasks.tasks[44] = dataclasses.replace(VIEWS[0], sessions=both)
+        await agents.run(op, {"task": 44, "agent": named})
+
+    assert agents.tasks.done == [
+        ("remind", 44, "s7"),
+        ("restart", 44, "build"),
+        ("resume", 44, "s7"),
+    ]
+
+
+async def test_the_session_of_an_agent_s_earlier_run_resumes_nothing(agents):
+    """The agent's newest session alone is resumed: its earlier one's id is no name for it, and doesn't pick it."""
+    newest, earlier = (
+        SessionView(
+            run_id, "build", "Builder", "in_progress", "exited", session, owner="ann"
+        )
+        for run_id, session in (("s6", "a6"), ("s2", "a2"))
+    )
+    agents.tasks.tasks[44] = dataclasses.replace(VIEWS[0], sessions=(newest, earlier))
+
+    with pytest.raises(InvalidRequest, match="no ended session of your person's"):
+        await agents.run("resume", {"task": 44, "agent": "a2"})
+    assert agents.tasks.done == [] and await agents.actions() == []
+
+    await agents.run("resume", {"task": 44, "agent": "a6"})
+    assert agents.tasks.done == [("resume", 44, "s6")]
 
 
 @pytest.mark.parametrize("op", ["restart", "resume"])

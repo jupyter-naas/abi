@@ -149,6 +149,7 @@ class LandingService:
         self._listeners: list[Callable[[], None]] = []
         self._start_listeners: list[Callable[[int], None]] = []
         self._failure_listeners: list[Callable[[TaskLanding], None]] = []
+        self._settled_listeners: list[Callable[[int], None]] = []
         self._landed_listeners: list[Callable[[int], None]] = []
         self._pending: set[asyncio.Task[Any]] = set()
         self._locks: dict[int, asyncio.Lock] = {}
@@ -174,6 +175,10 @@ class LandingService:
     def on_landed(self, listener: Callable[[int], None]) -> None:
         """Hears each task whose branch landed, once its landing is saved and the task knows."""
         self._landed_listeners.append(listener)
+
+    def on_settled(self, listener: Callable[[int], None]) -> None:
+        """Called with a task whose work landed or was discarded, once that is saved."""
+        self._settled_listeners.append(listener)
 
     async def landing(self, task_id: int) -> TaskLanding | None:
         """The task's latest landing; None when it never had one."""
@@ -1387,6 +1392,9 @@ class LandingService:
             )
             for listener in self._failure_listeners:
                 listener(ended)
+        if status in (LandingStatus.LANDED, LandingStatus.DISCARDED):
+            for settled in self._settled_listeners:
+                settled(ended.task_id)
         return ended
 
     async def _broke(

@@ -99,8 +99,13 @@ class Requests:
 
 
 class RunButtons:
-    def __init__(self) -> None:
+    def __init__(self, sessions: dict[int, list[Run]]) -> None:
         self.calls: list = []
+        self.sessions = sessions  # by task
+
+    async def task_of(self, run_id: str) -> int | None:
+        runs = (run for runs in self.sessions.values() for run in runs)
+        return next((run.task_id for run in runs if run.id == run_id), None)
 
     async def remind(self, run_id: str):
         self.calls.append(("remind", run_id))
@@ -188,7 +193,8 @@ class World:
             InMemoryWorkflowSource(),
             clock=lambda: T0,
         )
-        self.buttons, self.requests = RunButtons(), Requests()
+        self.sessions: dict[int, list[Run]] = {}
+        self.buttons, self.requests = RunButtons(self.sessions), Requests()
         self.runs = InMemoryRuns()
         self.runs.sessions["a7"] = Session(
             "a7",
@@ -205,7 +211,6 @@ class World:
             ),
             SessionState.RUNNING,
         )
-        self.sessions: dict[int, list[Run]] = {}
         self.landings: dict[int, TaskLanding] = {}
         self.retries, self.pulls = Landings(self), Pulls()
         self.order = TaskOrder(
@@ -245,10 +250,11 @@ class World:
         return self.landings.get(task_id)
 
     async def task_44(self) -> int:
-        """Task 44 of project 3, in progress, with its builder live in the agent session a7."""
+        """Task 44 of project 3, in progress, with its builder live in the agent session a7, after a run that ended."""
         for _ in range(44):
             task = await self.board.create(3, "Talking", stage="in_progress")
-        self.sessions[task.id] = [run("s7", task.id)]
+        ended = run("s6", task.id, status=RunStatus.STOPPED, session_id="a6")
+        self.sessions[task.id] = [run("s7", task.id), ended]
         return task.id
 
     async def task_45(self) -> int:
@@ -269,6 +275,9 @@ class TestBoardTaskAgents(TaskAgentsContract):
             for note in await agents._board.notes(task_id)
             if "linked" in note.body
         ]
+
+    async def run_acts(self, agents):
+        return [(call[0], call[1]) for call in agents._runs.calls]
 
     @pytest.fixture
     async def agents(self):
@@ -313,9 +322,9 @@ async def test_the_acts_reach_the_runs_and_the_agent_sessions():
 
     await world.agents.answer("a7", "r1", "y")
     assert await world.agents.tell("a7", "From the web coordinator:\n\nGo on.")
-    await world.agents.remind("s7")
+    await world.agents.remind(task_id, "s7")
     await world.agents.restart(task_id, "build")
-    await world.agents.resume("s8")
+    await world.agents.resume(task_id, "s6")
 
     assert world.requests.answers == [("a7", "r1", "y")]
     assert world.runs.prompted == [("a7", "From the web coordinator:\n\nGo on.")]
@@ -323,7 +332,7 @@ async def test_the_acts_reach_the_runs_and_the_agent_sessions():
     assert world.buttons.calls == [
         ("remind", "s7"),
         ("start", task_id, "build", False),
-        ("resume", "s8", False),
+        ("resume", "s6", False),
     ]
 
 
@@ -337,10 +346,10 @@ async def test_a_session_waiting_at_a_request_takes_no_message():
 
 async def test_refusals_come_back_saying_why():
     world = World()
-    await world.task_44()
+    task_id = await world.task_44()
 
     with pytest.raises(ActionRefused, match="failed to start"):
-        await world.agents.resume("s7")
+        await world.agents.resume(task_id, "s7")
     with pytest.raises(ActionRefused, match="takes y or n"):
         await world.agents.answer("a7", "r1", "maybe")
     with pytest.raises(ActionRefused, match="Request r2 is not open"):
@@ -432,7 +441,7 @@ async def test_a_task_whose_workflow_is_gone_names_its_agents_by_id():
 
     agents = world.made(graph=gone)
 
-    [session] = (await agents.task(task_id)).sessions
+    session, _ended = (await agents.task(task_id)).sessions
     assert session.label == "build"
     assert (await agents.task(task_id)).column("qa").pull_request
 
