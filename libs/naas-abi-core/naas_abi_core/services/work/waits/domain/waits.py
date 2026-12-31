@@ -22,7 +22,13 @@ that.
 The projects with a task agent working are kept from each read too (`working_projects`), with when each was last seen
 working (`last_worked`), and so is each project with the people whose tasks work there (`working_people`,
 `last_worked_people`): `on_work` listeners hear when they change, and a project quiet for a person wakes that person's
-coordinator to suggest their next task."""
+coordinator to suggest their next task.
+
+A read is a read of whole boards, so it comes some time after the change (`after`, and `REST` while changes go on). Two
+things do not wait for it. An agent's turn may start and end between two reads: whoever hears that it works says so
+(`worked`), and no turn is missed. And an agent that stopped working may wait on a person: `changed(soon=True)` cuts the
+rest, so that the wait opens `after` seconds later. What the history holds is what the reads saw: a wait or a turn that
+starts and ends between two of them is not in it."""
 
 import asyncio
 import contextlib
@@ -61,7 +67,7 @@ log = logging.getLogger(__name__)
 
 # After a read of the facts, the next one waits this many times as long as it took, REST_AT_MOST seconds at most.
 REST = 4
-REST_AT_MOST = 30.0
+REST_AT_MOST = 10.0
 
 
 def on_you(wait: Wait) -> Route:
@@ -117,7 +123,9 @@ class Waits:
         self._told_people: frozenset[tuple[int, str]] = frozenset()
         self._worked_people: dict[tuple[int, str], datetime] = {}
         self._started: datetime | None = None
-        self._hurry = asyncio.Event()
+        self._hurry = False  # someone waits for the reads (`settled`): they don't rest
+        self._soon: float | None = None  # when a read was asked for soon, on the loop's clock
+        self._woken = asyncio.Event()  # one of the two changed: a rest looks at them again
         self._stopped = False
         self._last_alive: datetime | None = None  # of the run before this one
         # What the history holds open, by wait id, and the tasks it holds working: None until read from it.
@@ -146,7 +154,7 @@ class Waits:
         self._listeners.append(listener)
 
     def on_work(self, listener: Callable[[], None]) -> None:
-        """Called when the projects with a task agent working changed (`working_projects`)."""
+        """Called when the projects with a task agent working changed (`working_projects`), or one worked (`worked`)."""
         self._work_listeners.append(listener)
 
     def working_projects(self) -> frozenset[int]:
@@ -155,8 +163,8 @@ class Waits:
 
     def last_worked(self) -> dict[int, datetime]:
         """When each project was last seen with a task agent working this run, by id: the latest read that found one
-        working, or that found it stopped (it worked until then). Every read counts, a burst that started and stopped
-        between two of a listener's own looks included. A project not seen working this run is left out."""
+        working, or that found it stopped (it worked until then), or the latest report of one (`worked`), so that a burst
+        that started and stopped between two reads counts. A project not seen working this run is left out."""
         return dict(self._worked)
 
     def working_people(self) -> frozenset[tuple[int, str]]:
@@ -216,11 +224,27 @@ class Waits:
             except Exception:
                 log.exception("could not record that the API stopped")
 
-    def changed(self) -> None:
-        """Something on the board or in the agent sessions changed: the waits are read again, once for a burst."""
+    def worked(self, project_id: int, person: str | None) -> None:
+        """An agent of a task of `person` (None: a task with no owner) in this project works now, or did until now, as
+        its session reports it: the next read may come after its turn. The work listeners hear it."""
+        if self._started is None or self._stopped:
+            return
+        now = self._now()
+        self._worked[project_id] = now
+        if person is not None:
+            self._worked_people[(project_id, person)] = now
+        self._tell_work()
+
+    def changed(self, soon: bool = False) -> None:
+        """Something on the board or in the agent sessions changed: the waits are read again, once for a burst. `soon`: a
+        person may be waited for now, so the read rests no longer than after a first change."""
         if self._started is None or self._stopped or self._announcing:
             return
         self._dirty = True
+        if soon and self._soon is None:
+            with contextlib.suppress(RuntimeError):  # no loop: nothing runs
+                self._soon = asyncio.get_running_loop().time()
+                self._woken.set()
         if self._worker is None or self._worker.done():
             try:
                 self._worker = asyncio.get_running_loop().create_task(self._work())
@@ -229,13 +253,13 @@ class Waits:
 
     async def settled(self) -> None:
         """Waits for the reads `changed` asked for, which don't rest then."""
-        self._hurry.set()
+        self._hurry = True
+        self._woken.set()
         try:
             while self._worker is not None and not self._worker.done():
                 await asyncio.shield(self._worker)
         finally:
-            if not self._stopped:
-                self._hurry.clear()
+            self._hurry = self._stopped
 
     async def _work(self) -> None:
         # The facts are the whole board of each workspace. They are read a moment after a change, when its caller has the
@@ -246,17 +270,25 @@ class Waits:
             await self._rest(rest)
             if self._stopped:
                 return
-            self._dirty = False
+            self._dirty, self._soon = False, None
             began = loop.time()
             await self._refresh_logged()
             took = loop.time() - began
             rest = max(self._after, min(REST * took, REST_AT_MOST))
 
     async def _rest(self, seconds: float) -> None:
-        """Waits that long, or until someone waits for the reads (`settled`)."""
-        if seconds > 0:
+        """Waits that long, `after` seconds at most once a read is asked for soon, or until someone waits for the reads
+        (`settled`)."""
+        loop = asyncio.get_running_loop()
+        end = loop.time() + seconds
+        while not self._hurry:
+            if self._soon is not None:
+                end = min(end, self._soon + self._after)
+            if (left := end - loop.time()) <= 0:
+                return
+            self._woken.clear()
             with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(self._hurry.wait(), seconds)
+                await asyncio.wait_for(self._woken.wait(), left)
 
     async def _refresh_logged(self) -> None:
         try:
@@ -441,10 +473,14 @@ class Waits:
             self._announcing = False
 
     def _announce_work(self) -> None:
-        """Tells the work listeners the projects working changed. A listener failing is logged: the others still hear."""
+        """Tells the work listeners the projects working changed."""
         if (self._told_busy, self._told_people) == (self._busy, self._busy_people):
             return
         self._told_busy, self._told_people = self._busy, self._busy_people
+        self._tell_work()
+
+    def _tell_work(self) -> None:
+        """A listener failing is logged: the others still hear."""
         for listener in self._work_listeners:
             try:
                 listener()

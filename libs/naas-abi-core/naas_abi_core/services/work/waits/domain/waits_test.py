@@ -330,6 +330,59 @@ async def test_the_facts_are_read_a_moment_after_a_change_and_at_once_for_who_wa
     await waits.stop()
 
 
+async def test_a_turn_between_two_reads_is_not_missed():
+    """The read comes a moment after the change, and the turn may have ended by then: its report counts."""
+    clock = Clock()
+    waits, source, _ = waits_of(building("idle"), clock, after=30)
+    await waits.start()
+    reads, heard = source.reads, []
+    waits.on_work(lambda: heard.append(waits.last_worked_people()))
+    assert waits.last_worked_people() == {}
+
+    clock.now = T0 + MIN
+    waits.worked(10, "ana")
+    waits.changed()
+
+    assert waits.last_worked_people() == {(10, "ana"): T0 + MIN}
+    assert waits.last_worked() == {10: T0 + MIN}
+    assert heard == [{(10, "ana"): T0 + MIN}]  # so its quiet time starts again
+    assert source.reads == reads
+    clock.now = T0 + 2 * MIN
+    waits.worked(10, None)  # a task with no owner: the project alone
+    assert waits.last_worked()[10] == T0 + 2 * MIN
+    assert waits.last_worked_people() == {(10, "ana"): T0 + MIN}
+    await waits.stop()
+    waits.worked(11, "ana")
+    assert 11 not in waits.last_worked()
+
+
+@pytest.mark.parametrize("while_reading", [False, True])
+async def test_a_read_asked_for_soon_does_not_rest_long(while_reading):
+    """Changes that keep coming make the reads rest: not when an agent may wait on a person."""
+    waits, source, _ = waits_of(building(), after=0.05)
+    await waits.start()
+    began: list[float] = []
+    loop = asyncio.get_running_loop()
+
+    async def slow():
+        began.append(loop.time())
+        waits.changed(soon=while_reading and len(began) == 1)
+        await asyncio.sleep(0.3)  # then a rest of 1.2 s
+        return building()
+
+    source.facts = slow
+    waits.changed()
+    await asyncio.sleep(0.5)
+    assert len(began) == (2 if while_reading else 1)
+    if not while_reading:
+        asked = loop.time()
+        waits.changed(soon=True)
+        await asyncio.sleep(0.2)
+        assert len(began) == 2
+        assert 0.04 <= began[1] - asked < 0.15
+    await waits.stop()
+
+
 async def test_changes_before_the_start_read_nothing():
     waits, source, _ = waits_of(building())
     waits.changed()
