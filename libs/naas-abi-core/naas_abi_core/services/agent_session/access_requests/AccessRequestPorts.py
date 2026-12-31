@@ -144,14 +144,30 @@ class AccessRequest:
             owner=owner,
             container=container,
             placement=placement,
-            host=chunk.host.strip().lower(),
-            port=chunk.port,
-            binary=chunk.binary[: MAX_PATH + 1],
-            protocol=chunk.protocol,
-            access="full" if chunk.protocol == "tcp" else chunk.access,
             rule=chunk.rule(),
             created_at=at,
             updated_at=at,
+            **cls._shown(chunk),
+        )
+
+    @staticmethod
+    def _shown(chunk: DraftChunk) -> dict[str, Any]:
+        """What a request shows of its chunk's connection."""
+        return {
+            "host": chunk.host.strip().lower(),
+            "port": chunk.port,
+            "binary": chunk.binary[: MAX_PATH + 1],
+            "protocol": chunk.protocol,
+            "access": "full" if chunk.protocol == "tcp" else chunk.access,
+        }
+
+    def asks_for(self, chunk: DraftChunk) -> bool:
+        """Whether ``chunk``, read again, still asks for the connection of
+        this request: the same host, port, process, protocol and access. The
+        sandbox can change the rule of a chunk that waits."""
+        shown = self._shown(chunk)
+        return all(getattr(self, name) == value for name, value in shown.items()) and (
+            list(self.rule.get("binaries") or ()) == list(chunk.binaries)
         )
 
     def event_data(self) -> dict[str, Any]:

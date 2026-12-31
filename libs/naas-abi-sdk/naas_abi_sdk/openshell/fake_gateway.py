@@ -91,6 +91,12 @@ class FakeState:
     clone_exit_code: int = 0
     fail_ready: bool = False
     fail_next_attach: bool = False
+    # profile id -> how many of its next updates meet another writer first.
+    profile_conflicts: dict[str, int] = field(default_factory=dict)
+    # profile id -> why its updates are refused (``updated: false``).
+    refused_profiles: dict[str, str] = field(default_factory=dict)
+    # The ids of the profiles that UpdateProviderProfiles changed, in order.
+    profile_updates: list[str] = field(default_factory=list)
     calls: list[str] = field(default_factory=list)
     # The providers whose values ``UpdateProvider`` changed, in order.
     updates: list[str] = field(default_factory=list)
@@ -182,12 +188,22 @@ class FakeState:
         status: str = "pending",
     ) -> Any:
         """A denied connection of the sandbox: a pending chunk that proposes a
-        rule for ``host``, and its ``draft_policy_update``. The chunk."""
+        rule for ``host`` (as OpenShell 0.1.10 writes it), and its
+        ``draft_policy_update``. The chunk."""
         key = (workspace, sandbox)
         chunks = self.drafts.setdefault(key, [])
         chunk_id = chunk_id or f"chunk-{len(chunks) + 1}"
-        endpoint = spb.NetworkEndpoint(host=host, port=port, protocol=protocol)
+        endpoint = spb.NetworkEndpoint(
+            host=host,
+            port=port,
+            ports=[port],
+            protocol="" if protocol == "tcp" else protocol,
+            advisor_proposed=True,
+        )
         if protocol == "rest":
+            endpoint.enforcement = spb.NetworkEnforcementMode.Value(
+                "NETWORK_ENFORCEMENT_MODE_ENFORCE"
+            )
             endpoint.access = spb.NetworkAccessPreset.Value(
                 "NETWORK_ACCESS_PRESET_READ_WRITE"
             )
@@ -277,6 +293,7 @@ class FakeOpenShell(pb_grpc.OpenShellServicer):
     # -- profiles and providers ------------------------------------------------------
 
     async def ImportProviderProfiles(self, request, context):
+        self.s.calls.append("ImportProviderProfiles")
         ws = _ws(request.workspace_scope)
         diagnostics, imported = [], []
         for item in request.profiles:
@@ -295,18 +312,64 @@ class FakeOpenShell(pb_grpc.OpenShellServicer):
         if diagnostics:
             return pb.ImportProviderProfilesResponse(diagnostics=diagnostics)
         for profile in imported:
-            self.s.profiles[(ws, profile.id)] = profile
+            self._hold_profile(ws, profile, 1)
         return pb.ImportProviderProfilesResponse(profiles=imported, imported=True)
 
+    def _hold_profile(self, ws: str, profile: Any, version: int) -> Any:
+        """The profile as the gateway keeps it, with what it adds itself."""
+        held = pb.ProviderProfile()
+        held.CopyFrom(profile)
+        if not held.discovery.ByteSize():
+            held.ClearField("discovery")
+        held.resource_version = version
+        held.source, held.scope = "user", "workspace"
+        self.s.profiles[(ws, profile.id)] = held
+        return held
+
     async def UpdateProviderProfiles(self, request, context):
-        self.s.profiles[(_ws(request.workspace_scope), request.id)] = (
-            request.profile.profile
+        """As OpenShell 0.1.10: no version is ``updated: false``, an old one
+        ``ABORTED``."""
+        self.s.calls.append("UpdateProviderProfiles")
+        ws = _ws(request.workspace_scope)
+        held = self.s.profiles.get((ws, request.id))
+        if held is None:
+            await context.abort(grpc.StatusCode.NOT_FOUND, "provider profile not found")
+        if self.s.profile_conflicts.get(request.id, 0) > 0:
+            self.s.profile_conflicts[request.id] -= 1
+            held.resource_version += 1
+        field_name, why = "", self.s.refused_profiles.get(request.id, "")
+        if not why and not request.expected_resource_version:
+            field_name = "resource_version"
+            why = (
+                "custom provider profile update requires a non-zero resource_version; "
+                "export the current profile before editing it"
+            )
+        if why:
+            return pb.UpdateProviderProfilesResponse(
+                diagnostics=[
+                    pb.ProviderProfileDiagnostic(
+                        source=request.profile.source,
+                        profile_id=request.id,
+                        field=field_name,
+                        message=why,
+                        severity="error",
+                    )
+                ]
+            )
+        if request.expected_resource_version != held.resource_version:
+            await context.abort(
+                grpc.StatusCode.ABORTED,
+                "provider profile was modified concurrently (current "
+                f"resource_version: {held.resource_version})",
+            )
+        held = self._hold_profile(
+            ws, request.profile.profile, held.resource_version + 1
         )
-        return pb.UpdateProviderProfilesResponse(
-            profile=request.profile.profile, updated=True
-        )
+        self.s.profile_updates.append(request.id)
+        return pb.UpdateProviderProfilesResponse(profile=held, updated=True)
 
     async def GetProviderProfile(self, request, context):
+        self.s.calls.append("GetProviderProfile")
         found = self.s.profiles.get((_ws(request.workspace_scope), request.id))
         if found is None:
             await context.abort(grpc.StatusCode.NOT_FOUND, "provider profile not found")

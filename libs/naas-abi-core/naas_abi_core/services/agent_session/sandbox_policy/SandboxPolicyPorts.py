@@ -801,10 +801,11 @@ class DraftChunk:
     and ``access`` are those of its proposed rule (``rule_name``, for
     ``binaries``); ``binary`` is the process that tried. ``review_token``
     goes back with an approval: never shown, never stored. ``too_wide``:
-    why the proposed rule asks for more than one connection of one process
-    (more than one endpoint, port or binary, addresses in ``allowed_ips``),
-    else empty. An approval adds the whole rule, and ABI checks one host,
-    one port and one binary: the floor refuses such a chunk."""
+    why the proposed rule asks for more than a person is shown (more than one
+    endpoint, port or binary, addresses in ``allowed_ips``, no port, or any
+    field of the rule that the request does not show), else empty. An
+    approval adds the whole rule, and ABI shows and checks one host, one port
+    and one binary: the floor refuses such a chunk."""
 
     id: str
     host: str
@@ -870,6 +871,13 @@ class SandboxPolicyWriter(ABC):
     def bind_source(self, source: SandboxPolicySource) -> None:
         """Where the backend gets the policy of a sandbox it makes or starts
         (an adapter that makes sandboxes itself)."""
+
+    def refresh_backend(self) -> int:
+        """Put right what the backend keeps of ABI besides the policies (the
+        credential profiles, with the hosts they are for), before a reconcile
+        run reads the sandboxes. How many parts failed (logged); none by
+        default."""
+        return 0
 
     # -- drafts: the rules a sandbox asks for ----------------------------------------
 

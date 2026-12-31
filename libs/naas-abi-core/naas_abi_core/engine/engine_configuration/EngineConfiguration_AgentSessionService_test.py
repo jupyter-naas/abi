@@ -724,4 +724,9 @@ def test_the_reconcile_job_runs_every_configured_interval(tmp_path):
     assert descriptor.name == RECONCILE_JOB
     assert [t.spec for t in descriptor.triggers] == ["120s"]
     context = MagicMock()
-    assert jobs.reconcile(context) == {"checked": 0, "repaired": 0, "failed": 0}
+    assert jobs.reconcile(context) == {
+        "checked": 0,
+        "repaired": 0,
+        "failed": 0,
+        "backend_failed": 0,
+    }
