@@ -276,7 +276,7 @@ def pool_limits(config: Any, workers: int) -> tuple[int, int]:
     """The pool's size and overflow in one API process of ``workers`` (#1797).
 
     ``DATABASE_POOL_SIZE`` / ``DATABASE_MAX_OVERFLOW`` (environment or ``.env``)
-    are kept as set; unset, several workers each take 5 + 5 instead of 10 + 20,
+    are kept as set; unset, several workers each take 5 + 5 instead of 25 + 5,
     so N workers do not open N times one process's pool.
     """
     fields_set = getattr(config, "model_fields_set", set())
