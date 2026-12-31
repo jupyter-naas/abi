@@ -1534,6 +1534,11 @@ class RunRefused(RunError, ValueError):
     """The run cannot start, stop or resume (a session of that agent is live, the agent isn't offered, …)."""
 
 
+class DefaultBranchUnknown(RunError):
+    """The forge did not say which branch of a repository is the default one, or that branch is not there: its words
+    say why."""
+
+
 class TaskChanged(RunRefused):
     """A landing you approved from a coordinator's request on the task as it was: it moved or was saved again since, so
     nothing starts."""

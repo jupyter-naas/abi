@@ -31,6 +31,7 @@ from naas_abi_core.services.work.tests.landing_world import (
     landing_world,
     lands_after_a_merge_by_hand,
     lands_after_a_review_round,
+    lands_where_it_was_built_after_the_default_changes,
     project_on,
     the_forge_shows_who_opened_and_who_merged_it,
 )
@@ -123,3 +124,8 @@ def test_a_refused_read_decides_nothing_over_nats(world: World):
 
 def test_a_split_task_lands_over_nats_through_its_family_branch(world: World):
     a_split_task_lands_through_its_family_branch(world, "acme/web", False)
+
+
+def test_a_build_reads_the_default_branch_of_the_repository_over_nats(world: World):
+    """On a named forge, for a project that names no branch."""
+    lands_where_it_was_built_after_the_default_changes(world, "github:acme/web")

@@ -436,6 +436,7 @@ class TaskBoard:
         self._halt_listeners: list[Callable[[Task], None]] = []
         self._landing_listeners: list[Callable[[Task], None]] = []
         self._target_listeners: list[Callable[[Task], None]] = []
+        self._base_listeners: list[Callable[[Task], None]] = []
         self._workflow_listeners: list[Callable[[Task, Task], None]] = []
         self._owner_listeners: list[Callable[[Task, str | None], None]] = []
         self._leaving_listeners: list[
@@ -489,6 +490,11 @@ class TaskBoard:
     def on_target(self, listener: Callable[[Task], None]) -> None:
         """Hears each task whose branch to land on you chose or changed (`choose_target`), as it is now."""
         self._target_listeners.append(listener)
+
+    def on_base(self, listener: Callable[[Task], None]) -> None:
+        """Hears each task whose base a build recorded (`record_base`), as it is now: the parent too, when a subtask's
+        build recorded where the whole job lands."""
+        self._base_listeners.append(listener)
 
     def on_workflow(self, listener: Callable[[Task, Task], None]) -> None:
         """Hears each task put on another workflow: as it is now, and as it was. One that entered the first column
@@ -2509,6 +2515,32 @@ class TaskBoard:
         base_remote: str | None = None,
         family_base_remote: str | None = None,
     ) -> Task:
+        """`_record_base`, then the listeners of `on_base` hear each task that recorded one."""
+        recorded: list[Task] = []
+        task = await self._record_base(
+            task_id,
+            base,
+            family_base,
+            made_from,
+            base_remote,
+            family_base_remote,
+            recorded,
+        )
+        for made in recorded:
+            for hear_base in self._base_listeners:
+                hear_base(made)
+        return task
+
+    async def _record_base(
+        self,
+        task_id: int,
+        base: str | None,
+        family_base: str | None,
+        made_from: str | None,
+        base_remote: str | None,
+        family_base_remote: str | None,
+        recorded: list[Task],
+    ) -> Task:
         """Its build cut the checkout from `base`: the task lands there, whatever its target said. The first base stands:
          a later build of the task reuses its checkout. A subtask's `base` is its family branch, cut from `family_base`
         : that is where the whole job lands, through the parent, which records it the first time. Before
@@ -2516,7 +2548,8 @@ class TaskBoard:
          one branch. Either one may come alone: a build can fail once the family branch is cut, before its own checkout
          is. `made_from` is the branch the build made the task's new branch from, recorded with the base it
          is: on the parent, for a subtask's build. `base_remote` and `family_base_remote` name the remote branches the
-         checkout and the family branch were cut from instead, recorded with the base they go with."""
+         checkout and the family branch were cut from instead, recorded with the base they go with. `recorded` gets each
+         task that had no base before."""
         async with self._lock:
             task = await self.task(task_id)
             if task.parent_id is not None:
@@ -2540,7 +2573,7 @@ class TaskBoard:
                         cut = dataclasses.replace(
                             parent, base=family_base, base_remote=family_base_remote
                         )
-                        await self._save(_made(cut, made_from))
+                        recorded.append(await self._save(_made(cut, made_from)))
                     elif family_base is not None:
                         await self._remote_later(
                             parent, family_base, family_base_remote
@@ -2552,12 +2585,14 @@ class TaskBoard:
                             "The build cannot continue or land; its checkout is kept for you."
                         )
                     if parent.base is None:
-                        await self._save(
-                            _made(
-                                dataclasses.replace(
-                                    parent, base=base, base_remote=base_remote
-                                ),
-                                made_from,
+                        recorded.append(
+                            await self._save(
+                                _made(
+                                    dataclasses.replace(
+                                        parent, base=base, base_remote=base_remote
+                                    ),
+                                    made_from,
+                                )
                             )
                         )
                     else:
@@ -2566,12 +2601,15 @@ class TaskBoard:
                 return task
             if task.base is not None:
                 return await self._remote_later(task, base, base_remote)
-            return await self._save(
-                _made(
-                    dataclasses.replace(task, base=base, base_remote=base_remote),
-                    made_from,
+            recorded.append(
+                await self._save(
+                    _made(
+                        dataclasses.replace(task, base=base, base_remote=base_remote),
+                        made_from,
+                    )
                 )
             )
+            return recorded[-1]
 
     async def _remote_later(self, task: Task, base: str, remote: str | None) -> Task:
         """The remote branch of the base the task recorded already, when its first record came without one (a start

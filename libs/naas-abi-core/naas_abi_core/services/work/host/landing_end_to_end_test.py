@@ -23,6 +23,9 @@ and the PostgreSQL document adapters.
 - A task split in two: the first subtask makes the family branch, the second is cut from it, and the parent lands both
   on `main`, or on a new branch whose pull request stays open.
 - A project that names no repository: a task alone, two subtasks and their parent finish with nothing to land.
+- A project that names no branch, on the default branch of its repository: a task alone, a split task and a task on a
+  new branch land as in a project that names it. A task lands where it was built when the default changes later. While
+  the forge does not answer, the build fails once and says why; a new start works when it answers again.
 - A build that moves on through its tool before it pushed: refused, with what to do; once it pushed, it moves on.
 """
 
@@ -36,6 +39,7 @@ from naas_abi_core.services.work.runs.adapters.secondary.in_memory_source_contro
     SourceControlWorld,
 )
 from naas_abi_core.services.work.tests.landing_world import (
+    MAIN,
     InMemoryForge,
     World,
     a_branch_its_owner_may_not_list_stops_no_build,
@@ -53,9 +57,12 @@ from naas_abi_core.services.work.tests.landing_world import (
     lands_after_a_merge_by_hand,
     lands_after_a_review_round,
     lands_once_the_qa_helper_stopped,
+    lands_where_it_was_built_after_the_default_changes,
+    project_on,
     the_forge_shows_who_opened_and_who_merged_it,
     with_no_repository_tasks_finish_with_nothing_to_land,
 )
+from naas_abi_core.services.work.WorkPorts import NewTask
 
 
 @pytest.fixture(params=("acme/web", "github:acme/web"), ids=("default", "named"))
@@ -146,6 +153,64 @@ def test_a_split_task_lands_through_its_family_branch(
     world: World, repository: str, new_branch: bool
 ):
     a_split_task_lands_through_its_family_branch(world, repository, new_branch)
+
+
+def test_a_task_of_a_project_that_names_no_branch_lands_on_the_default_one(
+    world: World, repository: str
+):
+    world.names_branch = False
+    lands_after_a_review_round(world, repository)
+
+
+# One forge is enough from here: the test above reads the default branch of each.
+@pytest.mark.parametrize("repository", ["acme/web"])
+@pytest.mark.parametrize("new_branch", [False, True], ids=["on main", "on a new one"])
+def test_a_split_task_of_a_project_that_names_no_branch_lands(
+    world: World, repository: str, new_branch: bool
+):
+    world.names_branch = False
+    a_split_task_lands_through_its_family_branch(world, repository, new_branch)
+
+
+@pytest.mark.parametrize("repository", ["acme/web"])
+def test_a_task_on_a_new_branch_of_a_project_that_names_none_lands(
+    world: World, repository: str
+):
+    world.names_branch = False
+    a_new_branch_task_with_a_push_after_the_review_merges_nothing(world, repository)
+
+
+@pytest.mark.parametrize("repository", ["acme/web"])
+def test_a_task_lands_where_it_was_built_after_the_default_branch_changes(
+    world: World, repository: str
+):
+    lands_where_it_was_built_after_the_default_changes(world, repository)
+
+
+@pytest.mark.parametrize("repository", ["acme/web"])
+def test_a_build_fails_once_while_the_forge_does_not_name_its_default_branch(
+    world: World, repository: str
+):
+    world.names_branch = False
+    project_id = project_on(world, repository)
+    assert isinstance(world.forge, InMemoryForge)
+    with world.as_ada():
+        task_id = world.work.create_task(project_id, NewTask("Login", stage="ready")).id
+
+    world.forge.world.unreachable()
+    world.move(task_id, "in_progress")
+    world.host.run_settled()
+
+    with world.as_ada():
+        [failed] = world.work.get_task(task_id).runs
+    assert (failed.status, world.base(task_id)) == ("failed", None)
+    assert f"the default branch of {repository} is not known" in (failed.error or "")
+
+    world.forge.world.unreachable(False)
+    with world.as_ada():
+        world.work.start_run(task_id, "build")
+    world.working(task_id)
+    assert world.base(task_id) == MAIN
 
 
 def test_with_no_repository_tasks_and_a_family_finish_with_nothing_to_land(

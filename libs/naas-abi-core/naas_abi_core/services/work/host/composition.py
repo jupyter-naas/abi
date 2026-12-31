@@ -135,6 +135,9 @@ from naas_abi_core.services.work.runs.adapters.secondary.document_run_repository
 from naas_abi_core.services.work.runs.adapters.secondary.profile_offered_models import (
     ProfileOfferedModels,
 )
+from naas_abi_core.services.work.runs.adapters.secondary.source_control_default_branches import (
+    SourceControlDefaultBranches,
+)
 from naas_abi_core.services.work.runs.adapters.secondary.source_control_landing import (
     SourceControlForges,
     SourceControlLands,
@@ -550,6 +553,9 @@ def compose(
         profiles=recipes.names.profiles,
         rounds=BoardRounds(board),
         heads=heads,
+        defaults=SourceControlDefaultBranches(landing.source_control)
+        if landing is not None
+        else None,
         stop_wait=landing.stop_wait if landing is not None else STOP_WAIT,
         places=places,
         acting=acting,
@@ -741,7 +747,8 @@ def _follow(board: TaskBoard, order: TaskOrder, engine: RunService) -> None:
 def _follow_branches(
     board: TaskBoard, projects: ProjectCatalog, branches: LandingBranches
 ) -> None:
-    """The protection of the landing branches hears the projects and each branch a task chooses."""
+    """The protection of the landing branches hears the projects and each branch a task chooses or is built
+    from."""
 
     def chosen(task: Task) -> None:
         if (branch := branch_chosen(task)) is not None:
@@ -750,6 +757,7 @@ def _follow_branches(
     projects.on_change(branches.projects_changed)
     board.on_create(chosen)
     board.on_target(chosen)
+    board.on_base(chosen)
     board.on_landing_choice(chosen)
     board.on_unarchive(chosen)
 

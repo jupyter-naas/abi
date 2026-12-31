@@ -110,6 +110,43 @@ async def test_a_project_with_no_branch_named_lands_on_the_forge_s_default_one(w
     assert await world.names() == [(1, "acme/web", "trunk")]
 
 
+async def test_the_branch_a_task_was_built_on_stays_protected_when_the_default_changes(
+    world,
+):
+    world.places.named = {1: ("acme/web", None)}
+    world.branches.projects_changed()
+    await world.branches.settled()
+    world.places.chosen = {1: ["main"]}  # a build recorded it
+    world.branches.lands_on(1, "main")
+    await world.branches.settled()
+
+    world.forge.default = "trunk"
+    world.now += CHECK_EVERY
+    await world.branches.retry()
+
+    assert set(world.forge.asked[-2:]) == {("acme/web", "main"), ("acme/web", "trunk")}
+    assert {name for _, _, name in await world.names()} == {"main", "trunk"}
+    assert await world.protected() == {1}
+
+
+async def test_a_default_branch_that_a_task_names_too_gives_one_reason(world):
+    world.places.named = {1: ("acme/web", None)}
+    world.branches.projects_changed()
+    await world.branches.settled()
+
+    async def main(repository: str) -> str:
+        return "main"
+
+    world.forge.default_branch = main  # the forge says its name, and refuses the rest
+    world.forge.refusal = ProtectionFailed("the plan has no protections.")
+    world.now += CHECK_EVERY
+    world.branches.lands_on(1, "main")
+    await world.branches.settled()
+
+    problem = (await world.problems())[1]
+    assert problem.count("the plan has no protections.") == 1
+
+
 async def test_a_change_of_a_project_asks_only_for_what_is_new(world):
     world.places.named = {1: ("acme/web", "main")}
     world.branches.projects_changed()

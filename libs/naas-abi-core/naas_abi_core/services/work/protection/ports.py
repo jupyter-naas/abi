@@ -47,5 +47,6 @@ class ProjectPlaces(Protocol):
         ...
 
     async def chosen_branches(self) -> Mapping[int, Sequence[str]]:
-        """By project, the branches its open tasks chose to land on, those they make themselves left out."""
+        """By project, the branches its open tasks chose to land on, or recorded when they were built. Those that tasks
+        make themselves are left out."""
         ...

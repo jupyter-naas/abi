@@ -355,8 +355,13 @@ export function TaskChanges({
               </p>
             )}
             <span className="work-panel-spacer" />
+            {shown.base && (
+              <span className="work-panel-row-meta work-changes-base" data-testid="work-changes-base">
+                {t.rich('base', { branch: shown.base, code: (chunks) => <code>{chunks}</code> })}
+              </span>
+            )}
             {shown.head && (
-              <code className="work-panel-row-meta" title={[shown.branch, shown.base && `→ ${shown.base}`].filter(Boolean).join(' ')} data-testid="work-changes-head">
+              <code className="work-panel-row-meta" title={shown.branch ?? undefined} data-testid="work-changes-head">
                 {shortSha(shown.head)}
               </code>
             )}

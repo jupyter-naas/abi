@@ -29,6 +29,7 @@ from naas_abi_core.services.work.runs.domain.briefs import instructions_text
 from naas_abi_core.services.work.runs.domain.models import (
     By,
     Column,
+    DefaultBranchUnknown,
     Edge,
     FileInfo,
     ForgeInfo,
@@ -349,6 +350,7 @@ async def setup(
     profiles=None,
     rounds=None,
     heads=None,
+    defaults=None,
     sessions=None,
     places=None,
     acting=None,
@@ -382,6 +384,7 @@ async def setup(
         profiles=profiles,
         rounds=rounds,
         heads=heads,
+        defaults=defaults,
         places=places,
         acting=acting,
     )
@@ -397,6 +400,23 @@ async def setup(
         landings=landings,
         secrets=service._secrets,
     )
+
+
+class Defaults:
+    """`DefaultBranches`: every repository's default branch is `name`, else nobody says it, for the reason `why`."""
+
+    def __init__(self, name="trunk", why="the forge does not answer."):
+        self.name, self.why = name, why
+        self.asked = []
+
+    async def default_branch(self, repository):
+        self.asked.append(repository)
+        if self.name is None:
+            raise DefaultBranchUnknown(self.why)
+        return self.name
+
+
+ON_THE_FORGE = dataclasses.replace(WEB, forge=ForgeInfo("acme/web"))
 
 
 async def started(w, agent="build", task_id=12) -> Run:
@@ -1310,6 +1330,159 @@ async def test_with_no_default_branch_either_the_sandbox_chooses_where_a_task_is
     await started(w)
 
     assert w.sessions.started[0].base is None
+
+
+async def test_with_no_branch_named_a_build_is_cut_from_the_forge_s_default_and_records_it():
+    w = await setup(
+        task(stage="in_progress"), project=ON_THE_FORGE, defaults=Defaults()
+    )
+
+    run = await started(w)
+
+    [spec] = w.sessions.started
+    assert (spec.base, spec.base_fixed, run.base) == ("trunk", False, "trunk")
+    assert w.tasks.by_id[12].base == "trunk"
+    assert w.service._defaults.asked == ["acme/web"]
+
+
+async def test_a_later_build_keeps_the_recorded_base_and_does_not_ask_the_forge():
+    w = await setup(
+        task(stage="in_progress"), project=ON_THE_FORGE, defaults=Defaults()
+    )
+    first = await started(w)
+    await w.service.stop(first.id)
+    w.service._defaults.name = "next"
+
+    await started(w)
+
+    assert [spec.base for spec in w.sessions.started] == ["trunk", "trunk"]
+    assert w.service._defaults.asked == ["acme/web"]
+
+
+@pytest.mark.parametrize(
+    ("fields", "default", "base", "new_from"),
+    [
+        ({}, "develop", "develop", None),
+        ({"target": "release"}, None, "release", None),
+        ({"base": "release"}, None, "release", None),
+        (
+            {"target": "login", "new_branch": True, "new_from": "release"},
+            None,
+            "login",
+            "release",
+        ),
+        ({"target": "login", "new_branch": True}, "develop", "login", "develop"),
+        (
+            {
+                "target": "login",
+                "new_branch": True,
+                "base": "login",
+                "made_from": "main",
+            },
+            None,
+            "login",
+            "main",
+        ),
+    ],
+    ids=[
+        "the project's",
+        "chosen",
+        "recorded",
+        "a new one's from",
+        "a new one from the project's",
+        "a new one recorded",
+    ],
+)
+async def test_a_build_whose_branch_is_known_does_not_ask_the_forge(
+    fields, default, base, new_from
+):
+    w = await setup(
+        task(stage="in_progress", **fields),
+        project=dataclasses.replace(ON_THE_FORGE, default_branch=default),
+        defaults=Defaults(),
+    )
+
+    await started(w)
+
+    [spec] = w.sessions.started
+    assert (spec.base, spec.new_from) == (base, new_from)
+    assert w.service._defaults.asked == []
+
+
+async def test_a_build_of_a_project_with_no_repository_does_not_ask_for_its_default_branch():
+    w = await setup(task(stage="in_progress"), defaults=Defaults())
+
+    await started(w)
+
+    assert w.sessions.started[0].base is None
+    assert w.service._defaults.asked == []
+
+
+async def test_a_new_branch_is_made_from_the_forge_s_default_when_nobody_chose_another():
+    w = await setup(
+        task(stage="in_progress", target="feature/login", new_branch=True),
+        project=ON_THE_FORGE,
+        defaults=Defaults(),
+    )
+
+    await started(w)
+
+    [spec] = w.sessions.started
+    assert (spec.base, spec.new_from) == ("feature/login", "trunk")
+    assert w.tasks.by_id[12].made_from == "trunk"
+    assert w.service._defaults.asked == ["acme/web"]
+
+
+async def test_a_first_subtask_s_family_branch_is_cut_from_the_forge_s_default():
+    w = await setup(
+        *family(subtask(13, stage="in_progress")),
+        project=ON_THE_FORGE,
+        defaults=Defaults(),
+    )
+
+    await started(w, task_id=13)
+
+    [spec] = w.sessions.started
+    assert (spec.family, spec.base) == (
+        branch_name(12, "Fix the login redirect"),
+        "trunk",
+    )
+    assert w.tasks.by_id[12].base == "trunk"
+
+
+@pytest.mark.parametrize("by_hand", [True, False], ids=["by hand", "on entry"])
+@pytest.mark.parametrize(
+    "fields", [{}, {"target": "login", "new_branch": True}], ids=["alone", "new branch"]
+)
+async def test_a_build_whose_default_branch_nobody_says_fails_once_and_says_what_to_do(
+    by_hand, fields
+):
+    w = await setup(
+        task(stage="ready", **fields),
+        project=ON_THE_FORGE,
+        defaults=Defaults(None, "it has no branch yet."),
+    )
+
+    if by_hand:
+        with pytest.raises(RunRefused, match="it has no branch yet"):
+            await w.service.start(12, "build")
+        await w.service.settled()
+    else:
+        await moved(w, "in_progress")
+
+    [failed] = await all_sessions(w)
+    assert (failed.status, failed.base) == (RunStatus.FAILED, None)
+    assert failed.error == (
+        "The project names no branch, and the default branch of acme/web is not known: it has no branch yet. Start the "
+        "build again, or choose a branch in the project's settings."
+    )
+    assert (w.sessions.started, w.tasks.bases) == ([], [])
+    assert w.tasks.by_id[12].base is None
+
+    # The forge says it: a new start works.
+    w.service._defaults.name = "trunk"
+    assert (await started(w)).status is RunStatus.RUNNING
+    assert w.tasks.by_id[12].base == fields.get("target", "trunk")
 
 
 async def test_review_sends_the_task_back_and_the_builder_resumes_with_its_findings():

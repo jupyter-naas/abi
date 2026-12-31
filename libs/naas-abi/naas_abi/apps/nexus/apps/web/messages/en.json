@@ -14261,6 +14261,7 @@
       "sentBackTo": "Sent back to {column}",
       "notSentBack": "The task was not sent back",
       "toShow": "Changes to show",
+      "base": "Base: <code>{branch}</code>",
       "reload": "Read the changes again",
       "roundGone": "Round {round} cannot show: {reason} All the changes show.",
       "showNew": "Show the new changes",

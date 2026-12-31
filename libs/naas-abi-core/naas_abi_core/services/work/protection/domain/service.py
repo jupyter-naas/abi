@@ -5,7 +5,8 @@ such a branch or merges into it on the forge. `LandingBranches` keeps the branch
 gives each one that protection:
 
 - when a project gets a repository or another default branch (`projects_changed`), with the branches its open tasks chose;
-  and when a task chooses another branch that exists, or comes back from the archive (`lands_on`);
+  and when a task chooses another branch that exists, records the one its build was cut from, or comes back from the
+  archive (`lands_on`);
 - when the workspace is adopted, for each project, so also for those from before the protection (`start`);
 - again at a sweep (`retry`), when the forge refused it or did not answer, or when it was last given `CHECK_EVERY` ago: a
   protection somebody changed on the forge comes back.
@@ -94,7 +95,7 @@ class LandingBranches:
         self._spawn(self._follow_now())
 
     def lands_on(self, project_id: int, branch: str) -> None:
-        """A task of the project chose to land on `branch`, which exists."""
+        """A task of the project lands on `branch`, which exists: it chose it, or its build was cut from it."""
         self._spawn(self._chosen(project_id, branch), project_id)
 
     def sweep(self) -> None:
@@ -129,7 +130,8 @@ class LandingBranches:
                 protected=not said
                 and any(r.chosen == default for r in own)
                 and all(r.protected_at is not None for r in own),
-                problem=" ".join(said) or None,
+                # A default branch that a task also names has two records, and one reason.
+                problem=" ".join(dict.fromkeys(said)) or None,
             )
         return found
 

@@ -14261,6 +14261,7 @@
       "sentBackTo": "Renvoyée vers {column}",
       "notSentBack": "La tâche n’a pas été renvoyée",
       "toShow": "Modifications à afficher",
+      "base": "Base : <code>{branch}</code>",
       "reload": "Relire les modifications",
       "roundGone": "Le tour {round} ne peut pas s’afficher : {reason} Toutes les modifications sont affichées.",
       "showNew": "Afficher les nouvelles modifications",

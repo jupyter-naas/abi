@@ -498,6 +498,15 @@ class BranchHeads(Protocol):
         ...
 
 
+class DefaultBranches(Protocol):
+    """Which branch of a repository is the default one, as its forge says it now."""
+
+    async def default_branch(self, repository: str) -> str:
+        """Its name; the repository has that branch. Raises `DefaultBranchUnknown`, also when the forge takes too long
+        to answer."""
+        ...
+
+
 class WorkflowSource(Protocol):
     """The workflows tasks follow, as runs read them: the workflows domain's, through an adapter. Shared tests in
     `adapters/contracts/workflow_source_contract.py`."""
