@@ -30,6 +30,6 @@ describe('errorFromBody', () => {
     const error = errorFromBody(409, { detail: { code: 'TURN_RUNNING', message: 'A turn runs' } });
     expect(error).toMatchObject({ kind: 'turn_running', code: 'TURN_RUNNING', message: 'A turn runs', field: null });
     expect(errorFromBody(404, { detail: 'Not found' })).toMatchObject({ kind: 'not_found', message: 'Not found' });
-    expect(errorFromBody(503, { detail: { code: 'CAPACITY', message: 'full' } }).message).toBe('No free agent slot. Try again later.');
+    expect(errorFromBody(503, { detail: { code: 'CAPACITY', message: 'full' } }).message).toBe('Every place for an agent is in use. Close a session that you do not need, or try again in a few minutes: an agent with no work stops by itself.');
   });
 });

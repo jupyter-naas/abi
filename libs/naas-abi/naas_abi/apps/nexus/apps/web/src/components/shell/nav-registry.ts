@@ -71,7 +71,7 @@ export const NAV_FEATURES: readonly NavFeature[] = [
   { id: 'graph', icon: GraphStar, href: '/graph', home: '/graph/explorer', feature: 'graph', dock: 'nav', mobile: 'desktop-only' },
   { id: 'datasets', icon: Database, href: '/datasets', feature: 'datasets', dock: 'nav', mobile: 'desktop-only' },
   { id: 'vectors', icon: VectorsIcon, href: '/vectors', feature: 'vectors', dock: 'nav', mobile: 'desktop-only' },
-  { id: 'code', icon: Code, href: '/code', feature: 'code', dock: 'nav', mobile: 'desktop-only' },
+  { id: 'code', icon: Code, href: '/code', feature: 'code', dock: 'nav', mobile: 'read', phone: 'more' },
   // The last Settings page visited, at every level. On a phone, Account only (D3): the
   // workspace, organization and platform levels are desktop-only.
   { id: 'settings', icon: Settings, href: '/settings', dock: 'bottom', mobile: 'full', phone: 'more' },
@@ -163,6 +163,8 @@ export type DesktopOnlyFeature = { id: NavLabelId; icon: LucideIcon };
 const DESKTOP_ONLY_PAGES: readonly (DesktopOnlyFeature & Pick<NavFeature, 'href'>)[] = [
   ...NAV_FEATURES.filter((entry) => entry.mobile === 'desktop-only'),
   { id: 'verticals', icon: Boxes, href: '/verticals' },
+  // The coding workspaces open an editor in the browser; the rest of Code opens on a phone.
+  { id: 'code', icon: Code, href: '/code/workspaces' },
 ];
 
 /**

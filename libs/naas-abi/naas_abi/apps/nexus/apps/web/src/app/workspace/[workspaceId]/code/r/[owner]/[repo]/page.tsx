@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import { useFormatter, useTranslations } from 'next-intl';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -19,6 +19,7 @@ import {
   UploadCloud,
 } from 'lucide-react';
 import { CopyButton } from '@/components/ui/copy-button';
+import { StartSessionLink } from '@/components/agent-session/start-session-link';
 import { Dialog } from '@/components/ui/dialog';
 import { authFetch } from '@/stores/auth';
 import { readCodeRepos } from '@/lib/code-repos';
@@ -68,7 +69,9 @@ export default function RepoCodePage() {
   const q = `workspace_id=${encodeURIComponent(workspaceId)}&repo_id=${encodeURIComponent(repoId)}`;
 
   const [branches, setBranches] = useState<Branch[]>([]);
-  const [ref, setRef] = useState('');
+  // `?ref=` opens a branch (a session's link to its branch).
+  const askedRef = useSearchParams()?.get('ref') ?? '';
+  const [ref, setRef] = useState(askedRef);
   const [path, setPath] = useState('');
   const [entries, setEntries] = useState<Entry[]>([]);
   const [file, setFile] = useState<FileContent | null>(null);
@@ -101,6 +104,8 @@ export default function RepoCodePage() {
         ]);
         const bs = bRes.ok ? ((await bRes.json()) as Branch[]) : [];
         setBranches(bs);
+        // A link to a branch that is gone opens the default one.
+        if (askedRef && bs.length > 0 && !bs.some((b) => b.name === askedRef)) setRef('');
         if (rRes.ok) {
           const repos = (await rRes.json()) as Array<{
             repo_id: string;
@@ -317,7 +322,13 @@ export default function RepoCodePage() {
             ))}
           </select>
         </div>
-        <div className="ms-auto flex items-center gap-2">
+        <div className="ms-auto flex flex-wrap items-center gap-2">
+          <StartSessionLink
+            workspaceId={workspaceId}
+            repoId={repoId}
+            branch={ref}
+            className="flex items-center gap-1.5 border border-border px-3 py-1 text-xs font-medium hover:bg-workspace-accent-10"
+          />
           <PublishToGitHub workspaceId={workspaceId} repoId={repoId} />
           <button
             onClick={() => setCloneOpen((v) => !v)}

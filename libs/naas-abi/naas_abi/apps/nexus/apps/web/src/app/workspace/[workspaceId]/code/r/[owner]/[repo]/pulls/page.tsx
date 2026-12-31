@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { authFetch } from '@/stores/auth';
+import { readCodeRepos, type CodeRepo } from '@/lib/code-repos';
 import { ToolbarItems } from '@/components/ui/toolbar';
 import { cn } from '@/lib/utils';
 import { ltrText } from '@/i18n/bidi';
@@ -62,6 +63,7 @@ export default function RepoPullsPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [busy, setBusy] = useState(false);
   const [prSource, setPrSource] = useState('');
+  // The default branch once it is read, unless the address or the person says another.
   const [prTarget, setPrTarget] = useState('main');
   const [prTitle, setPrTitle] = useState('');
   const [prBody, setPrBody] = useState('');
@@ -87,7 +89,7 @@ export default function RepoPullsPage() {
     void refresh();
   }, [refresh]);
 
-  // Branch list (for the create form) + deep-link ?new=1&source=…
+  // Branch list (for the create form) + deep-link ?new=1&source=…&target=…&title=…
   useEffect(() => {
     if (!workspaceId || !repoId) return;
     void (async () => {
@@ -96,6 +98,14 @@ export default function RepoPullsPage() {
           await authFetch(`/api/coding-environments/branches?${q}`),
         );
         setBranches(bs);
+        const target = search.get('target');
+        if (target && bs.some((b) => b.name === target)) setPrTarget(target);
+        else if (!bs.some((b) => b.name === 'main')) {
+          const repos = await readCodeRepos(workspaceId);
+          if (!repos.ok) return;
+          const own = ((await repos.json()) as CodeRepo[]).find((r) => r.repo_id === repoId);
+          if (own) setPrTarget((prev) => (prev === 'main' ? own.default_branch : prev));
+        }
       } catch {
         // create form just shows no options
       }
@@ -103,6 +113,7 @@ export default function RepoPullsPage() {
     if (search.get('new') === '1') {
       setShowCreate(true);
       setPrSource(search.get('source') ?? '');
+      setPrTitle(search.get('title') ?? '');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q]);

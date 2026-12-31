@@ -6,7 +6,6 @@ import { useParams } from 'next/navigation';
 import { useFormatter, useTranslations } from 'next-intl';
 import {
   Check,
-  Code,
   Copy,
   GitBranch,
   GitPullRequest,
@@ -18,6 +17,7 @@ import {
   Trash2,
   UploadCloud,
 } from 'lucide-react';
+import { StartSessionLink } from '@/components/agent-session/start-session-link';
 import { useConfirm } from '@/components/ui/dialogs';
 import { authFetch } from '@/stores/auth';
 import { readCodeRepos } from '@/lib/code-repos';
@@ -341,7 +341,7 @@ export default function BranchesPage() {
                   return (
                     <li
                       key={b.name}
-                      className="flex items-center gap-3 rounded-lg border border-border/60 p-3"
+                      className="flex flex-wrap items-center gap-3 rounded-lg border border-border/60 p-3"
                     >
                       <GitBranch size={16} className="flex-shrink-0 text-muted-foreground" />
                       <span dir="ltr" className="min-w-0 flex-1 truncate text-sm font-medium own-direction">{b.name}</span>
@@ -351,13 +351,12 @@ export default function BranchesPage() {
                           {t('protected')}
                         </span>
                       )}
-                      <Link
-                        href={`${codeBase}/workspaces?source=${encodeURIComponent(b.name)}`}
-                        className="flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium hover:bg-workspace-accent-10"
-                      >
-                        <Code size={13} />
-                        {t('newWorkspace')}
-                      </Link>
+                      <StartSessionLink
+                        workspaceId={workspaceId}
+                        repoId={selectedRepoId}
+                        branch={b.name}
+                        className="flex items-center gap-1.5 border border-border px-2.5 py-1.5 text-xs font-medium hover:bg-workspace-accent-10"
+                      />
                       <Link
                         href={`${codeBase}/pulls?new=1&source=${encodeURIComponent(b.name)}`}
                         className="flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium hover:bg-workspace-accent-10"

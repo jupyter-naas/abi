@@ -47,6 +47,18 @@ export function credentialChoices(
   return choices;
 }
 
+/**
+ * Whether the person has a login to add for `profile`: `required` when it runs on a login only
+ * (the start would fail), `missing` when it has an organisation key too, which may not be theirs
+ * to use; null when they have one, or when the profile takes none.
+ */
+export function loginToAdd(profile: AgentProfile | undefined, logins: LoginList | null, onAbi: boolean): 'required' | 'missing' | null {
+  const kinds = profile?.logins ?? [];
+  if (!profile || !onAbi || kinds.length === 0 || logins === null) return null;
+  if (logins.logins.some((login) => kinds.includes(login.kind))) return null;
+  return profile.login_only ? 'required' : 'missing';
+}
+
 /** What a start sends for the choice: nothing for the person's order. */
 export function credentialToSend(value: string, choices: readonly CredentialChoice[]): string | undefined {
   if (value === BY_ORDER) return undefined;

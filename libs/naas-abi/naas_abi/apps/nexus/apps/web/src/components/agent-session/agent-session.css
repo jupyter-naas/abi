@@ -962,3 +962,144 @@
   font-size: var(--font-size-xs);
   color: var(--muted-foreground-hex);
 }
+
+/* -- a session's branch and pull request ----------------------------------------------- */
+
+.agent-session-branch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-6);
+  border-bottom: 1px solid var(--border-hex);
+  color: var(--muted-foreground-hex);
+  font-size: var(--font-size-sm);
+}
+
+.agent-session-branch > svg {
+  flex-shrink: 0;
+}
+
+.agent-session-branch-name,
+.agent-session-branch .agent-session-link {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* -- the start of an agent --------------------------------------------------------------- */
+
+.agent-session-starting {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  font-size: var(--font-size-sm);
+}
+
+.agent-session-starting-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.agent-session-starting-steps {
+  margin: 0;
+  padding-inline-start: var(--space-6);
+  list-style: decimal;
+  color: var(--muted-foreground-hex);
+}
+
+/* -- the sessions of a repository ---------------------------------------------------------- */
+
+.repository-sessions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding-bottom: var(--space-4);
+}
+
+.repository-sessions > button {
+  margin-inline-start: var(--space-4);
+}
+
+.repository-sessions-list {
+  width: 100%;
+}
+
+.repository-sessions-list > li {
+  border-bottom: 1px solid var(--border-hex);
+}
+
+.repository-sessions-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+}
+
+.repository-sessions-row:hover,
+.repository-sessions-row:focus-visible {
+  background: hsl(var(--muted) / 0.5);
+}
+
+.repository-sessions-state {
+  flex-shrink: 0;
+  justify-content: center;
+  min-width: 96px;
+}
+
+.repository-sessions-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.repository-sessions-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+}
+
+.repository-sessions-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--space-3);
+  color: var(--muted-foreground-hex);
+  font-size: var(--font-size-xs);
+}
+
+.repository-sessions-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.repository-sessions-time {
+  flex-shrink: 0;
+  color: var(--muted-foreground-hex);
+  font-size: var(--font-size-xs);
+}
+
+@media (max-width: 767px) {
+  .agent-session-branch {
+    padding-inline-start: var(--space-3);
+    padding-inline-end: var(--space-3);
+  }
+  .repository-sessions-row {
+    flex-wrap: wrap;
+  }
+  .repository-sessions-text {
+    order: 3;
+    flex-basis: 100%;
+  }
+  .repository-sessions-time {
+    margin-inline-start: auto;
+  }
+}

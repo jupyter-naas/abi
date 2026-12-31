@@ -47,7 +47,7 @@ afterEach(async () => {
 });
 
 describe('the phone bottom nav', () => {
-  it('shows Chat, Apps, Files and More, in that order: Code is desktop-only', async () => {
+  it('shows Chat, Apps, Files and More, in that order: Code is in More', async () => {
     await show();
     expect(tabs()).toEqual(['Chat', 'Apps', 'Files', 'More']);
   });
