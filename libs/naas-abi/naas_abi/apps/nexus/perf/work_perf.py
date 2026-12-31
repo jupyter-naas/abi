@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 import httpx
 import nexus_perf as perf
@@ -953,16 +953,13 @@ async def save_policies(admin: Api, scenario: dict[str, Any], place: Place) -> N
         for p in items_of(await admin.ask("GET", "/api/iam/admin/principals?kind=user"))
         if str(p.get("email") or "").startswith("perf-")
     )
+    given = {"policy_id": made["id"], "principal_id": person, "scope": place.scope}
     await admin.timed(
-        "save.attachment",
-        "POST",
-        "/api/iam/admin/attachments",
-        {"policy_id": made["id"], "principal_id": person, "scope": place.scope},
-        timeout=300,
+        "save.attachment", "POST", "/api/iam/admin/attachments", given, timeout=300
     )
-    await admin.ask(
-        "DELETE", f"/api/iam/admin/policies/{made['id']}?force=true", ok=(409,)
-    )
+    # A policy that someone holds is not deleted: it is taken from the person first.
+    await admin.ask("DELETE", f"/api/iam/admin/attachments?{urlencode(given)}")
+    await admin.ask("DELETE", f"/api/iam/admin/policies/{made['id']}")
 
 
 async def run_saves(

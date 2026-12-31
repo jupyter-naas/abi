@@ -6,6 +6,7 @@ import random
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlencode
 
 import httpx
 import pytest
@@ -267,12 +268,16 @@ def test_a_policy_edited_is_put_back():
         "revision": 3,
         "document": {"version": "1", "statements": [kept]},
     }
+    deleted: list[str] = []
     puts: list[dict] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
         if request.method == "PUT":
             puts.append(json.loads(request.content))
             return httpx.Response(200, json={"revision": 3 + len(puts)})
+        if request.method == "DELETE":
+            deleted.append(str(request.url).split("/admin/")[1])
+            return httpx.Response(204)
         if request.method == "POST" and request.url.path.endswith("/policies"):
             return httpx.Response(201, json={"id": "pol_2"})
         if request.url.path.endswith("/principals"):
@@ -284,6 +289,9 @@ def test_a_policy_edited_is_put_back():
     record = work.Record()
     place = work.Place("ws", "o", [], {}, {})
     asyncio.run(work.save_policies(api(handle, record), SCENARIO, place))
+    # Nothing is left: the policy is taken from the person, then deleted.
+    given = {"policy_id": "pol_2", "principal_id": "u", "scope": place.scope}
+    assert deleted == [f"attachments?{urlencode(given)}", "policies/pol_2"]
     assert [p["expected_revision"] for p in puts] == [3, 4]
     assert len(puts[0]["document"]["statements"]) == 2
     assert puts[1]["document"] == policy["document"]
