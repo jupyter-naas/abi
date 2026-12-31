@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI, HTTPException
@@ -941,7 +942,10 @@ def test_runtime_rebinds_when_the_same_environment_is_adopted_twice(monkeypatch,
     left Documents with no runtime binding at all.
     """
     import anyio
-    from naas_abi.apps.nexus.apps.api.app.models import CodingEnvironmentModel
+    from naas_abi.apps.nexus.apps.api.app.models import (
+        CodingEnvironmentModel,
+        CodingGitTokenModel,
+    )
     from sqlalchemy import select
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -951,6 +955,7 @@ def test_runtime_rebinds_when_the_same_environment_is_adopted_twice(monkeypatch,
         engine = create_async_engine(db_url)
         async with engine.begin() as conn:
             await conn.run_sync(CodingEnvironmentModel.__table__.create)
+            await conn.run_sync(CodingGitTokenModel.__table__.create)
         session = async_sessionmaker(engine, expire_on_commit=False)()
 
         sc = SourceControlService(InMemoryAdapter())
@@ -994,6 +999,104 @@ def test_runtime_rebinds_when_the_same_environment_is_adopted_twice(monkeypatch,
     assert secret == _REBOUND_SIDECAR_SECRET, secret
     # merge() must not blank the insert-only column it was never given.
     assert created is not None
+
+
+@pytest.mark.parametrize(
+    "case", ["starts", "runs already", "fails", "not recorded", "breaks", "not saved"]
+)
+def test_the_runtime_holds_a_recorded_token_or_none(
+    monkeypatch, tmp_path, caplog, case: str
+) -> None:
+    """The engine revokes a token that no environment is known to use: the name is saved
+    before the clone, and a token that nothing uses ends at once."""
+    import anyio
+    from naas_abi.apps.nexus.apps.api.app.models import (
+        CodingEnvironmentModel,
+        CodingGitTokenModel,
+    )
+    from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+        ProvisionFailedError,
+        WorkspaceNameConflictError,
+    )
+    from sqlalchemy import select
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    async def _scenario():
+        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'nexus.db'}")
+        async with engine.begin() as conn:
+            await conn.run_sync(CodingEnvironmentModel.__table__.create)
+            if case != "not recorded":
+                await conn.run_sync(CodingGitTokenModel.__table__.create)
+            if case == "not saved":
+                await conn.exec_driver_sql(
+                    "CREATE TRIGGER refuse BEFORE INSERT ON coding_environments "
+                    "BEGIN SELECT RAISE(ABORT, 'disk full'); END"
+                )
+        session = async_sessionmaker(engine, expire_on_commit=False)()
+        forge, revoked = InMemoryAdapter(), set()
+        monkeypatch.setattr(forge, "revoke_git_token", lambda *, name, **_kwargs: revoked.add(name))
+        coding = _StaleThenAdoptCoding()
+        client = _sqlite_sections_client(monkeypatch, SourceControlService(forge), session)
+        monkeypatch.setattr(documents_api, "_get_coding_environment", lambda _r: None)
+
+        def _call() -> dict:
+            project = {"workspace_id": "ws-test", "title": "Tokens", "slug": "tokens"}
+            client.post("/documents/projects", json=project)
+            monkeypatch.setattr(documents_api, "_get_coding_environment", lambda _r: coding)
+            if case == "runs already":
+                names = documents_api._coder_workspace_names("ws-test", "tokens")
+                coding._name = names[0]
+                coding._adapter = SimpleNamespace(  # type: ignore[attr-defined]
+                    get_parameters=lambda **_kwargs: {"sidecar_secret": "baked"}
+                )
+            if case == "fails":
+
+                def fails(**_kwargs):
+                    raise ProvisionFailedError("no place")
+
+                monkeypatch.setattr(coding, "provision", fails)
+            if case == "breaks":  # the second read, after a name conflict
+                answers = iter([[]])
+                monkeypatch.setattr(coding, "list_environments", lambda **_kwargs: next(answers))
+
+                def conflicts(**_kwargs):
+                    raise WorkspaceNameConflictError("taken")
+
+                monkeypatch.setattr(coding, "provision", conflicts)
+                with pytest.raises((RuntimeError, StopIteration)):
+                    client.post(
+                        "/documents/projects/tokens/runtime", params={"workspace_id": "ws-test"}
+                    )
+                return {"ensured": False}
+            answer = client.post(
+                "/documents/projects/tokens/runtime", params={"workspace_id": "ws-test"}
+            )
+            assert answer.status_code == 200, answer.text
+            return answer.json()
+
+        answer = await anyio.to_thread.run_sync(_call)
+        rows = []
+        if case != "not recorded":
+            rows = list((await session.execute(select(CodingGitTokenModel))).scalars())
+        await session.close()
+        await engine.dispose()
+        minted = {name for names in forge._git_tokens.values() for name in names}
+        held = minted - revoked
+        return answer, rows, held, coding
+
+    answer, rows, held, coding = anyio.run(_scenario)
+    assert {row.name for row in rows} == held
+    if case == "starts":
+        assert answer["ensured"] and len(held) == 1
+        assert rows[0].environment_id == answer["environment_id"]
+    elif case == "not saved":  # the clone has the token, and the log no secret
+        assert answer["ensured"] and len(held) == 1
+        assert "runtime binding for tokens: IntegrityError" in caplog.text
+        assert _LOCAL_SIDECAR_SECRET not in caplog.text
+    else:
+        assert held == set()
+        assert answer["ensured"] == (case == "runs already")
+        assert coding.provisioned == []
 
 
 _TINY_PNG = base64.b64decode(

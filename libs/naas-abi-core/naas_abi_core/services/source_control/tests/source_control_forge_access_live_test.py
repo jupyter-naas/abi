@@ -1,0 +1,523 @@
+"""The access on a real Forgejo ends with the right in IAM: a serving engine on a real
+NATS broker, people who call it over NATS, and ``git`` with their tokens.
+
+Runs only with ``nats-server`` and these variables (else it is skipped):
+
+- ``SOURCE_CONTROL_LIVE_FORGEJO_URL``: a Forgejo made for tests. The sweep takes away
+  every access of ABI's forge users there that IAM does not give: never a shared one;
+- ``SOURCE_CONTROL_LIVE_FORGEJO_ADMIN_TOKEN``: a token of its administrator, with every
+  scope.
+
+It makes an organization, repositories and users of its own, and deletes them at the end.
+On Forgejo 9.0.3 all pass.
+"""
+
+from __future__ import annotations
+
+import os
+import secrets
+import subprocess
+import threading
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote, urlsplit
+
+import pytest
+import requests
+from naas_abi_core.engine.call_context import (
+    CallContext,
+    Principal,
+    as_service_account,
+    service_account,
+    use_call_context,
+)
+from naas_abi_core.engine.nats_credentials import issuer_source
+from naas_abi_core.engine.nats_test_server import (
+    native_nats_server,
+    nats_server_binary,
+)
+from naas_abi_core.services.iam.IAMPorts import KeyRefusedError
+from naas_abi_core.services.iam.names import PLATFORM, encode_segment
+from naas_abi_core.services.iam.tests.iam_harness import IAMHarness, statement
+from naas_abi_core.services.source_control.adapters.secondary.SourceControlSecondaryAdapterNATSClient import (
+    SourceControlSecondaryAdapterNATSClient,
+)
+from naas_abi_core.services.source_control.forge_access import ForgeAccess
+from naas_abi_core.services.source_control.repo_access import grant_repository_access
+from naas_abi_core.services.source_control.SourceControlService import (
+    SourceControlService,
+)
+
+pytestmark = pytest.mark.integration
+
+_URL = "SOURCE_CONTROL_LIVE_FORGEJO_URL"
+_TOKEN = "SOURCE_CONTROL_LIVE_FORGEJO_ADMIN_TOKEN"
+
+READS = ["source_control:List*", "source_control:Get*"]
+WRITES = [*READS, "source_control:UpsertFile"]
+
+
+class Uses:
+    """The tokens that live sandboxes hold."""
+
+    def __init__(self) -> None:
+        self.names: set[str] = set()
+
+    def ready(self) -> bool:
+        return True
+
+    def held_git_tokens(self) -> set[str]:
+        return set(self.names)
+
+
+class Person:
+    def __init__(self, live: Live, name: str) -> None:
+        self.live = live
+        self.username = f"{name}-{live.run}"
+        self.record = live.h.user(self.username)
+        self.folder = live.tmp / self.username
+        self.token = ""
+        self.token_name = ""
+
+    def on_nats(self):
+        """A call of Nexus's for this person, over NATS."""
+        return use_call_context(
+            CallContext(
+                principal=service_account("api"),
+                on_behalf_of=Principal(id=self.record.id, kind="user"),
+            )
+        )
+
+    def may(self, actions: list[str], *repos: str):
+        names = [f"{PLATFORM}source_control:repo/{encode_segment(r)}" for r in repos]
+        return self.live.h.grant(self.record.id, statement("Allow", actions, names))
+
+    def loses(self, policy) -> None:
+        self.live.h.admin("detach_policy", policy.id, self.record.id)
+
+    def starts(self, *repos: str, in_use: bool = True) -> None:
+        """What a first clone does: the forge user, its access and a token."""
+        remote = self.live.remote
+        with self.on_nats():
+            remote.ensure_user(
+                email=f"{self.username}@example.com", username=self.username
+            )
+            for repo in repos:
+                grant_repository_access(
+                    remote, self.live.engine.services.iam, repo, self.username
+                )
+            minted = remote.mint_revocable_git_token()
+        self.token, self.token_name = minted.token, minted.name
+        if in_use:
+            self.live.uses.names.add(minted.name)
+
+    def git(self, *args: str, cwd: Path | None = None) -> bool:
+        done = subprocess.run(
+            ["git", *args],
+            cwd=cwd,
+            capture_output=True,
+            check=False,
+            timeout=60,
+            env={
+                **os.environ,
+                "GIT_TERMINAL_PROMPT": "0",
+                "GIT_CONFIG_GLOBAL": "/dev/null",
+            },
+        )
+        return done.returncode == 0
+
+    def url(self, repo: str) -> str:
+        at = urlsplit(self.live.url)
+        return (
+            f"{at.scheme}://{quote(self.username)}:{self.token}@{at.netloc}/{repo}.git"
+        )
+
+    def clones(self, repo: str) -> bool:
+        return self.git("clone", "-q", self.url(repo), str(self.live.folder()))
+
+    def checkout(self, repo: str) -> Path:
+        folder = self.live.folder()
+        assert self.git("clone", "-q", self.url(repo), str(folder))
+        return folder
+
+    def pushes(self, folder: Path) -> bool:
+        who = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+        assert self.git(
+            *who, "commit", "-q", "--allow-empty", "-m", "change", cwd=folder
+        )
+        return self.git(
+            "push",
+            "-q",
+            "origin",
+            f"HEAD:refs/heads/{secrets.token_hex(4)}",
+            cwd=folder,
+        )
+
+
+class Live:
+    def __init__(self, url: str, token: str, broker: str, tmp: Path) -> None:
+        from naas_abi_core.engine.Engine import Engine
+
+        self.url, self.tmp, self.run = url, tmp, secrets.token_hex(3)
+        self.session = requests.Session()
+        self.session.headers["Authorization"] = f"token {token}"
+        self.org = f"org-{self.run}"
+        self.app, self.docs = f"{self.org}/app", f"{self.org}/docs"
+        self.uses = Uses()
+        self._folders = 0
+        self.engine = Engine(
+            "api: {}\n"
+            "global_config: {ai_mode: cloud, skip_ontology_loading: true}\n"
+            "modules: []\n"
+            "services:\n"
+            "  secret: {secret_adapters: []}\n"
+            "  source_control:\n"
+            "    source_control_adapter:\n"
+            "      adapter: forgejo\n"
+            f"      config: {{base_url: '{url}', admin_token: '{token}'}}\n"
+            "    forge_access: {first_sweep_seconds: 0, token_grace_seconds: 60}\n"
+            f"nats: {{nats_url: '{broker}'}}\n"
+        )
+        self.engine.register_git_token_uses("test", self.uses)
+        self.engine.load()
+        iam: Any = self.engine.services.iam
+        self.h = IAMHarness(iam)
+        self.broker = broker
+        self.remote = self.over_nats()
+        made = self.api(
+            "POST", "/orgs", json={"username": self.org, "visibility": "private"}
+        )
+        assert made.status_code == 201, made.text
+        with as_service_account("api"):
+            for repo in (self.app, self.docs):
+                owner, name = repo.split("/")
+                self.remote.ensure_repo(owner=owner, name=name)
+
+    def over_nats(self) -> SourceControlService:
+        """The client of another process, which holds no service token yet."""
+        iam: Any = self.engine.services.iam
+        source = issuer_source(iam, "api")
+        return SourceControlService(
+            SourceControlSecondaryAdapterNATSClient(self.broker, source)
+        )
+
+    @property
+    def access(self) -> ForgeAccess:
+        """The engine's own, which works by itself."""
+        return self.engine._Engine__forge_access.access  # type: ignore[attr-defined]
+
+    def by_request(self) -> ForgeAccess:
+        """The engine's own passes stop: each pass is one that the test asks for."""
+        own = self.access
+        self.engine._Engine__forge_access.stop(60)  # type: ignore[attr-defined]
+        access = ForgeAccess(own._service, own._iam, grace_seconds=60)
+        access.add_uses("test", self.uses)
+        return access
+
+    def api(self, method: str, path: str, **sent: Any) -> requests.Response:
+        found = self.session.request(
+            method, f"{self.url}/api/v1{path}", timeout=30, **sent
+        )
+        assert found.status_code < 500, found.text
+        return found
+
+    def folder(self) -> Path:
+        self._folders += 1
+        return self.tmp / f"clone-{self._folders}"
+
+    def close(self) -> None:
+        self.engine.shutdown()
+        for repo in (self.app, self.docs):
+            self.api("DELETE", f"/repos/{repo}")
+        self.api("DELETE", f"/orgs/{self.org}")
+        for name in self.users:
+            self.api("DELETE", f"/admin/users/{name}?purge=true")
+
+    @property
+    def users(self) -> list[str]:
+        """The forge users of this run, on every page."""
+        found: list[str] = []
+        for page in range(1, 1000):
+            users = self.api("GET", f"/admin/users?limit=50&page={page}").json()
+            if not users:
+                break
+            found += [u["login"] for u in users if u["login"].endswith(f"-{self.run}")]
+        return found
+
+    def team(self, name: str, *members: str, **access: Any) -> int:
+        made = self.api(
+            "POST",
+            f"/orgs/{self.org}/teams",
+            json={"name": name, "includes_all_repositories": True, **access},
+        )
+        assert made.status_code == 201, made.text
+        for member in members:
+            assert self.api("PUT", f"/teams/{made.json()['id']}/members/{member}").ok
+        return int(made.json()["id"])
+
+
+@pytest.fixture
+def live(tmp_path, monkeypatch) -> Iterator[Live]:
+    from naas_abi_core.engine.Engine import Engine
+
+    url, token = (os.environ.get(name, "").strip() for name in (_URL, _TOKEN))
+    if not (url and token):
+        pytest.skip(f"set {_URL} and {_TOKEN} to run the live forge access tests")
+    if nats_server_binary() is None:
+        pytest.skip("nats-server is not installed")
+    work = tmp_path / "engine"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    monkeypatch.setattr(Engine, "on_initialized", lambda self: None)
+    with native_nats_server(tmp_path, jetstream=True) as broker:
+        world = Live(url.rstrip("/"), token, broker, tmp_path)
+        try:
+            yield world
+        finally:
+            world.close()
+
+
+def until(true: Callable[[], bool], seconds: float = 60.0) -> None:
+    end = time.monotonic() + seconds
+    while not true():
+        assert time.monotonic() < end, "not in time"
+        time.sleep(0.2)
+
+
+def test_an_old_token_ends_with_the_right(live: Live) -> None:
+    """Removed, suspended, deleted, or read instead of write: the engine follows each
+    change of IAM by itself, seconds after it."""
+    people = {n: Person(live, n) for n in ("removed", "suspended", "deleted", "reader")}
+    policies, folders = {}, {}
+    for name, person in people.items():
+        policies[name] = person.may(WRITES, live.app)
+        person.starts(live.app)
+        folders[name] = person.checkout(live.app)
+        assert person.pushes(folders[name]), name
+
+    people["removed"].loses(policies["removed"])
+    live.h.admin("suspend_principal", people["suspended"].record.id)
+    live.h.admin("delete_principal", people["deleted"].record.id)
+    reader = people["reader"]
+    reader.may(READS, live.app)
+    reader.loses(policies["reader"])
+
+    # Over NATS nobody can act for them any more: IAM gives no service token for a
+    # person who is suspended or deleted. The engine needs none.
+    for name in ("suspended", "deleted"):
+        fresh = live.over_nats()
+        with people[name].on_nats(), pytest.raises(KeyRefusedError):
+            fresh.revoke_git_token(name=people[name].token_name)
+
+    ended = ("removed", "suspended", "deleted")
+    until(lambda: not any(people[name].clones(live.app) for name in ended))
+    for name in ended:
+        assert not people[name].pushes(folders[name]), name
+    until(lambda: not reader.pushes(folders["reader"]))
+    assert reader.clones(live.app)
+
+
+def test_an_access_given_by_hand_ends_and_a_hand_made_user_keeps_theirs(
+    live: Live,
+) -> None:
+    access = live.by_request()
+    alice = Person(live, "alice")
+    alice.may(WRITES, live.docs)
+    alice.starts(live.docs)
+    docs = alice.checkout(live.docs)
+
+    human, password = f"human-{live.run}", secrets.token_urlsafe(18)
+    made = live.api(
+        "POST",
+        "/admin/users",
+        json={
+            "username": human,
+            "email": f"{human}@example.com",
+            "password": password,
+            "must_change_password": False,
+        },
+    )
+    assert made.status_code == 201, made.text
+    token = requests.post(
+        f"{live.url}/api/v1/users/{human}/tokens",
+        auth=(human, password),
+        json={"name": "abi-looks-like-one", "scopes": ["write:repository"]},
+        timeout=30,
+    ).json()["sha1"]
+    # By hand: alice as a collaborator of one repository, and in a team that opens both.
+    live.team("devs", alice.username, human, permission="write", units=["repo.code"])
+    for name in (alice.username, human):
+        assert live.api(
+            "PUT",
+            f"/repos/{live.app}/collaborators/{name}",
+            json={"permission": "write"},
+        ).ok
+    by_hand = Person(live, "x")
+    by_hand.username, by_hand.token = human, token
+    kept = by_hand.checkout(live.app)
+    assert alice.clones(live.app)
+
+    planned = access.sweep(dry_run=True)
+    assert [(c.username, c.repo_id) for c in planned.changes] == [
+        (alice.username, live.app)
+    ]
+    assert alice.clones(live.app)  # a dry run changes nothing
+
+    assert access.sweep().counts()["remove_access"] == 1
+
+    assert not alice.clones(live.app)
+    assert alice.clones(live.docs) and alice.pushes(docs)
+    assert by_hand.clones(live.app) and by_hand.pushes(kept)
+
+
+@pytest.mark.parametrize(
+    "gives",
+    [
+        {"permission": "write", "units": ["repo.code"]},
+        {
+            "permission": "read",
+            "units_map": {"repo.code": "write", "repo.issues": "read"},
+        },
+    ],
+    ids=["a team that writes", "a team that writes the code and reads the issues"],
+)
+def test_a_reader_cannot_push_through_a_team(live: Live, gives: dict) -> None:
+    """The clone gives ``read``, and the forge's permission call says ``read``."""
+    access = live.by_request()
+    alice = Person(live, "alice")
+    alice.may(READS, live.app, live.docs)
+    alice.starts(live.app)
+    live.team("devs", alice.username, **gives)
+    alice.starts(live.app)  # a clone after that
+    folder = alice.checkout(live.app)
+    assert alice.pushes(folder)
+
+    changes = access.sweep().changes
+
+    assert {(c.repo_id, c.after) for c in changes} == {
+        (live.app, "read"),
+        (live.docs, "read"),
+    }
+    assert not alice.pushes(folder)
+    assert alice.clones(live.app) and alice.clones(live.docs)
+    assert not access.sweep().changes
+
+
+def test_an_account_named_as_its_principal_ends_with_its_person(live: Live) -> None:
+    """A module can make a person's account with a colleague's email, then rename it to
+    the person's id: the forge then does not tell that it is bound."""
+    access = live.by_request()
+    email = f"carol-{live.run}@example.com"
+    carol = live.h.user(f"carol-{live.run}", email=email)
+    names = [f"{PLATFORM}source_control:repo/{encode_segment(live.app)}"]
+    live.h.grant(carol.id, statement("Allow", WRITES, names))
+    alice = Person(live, "alice")
+    alice.may(WRITES, live.app)
+    with alice.on_nats():
+        live.remote.ensure_user(email=email, username=alice.username)
+    alice.username = alice.record.id
+    try:
+        alice.starts(live.app)
+        account = live.api("GET", f"/users/{alice.username}").json()
+        assert (account["login_name"], account["email"]) == (alice.username, email)
+        folder = alice.checkout(live.app)
+        assert alice.pushes(folder) and not access.sweep().changes
+
+        live.h.admin("suspend_principal", alice.record.id)
+        changes = access.sweep().changes
+
+        assert {c.reason for c in changes} == {"suspended"} and len(changes) == 2
+        assert not alice.pushes(folder) and not alice.clones(live.app)
+    finally:
+        live.api("DELETE", f"/admin/users/{alice.username}?purge=true")
+
+
+def test_a_right_on_the_last_repository_keeps_the_token(live: Live) -> None:
+    """More repositories than one page: with ``MAX_RESPONSE_ITEMS=2`` on the server this
+    is a page that is shorter than the one that was asked for. ``.profile`` is a name
+    that ABI's own calls refuse."""
+    access = live.by_request()
+    for name in (".profile", "zoo"):
+        made = live.api(
+            "POST",
+            f"/orgs/{live.org}/repos",
+            json={"name": name, "private": True, "auto_init": True},
+        )
+        assert made.status_code == 201, made.text
+    zoo, profile = f"{live.org}/zoo", f"{live.org}/.profile"
+    alice = Person(live, "alice")
+    alice.may(WRITES, zoo)
+    alice.starts(zoo)
+    by_hand = f"/repos/{profile}/collaborators/{alice.username}"
+    assert live.api("PUT", by_hand, json={"permission": "write"}).ok
+    folder = alice.checkout(zoo)
+    assert alice.clones(profile)
+
+    report = access.sweep()
+
+    assert report.complete
+    assert [(c.repo_id, c.after) for c in report.changes] == [(profile, "")]
+    assert not alice.clones(profile)
+    assert alice.pushes(folder)
+    for name in (".profile", "zoo"):
+        live.api("DELETE", f"/repos/{live.org}/{name}")
+
+
+def test_a_live_clone_works_during_and_after_the_sweeps(live: Live) -> None:
+    access = live.by_request()
+    alice = Person(live, "alice")
+    alice.may(WRITES, live.app)
+    alice.starts(live.app)
+    folder = alice.checkout(live.app)
+    old = Person(live, "alice")  # the same person, with a token that nothing uses
+    old.starts(live.app, in_use=False)
+    assert old.clones(live.app)
+
+    ended, results = threading.Event(), []
+
+    def work() -> None:
+        while not ended.is_set():
+            results.append(alice.pushes(folder) and alice.git("fetch", cwd=folder))
+
+    worker = threading.Thread(target=work)
+    worker.start()
+    try:
+        clock = time.monotonic()
+        access._clock = lambda: clock
+        assert not access.sweep().changes
+        clock += 61
+        (change,) = access.sweep().changes
+        for _ in range(3):
+            assert not access.sweep().changes
+    finally:
+        ended.set()
+        worker.join(90)
+    assert (change.token_name, change.reason) == (old.token_name, "unused")
+    assert len(results) > 3 and all(results)
+    assert not old.clones(live.app)
+    assert alice.clones(live.app)
+
+
+def test_a_forge_or_an_iam_that_does_not_answer_takes_nothing(
+    live: Live, monkeypatch
+) -> None:
+    alice = Person(live, "alice")
+    policy = alice.may(WRITES, live.app)
+    alice.starts(live.app)
+    until(lambda: alice.username in live.access._settled)
+
+    def fails(*_args: Any, **_kwargs: Any) -> Any:
+        raise ConnectionError("no answer")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(live.engine.services.iam, "authorization_revision", fails)
+        alice.loses(policy)
+        time.sleep(4)
+        assert not live.access.sweep().complete
+        assert alice.clones(live.app)
+    with monkeypatch.context() as patch:
+        patch.setattr(live.access.adapter, "_base_url", "http://127.0.0.1:9")
+        assert not live.access.sweep().complete
+    until(lambda: not alice.clones(live.app))

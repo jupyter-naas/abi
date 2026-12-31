@@ -241,6 +241,16 @@ def test_source_control_carries_the_forge_and_full_repository_ids():
     assert client.get_file.call_args.args[0].repo_id == "gitlab:group/sub/app"
 
 
+def test_source_control_lists_the_callers_own_git_tokens():
+    client = AsyncMock()
+    client.list_git_tokens.return_value = source.ListGitTokensResponse(
+        tokens=source.GitTokenNames(names=["abi-alice-1"])
+    )
+    service = SourceControlService(client)
+    assert asyncio.run(service.list_git_tokens()) == ["abi-alice-1"]
+    assert client.list_git_tokens.call_args.args[0] == source.ListGitTokensRequest()
+
+
 def test_document_paging_materializes_predicates_and_preserves_cas():
     client = AsyncMock()
     now = datetime.now(timezone.utc).isoformat()

@@ -30,6 +30,7 @@ from naas_abi_core.services.source_control.SourceControlService import (
     SourceControlService,
 )
 from naas_abi_core.services.source_control.tests.source_control__secondary_adapter__generic_test import (
+    CollaboratorContract,
     ConditionalWriteContract,
     GenericSourceControlSecondaryAdapterTest,
 )
@@ -201,6 +202,14 @@ class TestLandingOnANamedForgeOverNATS(GenericSourceControlSecondaryAdapterTest)
         assert repo.forge == "other"
         assert named.list_branches(repo_id="landing/scratch")
         return "other:landing/scratch"
+
+
+class TestCollaboratorsOverNATS(CollaboratorContract):
+    @pytest.fixture
+    def shared(self, remote):
+        client, _ = remote
+        client.ensure_repo(owner="alice", name="proj")
+        return client, "alice/proj", "bob"
 
 
 class TestConditionalWritesOverNATS(ConditionalWriteContract):

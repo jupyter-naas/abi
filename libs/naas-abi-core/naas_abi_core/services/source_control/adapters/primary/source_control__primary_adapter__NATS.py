@@ -364,6 +364,16 @@ class SourceControlPrimaryAdapterNATS(ServicePrimary):
             handler=self._handle_add_collaborator,
         )
         await service.add_endpoint(
+            name="remove_collaborator",
+            subject=f"{SUBJECT_PREFIX}.remove_collaborator",
+            handler=self._handle_remove_collaborator,
+        )
+        await service.add_endpoint(
+            name="list_collaborators",
+            subject=f"{SUBJECT_PREFIX}.list_collaborators",
+            handler=self._handle_list_collaborators,
+        )
+        await service.add_endpoint(
             name="list_contents",
             subject=f"{SUBJECT_PREFIX}.list_contents",
             handler=self._handle_list_contents,
@@ -492,6 +502,11 @@ class SourceControlPrimaryAdapterNATS(ServicePrimary):
             name="revoke_git_token",
             subject=f"{SUBJECT_PREFIX}.revoke_git_token",
             handler=self._handle_revoke_git_token,
+        )
+        await service.add_endpoint(
+            name="list_git_tokens",
+            subject=f"{SUBJECT_PREFIX}.list_git_tokens",
+            handler=self._handle_list_git_tokens,
         )
         await service.add_endpoint(
             name="mint_repo_token",
@@ -846,6 +861,45 @@ class SourceControlPrimaryAdapterNATS(ServicePrimary):
             repo_id=req.repo_id, username=req.username, permission=req.permission
         )
         return source_control_pb2.AddCollaboratorResponse()
+
+    async def _handle_remove_collaborator(self, request: Request) -> None:
+        await self._handle(
+            request,
+            source_control_pb2.RemoveCollaboratorRequest,
+            source_control_pb2.RemoveCollaboratorResponse,
+            self._call_remove_collaborator,
+        )
+
+    def _call_remove_collaborator(
+        self, req: source_control_pb2.RemoveCollaboratorRequest
+    ) -> source_control_pb2.RemoveCollaboratorResponse:
+        self._adapter.remove_collaborator(repo_id=req.repo_id, username=req.username)
+        return source_control_pb2.RemoveCollaboratorResponse()
+
+    async def _handle_list_collaborators(self, request: Request) -> None:
+        await self._handle(
+            request,
+            source_control_pb2.ListCollaboratorsRequest,
+            source_control_pb2.ListCollaboratorsResponse,
+            self._call_list_collaborators,
+        )
+
+    def _call_list_collaborators(
+        self, req: source_control_pb2.ListCollaboratorsRequest
+    ) -> source_control_pb2.ListCollaboratorsResponse:
+        found = self._adapter.list_collaborators(repo_id=req.repo_id)
+        return source_control_pb2.ListCollaboratorsResponse(
+            collaborators=source_control_pb2.Collaborators(
+                collaborators=[
+                    source_control_pb2.Collaborator(
+                        username=c.username,
+                        permission=c.permission,
+                        teams=list(c.teams),
+                    )
+                    for c in found
+                ]
+            )
+        )
 
     async def _handle_list_contents(self, request: Request) -> None:
         await self._handle(
@@ -1348,6 +1402,24 @@ class SourceControlPrimaryAdapterNATS(ServicePrimary):
     ) -> source_control_pb2.RevokeGitTokenResponse:
         self._adapter.revoke_git_token(user_id="", name=req.name)
         return source_control_pb2.RevokeGitTokenResponse()
+
+    async def _handle_list_git_tokens(self, request: Request) -> None:
+        await self._handle(
+            request,
+            source_control_pb2.ListGitTokensRequest,
+            source_control_pb2.ListGitTokensResponse,
+            self._call_list_git_tokens,
+        )
+
+    def _call_list_git_tokens(
+        self, req: source_control_pb2.ListGitTokensRequest
+    ) -> source_control_pb2.ListGitTokensResponse:
+        # The names of the caller's own tokens, never a token.
+        del req
+        names = self._adapter.list_git_tokens(user_id="")
+        return source_control_pb2.ListGitTokensResponse(
+            tokens=source_control_pb2.GitTokenNames(names=names)
+        )
 
     async def _handle_mint_repo_token(self, request: Request) -> None:
         await self._handle(

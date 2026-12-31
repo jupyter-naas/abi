@@ -378,6 +378,17 @@ def test_get_diff_with_an_unknown_commit_is_invalid(adapter: LocalGitAdapter) ->
         adapter.get_diff(repo_id="abi/demo", base=head, head="0" * 40)
 
 
+def test_local_repositories_have_no_accounts(adapter: LocalGitAdapter) -> None:
+    assert adapter.list_git_tokens(user_id="u") == []
+    for call in (
+        lambda: adapter.remove_collaborator(repo_id="o/r", username="u"),
+        lambda: adapter.list_collaborators(repo_id="o/r"),
+        lambda: adapter.list_forge_users(),
+    ):
+        with pytest.raises(NotImplementedError, match="no forge accounts"):
+            call()
+
+
 def test_local_repositories_need_no_git_token(adapter: LocalGitAdapter) -> None:
     minted = adapter.mint_revocable_git_token(user_id="alice")
     assert (minted.name, minted.token) == ("local", "local")

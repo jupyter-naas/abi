@@ -8,6 +8,9 @@ from naas_abi_core.engine.engine_configuration.utils.PydanticModelValidator impo
     pydantic_model_validator,
 )
 from naas_abi_core.engine.nats_credentials import rpc_client
+from naas_abi_core.services.source_control.forge_access_host import (
+    ForgeAccessSettings,
+)
 from naas_abi_core.services.source_control.names import forge_ok
 from naas_abi_core.services.source_control.SourceControlPorts import (
     ISourceControlAdapter,
@@ -24,6 +27,30 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+
+
+class ForgeAccessConfiguration(BaseModel):
+    """The forge follows IAM when a right ends (``source_control/forge_access.py``).
+
+    source_control:
+      forge_access:
+        mode: "enforce"             # "report" only logs what it would do; "off"
+        sweep_seconds: 300          # each repository of the default forge
+        token_sweep_seconds: 900    # the git tokens that ABI minted
+        token_grace_seconds: 900    # how long a token stays after it is unused
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["enforce", "report", "off"] = "enforce"
+    sweep_seconds: float = Field(default=300.0, ge=1)
+    token_sweep_seconds: float = Field(default=900.0, ge=1)
+    # A sandbox that starts holds its token before anything lists it.
+    token_grace_seconds: float = Field(default=900.0, ge=60)
+    first_sweep_seconds: float = Field(default=60.0, ge=0)
+
+    def settings(self) -> ForgeAccessSettings:
+        return ForgeAccessSettings(**self.model_dump())
 
 
 class SourceControlAdapterForgejoConfiguration(BaseModel):
@@ -350,6 +377,9 @@ class SourceControlServiceConfiguration(BaseModel):
 
     source_control_adapter: SourceControlAdapterConfiguration
     forges: dict[str, SourceControlAdapterConfiguration] = Field(default_factory=dict)
+    forge_access: ForgeAccessConfiguration = Field(
+        default_factory=lambda: ForgeAccessConfiguration()
+    )
 
     @model_validator(mode="before")
     @classmethod

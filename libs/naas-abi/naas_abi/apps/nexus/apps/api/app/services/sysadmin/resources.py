@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, runtime_checkable
 
 # Bounded previews: a detail view never loads a whole object.
 PREVIEW_BYTES = 64 * 1024
@@ -202,6 +202,17 @@ class ExpiringResources(ServiceResources, Protocol):
         self, resource_id: str, content: bytes, *, ttl_seconds: int | None = None
     ) -> ResourceEntry:
         """Create or replace an item, expiring ``ttl_seconds`` later when given."""
+        ...
+
+
+@runtime_checkable
+class RemembersGone(Protocol):
+    """A source that keeps a record of its own about some items. An item can be gone from
+    the service while its record stays: ``delete`` then drops the record, and raises
+    ResourceNotFound as before."""
+
+    def remembers(self, resource_id: str) -> bool:
+        """Whether ``delete`` also runs for ``resource_id`` when ``stat`` finds nothing."""
         ...
 
 

@@ -220,6 +220,11 @@ _ENTRIES: list[PlatformTableEntry] = [
             "Coding environments",
             "Coding environments (sidecars) per workspace and user.",
         ),
+        (
+            "coding_git_tokens",
+            "Git tokens",
+            "The names of the git tokens given to environments and people, never a token.",
+        ),
     ),
     *_section(
         "Maps",

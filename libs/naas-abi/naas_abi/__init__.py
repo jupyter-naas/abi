@@ -998,6 +998,14 @@ class ABIModule(BaseModule):
 
         _initialize_nexus_service_registry()
 
+        # The engine revokes its git tokens that nothing uses: Nexus names those of its
+        # environments and of people, in whichever process serves the engine.
+        from naas_abi.apps.nexus.apps.api.app.services.coding_environment.git_tokens import (
+            NexusGitTokens,
+        )
+
+        self.engine.register_git_token_uses("nexus", NexusGitTokens())
+
         # Ontology -> Python codegen is deliberately not run at boot.
         #
         # `on_initialized` fires on every `Engine.load()`: every API start, every

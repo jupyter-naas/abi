@@ -34,6 +34,7 @@ DOMAINS = {
             "WorkflowRun",
             "MergeResult",
             "RepoToken",
+            "Collaborator",
         ],
     ),
     "dataset": (
@@ -341,9 +342,14 @@ class {cls}(ServiceProxy):
         request_name = "".join(p.title() for p in m.name.split("_")) + "Request"
         if request_name not in pb.DESCRIPTOR.message_types_by_name:
             continue
-        # A core deadline (timeout_seconds) is no request field: leave it out.
+        # A core deadline (timeout_seconds) is no request field: leave it out, and
+        # a user_id that the request does not have (the call's credentials say who).
+        fields = pb.DESCRIPTOR.message_types_by_name[request_name].fields_by_name
         for i in reversed(range(len(m.args.kwonlyargs))):
-            if m.args.kwonlyargs[i].arg == "timeout_seconds":
+            name = m.args.kwonlyargs[i].arg
+            if name == "timeout_seconds" or (
+                name == "user_id" and "user_id" not in fields
+            ):
                 del m.args.kwonlyargs[i], m.args.kw_defaults[i]
         args = ast.unparse(m.args).replace("builtins.list", "list")
         args = args.replace("WriteMode", "str")
@@ -359,8 +365,8 @@ class {cls}(ServiceProxy):
         ]
         text += f"\n    async def {m.name}({args}) -> {returns}:\n"
         text += (
-            f'        return await self._request("{m.name}", '
-            + ", ".join(f"{v}={v}" for v in values)
+            "        return await self._request("
+            + ", ".join([f'"{m.name}"', *(f"{v}={v}" for v in values)])
             + ")\n"
         )
     names = [

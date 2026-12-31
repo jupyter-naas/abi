@@ -22,6 +22,7 @@ from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellAdapt
 )
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     AccessDeniedError,
+    CodingEnvironmentError,
     InvalidRequestError,
     NotAloneError,
     ProvisionFailedError,
@@ -383,6 +384,26 @@ def test_an_administrator_delete_keeps_the_owners_token_and_names_it(world, log_
     assert world.state.sandboxes == {}
     assert world.forge.git_token_names("alice") == [token]
     assert any(token in line and "stay" in line for line in log_lines)
+
+
+def test_the_service_names_the_tokens_of_every_sandbox(world):
+    """What the engine asks before it revokes a token as unused: nobody's grants, and
+    each owner's sandboxes."""
+    alice, bob = _owner(world, "alice"), _owner(world, "bob")
+    _forge_user(world, alice)
+    env = _provision(world, alice, repository="acme/app")
+    _provision(world, bob)  # it clones nothing
+    (token,) = world.forge.git_token_names("alice")
+    assert world.ce.held_git_tokens() == {token}
+    with _for(world, alice):
+        world.ce.delete(workspace_id=env)
+    assert world.ce.held_git_tokens() == set()
+
+
+def test_a_facade_does_not_say_that_no_token_is_in_use():
+    """Only the owner knows: an empty answer would let the engine revoke them all."""
+    with pytest.raises(CodingEnvironmentError):
+        CodingEnvironmentService(InMemoryAdapter()).held_git_tokens()
 
 
 def test_a_second_provision_adopts_only_in_its_own_workspace(world):

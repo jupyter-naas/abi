@@ -357,6 +357,58 @@ def test_fencing_releases_the_work_lease_and_restoring_takes_it_again(parts):
     engine.shutdown()
 
 
+def test_the_forge_access_runs_only_while_the_engine_serves(parts, monkeypatch):
+    """Started with the lease, halted at once when a fence starts, and stopped for good
+    at the shutdown, also after a start that the lease callbacks queued."""
+    from naas_abi_core.services.source_control import forge_access_host
+
+    made: list[MagicMock] = []
+
+    def host(source_control, iam, settings, uses) -> MagicMock:
+        made.append(MagicMock(uses=uses, settings=settings))
+        return made[-1]
+
+    monkeypatch.setattr(forge_access_host, "ForgeAccessHost", host)
+    engine = new_engine()
+    nexus = MagicMock()
+    engine.register_git_token_uses("nexus", nexus)
+    engine.load()
+    callbacks = parts.keep.call_args.kwargs
+    (first,) = made
+    first.start.assert_called_once()
+    assert first.settings.mode == "enforce"
+    assert first.uses["nexus"] is nexus
+    late = MagicMock()
+    engine.register_git_token_uses("late", late)
+    first.add_uses.assert_called_once_with("late", late)
+
+    busy = threading.Event()
+    engine._Engine__switch_work(lambda: busy.wait(10))
+    callbacks["on_fenced"]()
+    first.halt.assert_called_once()  # before the queue gets to the stop
+    first.stop.assert_not_called()
+    callbacks["on_restored"]()
+    busy.set()
+    engine.shutdown()
+
+    first.stop.assert_called_once()
+    (_, second) = made
+    assert set(second.uses) >= {"nexus", "late"}
+    second.stop.assert_called_once()
+
+
+def test_a_client_engine_never_touches_the_forge(parts, monkeypatch):
+    from naas_abi_core.services.source_control import forge_access_host
+
+    host = MagicMock()
+    monkeypatch.setattr(forge_access_host, "ForgeAccessHost", host)
+    parts.claim.return_value = None
+    engine = new_engine()
+    engine.load()
+    engine.shutdown()
+    host.assert_not_called()
+
+
 def test_a_lost_lease_releases_the_work_lease_before_the_process_stops(
     parts, monkeypatch
 ):

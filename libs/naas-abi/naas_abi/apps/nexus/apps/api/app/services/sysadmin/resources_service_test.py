@@ -12,6 +12,7 @@ from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import (
     AuditRecord,
     AuditUnavailable,
     ConfirmationRequired,
+    ResourceNotFound,
     ResourceTooLarge,
     UnknownService,
     UnsupportedOperation,
@@ -127,6 +128,41 @@ def test_delete_needs_the_id_typed_back(admin, secrets, audit):
     assert audit.records[-1] == AuditRecord(
         AdminAction("u1", "secret", "delete", "OPENAI_API_KEY"), "succeeded"
     )
+
+
+def test_what_a_service_does_not_have_is_not_deleted(admin, audit):
+    with pytest.raises(ResourceNotFound):
+        run(admin.delete("u1", "object_storage", "gone.txt", confirm="gone.txt"))
+    assert audit.records == []
+
+
+def test_a_source_that_remembers_an_item_deletes_it_when_it_is_gone(audit):
+    class Remembering(InMemoryResources):
+        deleted: tuple[str, ...] = ()
+
+        def remembers(self, resource_id: str) -> bool:
+            return resource_id.startswith("kept/")
+
+        async def delete(self, resource_id: str) -> None:
+            self.deleted += (resource_id,)
+            raise ResourceNotFound(self.service, resource_id)
+
+    source = Remembering("object_storage", {})
+    admin = ResourceAdminService({"object_storage": source}, audit)
+
+    with pytest.raises(ConfirmationRequired):
+        run(admin.delete("u1", "object_storage", "kept/a", confirm=None))
+    with pytest.raises(ResourceNotFound):
+        run(admin.delete("u1", "object_storage", "other/a", confirm="other/a"))
+    assert (source.deleted, audit.records) == ((), [])
+
+    with pytest.raises(ResourceNotFound):
+        run(admin.delete("u1", "object_storage", "kept/a", confirm="kept/a"))
+    assert source.deleted == ("kept/a",)
+    assert [(r.phase, r.error) for r in audit.records] == [
+        ("requested", ""),
+        ("failed", "ResourceNotFound"),
+    ]
 
 
 def test_no_change_without_an_audit_record(objects, secrets):
