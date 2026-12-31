@@ -200,6 +200,21 @@ class InMemoryTaskRepository:
     async def of_project(self, project_id: int) -> list[Task]:
         return [task for task in self._tasks.values() if task.project_id == project_id]
 
+    async def last_rank(
+        self, project_id: int, stage: str, but: Sequence[int] = ()
+    ) -> float | None:
+        return max(
+            (
+                task.rank
+                for task in self._tasks.values()
+                if task.project_id == project_id
+                and task.stage == stage
+                and not task.archived
+                and task.id not in but
+            ),
+            default=None,
+        )
+
     async def of_family(self, task_id: int) -> list[Task]:
         if task_id not in self._tasks:
             return []

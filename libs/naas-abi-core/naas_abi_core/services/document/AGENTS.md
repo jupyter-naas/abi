@@ -648,7 +648,8 @@ continue to use the GIN index; `ne`/`nin` cannot, since containment only
 narrows a positive match. An `in` is one array, which PostgreSQL hashes. `aggregate`
 leaves the GIN candidates out of an `in` of more than 500 values, or 100 next to an
 indexed range (`HINTED_VALUES`): they would test each row against each value (#2326).
-Collection locks coordinate writes with declaration changes and teardown; CAS
+Collection locks (`FOR SHARE` on the spec's row) coordinate writes with declaration
+changes and teardown; a read takes none, it sees one snapshot (below); CAS
 updates/deletes check the version in the modifying statement. Boot DDL is
 serialized across processes and runs on every adapter initialization.
 PostgreSQL expression indexes carry an adapter-owned comment containing the
@@ -656,7 +657,7 @@ defining SQL's fingerprint. `ensure_collection` replaces an index transactionall
 when that fingerprint changes or is absent, so compiler upgrades cannot silently
 retain old expressions. Uniqueness failures roll back the replacement.
 
-Catalog existence checks and PostgreSQL row locks remain per operation to
+Catalog existence checks, and the row locks of PostgreSQL writes, remain per operation to
 coordinate with other processes changing declarations or dropping collections.
 Parsed immutable specs are cached per adapter in a bounded 128-entry cache keyed
 by the exact catalog JSON; a changed declaration selects a new cache entry.
@@ -666,9 +667,12 @@ Credentials need permission to create/use the configured schema, tables, and
 indexes. No new database, ORM, authentication scheme, or additional dependency
 is introduced. The pool starts with one connection and grows to at most ten;
 startup and acquisition time out after 5 seconds. Defaults: 5-second connection
-timeout and 30-second statement timeout (milliseconds in config). PostgreSQL
-reads also lock catalog rows; the shared `write` flag only selects SQLite's
-locking mode, not PostgreSQL read-only transactions. Failures are surfaced without automatic
+timeout and 30-second statement timeout (milliseconds in config). A PostgreSQL
+read is a read-only transaction in `REPEATABLE READ`: the collection's spec and its
+documents are of one moment, with no lock on the spec's row. A row lock is a write for
+PostgreSQL: the read would take a transaction id, and its commit would flush the log to
+disk. The settings of a transaction are one statement: each one is a round trip, and most
+calls are one small read. Failures are surfaced without automatic
 replay, including ambiguous commit failures. No retry/circuit-breaker policy or
 additional telemetry is introduced.
 The statement timeout also bounds waiting for the boot DDL advisory lock. A

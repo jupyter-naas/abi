@@ -239,7 +239,7 @@ async def test_a_build_of_a_move_its_card_doesn_t_name_holds_no_branch():
     rules = RunsTargetRules(runs, tasks=Cards(t12=()))
 
     assert await rules.refusal(12) is None
-    assert await rules.refusals([12]) == {}
+    assert await rules.refusals([12], [1]) == {}
     assert await rules.built(12) is None
 
 
@@ -250,7 +250,7 @@ async def test_a_build_of_a_move_its_card_names_holds_the_branch_until_it_is_mar
     rules = RunsTargetRules(runs, tasks=Cards(t12=(stage_op(op, 3),)))
 
     assert await rules.refusal(12) == BUILD_CUTTING
-    assert await rules.refusals([12, 13]) == {12: BUILD_CUTTING}
+    assert await rules.refusals([12, 13], [1]) == {12: BUILD_CUTTING}
 
 
 async def test_without_the_cards_only_runs_marked_real_count():

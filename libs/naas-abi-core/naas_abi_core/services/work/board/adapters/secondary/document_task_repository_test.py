@@ -18,12 +18,17 @@ from naas_abi_core.services.document.DocumentService import DocumentService
 from naas_abi_core.services.work.board.adapters.contracts.task_repository_contract import (
     TaskRepositoryContract,
 )
+from naas_abi_core.services.work.board.adapters.secondary import (
+    document_task_repository,
+)
 from naas_abi_core.services.work.board.adapters.secondary.document_task_repository import (
     AGENTS,
     BODIES,
+    BODY_OVERHEAD,
     CARDS,
     LEASE,
     DocumentTaskRepository,
+    _Bodies,
 )
 from naas_abi_core.services.work.board.domain.models import (
     AgentLink,
@@ -259,12 +264,94 @@ async def test_a_family_read_during_a_change_of_a_body_gives_each_task(work_stor
     assert {t.id for t in await writer.of_family(parent.id)} == {parent.id, a.id, b.id}
 
 
-async def test_a_project_read_during_a_change_of_a_body_gives_each_task(work_store):
+class CountsReads(WorkStore):
+    """The store, with the kinds of documents that were read, in order."""
+
+    def __init__(self, store: WorkStore) -> None:
+        super().__init__(store.documents)
+        self.read: list[str] = []
+
+    async def get(self, collection, document_id):
+        self.read.append(collection.name)
+        return await super().get(collection, document_id)
+
+    async def all(self, collection, where=(), *args, **kwargs):
+        self.read.append(collection.name)
+        return await super().all(collection, where, *args, **kwargs)
+
+
+async def test_a_board_read_again_reads_its_cards_alone_and_the_new_bodies(work_store):
+    writer = DocumentTaskRepository(work_store)
+    tasks = [
+        await writer.add(7, f"t{n}", "first", (), "ready", float(n), T0)
+        for n in range(8)
+    ]
+    store = CountsReads(work_store)
+    reader = DocumentTaskRepository(store)
+    await reader.of_project(7)
+    assert store.read == [CARDS.name, BODIES.name]  # one read of all the bodies
+
+    store.read.clear()
+    await reader.of_project(7)
+    assert store.read == [CARDS.name]
+
+    await (await _saving(writer, tasks[0].id, "second"))()
+    store.read.clear()
+    read = {t.id: t.description for t in await reader.of_project(7)}
+    assert store.read == [CARDS.name, BODIES.name]  # one read of the one new body
+    assert read == {t.id: "first" for t in tasks[1:]} | {tasks[0].id: "second"}
+
+
+async def test_the_last_rank_of_a_column_reads_no_body(work_store):
+    writer = DocumentTaskRepository(work_store)
+    task = await writer.add(7, "t", "", (), "ready", 5.0, T0)
+    store = CountsReads(work_store)
+    reader = DocumentTaskRepository(store)
+
+    assert await reader.last_rank(7, "ready") == 5.0
+    assert await reader.last_rank(7, "ready", but=(task.id,)) is None
+    assert store.read == [CARDS.name] * 2
+
+
+async def test_the_workspaces_of_a_store_share_the_bodies_kept(work_store):
+    store = CountsReads(work_store)
+    one, other = DocumentTaskRepository(store), DocumentTaskRepository(store)
+    await DocumentTaskRepository(work_store).add(7, "t", "d", (), "ready", 1.0, T0)
+
+    await one.of_project(7)
+    store.read.clear()
+    [task] = await other.of_project(7)
+
+    assert task.description == "d"
+    assert store.read == [CARDS.name]
+
+
+def test_the_bodies_kept_have_a_limit_and_the_oldest_used_goes_first():
+    bodies = _Bodies(size=2 * (BODY_OVERHEAD + 10))
+    for name in ("a", "b"):
+        bodies.keep(name, {"description": "x" * 10})
+    assert bodies.get("a") is not None
+
+    bodies.keep("c", {"description": "x" * 10})
+
+    assert bodies.get("b") is None
+    assert bodies.get("a") is not None and bodies.get("c") is not None
+
+
+@pytest.mark.parametrize("one_by_one", [0, 5])
+async def test_a_project_read_during_a_change_of_a_body_gives_each_task(
+    work_store, one_by_one, monkeypatch
+):
+    monkeypatch.setattr(document_task_repository, "READ_ONE_BY_ONE", one_by_one)
     writer = DocumentTaskRepository(work_store)
     first = await writer.add(7, "one", "first", (), "ready", 1.0, T0)
     other = await writer.add(7, "two", "first", (), "ready", 2.0, T0)
     save = await _saving(writer, first.id, "second")
-    reader = DocumentTaskRepository(SavesBeforeAllBodies(work_store, save))
+    reader = DocumentTaskRepository(
+        SavesBeforeBodies(work_store, save, 1)
+        if one_by_one
+        else SavesBeforeAllBodies(work_store, save)
+    )
 
     read = {t.id: t for t in await reader.of_project(7)}
 

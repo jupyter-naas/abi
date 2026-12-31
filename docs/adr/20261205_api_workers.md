@@ -66,7 +66,8 @@ Engine.IO server, so rooms reach every worker as before.
 - Nexus's SQLAlchemy pool and IAM's store pool open in every API worker. When a value is not set
   explicitly and N > 1, each worker takes `5 + 5` (`PER_WORKER_POOL_SIZE`,
   `PER_WORKER_MAX_OVERFLOW`), never more than the single-process default. That default stays
-  `10 + 20` for Nexus and `5 + 10` for IAM. A value set explicitly (`DATABASE_POOL_SIZE`,
+  `25 + 5` for Nexus (`10 + 20` until 2026-12-31: the same 30, most of them kept open) and
+  `5 + 10` for IAM. A value set explicitly (`DATABASE_POOL_SIZE`,
   `DATABASE_MAX_OVERFLOW`, `services.iam.store.pool_size`, the new
   `services.iam.store.max_overflow`) is kept as set, per worker.
 - The document and event stores (psycopg pools, `pool_max_size`) open only in the engine process

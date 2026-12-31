@@ -93,7 +93,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterable
 from typing import Annotated, Any, TypeVar
 
 from fastapi import (
@@ -203,6 +203,7 @@ from naas_abi_core.services.work.workflows.domain.recipes import (
 )
 from naas_abi_core.services.work.WorkPorts import (
     MAX_BOARD_TASK_IDS,
+    Board,
     NewProject,
     NewTask,
     Project,
@@ -370,15 +371,22 @@ async def _project(service: Work, user: User, project_id: int) -> Project:
 
 
 async def _task(service: Work, user: User, task_id: int) -> TaskDetail:
-    """The stored task, if the caller sees it and may use the feature in its
-    workspace."""
+    """The stored task with its page, if the caller sees it and may use the feature in
+    its workspace."""
     detail = await _call(service.get_task, task_id)
     await _require_feature(user, detail.task.workspace_id)
     return detail
 
 
+async def _card(service: Work, user: User, task_id: int) -> Task:
+    """The stored task alone, under the same checks: what a change needs before it."""
+    detail = await _call(service.get_task, task_id, card_only=True)
+    await _require_feature(user, detail.task.workspace_id)
+    return detail.task
+
+
 def _stored_task(service: Work, task_id: int) -> Callable[[], Task]:
-    return lambda: service.get_task(task_id).task
+    return lambda: service.get_task(task_id, card_only=True).task
 
 
 async def _task_changed(task: Task, action: str, summary: str = "", *, once: bool = False) -> None:
@@ -435,8 +443,11 @@ async def _workflow_out(
 
 async def _repositories(service: Work, workspace_id: str) -> dict[int, str | None]:
     """The repository of each project the caller lists: where its tasks land."""
-    found = await _call(service.list_projects, workspace_id)
-    return {project.id: project.repository for project in found}
+    return _repository_of(await _call(service.list_projects, workspace_id))
+
+
+def _repository_of(projects: Iterable[Project]) -> dict[int, str | None]:
+    return {project.id: project.repository for project in projects}
 
 
 async def _tasks_out(
@@ -656,15 +667,22 @@ async def board(
     """The tasks the caller may see: of one project, in one stage, archived ones, or only
     the tasks named (``task_id``, repeated), as the live board reads them after a change."""
     await _require_feature(user, workspace_id)
-    found = await _call(service.board, workspace_id, project_id, stage, archived, tuple(task_id))
+
+    def read() -> tuple[Board, dict[int, str | None]]:
+        # In one worker thread, one after the other: after a change each open board
+        # reads at the same moment, and all calls share 40 worker threads.
+        return (
+            service.board(workspace_id, project_id, stage, archived, tuple(task_id)),
+            _repository_of(service.list_projects(workspace_id)),
+        )
+
+    found, repositories = await _call(read)
     projects = {t.project_id for t in found.tasks}
     if project_id is not None:
         projects.add(project_id)
     return BoardResponse(
         tasks=[TaskResponse.model_validate(t) for t in found.tasks],
-        allowed=await may.for_project_tasks(
-            user, workspace_id, sorted(projects), await _repositories(service, workspace_id)
-        ),
+        allowed=await may.for_project_tasks(user, workspace_id, sorted(projects), repositories),
         states=[TaskStateResponse.model_validate(s) for s in found.states],
         you=call_subject(),
     )
@@ -785,7 +803,7 @@ async def update_task(
     service: Work = Depends(_service),
 ) -> TaskResponse:
     """Change the fields the body names."""
-    await _task(service, user, task_id)
+    await _card(service, user, task_id)
     fields = body.model_dump()
     if fields["links"] is not None:
         fields["links"] = tuple(fields["links"])
@@ -806,9 +824,9 @@ async def delete_task(
     user: User = Depends(get_current_user_required),
     service: Work = Depends(_service),
 ) -> Response:
-    detail = await _task(service, user, task_id)
+    stored = await _card(service, user, task_id)
     await _call(service.delete_task, task_id, stored=_stored_task(service, task_id))
-    await _task_changed(detail.task, "deleted")
+    await _task_changed(stored, "deleted")
     return Response(status_code=204)
 
 
@@ -824,7 +842,7 @@ async def move_task(
     """To ``stage``, in front of ``before``. A move that approves a stage (over an
     edge that waits for you, after the work started) needs ``ApproveStage`` too. A move that
     lands the task needs the right to merge into its repository instead: it is the approval."""
-    await _task(service, user, task_id)
+    await _card(service, user, task_id)
     moved = await _call(
         service.move_task, task_id, body.stage, body.before, stored=_stored_task(service, task_id)
     )
@@ -846,7 +864,7 @@ async def approve_stage(
     """Over the edge of the task's column that waits for you: to ``stage``, or the
     only one. An approval that lands the task needs ``MoveTask`` and the right to merge into
     its repository, not ``ApproveStage``."""
-    await _task(service, user, task_id)
+    await _card(service, user, task_id)
     stage = body.stage if body is not None else None
     moved = await _call(
         service.approve_stage, task_id, stage, stored=_stored_task(service, task_id)
@@ -865,7 +883,7 @@ async def archive_task(
     user: User = Depends(get_current_user_required),
     service: Work = Depends(_service),
 ) -> TaskResponse:
-    await _task(service, user, task_id)
+    await _card(service, user, task_id)
     done = await _call(service.archive_task, task_id, stored=_stored_task(service, task_id))
     await _task_changed(done, "updated", settings_summary(archived=True))
     return TaskResponse.model_validate(done)
@@ -881,7 +899,7 @@ async def unarchive_task(
     user: User = Depends(get_current_user_required),
     service: Work = Depends(_service),
 ) -> TaskResponse:
-    await _task(service, user, task_id)
+    await _card(service, user, task_id)
     done = await _call(service.unarchive_task, task_id, stored=_stored_task(service, task_id))
     await _task_changed(done, "updated", settings_summary(archived=False))
     return TaskResponse.model_validate(done)
@@ -918,11 +936,11 @@ async def add_note(
     service: Work = Depends(_service),
     people: PeopleNames = Depends(get_people_names),
 ) -> NoteResponse:
-    detail = await _task(service, user, task_id)
+    stored = await _card(service, user, task_id)
     note = await _call(service.add_note, task_id, body.body)
-    await _task_changed(detail.task, "updated", "Added a note")
+    await _task_changed(stored, "updated", "Added a note")
     found = NoteResponse.model_validate(note)
-    names = await people(user, detail.task.workspace_id, [found.by_id])
+    names = await people(user, stored.workspace_id, [found.by_id])
     (found,) = named([found], names)
     return found
 
@@ -968,7 +986,7 @@ async def add_file(
     """Add a file to the task: the request's body, up to 25 MB, read as it arrives (a
     larger one is refused before it is all read). A name the task has already gets
     a number."""
-    detail = await _task(service, user, task_id)
+    stored = await _card(service, user, task_id)
     # ``AddFile`` before a byte is read: a caller who may only read the task gets a 403,
     # not a 25 MB upload refused at its end. A ``Work`` without this check (the NATS
     # client) refuses in ``add_file``.
@@ -979,7 +997,7 @@ async def add_file(
     added = await _call(
         service.add_file, task_id, name, _media_type(request.headers.get("content-type")), data
     )
-    await _task_changed(detail.task, "updated", f"Added the file {added.name}")
+    await _task_changed(stored, "updated", f"Added the file {added.name}")
     return FileResponse.model_validate(added)
 
 
@@ -997,7 +1015,7 @@ async def read_file(
 ) -> StreamingResponse:
     """The file's bytes, in pieces. A type a browser could run (markup, SVG, script)
     is a download, and every file is served in a sandbox."""
-    await _task(service, user, task_id)
+    await _card(service, user, task_id)
     content = await _call(service.read_file, task_id, file_id)
     media = _media_type(content.file.content_type)
     headers = user_content_headers(content.file.name, media)
@@ -1018,9 +1036,9 @@ async def remove_file(
 ) -> FileResponse:
     """Remove a file of the task (``AddFile``): the answer is the file removed. A file
     of another task is not found."""
-    detail = await _task(service, user, task_id)
+    stored = await _card(service, user, task_id)
     removed = await _call(service.remove_file, task_id, file_id)
-    await _task_changed(detail.task, "updated", f"Removed the file {removed.name}")
+    await _task_changed(stored, "updated", f"Removed the file {removed.name}")
     return FileResponse.model_validate(removed)
 
 
@@ -1053,9 +1071,9 @@ async def link_tasks(
     service: Work = Depends(_service),
 ) -> LinkResponse:
     """The task comes after ``other_id``, which the caller must see."""
-    detail = await _task(service, user, task_id)
+    stored = await _card(service, user, task_id)
     link = await _call(service.link_tasks, task_id, body.other_id, body.kind)
-    await _task_changed(detail.task, "updated", f"Linked after #{body.other_id}")
+    await _task_changed(stored, "updated", f"Linked after #{body.other_id}")
     return LinkResponse.model_validate(link)
 
 
@@ -1070,9 +1088,9 @@ async def unlink_tasks(
     user: User = Depends(get_current_user_required),
     service: Work = Depends(_service),
 ) -> Response:
-    detail = await _task(service, user, task_id)
+    stored = await _card(service, user, task_id)
     await _call(service.unlink_tasks, task_id, other_id)
-    await _task_changed(detail.task, "updated", f"Removed the link to #{other_id}")
+    await _task_changed(stored, "updated", f"Removed the link to #{other_id}")
     return Response(status_code=204)
 
 
@@ -1124,9 +1142,9 @@ async def start_run(
 ) -> RunResponse:
     """Start ``agent`` on the task. An agent of a later column moves the task there:
     a move that approves a stage needs ``ApproveStage`` too."""
-    detail = await _task(service, user, task_id)
+    stored = await _card(service, user, task_id)
     run = await _call(service.start_run, task_id, body.agent, stored=_stored_task(service, task_id))
-    await _task_changed(detail.task, "run", f"Started {run.agent}")
+    await _task_changed(stored, "run", f"Started {run.agent}")
     return RunResponse.model_validate(run)
 
 
@@ -1141,9 +1159,9 @@ async def stop_run(
     user: User = Depends(get_current_user_required),
     service: Work = Depends(_service),
 ) -> RunResponse:
-    detail = await _task(service, user, task_id)
+    stored = await _card(service, user, task_id)
     run = await _call(service.stop_run, task_id, run_id)
-    await _task_changed(detail.task, "updated", f"Stopped the run of {run.agent}")
+    await _task_changed(stored, "updated", f"Stopped the run of {run.agent}")
     return RunResponse.model_validate(run)
 
 
@@ -1162,7 +1180,7 @@ async def get_landing(
 ) -> TaskLandingResponse:
     """The task's landing and its pull request (each null when it has none). The change
     stream sends ``task_landings`` and ``pull_requests`` when they change."""
-    await _task(service, user, task_id)
+    await _card(service, user, task_id)
     return TaskLandingResponse.model_validate(await _call(service.get_landing, task_id))
 
 
@@ -1181,10 +1199,10 @@ async def land_task(
     the project's repository: each forge call is the caller's. It goes on in the
     background: read ``/landing``. ``reopen``: Reopen and retry."""
     reopen = body.reopen if body is not None else False
-    detail = await _task(service, user, task_id)
+    stored = await _card(service, user, task_id)
     landing = await _call(service.land_task, task_id, reopen)
     await _task_changed(
-        detail.task, "run", "Reopened its pull request and landed it" if reopen else "Landed it"
+        stored, "run", "Reopened its pull request and landed it" if reopen else "Landed it"
     )
     return LandingResponse.model_validate(landing)
 
@@ -1201,9 +1219,9 @@ async def discard_landing(
 ) -> LandingResponse:
     """Throw away the work of a task whose landing is off: its branch, and its pull
     request is closed."""
-    detail = await _task(service, user, task_id)
+    stored = await _card(service, user, task_id)
     landing = await _call(service.discard_landing, task_id)
-    await _task_changed(detail.task, "updated", "Discarded its work")
+    await _task_changed(stored, "updated", "Discarded its work")
     return LandingResponse.model_validate(landing)
 
 
@@ -1218,9 +1236,9 @@ async def open_pull_request(
     service: Work = Depends(_service),
 ) -> TaskLandingResponse:
     """Open, or update, the task's pull request again, as the caller."""
-    detail = await _task(service, user, task_id)
+    stored = await _card(service, user, task_id)
     landing = await _call(service.open_pull_request, task_id)
-    await _task_changed(detail.task, "updated", "Opened its pull request again")
+    await _task_changed(stored, "updated", "Opened its pull request again")
     return TaskLandingResponse.model_validate(landing)
 
 
@@ -1236,7 +1254,7 @@ async def check_sandboxes(
 ) -> SandboxList:
     """Look into each sandbox of the task's runs now: what goes with the task when it is
     archived or deleted. A POST: a sandbox that is stopped starts for it."""
-    await _task(service, user, task_id)
+    await _card(service, user, task_id)
     found = await _call(service.check_sandboxes, task_id)
     return SandboxList(items=[KeptSandboxResponse.model_validate(kept) for kept in found])
 
@@ -1254,9 +1272,9 @@ async def take_over_work(
     """Take over the work of a person who left the workspace: from their sandbox to the
     task's branch, as the caller, or to the task's files. It goes on in the background when
     it takes long: read the task's ``kept``."""
-    detail = await _task(service, user, task_id)
+    stored = await _card(service, user, task_id)
     taken = await _call(service.take_over_work, task_id)
-    await _task_changed(detail.task, "updated", "Took over its work")
+    await _task_changed(stored, "updated", "Took over its work")
     return TakeOverResponse.model_validate(taken)
 
 

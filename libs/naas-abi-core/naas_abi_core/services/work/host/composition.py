@@ -97,6 +97,7 @@ from naas_abi_core.services.work.board.domain.models import (
 from naas_abi_core.services.work.board.domain.task_order import TaskOrder
 from naas_abi_core.services.work.board.domain.uploads import IDLE, AgentUploads
 from naas_abi_core.services.work.board.ports import ProjectLabels
+from naas_abi_core.services.work.host.shared_reads import SharedReads
 from naas_abi_core.services.work.projects.adapters.secondary.catalog_workflow_defaults import (
     CatalogWorkflowDefaults,
 )
@@ -335,6 +336,8 @@ class WorkspaceWork:
     # The adapters that join this board to the coordinators, the waits and the Masters of its organisation, made at
     # their first use (`organisation_adapters.py`).
     joined: dict[str, Any] = field(default_factory=dict)
+    # The reads of its board that many people ask for at the same moment.
+    shared: SharedReads = field(default_factory=SharedReads)
 
     def project_lock(self, project_id: int) -> asyncio.Lock:
         """Held by a task's create and a project's delete: no task is added to a project between the check that it

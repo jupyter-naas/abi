@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 import pytest
 
 from naas_abi_core.services.document.DocumentPort import (
+    DocumentStorageError,
     FieldSpec,
     PartitionMismatch,
     UniqueViolation,
@@ -15,7 +16,9 @@ from naas_abi_core.services.work.store.documents import (
     DocumentShapeError,
     Partition,
     WorkStore,
+    one_view,
 )
+from naas_abi_core.services.work.store.documents import Put as StorePut
 
 pytestmark = pytest.mark.anyio
 
@@ -28,6 +31,7 @@ NOTES = Collection(
     ),
 )
 T0 = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+P1 = Partition.project(1)
 
 
 def test_each_partition_kind_gives_its_named_field_and_one_value():
@@ -253,3 +257,107 @@ async def test_the_store_on_the_engine_root_uses_the_work_namespace(document_roo
     await store.put(NOTES, "n1", Partition.project(7), {})
 
     assert "naas_abi_core.services.work" in document_root.namespaces()
+
+
+class Counted:
+    """The document service, with the reads it was asked."""
+
+    def __init__(self, documents) -> None:
+        self._documents = documents
+        self.reads = 0
+
+    def __getattr__(self, name):
+        return getattr(self._documents, name)
+
+    def get(self, *args, **kwargs):
+        self.reads += 1
+        return self._documents.get(*args, **kwargs)
+
+    def iterate(self, *args, **kwargs):
+        self.reads += 1
+        return self._documents.iterate(*args, **kwargs)
+
+
+async def test_in_one_view_a_document_is_read_once_also_side_by_side(work_store):
+    documents = Counted(work_store.documents)
+    store = WorkStore(documents)
+    await store.put(NOTES, "1", P1, {"task": 1, "text": "a"})
+
+    with one_view():
+        first, second = await asyncio.gather(
+            store.get(NOTES, "1"), store.get(NOTES, "1")
+        )
+        assert first == second == await store.get(NOTES, "1")
+        assert documents.reads == 1
+        for _ in range(2):
+            assert len(await store.all(NOTES, [("task", "eq", 1)])) == 1
+        assert documents.reads == 2
+    await store.get(NOTES, "1")
+    await store.get(NOTES, "1")
+    assert documents.reads == 4  # outside, each read is made
+
+
+async def test_a_view_in_a_view_is_a_part_of_it(work_store):
+    documents = Counted(work_store.documents)
+    store = WorkStore(documents)
+    await store.put(NOTES, "1", P1, {"task": 1, "text": "a"})
+
+    with one_view():
+        with one_view():
+            await store.get(NOTES, "1")
+        await store.get(NOTES, "1")
+
+    assert documents.reads == 1
+
+
+async def test_a_view_reads_again_after_a_write_and_when_it_is_told_to(work_store):
+    store = WorkStore(work_store.documents)
+    await store.put(NOTES, "1", P1, {"task": 1, "text": "a"})
+
+    with one_view():
+        await store.get(NOTES, "1")
+        await store.put(NOTES, "1", P1, {"task": 1, "text": "b"})
+        assert (await store.get(NOTES, "1")).data["text"] == "b"
+
+        elsewhere = WorkStore(work_store.documents)
+        await asyncio.to_thread(
+            elsewhere._put, StorePut(NOTES, "1", P1, {"task": 1, "text": "c"})
+        )
+        assert (await store.get(NOTES, "1")).data["text"] == "b"
+        store.look_again()
+        assert (await store.get(NOTES, "1")).data["text"] == "c"
+
+
+async def test_a_failed_read_is_not_kept_in_a_view(work_store):
+    class FailsOnce(Counted):
+        def get(self, *args, **kwargs):
+            if self.reads == 0:
+                self.reads += 1
+                raise DocumentStorageError("away")
+            return super().get(*args, **kwargs)
+
+    await work_store.put(NOTES, "1", P1, {"task": 1, "text": "a"})
+    store = WorkStore(FailsOnce(work_store.documents))
+
+    with one_view():
+        with pytest.raises(DocumentStorageError):
+            await store.get(NOTES, "1")
+        assert (await store.get(NOTES, "1")).data["text"] == "a"
+
+
+async def test_work_that_goes_on_after_a_view_reads_the_store(work_store):
+    store = WorkStore(work_store.documents)
+    await store.put(NOTES, "1", P1, {"task": 1, "text": "a"})
+    ended = asyncio.Event()
+
+    async def later():
+        await ended.wait()
+        return [await store.get(NOTES, "1") for _ in range(2)]
+
+    with one_view():
+        await store.get(NOTES, "1")
+        after = asyncio.create_task(later())
+    await store.put(NOTES, "1", P1, {"task": 1, "text": "b"})
+    ended.set()
+
+    assert [read.data["text"] for read in await after] == ["b", "b"]

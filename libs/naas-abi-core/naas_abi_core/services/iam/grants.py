@@ -791,10 +791,23 @@ def within_chain(
     (``_meet``, on held forms, ``${scope}`` filled). It may say less than the
     sub-policy reaches, never more: what a giver holds through it, and what the
     broker grants for it."""
+    return list(_within_chain(statement, tuple(map(tuple, chain)), scope))
+
+
+@lru_cache(maxsize=4096)
+def _within_chain(
+    statement: Statement,
+    chain: tuple[tuple[Statement, ...], ...],
+    scope: str | None,
+) -> tuple[Statement, ...]:
+    """``within_chain``, kept: a save that writes many policies asks what the giver
+    holds before each of them, mostly the same."""
     own = _chain_forms(tuple(statement.resources), scope)
     parts = [(statement.actions, own)]
     for level in chain:
-        narrowed: list[tuple[tuple[str, ...], tuple[str, ...]]] = []
+        # Each part once: the Allows of a level often leave the same one, and equal
+        # parts would multiply at each level.
+        narrowed: dict[tuple[tuple[str, ...], tuple[str, ...]], None] = {}
         for bound in level:
             if bound.effect != "Allow":
                 continue
@@ -803,12 +816,12 @@ def within_chain(
                 met_actions = _meet(actions, bound.actions)
                 met_resources = _meet(resources, theirs)
                 if met_actions and met_resources:
-                    narrowed.append((met_actions, met_resources))
-        parts = narrowed
-    return [
+                    narrowed[met_actions, met_resources] = None
+        parts = list(narrowed)
+    return tuple(
         Statement("Allow", actions, tuple(shown(r) for r in resources), statement.sid)
         for actions, resources in parts
-    ]
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -832,6 +845,7 @@ class HeldStatement:
     not_platform_own: tuple[str, ...] = ()
 
 
+@lru_cache(maxsize=8192)
 def held_statement(
     statement: Statement,
     scope: str | None,

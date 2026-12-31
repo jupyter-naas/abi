@@ -82,6 +82,8 @@ as with a session store that OpenCode cannot read.
 work agent's brief, full of words, is then echoed. With ``call`` among them, the
 lines ``call <tool> <JSON object>`` of any prompt are run, wherever they are: a
 column's recipe can say what its agent calls.
+``FAKE_ACP_TIMES=1``: the answer of each tool call also says its time (``ms``),
+for a load test.
 
 It reports no model and no effort, unless ``FAKE_ACP_AS`` names a program that
 it reports as: ``claude-code``, ``codex`` or ``opencode`` (the agent's name,
@@ -236,6 +238,7 @@ class FakeAcpAgent:
         # with, which its option may not say.
         self._options: dict[str, dict[str, str]] = {}
         self._real_effort: dict[str, str] = {}
+        self._times = given.get("FAKE_ACP_TIMES") == "1"
         self._exit_hook = exit_hook
         (self.state / "sessions").mkdir(parents=True, exist_ok=True)
         self.in_process = in_process
@@ -905,7 +908,9 @@ class FakeAcpAgent:
             await self._say(session_id, f"{name}: no MCP server abi")
             return None
         call = asyncio.ensure_future(
-            _call_tool(server["url"], server["headers"], name, arguments)
+            _call_tool(
+                server["url"], server["headers"], name, arguments, times=self._times
+            )
         )
         stop = asyncio.ensure_future(cancelled.wait())
         try:
@@ -1116,16 +1121,24 @@ def _meta_of(kwargs: Mapping[str, Any]) -> dict[str, Any]:
 
 
 async def _call_tool(
-    url: str, headers: dict[str, str], name: str, arguments: dict[str, Any]
+    url: str,
+    headers: dict[str, str],
+    name: str,
+    arguments: dict[str, Any],
+    *,
+    times: bool = False,
 ) -> str:
     """One MCP tool call over streamable HTTP: its text and structured content,
-    or what failed (the error's type and HTTP status, never a header)."""
+    or what failed (the error's type and HTTP status, never a header). ``times``:
+    and the time of the call itself, in ms (not of the connection's start)."""
     from fastmcp import Client
     from fastmcp.client.transports import StreamableHttpTransport
 
     try:
         async with Client(StreamableHttpTransport(url, headers=headers)) as client:
+            start = time.monotonic()
             result = await client.call_tool(name, arguments, raise_on_error=False)
+            took = {"ms": round((time.monotonic() - start) * 1000, 1)} if times else {}
     except Exception as exc:  # noqa: BLE001 - said to the client, as a fact
         status = getattr(getattr(exc, "response", None), "status_code", None)
         for inner in getattr(exc, "exceptions", ()) or ():
@@ -1139,6 +1152,7 @@ async def _call_tool(
             "is_error": result.is_error,
             "text": text,
             "data": getattr(result, "structured_content", None),
+            **took,
         },
         default=str,
     )

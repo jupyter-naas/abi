@@ -25,7 +25,7 @@ never reaches the platform's own policies, groups and unscoped attachments
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from typing import Literal
@@ -115,11 +115,12 @@ class Evaluator:
         # many workspaces, most statements name other actions.
         narrowed_actor = _narrowed(actor, action)
         narrowed_user = _narrowed(user, action)
+        shut = self._shut(ctx, action)
         allowed = [
             resource
             for resource in resources
             if self._decide(
-                ctx, narrowed_actor, narrowed_user, action, resource
+                ctx, narrowed_actor, narrowed_user, action, resource, shut
             ).allowed
         ]
         return FilterResult(allowed, self._prefix_hints(ctx, actor, user, action))
@@ -162,9 +163,11 @@ class Evaluator:
         user: Subject | None,
         action: str,
         resource: str,
+        shut: Sequence[str] | None = None,
     ) -> Explanation:
         """The decision for ``action``. ``actor`` and ``user`` may be ``_narrowed``
-        to it: that changes the statements walked, never the decision."""
+        to it: that changes the statements walked, never the decision. ``shut`` is
+        ``_shut`` of the call, given when one call decides on many resources."""
 
         def denied(reason: Reason, deciding: DecidingStatement | None = None):
             return Explanation(False, reason, action, resource, deciding)
@@ -177,7 +180,9 @@ class Evaluator:
         # 2. Sealed resources open to their owner only, whatever the policies say.
         # Acting for a user never opens one, whoever the actor is: a call made for
         # a user (Nexus's, over the engine's facade) is the user's, not the owner's.
-        if any(not _opens(seal, ctx) for seal in self._seals(action, resource)):
+        if shut is None:
+            shut = self._shut(ctx, action)
+        if any(matches(pattern, resource) for pattern in shut):
             return denied("sealed")
         # 3. Each side on its own.
         user_id = _user_id(ctx)
@@ -227,13 +232,14 @@ class Evaluator:
             for action in self._source.catalogs.actions_on(name.service, name.type)
         )
 
-    def _seals(self, action: str, resource: str) -> Iterable[Seal]:
-        """The seals that close ``action`` on ``resource``."""
-        return (
-            s
-            for s in self._source.seals()
-            if s.closes(action) and matches(s.pattern, resource)
-        )
+    def _shut(self, ctx: CallContext, action: str) -> list[str]:
+        """The patterns of the seals that close ``action`` to the call, on whatever
+        resource they match."""
+        return [
+            seal.pattern
+            for seal in self._source.seals()
+            if seal.closes(action) and not _opens(seal, ctx)
+        ]
 
     def _prefix_hints(
         self,

@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## Next release: a task read without its page
+
+- **work**: `GetTaskRequest.card_only` (field 3): the task alone, for a caller that
+  checks it before a change. An older server gives the whole page. A new field only:
+  no field number changes, and `contract_major` stays 1.
+
 ## Next release: a project says that its branches are protected
 
 - **work**: `Project.protected` (field 15): the forge protects each branch the

@@ -123,6 +123,7 @@ from naas_abi_core.services.work.schedules.ports import OwnerAccess
 from naas_abi_core.services.work.store.documents import WorkStore
 from naas_abi_core.services.work.waits.adapters.secondary.board_wait_facts import (
     agent_fact,
+    works,
 )
 from naas_abi_core.services.work.waits.adapters.secondary.document_wait_history import (
     DocumentWaitHistory,
@@ -143,6 +144,9 @@ FOLLOW_SECONDS = 1.5
 # times, TAKEN_READ_SECONDS apart (5 s), not only through the bus's report of it, which can be lost or late.
 TAKEN_READS = 20
 TAKEN_READ_SECONDS = 0.25
+# The waits are read this many seconds after a change: it is a read of whole boards, and the change's caller and the
+# boards that people have open come first.
+WAITS_READ_AFTER = 3.0
 CALL_SECONDS = 120.0  # an operation that takes longer is given up on
 CANCEL_SECONDS = (
     5.0  # at stop, how long cancelled work has to end before the lease goes
@@ -645,6 +649,7 @@ class WorkHost:
             ),
             clock=self._clock,
             on=self._route_wait,
+            after=WAITS_READ_AFTER,
         )
         waits.on_change(self._waits_heard)
         waits.on_work(self._work_heard)
@@ -694,8 +699,10 @@ class WorkHost:
         if state is None:
             if self._run_written.get(session_id, 0) > read:
                 return  # a newer read recorded the session while this one read it
-            self._run_seen.pop(session_id, None)
+            gone = self._run_seen.pop(session_id, None)
             self._run_written[session_id] = read
+            if gone is not None and works(gone[0]):
+                await self._run_worked(task_id)
             return
         before = self._run_seen.get(session_id)
         owner = (
@@ -720,6 +727,17 @@ class WorkHost:
             owner = before[2]
         self._run_seen[session_id] = (state, since, owner, taken)
         self._run_written[session_id] = read
+        if works(state) or (before is not None and works(before[0])):
+            await self._run_worked(task_id)
+
+    async def _run_worked(self, task_id: int) -> None:
+        """An agent of the task works, or did until now: said to the waits as it is reported. They read the boards some
+        seconds later, and its turn may have ended by then."""
+        if self._waits is None:
+            return
+        task = await self._tasks.get(task_id)
+        if task is not None and task.archived_at is None:
+            self._waits.worked(task.project_id, task.owner_id)
 
     async def _run_taken(
         self,
@@ -1133,8 +1151,11 @@ class WorkHost:
             return
         workspace, task_id = found
         await self._see_run(session_id, task_id)
-        # After its state is recorded: a read of the waits before it would read the state before the report.
-        self._waits_poke()
+        # After its state is recorded: a read of the waits before it would read the state before the report. One that
+        # does not work may wait on a person.
+        seen = self._run_seen.get(session_id)
+        if self._waits is not None:
+            self._waits.changed(soon=seen is not None and not works(seen[0]))
         work = self._workspaces.get(workspace)
         if work is None:
             return

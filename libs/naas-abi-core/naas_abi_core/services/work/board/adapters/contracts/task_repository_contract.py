@@ -33,6 +33,20 @@ class TaskRepositoryContract:
         assert saved.agents == (agent,)
         assert saved.stays == {agent: AgentStay("scoping", T0, by_hand=True)}
 
+    async def test_the_last_rank_of_a_column_is_of_its_tasks_on_the_board(
+        self, repository
+    ):
+        await repository.add(1, "a", "", (), "ready", 1.0, T0)
+        last = await repository.add(1, "b", "", (), "ready", 3.0, T0)
+        await repository.add(1, "c", "", (), "review", 8.0, T0)
+        await repository.add(2, "d", "", (), "ready", 9.0, T0)
+        gone = await repository.add(1, "e", "", (), "ready", 7.0, T0)
+        await repository.save_many([dataclasses.replace(gone, archived_at=T0)])
+
+        assert await repository.last_rank(1, "ready") == 3.0
+        assert await repository.last_rank(1, "ready", but=(last.id,)) == 1.0
+        assert await repository.last_rank(1, "done") is None
+
     async def test_an_agent_s_task_is_found_by_its_link(self, repository):
         agent = AgentLink("mac:w1:p1")
         await repository.add(1, "other", "", (), "scoping", 1.0, T0)

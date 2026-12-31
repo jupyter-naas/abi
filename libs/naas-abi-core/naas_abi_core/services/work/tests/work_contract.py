@@ -350,6 +350,24 @@ class WorkContract:
         work.archive_task(running.id)
         assert work.board(WS, archived=True).states == (TaskState(running.id),)
 
+    def test_a_task_is_read_without_its_page(self, work: Work, project: Project):
+        task = work.create_task(project.id, NewTask("Fix the login"))
+        work.add_note(task.id, "a note")
+
+        page, card = work.get_task(task.id), work.get_task(task.id, card_only=True)
+
+        assert len(page.notes) == 1
+        assert not (card.notes or card.files or card.links or card.history)
+        assert not (card.runs or card.kept)
+        assert (card.task.id, card.task.title, card.task.version) == (
+            task.id,
+            page.task.title,
+            page.task.version,
+        )
+        assert card.task.workspace_id == page.task.workspace_id
+        with pytest.raises(WorkNotFound):
+            work.get_task(999_999, card_only=True)
+
     def test_a_board_read_of_named_tasks_gives_them_alone_with_their_states(
         self, work: Work, project: Project
     ):

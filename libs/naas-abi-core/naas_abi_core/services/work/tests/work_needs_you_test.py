@@ -811,3 +811,35 @@ def test_the_first_request_of_an_agent_that_comes_back_is_its_coordinator_s(
     [(asked, _kind)] = world.agent.store.get_session(run).open_requests
     _taken(world, run, (asked,))
     _held_by(world, key)
+
+
+def test_a_short_turn_between_two_reads_of_the_waits_counts_as_work(world, monkeypatch):
+    """The waits read the boards some seconds after a change. A turn of Mia's agent that starts and ends before that
+    read is in no read: its reports say that it worked, so the quiet time of her coordinator starts again."""
+    project = _project(world)
+    _asking(world.work)
+    _, run, _ = _run_asking(world, "mia", project)
+    world.host.run_settled()
+    host, waits = world.host, world.host._waits
+    assert waits is not None
+    spot = (project.id, world.people["mia"].id)
+    monkeypatch.setattr(waits, "_after", 60.0)  # no read before the end of the test
+    state = SessionState.IDLE
+
+    async def states(session_id: str) -> SessionState:
+        return state
+
+    monkeypatch.setattr(host._sessions, "state", states)
+    world.on_loop(lambda: host._reported(run))
+    before = waits.last_worked_people().get(spot)
+
+    state = SessionState.RUNNING
+    world.on_loop(lambda: host._reported(run))
+    began = waits.last_worked_people()[spot]
+    state = SessionState.IDLE
+    world.on_loop(lambda: host._reported(run))
+    ended = waits.last_worked_people()[spot]
+    world.on_loop(lambda: host._reported(run))  # at rest: no work
+
+    assert before is None or before < began
+    assert began < ended == waits.last_worked_people()[spot]

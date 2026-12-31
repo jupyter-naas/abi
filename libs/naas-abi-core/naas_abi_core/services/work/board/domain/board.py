@@ -513,16 +513,18 @@ class TaskBoard:
         to it in its go column. One that moves back is heard through `on_move` and `on_unlink`."""
         self._halt_listeners.append(listener)
 
-    async def tasks(self) -> list[Task]:
+    async def tasks(self, project_id: int | None = None) -> list[Task]:
         """The tasks on the board, in column then in-column order: columns as the workflows list them, the oldest
         workflow first, so a column id shared by several workflows (Ready, on Standard and Standard subtasks) is one.
-        Archived tasks aren't on it."""
+        Archived tasks aren't on it. With `project_id`, only that project's: the others are not read."""
         workflows = await self._all_workflows()
         order: dict[str, int] = {}
         for workflow_id in sorted(workflows):
             for column in workflows[workflow_id].columns:
                 order.setdefault(column.id, len(order))
-        on_board = [t for t in await self._views() if not t.archived]
+        on_board = [
+            t for t in await self._views(project_id=project_id) if not t.archived
+        ]
         flows = {t.id: await self._resolve(t, workflows) for t in on_board}
         return sorted(
             on_board,
@@ -783,9 +785,9 @@ class TaskBoard:
             for task_id, task in (await self.find(task_ids)).items()
         }
 
-    async def archived(self) -> list[Task]:
-        """Archived tasks, newest first."""
-        archived = [t for t in await self._views() if t.archived]
+    async def archived(self, project_id: int | None = None) -> list[Task]:
+        """Archived tasks, newest first; with `project_id`, only that project's."""
+        archived = [t for t in await self._views(project_id=project_id) if t.archived]
         return sorted(archived, key=lambda t: (t.archived_at, t.id), reverse=True)
 
     async def task(self, task_id: int) -> Task:
@@ -832,9 +834,12 @@ class TaskBoard:
             found.update({t.id: t for t in family})
         return [found[task_id] for task_id in sorted(wanted) if task_id in found]
 
-    async def _views(self, task_id: int | None = None) -> list[Task]:
+    async def _views(
+        self, task_id: int | None = None, project_id: int | None = None
+    ) -> list[Task]:
+        """The family of `task_id`, else every task of the board, or of its project `project_id`."""
         if task_id is None:
-            tasks = await self._all()
+            tasks = await self._all(project_id)
         else:
             # Its family only: its owner (its parent, or itself) and the owner's subtasks.
             task = await self.task(task_id)
@@ -881,12 +886,16 @@ class TaskBoard:
         return views
 
     async def _refused(self, tasks: list[Task], whole: bool) -> set[int]:
-        """The tasks whose branch a build is cutting a checkout from: for the `whole` board in one read, for a family a
-        few small ones."""
+        """The tasks whose branch a build is cutting a checkout from: for the `whole` board in one read of each project,
+        for a family a few small ones."""
         if self._target_rules is None:
             return set()
         if whole:
-            return set(await self._target_rules.refusals(task.id for task in tasks))
+            return set(
+                await self._target_rules.refusals(
+                    [task.id for task in tasks], {task.project_id for task in tasks}
+                )
+            )
         return {task.id for task in tasks if await self._target_rules.refusal(task.id)}
 
     async def _on_board(self, task_id: int) -> Task:
@@ -995,8 +1004,7 @@ class TaskBoard:
         `repeat` False, raised as TaskExists, so that the caller knows it made no task."""
         if agent is not None:
             await self._check_agent_is_free(agent)
-        column = await self._column(project_id, stage)
-        rank = column[-1].rank + GAP if column else GAP
+        rank = (await self._tasks.last_rank(project_id, stage) or 0.0) + GAP
         now = self._clock()
         choices = {}
         if (
@@ -2070,17 +2078,17 @@ class TaskBoard:
         """`event` is the move's history, saved with the task once the move can't be refused: nothing waits between the
         save and the move's listeners, which start and stop its sessions."""
         events = [event] if event is not None else []
-        column = [
-            t for t in await self._column(task.project_id, stage) if t.id != task.id
-        ]
         if before is None:
-            rank = column[-1].rank + GAP if column else GAP
+            last = await self._tasks.last_rank(task.project_id, stage, but=(task.id,))
             return await self._save_with(
-                dataclasses.replace(task, stage=stage, rank=rank),
+                dataclasses.replace(task, stage=stage, rank=(last or 0.0) + GAP),
                 events,
                 op,
                 in_flight,
             )
+        column = [
+            t for t in await self._column(task.project_id, stage) if t.id != task.id
+        ]
         index = next((i for i, t in enumerate(column) if t.id == before), None)
         if index is None:
             raise InvalidTask(f"Task #{before} is not in {stage}.")
@@ -3539,8 +3547,8 @@ class TaskBoard:
             waiting = tuple(
                 [t.id for t in siblings if t.id in links and not await self._landed(t)]
             )
-            tail = await self._column(parent.project_id, subtasks.first)
-            rank = tail[-1].rank + GAP if tail else GAP
+            last = await self._tasks.last_rank(parent.project_id, subtasks.first)
+            rank = (last or 0.0) + GAP
             now = self._clock()
             changes: dict = {}
             if plan.fixes_family:
@@ -3759,13 +3767,17 @@ class TaskBoard:
         """The board's projects: the projects of its workspace."""
         return await self._projects.ids()
 
-    async def _all(self) -> list[Task]:
-        """Every task of the board's projects, archived ones included, read project by project."""
-        return [
-            task
-            for project_id in await self._projects.ids()
-            for task in await self._tasks.of_project(project_id)
-        ]
+    async def _all(self, project_id: int | None = None) -> list[Task]:
+        """Every task of the board's projects, archived ones included, the projects read side by side; only those of
+        `project_id` when given (none when it is not a project of the board)."""
+        read = await asyncio.gather(
+            *(
+                self._tasks.of_project(project)
+                for project in await self._projects.ids()
+                if project_id is None or project == project_id
+            )
+        )
+        return [task for tasks in read for task in tasks]
 
     def _family_changed(self, parent_id: int) -> None:
         for hear_family in self._family_listeners:
@@ -3873,8 +3885,10 @@ class TaskBoard:
             back: list[Task] = []
             for coming in [task, *leaving]:
                 if coming.stage not in tails:
-                    column = await self._column(coming.project_id, coming.stage)
-                    tails[coming.stage] = column[-1].rank if column else 0.0
+                    tails[coming.stage] = (
+                        await self._tasks.last_rank(coming.project_id, coming.stage)
+                        or 0.0
+                    )
                 tails[coming.stage] += GAP
                 back.append(
                     dataclasses.replace(

@@ -917,6 +917,8 @@ def board_reads(adapter, spec=CARDS):
         with transaction(write=write) as connection:
 
             class Recorder:
+                read_only = True
+
                 def execute(self, query, params=()):
                     if query.startswith(("SELECT id, data", "SELECT COUNT")):
                         reads.append((query, list(params)))

@@ -7,30 +7,53 @@ from typing import Any
 from naas_abi_proto.document.v1 import document_pb2 as pb
 
 
-def encode_value(value: Any) -> pb.Value:
-    if value is None:
-        return pb.Value(null_value=True)
-    if type(value) is bool:
-        return pb.Value(bool_value=value)
-    if type(value) is int:
-        return pb.Value(int_value=value)
-    if type(value) is float and math.isfinite(value):
-        return pb.Value(float_value=value)
-    if type(value) is str:
+def _set_value(target: pb.Value, value: Any) -> None:
+    """Writes ``value`` into ``target``, in place: a document has many small values, and
+    a message made for each one and then copied costs twice the time."""
+    kind = type(value)
+    if kind is str:
         if "\x00" in value:
             raise ValueError("Document strings cannot contain NUL")
-        return pb.Value(string_value=value)
-    if type(value) is bytes:
-        return pb.Value(bytes_value=value)
-    if isinstance(value, datetime) and value.utcoffset() is None:
-        raise ValueError("Document datetimes must be timezone-aware")
-    if isinstance(value, datetime):
-        return pb.Value(datetime_value=value.astimezone(timezone.utc).isoformat())
-    if isinstance(value, list):
-        return pb.Value(list_value=pb.Values(items=[encode_value(v) for v in value]))
-    if isinstance(value, dict):
-        return pb.Value(object_value=encode_data(value))
-    raise ValueError(f"Unsupported document value: {type(value).__name__}")
+        target.string_value = value
+    elif value is None:
+        target.null_value = True
+    elif kind is bool:
+        target.bool_value = value
+    elif kind is int:
+        target.int_value = value
+    elif kind is float and math.isfinite(value):
+        target.float_value = value
+    elif kind is bytes:
+        target.bytes_value = value
+    elif isinstance(value, datetime):
+        if value.utcoffset() is None:
+            raise ValueError("Document datetimes must be timezone-aware")
+        target.datetime_value = value.astimezone(timezone.utc).isoformat()
+    elif isinstance(value, list):
+        target.list_value.SetInParent()  # an empty list is a list too
+        for item in value:
+            _set_value(target.list_value.items.add(), item)
+    elif isinstance(value, dict):
+        target.object_value.SetInParent()
+        _set_data(target.object_value, value)
+    else:
+        raise ValueError(f"Unsupported document value: {type(value).__name__}")
+
+
+def _set_data(target: pb.Data, data: dict[str, Any]) -> None:
+    if not isinstance(data, dict) or any(
+        not isinstance(k, str) or "\x00" in k for k in data
+    ):
+        raise ValueError("Document data requires string keys without NUL")
+    fields = target.fields
+    for key, value in data.items():
+        _set_value(fields[key], value)
+
+
+def encode_value(value: Any) -> pb.Value:
+    encoded = pb.Value()
+    _set_value(encoded, value)
+    return encoded
 
 
 def decode_value(value: pb.Value) -> Any:
@@ -52,11 +75,9 @@ def decode_value(value: pb.Value) -> Any:
 
 
 def encode_data(data: dict[str, Any]) -> pb.Data:
-    if not isinstance(data, dict) or any(
-        not isinstance(k, str) or "\x00" in k for k in data
-    ):
-        raise ValueError("Document data requires string keys without NUL")
-    return pb.Data(fields={k: encode_value(v) for k, v in data.items()})
+    encoded = pb.Data()
+    _set_data(encoded, data)
+    return encoded
 
 
 def decode_data(data: pb.Data) -> dict[str, Any]:
