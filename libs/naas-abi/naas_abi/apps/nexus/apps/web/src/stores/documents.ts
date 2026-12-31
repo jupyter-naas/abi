@@ -26,13 +26,6 @@ export type DocumentsOutlineDocument = {
   disabled: boolean;
 };
 
-export type DocumentsRuntimeStatus =
-  | 'idle'
-  | 'ensuring'
-  | 'ready'
-  | 'degraded'
-  | 'error';
-
 /** Dispatched when Abi (or another client) writes the open document. */
 export const DOCUMENTS_UPDATED_EVENT = 'sections-document-updated';
 
@@ -41,8 +34,6 @@ export type DocumentsUpdatedDetail = {
   source?: string;
   title?: string;
 };
-
-export type DocumentsSource = 'sidecar' | 'forgejo' | null;
 
 interface SectionsState {
   selectedSlug: string | null;
@@ -54,17 +45,8 @@ interface SectionsState {
   outline: DocumentsOutlineDocument | null;
   reorderOpenDocument: ((fromIndex: number, toIndex: number) => void) | null;
   editorMode: DocumentsEditorMode;
-  runtimeStatus: DocumentsRuntimeStatus;
-  runtimeDetail: string | null;
-  forgejoBranch: string | null;
-  coderWorkspace: string | null;
-  coderPhase: string | null;
-  /** Coder dashboard URL for the bound sections workspace (new tab). */
-  coderUiUrl: string | null;
   /** Local editor buffer differs from last Save. */
   documentDirty: boolean;
-  /** Where the last loaded preview came from (sidecar vs Forgejo snapshot). */
-  documentSource: DocumentsSource;
   /** Monotonic token; editor listens and reloads document from server. */
   refreshToken: number;
   /** True while Abi is running a sections write/replace tool. */
@@ -77,15 +59,7 @@ interface SectionsState {
   setOutline: (outline: DocumentsOutlineDocument | null) => void;
   setReorderOpenDocument: (fn: ((fromIndex: number, toIndex: number) => void) | null) => void;
   setEditorMode: (mode: DocumentsEditorMode) => void;
-  setRuntimeStatus: (status: DocumentsRuntimeStatus, detail?: string | null) => void;
-  setRuntimeMeta: (meta: {
-    forgejoBranch?: string | null;
-    coderWorkspace?: string | null;
-    coderPhase?: string | null;
-    coderUiUrl?: string | null;
-  }) => void;
   setDocumentDirty: (dirty: boolean) => void;
-  setDocumentSource: (source: DocumentsSource) => void;
   requestDocumentRefresh: (slug?: string | null) => void;
   setAgentWriting: (writing: boolean) => void;
 }
@@ -101,14 +75,7 @@ export const useDocumentsStore = create<SectionsState>()(
       outline: null,
       reorderOpenDocument: null,
       editorMode: 'preview',
-      runtimeStatus: 'idle',
-      runtimeDetail: null,
-      forgejoBranch: null,
-      coderWorkspace: null,
-      coderPhase: null,
-      coderUiUrl: null,
       documentDirty: false,
-      documentSource: null,
       refreshToken: 0,
       agentWriting: false,
       setSelectedSlug: (slug) => set({ selectedSlug: slug }),
@@ -119,23 +86,7 @@ export const useDocumentsStore = create<SectionsState>()(
       setOutline: (outline) => set({ outline }),
       setReorderOpenDocument: (fn) => set({ reorderOpenDocument: fn }),
       setEditorMode: (mode) => set({ editorMode: mode }),
-      setRuntimeStatus: (status, detail = null) =>
-        set({ runtimeStatus: status, runtimeDetail: detail }),
-      setRuntimeMeta: (meta) =>
-        set({
-          forgejoBranch:
-            meta.forgejoBranch !== undefined ? meta.forgejoBranch : get().forgejoBranch,
-          coderWorkspace:
-            meta.coderWorkspace !== undefined
-              ? meta.coderWorkspace
-              : get().coderWorkspace,
-          coderPhase:
-            meta.coderPhase !== undefined ? meta.coderPhase : get().coderPhase,
-          coderUiUrl:
-            meta.coderUiUrl !== undefined ? meta.coderUiUrl : get().coderUiUrl,
-        }),
       setDocumentDirty: (dirty) => set({ documentDirty: dirty }),
-      setDocumentSource: (source) => set({ documentSource: source }),
       requestDocumentRefresh: (slug) => {
         const open = get().selectedSlug;
         if (slug && open && slug !== open) return;

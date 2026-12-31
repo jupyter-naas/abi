@@ -50,6 +50,18 @@ from naas_abi_core.services.source_control.SourceControlService import (
 ROLES = ("owner", "admin", "member", "viewer")
 
 
+class NoWorkspace:
+    """The coding environment of a deployment that has one, for a feature that must not
+    use it: any use fails, and is kept in ``used``."""
+
+    def __init__(self) -> None:
+        self.used: list[str] = []
+
+    def __getattr__(self, name: str):
+        self.used.append(name)
+        raise AssertionError(f"the coding environment was used: {name}")
+
+
 def code_flags(*, without_code: tuple[str, ...] = ()) -> FeatureFlagsConfig:
     """Every feature on for every role, bar ``code`` for the roles named."""
     everything = list(KNOWN_FEATURE_KEYS)

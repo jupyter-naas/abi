@@ -17,14 +17,13 @@ import { authFetch } from '@/stores/auth';
  * (`lib/feature-list-cache.ts`).
  *
  * The items are dropped by any change under `/api/{kind}/projects` (create, rename, archive,
- * a save, a template applied, a slide inserted...) but the sidecar's `POST .../runtime`, which
- * an open item makes and which changes no list; and by Abi's writes from the chat, which
+ * a save, a template applied, a slide inserted...) and by Abi's writes from the chat, which
  * reach this tab as the kind's update event (`invalidateOfficeProjects`, called where the
  * event is dispatched).
  */
 
 const changesProjects = (kind: OfficeKindId) => (path: string) =>
-  pathUnder(path, `/api/${kind}/projects`) && !path.endsWith('/runtime');
+  pathUnder(path, `/api/${kind}/projects`);
 
 const PROJECTS: Record<OfficeKindId, ResourcePolicy<WorkspaceListParams>> = {
   slides: defineWorkspaceList('slides-projects', FEATURE_LIST_TTL_MS.officeProjects, changesProjects('slides')),

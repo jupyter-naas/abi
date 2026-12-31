@@ -532,7 +532,7 @@ Footer labels must say **Business workspace** and **Code workspace**. Canonical 
 
 ### Platform status footer
 
-`WorkspaceLayout` mounts `apps/web/src/components/shell/platform-status-footer.tsx` in the desktop shell only: **User / Business workspace / Repo / Branch / Code workspace** (+ **Saved** / **Unsaved changes** when relevant) on the left; **Refresh + API** on the right. Code workspace label links to the Coder dashboard URL from runtime binding (`https://coder…/@owner/name`) when available. Navbar must not show a fake branch selector or duplicate API chip. Slides registers Refresh via `SlidesStatusBar` (null render; no second footer) and publishes `deckDirty` and the deck's branch through `stores/slides.ts`; a deck has no Code workspace (#2209). Code syncs repo/branch/Coder through `stores/code.ts` and `stores/platform-status.ts`.
+`WorkspaceLayout` mounts `apps/web/src/components/shell/platform-status-footer.tsx` in the desktop shell only: **User / Business workspace / Repo / Branch / Code workspace** (+ **Saved** / **Unsaved changes** when relevant) on the left; **Refresh + API** on the right. Code workspace label links to the Coder dashboard URL from runtime binding (`https://coder…/@owner/name`) when available. Navbar must not show a fake branch selector or duplicate API chip. Slides registers Refresh via `SlidesStatusBar` (null render; no second footer) and publishes `deckDirty` and the deck's branch through `stores/slides.ts`; decks, documents and workbooks have no Code workspace (#2209, #2351). Code syncs repo/branch/Coder through `stores/code.ts` and `stores/platform-status.ts`.
 
 Decision (#2095): a phone (the mobile shell: below 768 px, or a phone in landscape) has no footer. Its slots are Code and Slides editing context, desktop-only or read-only on a phone; Saved / Unsaved only shows there; and a phone that loses the API learns it from the page that failed. Nothing of it moved to the phone's top bar.
 
@@ -1801,7 +1801,7 @@ One registry, `components/shell/nav-registry.ts` (`NAV_FEATURES`), builds the de
 | Settings (any level) | `/settings`, `/organizations/{orgId}/settings`, `/workspace/{id}/settings`, `/account` | The level's page | Header (back, Settings, Help and Log out icons), the tabs of the levels the caller opens (scrolling sideways), then `SettingsLevelsNav`: the active level's pages | Section page under the header (back, its title, Help and Log out icons), no tabs; back to the level's list URL |
 | Account | `/account` | `/account/{section}` | Header (back, Settings, Help and Log out icons), then the settings nav (`lib/nav.ts`); no level tabs | Section page under the header (back, its title); the top bar's avatar opens the account menu (Account → `/account/profile`) |
 | Files | `/workspace/{id}/files` | `/workspace/{id}/files/browse` | `FilesSection` (Drive and View pickers, search, Starred, then the views' tree) | File browser page |
-| Documents, Slides, Sheets | `/workspace/{id}/{documents,slides,sheets}` | `/workspace/{id}/{kind}/{slug}` (and `/new`) | The kind's section with `phoneList` (`OfficeSection`): the search, then the items, flat, each opening its page (no gallery row, no views, no files to unfold) | The item, to read (#2114): a document in one column at the screen's width (`DocumentsPreviewFrame read`: no A4 sheet, the template's type at its own size), a deck's slides one under the other, spaced, at the screen's width (one at a time when the phone is held sideways; `SlidesPreviewFrame read`), a workbook's cells and sheet tabs scrolling both ways (`WorkbookGrid readOnly`: no tools, no formula bar, no resizing). Under a document or a deck, "Open Nexus on a larger screen to edit this …" and Copy link (`OfficeReadFooter`, the gate's words and action). The page is `OfficeReadPage` (`components/office/office-read.tsx`): no menu bar, status bar, agent pane or runtime; a phone never starts a document's or a workbook's Coder runtime, and a window widened past a phone's width starts it then (a deck has none, #2209). Back to the list |
+| Documents, Slides, Sheets | `/workspace/{id}/{documents,slides,sheets}` | `/workspace/{id}/{kind}/{slug}` (and `/new`) | The kind's section with `phoneList` (`OfficeSection`): the search, then the items, flat, each opening its page (no gallery row, no views, no files to unfold) | The item, to read (#2114): a document in one column at the screen's width (`DocumentsPreviewFrame read`: no A4 sheet, the template's type at its own size), a deck's slides one under the other, spaced, at the screen's width (one at a time when the phone is held sideways; `SlidesPreviewFrame read`), a workbook's cells and sheet tabs scrolling both ways (`WorkbookGrid readOnly`: no tools, no formula bar, no resizing). Under a document or a deck, "Open Nexus on a larger screen to edit this …" and Copy link (`OfficeReadFooter`, the gate's words and action). The page is `OfficeReadPage` (`components/office/office-read.tsx`): no menu bar, status bar or agent pane. Back to the list |
 | Orchestrations | `/workspace/{id}/orchestrations` (any tab: overview, runs, jobs) | the same with `?job=` or `?run=` | The page itself: its tabs, the runs and the jobs | The job's page or the run; back drops the run (to its job, else the list), else the job |
 
 **URL is the source of truth.** Each module exposes a small route parser:
@@ -1969,13 +1969,12 @@ and `pnpm typecheck`. Backend: run pytest on `apps/nexus/sheets/`,
 `agents/SheetsAgent_test.py`, and the sheets primary adapter tests. The skill's
 validation script checks HTML workbooks without mutating formulas.
 
-Sheets mutations require writer membership. Git is authoritative; sidecars are mirrors.
+Sheets mutations require writer membership. Git is the only copy: Sheets and Documents start no Coder runtime (#2351).
 
 ## Sheets and Documents: conflicting saves (#1301)
 
 A save names the revision it was read at (`base`, the read's `commit_sha`) and lands only if the
-content did not change since, else 409 `{message, base, conflict}`: neither git nor the sidecar's copy
-changes. The editors keep the draft and offer both versions (`lib/office-revision.ts`,
+content did not change since, else 409 `{message, base, conflict}`: nothing is written. The editors keep the draft and offer both versions (`lib/office-revision.ts`,
 `components/office/office-conflict.tsx`); the agents' tools take the `revision` they read. Every write
 goes through `apps/api/app/services/git_projects/adapters/secondary/content_saves.py`. ADR:
 `docs/adr/20261227_nexus_office_save_conflicts.md`.

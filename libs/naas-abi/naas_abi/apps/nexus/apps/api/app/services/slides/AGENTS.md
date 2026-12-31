@@ -51,9 +51,7 @@ and #2208. Decision:
   project layer port. A test parses the routes module for any source control call.
 - **No Coder runtime.** The sidecar routes (`POST /projects/{slug}/runtime`), the sidecar
   reads and writes, and the `abi-slides` Coder template are gone; the agent's Slides
-  tools commit to git only. Documents and Sheets keep their own runtime
-  (`coding_environments.label` / `sidecar_base` / `sidecar_secret`, migration 0039, are
-  theirs now; rows labelled `slides/...` are no longer read).
+  tools commit to git only. Documents and Sheets followed (#2351).
 
 ## Exports (#2208)
 

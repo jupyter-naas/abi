@@ -26,13 +26,6 @@ export type SheetsFilmstripWorkbook = {
   disabled: boolean;
 };
 
-export type SheetsRuntimeStatus =
-  | 'idle'
-  | 'ensuring'
-  | 'ready'
-  | 'degraded'
-  | 'error';
-
 /** Dispatched when Abi (or another client) writes the open workbook. */
 export const SHEETS_DECK_UPDATED_EVENT = 'sheets-workbook-updated';
 
@@ -40,8 +33,6 @@ export type SheetsWorkbookUpdatedDetail = {
   slug?: string;
   source?: string;
 };
-
-export type SheetsWorkbookSource = 'sidecar' | 'forgejo' | null;
 
 interface SheetsState {
   selectedSlug: string | null;
@@ -53,17 +44,8 @@ interface SheetsState {
   filmstrip: SheetsFilmstripWorkbook | null;
   reorderOpenWorkbook: ((fromIndex: number, toIndex: number) => void) | null;
   editorMode: SheetsEditorMode;
-  runtimeStatus: SheetsRuntimeStatus;
-  runtimeDetail: string | null;
-  forgejoBranch: string | null;
-  coderWorkspace: string | null;
-  coderPhase: string | null;
-  /** Coder dashboard URL for the bound sheets workspace (new tab). */
-  coderUiUrl: string | null;
   /** Local editor buffer differs from last Save. */
   workbookDirty: boolean;
-  /** Where the last loaded preview came from (sidecar vs Forgejo snapshot). */
-  workbookSource: SheetsWorkbookSource;
   /** Monotonic token; editor listens and reloads workbook from server. */
   refreshToken: number;
   /** True while Abi is running a sheets write/replace tool. */
@@ -76,15 +58,7 @@ interface SheetsState {
   setFilmstrip: (filmstrip: SheetsFilmstripWorkbook | null) => void;
   setReorderOpenWorkbook: (fn: ((fromIndex: number, toIndex: number) => void) | null) => void;
   setEditorMode: (mode: SheetsEditorMode) => void;
-  setRuntimeStatus: (status: SheetsRuntimeStatus, detail?: string | null) => void;
-  setRuntimeMeta: (meta: {
-    forgejoBranch?: string | null;
-    coderWorkspace?: string | null;
-    coderPhase?: string | null;
-    coderUiUrl?: string | null;
-  }) => void;
   setWorkbookDirty: (dirty: boolean) => void;
-  setWorkbookSource: (source: SheetsWorkbookSource) => void;
   requestWorkbookRefresh: (slug?: string | null) => void;
   setAgentWriting: (writing: boolean) => void;
 }
@@ -100,14 +74,7 @@ export const useSheetsStore = create<SheetsState>()(
       filmstrip: null,
       reorderOpenWorkbook: null,
       editorMode: 'preview',
-      runtimeStatus: 'idle',
-      runtimeDetail: null,
-      forgejoBranch: null,
-      coderWorkspace: null,
-      coderPhase: null,
-      coderUiUrl: null,
       workbookDirty: false,
-      workbookSource: null,
       refreshToken: 0,
       agentWriting: false,
       setSelectedSlug: (slug) => set({ selectedSlug: slug }),
@@ -118,23 +85,7 @@ export const useSheetsStore = create<SheetsState>()(
       setFilmstrip: (filmstrip) => set({ filmstrip }),
       setReorderOpenWorkbook: (fn) => set({ reorderOpenWorkbook: fn }),
       setEditorMode: (mode) => set({ editorMode: mode }),
-      setRuntimeStatus: (status, detail = null) =>
-        set({ runtimeStatus: status, runtimeDetail: detail }),
-      setRuntimeMeta: (meta) =>
-        set({
-          forgejoBranch:
-            meta.forgejoBranch !== undefined ? meta.forgejoBranch : get().forgejoBranch,
-          coderWorkspace:
-            meta.coderWorkspace !== undefined
-              ? meta.coderWorkspace
-              : get().coderWorkspace,
-          coderPhase:
-            meta.coderPhase !== undefined ? meta.coderPhase : get().coderPhase,
-          coderUiUrl:
-            meta.coderUiUrl !== undefined ? meta.coderUiUrl : get().coderUiUrl,
-        }),
       setWorkbookDirty: (dirty) => set({ workbookDirty: dirty }),
-      setWorkbookSource: (source) => set({ workbookSource: source }),
       requestWorkbookRefresh: (slug) => {
         const open = get().selectedSlug;
         if (slug && open && slug !== open) return;

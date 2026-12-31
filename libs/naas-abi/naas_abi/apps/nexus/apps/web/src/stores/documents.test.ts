@@ -64,3 +64,12 @@ describe('isDocumentsWriteTool', () => {
     expect(isDocumentsWriteTool(undefined)).toBe(false);
   });
 });
+
+describe('the open document, without a Coder runtime (#2351)', () => {
+  it('keeps no runtime state', () => {
+    const state = useDocumentsStore.getState();
+    for (const gone of ['runtimeStatus', 'runtimeDetail', 'coderWorkspace', 'coderPhase', 'coderUiUrl', 'documentSource', 'forgejoBranch']) {
+      expect(state).not.toHaveProperty(gone);
+    }
+  });
+});
