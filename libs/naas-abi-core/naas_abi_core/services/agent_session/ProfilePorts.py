@@ -794,6 +794,10 @@ class OfferCheck(ABC):
         return False
 
 
+# The action that a delivery checks on each key it gives an agent.
+SECRET_USE = "secret:Use"
+
+
 class SecretNotAvailableError(PermissionError):
     """A secret of the profile has no value, or the session's owner may not use
     it. It names the key, never a value."""

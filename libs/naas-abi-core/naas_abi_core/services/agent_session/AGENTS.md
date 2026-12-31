@@ -140,6 +140,13 @@ agent_session/
     ├── agent_session__login_store__generic_test.py     # LoginStore contract
     ├── agent_session__login_sealer__generic_test.py    # LoginSealer contract
     ├── agent_session__login_usage__generic_test.py     # LoginUsageReader contract
+    ├── agent_session__primary_ports__generic_test.py   # AgentSessions, TerminalStream, Machines and Logins: the service and the NATS client
+    ├── agent_session__credential_delivery__generic_test.py  # CredentialDelivery contract
+    ├── agent_session__sandbox_policy_writer__generic_test.py  # SandboxPolicyWriter contract
+    ├── agent_session__mcp_session_key__generic_test.py # McpSessionKey contract
+    ├── agent_session__live_publisher__generic_test.py  # LivePublisher contract, the bus over NATS too
+    ├── agent_session__sealing_key_source__generic_test.py   # SealingKeySource contract
+    ├── agent_session__inboxes__generic_test.py         # WaitNotifier and AccessRequestInbox contracts
     ├── agent_session_logins_test.py          # the token checks, the vendor's check, order, usage, open_login
     ├── agent_session_logins_authorization_test.py  # owner only, in process and over NATS
     ├── agent_session_logins_token_search_test.py   # the token in no log, event, document, entry or answer
@@ -452,20 +459,20 @@ runner sends all this only to the program that answers
 |---|---|
 | `SessionStore` | `SessionStoreDocumentAdapter` (namespace `naas_abi_core.services.agent_session`, collections `sessions` and `events`; indexes `owner`, `workspace_id`, `state`, `created_at` and `session_id`, `seq`), `SessionStoreInMemoryAdapter` |
 | `AgentTransport` | `AgentTransportLocalProcessAdapter` (development), `AgentTransportInMemoryAdapter` (tests), `AgentTransportMachineAdapter` (enrolled machines, over `node/v1`), `AgentTransportRoutingAdapter` (a launch spec with a `machine_id` to the machine adapter, else the default), `AgentTransportOpenShellAdapter` (the session's OpenShell sandbox, see [Sandboxes](#sandboxes)). |
-| `LivePublisher` | `LivePublisherBusAdapter` (topic `agent_session`, routing key = session id; one bus subscription per process, to `#`, fanned out locally), `LivePublisherInMemoryAdapter`. The topic carries every user's sessions, and the bus checks no subscriber: it is a **reserved topic root** (`iam/broker.py` `RESERVED_TOPIC_ROOTS`), so no module manifest can be granted it, even approved. Clients read events through `events`/`stream` (`ReadEvents`). |
-| `WaitNotifier` | `WaitNotifierNotificationAdapter` (default: the engine's notification service, see [Waits](#waits)); `WaitNotifierNoopAdapter`; `WaitNotifierRecordingAdapter` for tests |
+| `LivePublisher` | `LivePublisherBusAdapter` (topic `agent_session`, routing key = session id; one bus subscription per process, to `#`, fanned out locally), `LivePublisherInMemoryAdapter`. Contract: `tests/agent_session__live_publisher__generic_test.py`. The topic carries every user's sessions, and the bus checks no subscriber: it is a **reserved topic root** (`iam/broker.py` `RESERVED_TOPIC_ROOTS`), so no module manifest can be granted it, even approved. Clients read events through `events`/`stream` (`ReadEvents`). |
+| `WaitNotifier` | `WaitNotifierNotificationAdapter` (default: the engine's notification service, see [Waits](#waits)); `WaitNotifierNoopAdapter`; `WaitNotifierRecordingAdapter` for tests. Contract: `tests/agent_session__inboxes__generic_test.py` |
 | `ProfileResolver` | `ProfileCatalog` (`ProfileService.py`): the engine configuration's programs and built-in profiles, and the workspace profiles of a `ProfileStore` |
 | `ProfileStore` | `ProfileStoreDocumentAdapter` (the same namespace, collection `profiles`, id `<workspace id>:<profile id>`, index `workspace_id`; compare-and-set on `version`), `ProfileStoreInMemoryAdapter`. Contract: `tests/agent_session__profile_store__generic_test.py` |
 | `OfferCheck` | Registered by the host that knows the workspaces' offers (Nexus, at its start: `register_offer_check`); `OfferCheckStaticAdapter` for tests. No adapter: every check refuses (`UNAVAILABLE`) |
-| `CredentialDelivery` | How an agent gets its profile's secrets and its session key (`mcp_headers`, `rotate`; `rotates_live` says whether it can change the key under a live agent). Each adapter refuses `launch`, `mcp_headers` and `rotate` for a session on an enrolled machine (`refuse_on_machine`, `SecretToMachineError`) before it grants anything: `CredentialDeliveryInMemoryAdapter` (tests), `CredentialDeliveryLocalAdapter` (`single_user_development` only: the secret service's values, by name, into the local agent's environment; the real key in the header; no rotation), `CredentialDeliveryOpenShellAdapter` (credentials of the session's sandbox: placeholders only, the key rotates under the live agent; see [Sandboxes](#sandboxes)) |
-| `McpSessionKey` | `McpSessionKeyIAMAdapter` (default: personal keys of the session's owner, made and revoked by the engine's IAM as `engine`), `McpSessionKeyInMemoryAdapter` (tests) |
+| `CredentialDelivery` | How an agent gets its profile's secrets and its session key (`mcp_headers`, `rotate`; `rotates_live` says whether it can change the key under a live agent). Each adapter refuses `launch`, `mcp_headers` and `rotate` for a session on an enrolled machine (`refuse_on_machine`, `SecretToMachineError`) before it grants anything: `CredentialDeliveryInMemoryAdapter` (tests), `CredentialDeliveryLocalAdapter` (`single_user_development` only: the secret service's values, by name, into the local agent's environment; the real key in the header; no rotation), `CredentialDeliveryOpenShellAdapter` (credentials of the session's sandbox: placeholders only, the key rotates under the live agent; see [Sandboxes](#sandboxes)). A secret with no value, or that the session's owner may not `Use` (they may see it or not), is `SecretNotAvailableError` with the key's name, beside a login too. Contract: `tests/agent_session__credential_delivery__generic_test.py` |
+| `McpSessionKey` | `McpSessionKeyIAMAdapter` (default: personal keys of the session's owner, made and revoked by the engine's IAM as `engine`), `McpSessionKeyInMemoryAdapter` (tests). Contract: `tests/agent_session__mcp_session_key__generic_test.py` |
 | `SessionSandboxes` | `SessionSandboxesOpenShellAdapter`: one sandbox for each session, through `coding_environment` ([Sandboxes](#sandboxes)). None: no sandbox |
 | `Clock`, `Ids` | `SystemClock`, `RandomIds`; `FakeClock`, `SequentialIds` |
 | `MachineStore` | `MachineStoreDocumentAdapter` (the same namespace, collections `machines` (indexes `owner`, `state`, `created_at`, `subject_token`) and `machine_codes` (index `owner`)), `MachineStoreInMemoryAdapter`. Contract: `tests/agent_session__machine_store__generic_test.py` |
 | `MachineAccounts` | `MachineAccountsIAMAdapter`: the engine's IAM, as `engine` |
 | `DirectModeSwitch` | `DirectModeSwitchSandboxPolicyAdapter` (default): the `direct_on_machines` field of the session's organisation's sandbox policy (off with no document, no organisation, or a store that cannot be read). `DirectModeSwitchStaticAdapter` (tests). Whether the organisation allows direct mode on enrolled machines |
 | `AccessRequestStore` | `AccessRequestStoreDocumentAdapter` (the same namespace, collection `access_requests`), `AccessRequestStoreInMemoryAdapter`. Contract: `tests/agent_session__access_request_store__generic_test.py`. See [Access requests](#access-requests) |
-| `AccessRequestInbox` | `AccessRequestInboxNotificationAdapter` (the engine's configuration: the approvers' "Needs you" items), `AccessRequestInboxNoopAdapter` (the service's default), `AccessRequestInboxRecordingAdapter` (tests) |
+| `AccessRequestInbox` | `AccessRequestInboxNotificationAdapter` (the engine's configuration: the approvers' "Needs you" items), `AccessRequestInboxNoopAdapter` (the service's default), `AccessRequestInboxRecordingAdapter` (tests). Contract: `tests/agent_session__inboxes__generic_test.py` |
 | `MachineNetworkPolicy` | `MachineNetworkPolicySandboxPolicyAdapter` (the service binds it to the machine transport: `bind_network_policy`): the composed sandbox policy of the session's organisation, workspace and project, as the node's JSON (see [Sessions on a machine](#sessions-on-a-machine)). `MachineNetworkPolicyStaticAdapter` (tests). An unbound transport sends empty bytes (no egress). The network policy of a jailed session's sandbox |
 
 `SessionStore` contract: `create_session` is create-only; `put_session` is a
@@ -3372,6 +3379,11 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
 - `adapters/secondary/OpenShellSandboxAdapters_live_test.py`: the same with a
   real OpenShell gateway and agent image (skipped unless configured; see its
   docstring).
+- `agent_session__primary_ports__generic_test.py`: the ports that callers use, on
+  the service and on the NATS client over a real broker. It compares what a caller
+  reads with what the service holds, so a field that the wire loses fails it; the
+  few that stay with the engine on purpose are named there (`public`, `asked`,
+  `shown`).
 - `agent_session__profile_store__generic_test.py` and
   `adapters/secondary/ProfileStoreDocumentAdapter_test.py`: the
   `ProfileStore` contract in memory, on SQLite and on PostgreSQL documents.
