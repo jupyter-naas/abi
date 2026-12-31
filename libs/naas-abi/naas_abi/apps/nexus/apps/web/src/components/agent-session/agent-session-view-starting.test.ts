@@ -31,11 +31,11 @@ afterEach(async () => {
 });
 
 /** The session was made two hours before, with no first prompt. */
-async function show(events: { state: string; at: string }[], lastSeq = events.length) {
+async function show(events: { state: string; at: string }[], lastSeq = events.length, own: object = {}) {
   stream.events = events;
   const session = {
     id: 's1', workspace_id: 'w1', profile_id: 'p', title: 'S', state: 'starting', repository: 'acme/app', branch: 'x',
-    created_at: '2026-12-01T10:00:00Z', last_seq: lastSeq, machine_id: null, direct: false, open_requests: [],
+    created_at: '2026-12-01T10:00:00Z', last_seq: lastSeq, machine_id: null, direct: false, open_requests: [], ...own,
   };
   const api = {
     get: vi.fn(async () => session),
@@ -77,6 +77,12 @@ describe('AgentSessionView while the agent starts', () => {
     ]);
     expect(text).toContain('The repository is cloned');
     expect(text).toContain('5 seconds so far');
+  });
+
+  it('names no sandbox for a session that runs directly on a machine', async () => {
+    const text = await show([{ state: 'starting', at: '2026-12-01T12:00:00Z' }], 1, { direct: true, machine_id: 'm1', repository: null });
+    expect(text).toContain('The agent starts on your machine');
+    expect(text).not.toContain('sandbox');
   });
 
   it('says no step before the events of an older session are read', async () => {

@@ -650,6 +650,7 @@ export function AgentSessionView({
               since={view.starting?.at ?? session?.created_at ?? null}
               first={view.starting?.first ?? true}
               repository={Boolean(session?.repository)}
+              direct={session?.direct}
             />
           )}
           <SessionTimeline

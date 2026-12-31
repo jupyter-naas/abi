@@ -2197,10 +2197,12 @@ class ForgejoAdapter(ISourceControlAdapter):
     @staticmethod
     def _source_branch(pull: dict) -> str:
         """The branch the pull request came from. Once that branch is deleted, ``ref`` is
-        ``refs/pull/<n>/head``: only ``label`` still has the name."""
+        ``refs/pull/<n>/head``: only ``label`` still has the name. Not for a fork that
+        is gone (its ``repo_id`` is -1): that name is no branch of this repository."""
         head = pull.get("head") or {}
         ref = str(head.get("ref") or "")
-        if ref.startswith("refs/pull/"):
+        own = head.get("repo_id") == (pull.get("base") or {}).get("repo_id")
+        if ref.startswith("refs/pull/") and own:
             return str(head.get("label") or "") or ref
         return ref
 

@@ -2733,8 +2733,13 @@ def test_an_answer_without_an_id_does_not_say_who_opened_it(users, pull) -> None
     [
         ({"ref": "agent/a", "label": "agent/a"}, "agent/a"),
         # Merged, then its branch deleted: the forge gives the pull request's own ref.
-        ({"ref": "refs/pull/7/head", "label": "agent/a"}, "agent/a"),
-        ({"ref": "refs/pull/7/head"}, "refs/pull/7/head"),
+        ({"ref": "refs/pull/7/head", "label": "agent/a", "repo_id": 3}, "agent/a"),
+        ({"ref": "refs/pull/7/head", "repo_id": 3}, "refs/pull/7/head"),
+        # From a fork that was deleted: `main` is the fork's, not this repository's.
+        (
+            {"ref": "refs/pull/7/head", "label": "main", "repo_id": -1},
+            "refs/pull/7/head",
+        ),
         (None, ""),
     ],
 )
@@ -2742,4 +2747,5 @@ def test_a_pull_request_keeps_the_name_of_its_deleted_branch(
     head: dict | None, branch: str
 ) -> None:
     pull = {"number": 7, "state": "closed", "merged": True, "head": head}
+    pull["base"] = {"ref": "main", "repo_id": 3}
     assert ForgejoAdapter._to_proposal("alice/proj", pull).source_branch == branch
