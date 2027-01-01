@@ -1398,12 +1398,10 @@ class LandingService:
     ) -> TaskLanding | None:
         """Ends the landing as `status`; the failure listeners hear a failure that is saved. None when another process
         saved the task's landing meanwhile: nothing is ended here, and nobody hears it."""
+        changes.setdefault("waiting", None)
         ended = await self._save(
             dataclasses.replace(
-                landing,
-                status=status,
-                ended_at=self._clock(),
-                **{"waiting": None, **changes},
+                landing, status=status, ended_at=self._clock(), **changes
             )
         )
         if ended is None:
