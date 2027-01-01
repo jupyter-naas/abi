@@ -2,9 +2,11 @@
 
 /**
  * /workspace/<id>/work/projects/<project>: a project's settings. Who may change it
- * (`UpdateProject`) edits its name, its workflow, and where its tasks land (the repository, the
- * default branch, pull requests on or off); everyone else reads the same page as text. The agents'
- * instructions and setup are read only here.
+ * (`UpdateProject`) edits its name, its workflow, where its tasks land (the repository, the
+ * default branch, pull requests on or off), and the instructions and the setup command of its
+ * agents; everyone else reads the same page as text. Who may delete it (`DeleteProject`) has
+ * "Delete the project" at the end: the server refuses it while the project has a task or a
+ * schedule, and its words show in the dialog.
  *
  * "Ready to land" beside the form says, for the person who reads, what is missing before a task of
  * the project can land (`lib/work/project-page.ts` decides the lines). It speaks of the saved
@@ -14,18 +16,19 @@
  * A save sends only the changed fields. A 409 reads the project again and keeps the edits; a 422
  * shows the server's words at the field it is about.
  */
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { ChevronRight, ExternalLink, FileQuestion, RefreshCw } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useText } from '@/i18n/message';
 import { Header } from '@/components/shell/header';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { ConfirmDialog } from '@/components/ui/dialogs';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Field } from '@/components/ui/field';
-import { Input, Select } from '@/components/ui/input';
+import { Input, Select, Textarea } from '@/components/ui/input';
 import { Ltr } from '@/components/ui/ltr';
 import { LoadError, Notice } from '@/components/ui/notice';
 import { PageHeader } from '@/components/ui/page-header';
@@ -38,7 +41,9 @@ import { errorMessage, isWorkError } from '@/lib/work/api';
 import { readsOf } from '@/lib/work/changes';
 import {
   PROTECTION_READS_MS,
+  TEXT_LIMITS,
   awaitsProtection,
+  characters,
   chooseRepository,
   forgeSilent,
   projectChanges,
@@ -47,15 +52,17 @@ import {
   refusedField,
   repositoryOf,
   sameRepository,
+  tooLong,
   type ProjectEdits,
   type ProjectField,
   type ProjectForm,
+  type ProjectText,
   type Read,
   type ReadyLine,
   type ReadyState,
 } from '@/lib/work/project-page';
 import { may, type Project, type RepositoryBranches, type RepositoryList, type RepositoryOption, type Workflow } from '@/lib/work/types';
-import { workProjectsPath } from '../../lib/work-route';
+import { workPath, workProjectsPath, workSchedulesPath } from '../../lib/work-route';
 import { projectWriteError } from '../projects';
 import '../../work.css';
 import './project.css';
@@ -92,6 +99,7 @@ export default function WorkProjectRoute() {
   const { projectId: raw } = useParams<{ projectId: string }>();
   const projectId = /^[1-9][0-9]{0,15}$/.test(raw ?? '') ? Number(raw) : null;
   const shared = useWorkspaceWork();
+  const router = useRouter();
   const [project, setProject] = useState<Project | null>(null);
   const [error, setError] = useState<{ text: string; gone: boolean } | null>(null);
   const [turn, setTurn] = useState(0);
@@ -100,6 +108,15 @@ export default function WorkProjectRoute() {
   const again = useCallback(() => setTurn((n) => n + 1), []);
   const api = shared?.api ?? null;
   const workspaceId = shared?.workspaceId ?? null;
+  // The project this page deletes now: a read that finds it gone leaves the answer to the delete.
+  const deleting = useRef<number | null>(null);
+  const shown = useRef<number | null>(null);
+  useEffect(() => {
+    shown.current = projectId;
+    return () => {
+      shown.current = null;
+    };
+  }, [projectId]);
 
   useEffect(() => {
     setProject(null);
@@ -122,6 +139,7 @@ export default function WorkProjectRoute() {
       },
       (err: unknown) => {
         if (controller.signal.aborted) return;
+        if (deleting.current === projectId && isWorkError(err, 'not_found')) return;
         setError({ text: errorMessage(err), gone: isWorkError(err, 'not_found') || isWorkError(err, 'forbidden') });
       },
     );
@@ -141,6 +159,28 @@ export default function WorkProjectRoute() {
   });
 
   if (!shared) return null;
+
+  /** Deletes the project, then opens the projects. Throws a refusal; one gone already is no refusal. */
+  const remove = async (target: Project) => {
+    deleting.current = target.id;
+    try {
+      let gone = false;
+      try {
+        await shared.api.deleteProject(target.id);
+      } catch (err) {
+        if (!isWorkError(err, 'not_found')) throw err;
+        gone = true;
+      }
+      shared.forgetProject(target.id);
+      toast({ tone: gone ? 'info' : 'success', title: gone ? t('errors.gone') : t('delete.done'), detail: target.name });
+      // In place of this page: Back does not open a project that is gone. Not for who left meanwhile.
+      if (shown.current === target.id) router.replace(workProjectsPath(shared.workspaceId));
+    } catch (err) {
+      deleting.current = null;
+      throw err;
+    }
+  };
+
   return (
     <div className="work-page" data-testid="work-project">
       <Header title={tWork('board.title')} subtitle={project?.name ?? t('title')} />
@@ -162,6 +202,7 @@ export default function WorkProjectRoute() {
             shared.noteProject(stored);
             again();
           }}
+          onDelete={() => remove(project)}
           onAgain={again}
         />
       ) : error ? (
@@ -196,6 +237,7 @@ function ProjectSettings({
   problem,
   turn,
   onStored,
+  onDelete,
   onAgain,
 }: {
   project: Project;
@@ -203,6 +245,8 @@ function ProjectSettings({
   problem: string | null;
   turn: number;
   onStored: (project: Project) => void;
+  /** Deletes the project and leaves the page; rejects with the server's refusal. */
+  onDelete: () => Promise<void>;
   onAgain: () => void;
 }) {
   const t = useTranslations('work.projects');
@@ -244,10 +288,11 @@ function ProjectSettings({
     setEdits(next);
     setRefused(null);
   };
-  const named = form.name.trim() !== '';
+  const long = tooLong(changes);
+  const savable = dirty && !saving && form.name.trim() !== '' && long.length === 0;
 
   const save = async () => {
-    if (!dirty || !named || saving) return;
+    if (!savable) return;
     setSaving(true);
     setRefused(null);
     try {
@@ -289,7 +334,7 @@ function ProjectSettings({
               <Button variant="secondary" onClick={() => edit({})} disabled={!dirty || saving} data-testid="work-project-discard">
                 {t('discard')}
               </Button>
-              <Button onClick={() => void save()} disabled={!dirty || !named || saving} data-testid="work-project-save">
+              <Button onClick={() => void save()} disabled={!savable} data-testid="work-project-save">
                 {saving ? tCommon('saving') : tCommon('save')}
               </Button>
             </>
@@ -324,9 +369,17 @@ function ProjectSettings({
             onEdit={(part) => edit({ ...edits, ...part })}
             onAgain={onAgain}
           />
-          <AgentsSection project={project} />
+          <AgentsSection
+            project={project}
+            form={form}
+            editor={editor}
+            long={long}
+            errorAt={errorAt}
+            onEdit={(part) => edit({ ...edits, ...part })}
+          />
+          <DeleteSection project={project} onDelete={onDelete} onAgain={onAgain} />
           {/* Enter in a field saves; the button in the header is out of the form. */}
-          {editor && <button type="submit" className="sr-only" tabIndex={-1} aria-hidden="true" disabled={!dirty || saving} />}
+          {editor && <button type="submit" className="sr-only" tabIndex={-1} aria-hidden="true" disabled={!savable} />}
         </form>
         <ReadySheet
           lines={readyLines({ project, editor, repositories, branches: landing, allowed })}
@@ -588,33 +641,200 @@ function RepositoryName({ text, url }: { text: string; url: string | null }) {
   );
 }
 
-/** What the project's agents get. Read only: a later version of this section edits it. */
-function AgentsSection({ project }: { project: Project }) {
+/** A text of the project's agents, with its characters and their limit. Past it, nothing is cut. */
+function TextField({
+  text,
+  label,
+  hint,
+  value,
+  sent,
+  long,
+  error,
+  className,
+  onChange,
+  ...area
+}: {
+  text: ProjectText;
+  label: string;
+  hint?: string;
+  value: string;
+  /** What a save sends of `value`: what is counted. */
+  sent: string;
+  long: boolean;
+  error: string | null;
+  className?: string;
+  onChange: (value: string) => void;
+} & Pick<ComponentProps<'textarea'>, 'dir' | 'rows' | 'spellCheck' | 'autoCapitalize'>) {
+  const t = useTranslations('work.projects');
+  const id = useId();
+  const limit = TEXT_LIMITS[text];
+  const said = long ? t('tooLong', { limit }) : error;
+  return (
+    <div className="work-project-counted">
+      <Field label={label} htmlFor={id} hint={hint && <span id={`${id}-hint`}>{hint}</span>} error={said}>
+        <Textarea
+          id={id}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          className={className}
+          aria-invalid={said ? true : undefined}
+          aria-describedby={hint && !said ? `${id}-count ${id}-hint` : `${id}-count`}
+          data-testid={`work-project-${text}`}
+          {...area}
+        />
+      </Field>
+      <p id={`${id}-count`} className="work-project-count" data-long={long || undefined} data-testid={`work-project-${text}-count`}>
+        <Ltr>{t('count', { count: characters(sent), limit })}</Ltr>
+      </p>
+    </div>
+  );
+}
+
+/** What the project's agents get. The texts above the project's own are not changed here. */
+function AgentsSection({
+  project,
+  form,
+  editor,
+  long,
+  errorAt,
+  onEdit,
+}: {
+  project: Project;
+  form: ProjectForm;
+  editor: boolean;
+  /** The edited texts that are past their limit. */
+  long: readonly ProjectText[];
+  errorAt: (field: ProjectField) => string | null;
+  onEdit: (part: ProjectEdits) => void;
+}) {
   const t = useTranslations('work.projects');
   const tCommon = useTranslations('common');
   const added = (on: boolean) => (on ? t('added') : t('notAdded'));
   return (
     <Section title={tCommon('agents')} hint={t('agentsHint')}>
-      <Value label={t('instructions')}>
-        {project.instructions.trim() ? (
-          <div dir="auto" className="work-project-text">
-            {project.instructions}
-          </div>
-        ) : (
-          t('nothing')
-        )}
-      </Value>
+      {editor ? (
+        <>
+          <p className="work-project-note">{t('noSecrets')}</p>
+          <TextField
+            text="instructions"
+            label={t('instructions')}
+            value={form.instructions}
+            sent={form.instructions}
+            long={long.includes('instructions')}
+            error={errorAt('instructions')}
+            onChange={(instructions) => onEdit({ instructions })}
+            dir="auto"
+            rows={10}
+          />
+        </>
+      ) : (
+        <Value label={t('instructions')}>
+          {project.instructions.trim() ? (
+            <div dir="auto" className="work-project-text">
+              {project.instructions}
+            </div>
+          ) : (
+            t('nothing')
+          )}
+        </Value>
+      )}
       <Value label={t('workspaceInstructions')}>{added(project.use_workspace)}</Value>
       <Value label={t('organisationInstructions')}>{added(project.use_organisation)}</Value>
-      <Value label={t('setup')}>
-        {project.setup.trim() ? (
-          <pre dir="ltr" className="work-project-text work-project-code">
-            {project.setup}
-          </pre>
-        ) : (
-          t('nothing')
-        )}
-      </Value>
+      {editor ? (
+        <TextField
+          text="setup"
+          label={t('setup')}
+          hint={t('setupHint')}
+          value={form.setup}
+          sent={form.setup.trim()}
+          long={long.includes('setup')}
+          error={errorAt('setup')}
+          onChange={(setup) => onEdit({ setup })}
+          className="work-project-code"
+          dir="ltr"
+          rows={3}
+          spellCheck={false}
+          autoCapitalize="off"
+        />
+      ) : (
+        <Value label={t('setup')} hint={t('setupHint')}>
+          {project.setup.trim() ? (
+            <pre dir="ltr" className="work-project-text work-project-code">
+              {project.setup}
+            </pre>
+          ) : (
+            t('nothing')
+          )}
+        </Value>
+      )}
+    </Section>
+  );
+}
+
+/** The delete, for who may: the dialog stays open on a refusal, with the server's words. */
+function DeleteSection({ project, onDelete, onAgain }: { project: Project; onDelete: () => Promise<void>; onAgain: () => void }) {
+  const t = useTranslations('work.projects.delete');
+  const tCommon = useTranslations('common');
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState<{ text: string; inUse: boolean } | null>(null);
+  // Who loses the right while the dialog is open still reads why the delete was refused.
+  if (!may(project.allowed, 'DeleteProject') && !open) return null;
+
+  const confirm = async () => {
+    setBusy(true);
+    setRefused(null);
+    try {
+      await onDelete();
+    } catch (err) {
+      setRefused({ text: errorMessage(err), inUse: isWorkError(err, 'invalid') });
+      setBusy(false);
+    }
+  };
+  const close = () => {
+    if (busy) return;
+    setOpen(false);
+    setRefused(null);
+    if (refused) onAgain();
+  };
+  const workspaceId = project.workspace_id;
+  return (
+    <Section title={t('title')} hint={t('hint')}>
+      <Button variant="destructive" className="self-start" onClick={() => setOpen(true)} data-testid="work-project-delete">
+        {t('title')}
+      </Button>
+      <ConfirmDialog
+        open={open}
+        title={t('confirmTitle', { name: project.name })}
+        description={t('detail')}
+        confirmLabel={tCommon('delete')}
+        busy={busy}
+        error={
+          refused && (
+            <>
+              <p dir="auto">{refused.text}</p>
+              {refused.inUse && (
+                <>
+                  <p className="mt-2">{t('look')}</p>
+                  <ul className="work-project-uses">
+                    <li>
+                      <Link href={workPath(workspaceId, { view: 'list', project: project.id })}>{t('tasks')}</Link>
+                    </li>
+                    <li>
+                      <Link href={workPath(workspaceId, { view: 'list', project: project.id, archived: true })}>{t('archived')}</Link>
+                    </li>
+                    <li>
+                      <Link href={workSchedulesPath(workspaceId)}>{t('schedules')}</Link>
+                    </li>
+                  </ul>
+                </>
+              )}
+            </>
+          )
+        }
+        onConfirm={() => void confirm()}
+        onCancel={close}
+      />
     </Section>
   );
 }

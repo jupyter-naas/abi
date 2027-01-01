@@ -102,6 +102,30 @@ describe('WorkspaceWorkProvider', () => {
     expect(seen.current?.canCreateWorkflow).toBe(true);
   });
 
+  it('forgets a deleted project at once, then reads the list again', async () => {
+    const other = { ...PROJECT, id: 2, name: 'App' };
+    let answer: (list: ProjectList) => void = () => {};
+    const api = {
+      projects: vi
+        .fn<() => Promise<ProjectList>>()
+        .mockResolvedValueOnce({ items: [PROJECT, other], allowed: ['CreateProject'] })
+        .mockImplementation(() => new Promise((resolve) => (answer = resolve))),
+      workflows: vi.fn(async (): Promise<WorkflowList> => ({ items: [], allowed: [] })),
+    };
+    const seen = await render(api);
+    expect(seen.current?.projects).toEqual([other, PROJECT]);
+    // A read that began before the delete still has the project: its answer comes too late to count.
+    await act(async () => seen.current?.reload());
+    const late = answer;
+    await act(async () => seen.current?.forgetProject(1));
+    expect(seen.current?.projects).toEqual([other]);
+    expect(api.projects).toHaveBeenCalledTimes(3);
+    await act(async () => late({ items: [PROJECT, other], allowed: [] }));
+    expect(seen.current?.projects).toEqual([other]);
+    await act(async () => answer({ items: [other], allowed: ['CreateProject'] }));
+    expect(seen.current?.projects).toEqual([other]);
+  });
+
   it('keeps the projects error until a good projects read', async () => {
     let projectsFail = true;
     const api = {

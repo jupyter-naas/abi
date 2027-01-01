@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { createElement } from 'react';
+import { act, createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { WorkspaceWorkProvider } from '@/components/work/workspace-work';
+import { currentToasts, dismissToast } from '@/components/ui/toast';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import { WorkApiError, type WorkApi } from '@/lib/work/api';
 import type { Project, ProjectChanges, RepositoryList } from '@/lib/work/types';
@@ -12,9 +13,10 @@ import WorkProjectRoute from './project';
 
 registerTestCatalog();
 
+const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
 vi.mock('next/navigation', () => ({
   useParams: () => ({ workspaceId: 'ws', projectId: '1' }),
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  useRouter: () => router,
   usePathname: () => '/workspace/ws/work/projects/1',
   useSearchParams: () => new URLSearchParams(),
 }));
@@ -62,6 +64,8 @@ let mounted: Mounted | null = null;
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
+  router.replace.mockClear();
+  currentToasts().forEach((toast) => dismissToast(toast.id));
 });
 
 function server(project: Project = PROJECT, extra: Partial<WorkApi> = {}) {
@@ -91,6 +95,7 @@ function server(project: Project = PROJECT, extra: Partial<WorkApi> = {}) {
       ],
     })),
     board: vi.fn(async () => ({ tasks: [], allowed: { '1': ['LandTask'] } })),
+    deleteProject: vi.fn(async () => {}),
     ...extra,
   };
   return { api: api as unknown as WorkApi & typeof api, held };
@@ -246,9 +251,11 @@ describe('a project’s settings', () => {
       'Workspace instructionsAdded',
       'Organization instructionsNot added',
       'make install',
+      'The agent runs this command first, in each run that has a repository.',
     ]) {
       expect(text()).toContain(said);
     }
+    expect(text()).not.toMatch(/put no secret|20,000|4,000|Delete the project/);
     expect(page.host.querySelector('a[href="https://git.example.com/acme/web"]')).not.toBeNull();
     expect(ready()).toEqual(['met', 'met', 'met', 'missing', 'met']);
   });
@@ -275,5 +282,179 @@ describe('a project’s settings', () => {
     const Tree = () => createElement(WorkspaceWorkProvider, { workspaceId: 'ws', enabled: true, api }, createElement(WorkProjectRoute));
     mounted = await mount(Tree, {});
     await mounted.waitFor(() => expect(mounted!.host.textContent).toContain('This project is not here'));
+  });
+});
+
+describe('the texts of a project’s agents', () => {
+  const field = (at: (id: string) => Element | null, id: string) => at(id) as HTMLTextAreaElement;
+
+  it('sends only the text that changed, and keeps the lines of a stored command', async () => {
+    const { api } = server({ ...PROJECT, setup: 'uv sync\nmake install' });
+    const { page, at, text } = await open(api);
+    expect(field(at, 'work-project-setup').value).toBe('uv sync\nmake install');
+    expect(field(at, 'work-project-setup').dir).toBe('ltr');
+    expect(text()).toContain('The agent runs this command first, in each run that has a repository.');
+    expect(text()).toContain('put no secret in them');
+    expect(at('work-project-instructions-count')!.textContent).toBe('14 / 20,000');
+
+    await page.type(at('work-project-instructions'), 'Run the tests 🙂');
+    expect(at('work-project-instructions-count')!.textContent).toBe('15 / 20,000');
+    await page.click(at('work-project-save'));
+    expect(api.updateProject).toHaveBeenCalledExactlyOnceWith(1, { instructions: 'Run the tests 🙂' });
+    await page.waitFor(() => expect(at<HTMLButtonElement>('work-project-save')!.disabled).toBe(true));
+    expect(field(at, 'work-project-instructions').value).toBe('Run the tests 🙂');
+  });
+
+  it('clears both', async () => {
+    const { api } = server();
+    const { page, at } = await open(api);
+    await page.type(at('work-project-instructions'), '');
+    await page.type(at('work-project-setup'), '');
+    await page.click(at('work-project-save'));
+    expect(api.updateProject).toHaveBeenCalledExactlyOnceWith(1, { instructions: '', setup: '' });
+  });
+
+  it('says the limit at the field and does not save, by the button or by Enter, and cuts nothing', async () => {
+    const { api } = server();
+    const { page, at, text } = await open(api);
+    const long = 'x'.repeat(4_001);
+    await page.type(at('work-project-setup'), long);
+    const setup = field(at, 'work-project-setup');
+    expect(setup.value).toBe(long);
+    expect(setup.getAttribute('aria-invalid')).toBe('true');
+    expect(setup.hasAttribute('maxlength')).toBe(false);
+    expect(page.host.querySelector('[role="alert"]')!.textContent).toBe('The limit is 4,000 characters.');
+    expect(text()).toContain('4,001 / 4,000');
+    expect(at<HTMLButtonElement>('work-project-save')!.disabled).toBe(true);
+    await act(async () => {
+      page.host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(api.updateProject).not.toHaveBeenCalled();
+    await page.type(at('work-project-setup'), 'x'.repeat(4_000));
+    expect(at<HTMLButtonElement>('work-project-save')!.disabled).toBe(false);
+  });
+
+  it('shows the server’s refusal at the text it is about', async () => {
+    const refusal = new WorkApiError('invalid', 422, 'Instructions are limited to 20000 characters.', { code: 'INVALID' });
+    const { api } = server(PROJECT, { updateProject: vi.fn(async () => Promise.reject(refusal)) } as Partial<WorkApi>);
+    const { page, at } = await open(api);
+    await page.type(at('work-project-instructions'), 'New.');
+    await page.click(at('work-project-save'));
+    await page.waitFor(() => expect(at('work-project-instructions')!.getAttribute('aria-invalid')).toBe('true'));
+    expect(page.host.querySelector('[role="alert"]')!.textContent).toBe('Instructions are limited to 20000 characters.');
+    expect(field(at, 'work-project-instructions').value).toBe('New.');
+  });
+});
+
+describe('the delete of a project', () => {
+  const DELETABLE = { ...PROJECT, allowed: ['GetProject', 'UpdateProject', 'DeleteProject'] };
+  const dialog = () => document.querySelector('[role="dialog"]');
+  const button = (name: string) =>
+    [...dialog()!.querySelectorAll('button')].find((b) => b.textContent?.trim() === name) as HTMLButtonElement;
+  const refusing = (kind: 'invalid' | 'unavailable' | 'conflict' | 'forbidden' | 'not_found', status: number, said: string) =>
+    ({ deleteProject: vi.fn(async () => Promise.reject(new WorkApiError(kind, status, said))) }) as unknown as Partial<WorkApi>;
+
+  it('is for who may delete it, also without the right to change it', async () => {
+    const { api } = server();
+    const first = await open(api);
+    expect(first.at('work-project-delete')).toBeNull();
+    await first.page.unmount();
+    const { page, at, text } = await open(server({ ...PROJECT, allowed: ['GetProject', 'DeleteProject'] }).api);
+    expect(at('work-project-delete')).not.toBeNull();
+    expect(at('work-project-save')).toBeNull();
+    expect(page.host.querySelectorAll('textarea')).toHaveLength(0);
+    expect(text()).toContain('Only a project with no task and no schedule can be deleted.');
+  });
+
+  it('asks first, then opens the projects in place of the page, with the project out of the list', async () => {
+    const deleteProject = vi.fn(async () => {});
+    const { api, held } = server(DELETABLE, { deleteProject } as unknown as Partial<WorkApi>);
+    const { page, at } = await open(api);
+    await page.click(at('work-project-delete'));
+    expect(dialog()!.textContent).toContain('Delete the project Web?');
+    await page.click(button('Cancel'));
+    expect(dialog()).toBeNull();
+    expect(deleteProject).not.toHaveBeenCalled();
+
+    const lists = api.projects.mock.calls.length;
+    await page.click(at('work-project-delete'));
+    await page.click(button('Delete'));
+    await page.waitFor(() => expect(router.replace).toHaveBeenCalledExactlyOnceWith('/workspace/ws/work/projects'));
+    expect(deleteProject).toHaveBeenCalledExactlyOnceWith(held.project.id);
+    expect(api.projects.mock.calls.length).toBeGreaterThan(lists);
+    expect(currentToasts().map((toast) => [toast.tone, toast.title, toast.detail])).toEqual([['success', 'Project deleted', 'Web']]);
+  });
+
+  it('keeps the dialog open on a project in use, with the server’s words and where to look', async () => {
+    const { api } = server(DELETABLE, refusing('invalid', 422, 'Project 1 has tasks: delete them first, archived ones included.'));
+    const { page, at } = await open(api);
+    await page.click(at('work-project-delete'));
+    await page.click(button('Delete'));
+    await page.waitFor(() => expect(dialog()!.textContent).toContain('Project 1 has tasks: delete them first'));
+    expect([...dialog()!.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual([
+      '/workspace/ws/work?view=list&project=1',
+      '/workspace/ws/work?view=list&project=1&archived=1',
+      '/workspace/ws/work/schedules',
+    ]);
+    expect(router.replace).not.toHaveBeenCalled();
+    expect(currentToasts()).toEqual([]);
+  });
+
+  it.each([
+    ['unavailable', 503, 'The sandboxes of the deleted tasks of project 1 are still being removed: try again in a minute.'],
+    ['conflict', 409, 'Project 1 changed.'],
+    ['forbidden', 403, 'You do not have permission to do this'],
+  ] as const)('says a %s in the dialog, and can be tried again', async (kind, status, said) => {
+    const { api } = server(DELETABLE, refusing(kind, status, said));
+    const { page, at } = await open(api);
+    await page.click(at('work-project-delete'));
+    await page.click(button('Delete'));
+    await page.waitFor(() => expect(dialog()!.textContent).toContain(said));
+    expect(dialog()!.querySelectorAll('a')).toHaveLength(0);
+    expect(button('Delete').disabled).toBe(false);
+    api.deleteProject.mockImplementation(async () => {});
+    await page.click(button('Delete'));
+    await page.waitFor(() => expect(router.replace).toHaveBeenCalledOnce());
+  });
+
+  it('takes a project that is gone already for deleted, and says so', async () => {
+    const { api } = server(DELETABLE, refusing('not_found', 404, 'Not found'));
+    const { page, at } = await open(api);
+    await page.click(at('work-project-delete'));
+    await page.click(button('Delete'));
+    await page.waitFor(() => expect(router.replace).toHaveBeenCalledExactlyOnceWith('/workspace/ws/work/projects'));
+    expect(currentToasts().map((toast) => toast.title)).toEqual(['This project is gone.']);
+  });
+
+  it('does not show the page of a project that is not here while its delete has no answer', async () => {
+    let answer = () => {};
+    const deleteProject = vi.fn(() => new Promise<void>((resolve) => (answer = resolve)));
+    const { api } = server(DELETABLE, { deleteProject } as unknown as Partial<WorkApi>);
+    const { page, at, text } = await open(api);
+    await page.click(at('work-project-delete'));
+    await page.click(button('Delete'));
+    // The live stream says the delete before its own answer comes: the project is read again.
+    api.project.mockImplementation(async () => Promise.reject(new WorkApiError('not_found', 404, 'Not found')));
+    const reads = api.project.mock.calls.length;
+    await page.click(at('work-project-check-again'));
+    await page.waitFor(() => expect(api.project.mock.calls.length).toBeGreaterThan(reads));
+    await page.flush();
+    expect(text()).not.toContain('This project is not here');
+    await act(async () => answer());
+    await page.waitFor(() => expect(router.replace).toHaveBeenCalledOnce());
+  });
+
+  it('leaves a person who went to another page where they are', async () => {
+    let answer = () => {};
+    const deleteProject = vi.fn(() => new Promise<void>((resolve) => (answer = resolve)));
+    const { api } = server(DELETABLE, { deleteProject } as unknown as Partial<WorkApi>);
+    const { page, at } = await open(api);
+    await page.click(at('work-project-delete'));
+    await page.click(button('Delete'));
+    await page.unmount();
+    mounted = null;
+    await act(async () => answer());
+    expect(router.replace).not.toHaveBeenCalled();
+    expect(currentToasts().map((toast) => toast.title)).toEqual(['Project deleted']);
   });
 });

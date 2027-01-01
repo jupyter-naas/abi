@@ -4,6 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { translate } from '@/i18n/message';
 import { registerTestCatalog } from '@/i18n/testing';
 import {
+  TEXT_LIMITS,
+  characters,
   chooseRepository,
   forgeSilent,
   landingBranch,
@@ -11,6 +13,7 @@ import {
   projectForm,
   readyLines,
   refusedField,
+  tooLong,
   type Read,
   type ReadyInput,
   type ReadyLine,
@@ -87,6 +90,39 @@ describe('projectChanges', () => {
   });
 });
 
+describe('the texts of the agents', () => {
+  const project = fakeProject(1, { instructions: 'Run the tests.\n', setup: 'uv sync\nmake install' });
+
+  it('sends the instructions as written, and the setup without the blanks around it', () => {
+    expect(projectChanges(project, { instructions: 'Run the tests.' })).toEqual({ instructions: 'Run the tests.' });
+    expect(projectChanges(project, { setup: '\nuv sync\nmake install  ' })).toEqual({});
+    expect(projectChanges(project, { setup: ' uv sync\nmake all\n' })).toEqual({ setup: 'uv sync\nmake all' });
+    expect(projectChanges(project, { instructions: '', setup: '  ' })).toEqual({ instructions: '', setup: '' });
+  });
+
+  it('does not take the ends of line of a text area for a change', () => {
+    const stored = fakeProject(1, { instructions: 'One\r\nTwo', setup: 'a\r\nb' });
+    expect(projectForm(stored, {})).toMatchObject({ instructions: 'One\nTwo', setup: 'a\nb' });
+    expect(projectChanges(stored, { instructions: 'One\nTwo', setup: 'a\nb' })).toEqual({});
+  });
+
+  it('counts an emoji as one character, as the server does', () => {
+    expect(characters('a🙂é')).toBe(3);
+    expect(characters('')).toBe(0);
+  });
+
+  it('is too long only past the limit, for what is sent', () => {
+    for (const text of ['instructions', 'setup'] as const) {
+      const full = '🙂'.repeat(TEXT_LIMITS[text]);
+      expect(tooLong(projectChanges(project, { [text]: full }))).toEqual([]);
+      expect(tooLong(projectChanges(project, { [text]: `${full}x` }))).toEqual([text]);
+    }
+    // The blanks around a command are not sent.
+    expect(tooLong(projectChanges(project, { setup: `${'x'.repeat(TEXT_LIMITS.setup)}\n\n` }))).toEqual([]);
+    expect(tooLong({})).toEqual([]);
+  });
+});
+
 describe('chooseRepository', () => {
   it('starts another repository on its default branch, and gives the stored one its branch back', () => {
     const other = chooseRepository(PROJECT, { name: 'Site' }, 'acme/api');
@@ -102,6 +138,9 @@ describe('refusedField', () => {
     expect(refusedField(null, { name: 'taken' })).toBe('name');
     expect(refusedField(null, { name: 'taken', repository: 'acme/api' })).toBeNull();
     expect(refusedField(null, { repository: 'acme/api', default_branch: 'x' })).toBeNull();
+    expect(refusedField(null, { setup: 'x' })).toBe('setup');
+    expect(refusedField('instructions', { instructions: 'x', setup: 'x' })).toBe('instructions');
+    expect(refusedField(null, { instructions: 'x', setup: 'x' })).toBeNull();
     // The branch cleared with another repository is part of that choice.
     expect(refusedField(null, { repository: 'acme/api', default_branch: '' })).toBe('repository');
   });
