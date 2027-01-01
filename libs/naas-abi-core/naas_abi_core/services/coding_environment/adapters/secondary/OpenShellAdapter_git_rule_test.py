@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from contextlib import nullcontext
 from typing import Any
 
 import pytest
@@ -16,8 +17,16 @@ from naas_abi_core.engine.call_context import (
     service_account,
     user,
 )
+from naas_abi_core.services.agent_session.adapters.secondary.SandboxPolicyStoreInMemoryAdapter import (
+    SandboxPolicyStoreInMemoryAdapter,
+)
+from naas_abi_core.services.agent_session.AgentSessionPorts import SystemClock
+from naas_abi_core.services.agent_session.iam_catalog import CATALOG
 from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
     Placement,
+)
+from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyService import (
+    SandboxPolicyService,
 )
 from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellAdapter import (
     ANNOTATION_GIT_REPOSITORIES,
@@ -50,10 +59,12 @@ from naas_abi_core.services.coding_environment.tests.coding_environment_sandbox_
     _provision,
     world,  # noqa: F401 - a fixture
 )
+from naas_abi_core.services.iam.guard import ServiceGuard
 from naas_abi_sdk.openshell.client import (
     GIT_CLOSED,
     GIT_ROUTES,
     EgressRule,
+    OpenShellError,
     egress_rules,
     git_routes,
     load_profiles,
@@ -151,6 +162,7 @@ def test_git_opens_the_repository_of_the_sandbox_and_no_other(setup):
     for path in (
         "/api/v1/user",
         "/api/v1/repos/abi/shop/pulls/1/merge",
+        "/api/v1/repos/abi/shop/contents/info/lfs/a.txt",
         "/abi/shop",
         "/abi/shop/settings",
         "/abi/shop.git/../vault.git/info/refs",
@@ -426,6 +438,14 @@ def test_a_take_over_pushes_to_the_repository_under_its_present_name(world):  # 
 # -- sandboxes that run already -------------------------------------------------------------
 
 
+def _open_rule(endpoint: Any) -> None:
+    """Git's routes of each repository, as the version before wrote them."""
+    del endpoint.rules[:]
+    for method, route in GIT_ROUTES:
+        rule = endpoint.rules.add()
+        rule.allow.method, rule.allow.path = method, f"/**/{route}"
+
+
 def _as_before(setup: Setup, env: str, *profiles: str) -> None:
     """The sandbox and its workspace as the version before left them: one rule and
     the profiles with git's routes of each repository."""
@@ -439,12 +459,127 @@ def _as_before(setup: Setup, env: str, *profiles: str) -> None:
     for name in profiles:
         held.append(setup.state.profiles[(env.split(".")[0], name)].endpoints[0])
     for endpoint in held:
-        del endpoint.rules[:]
-        for method, route in GIT_ROUTES:
-            rule = endpoint.rules.add()
-            rule.allow.method, rule.allow.path = method, f"/**/{route}"
+        _open_rule(endpoint)
     sandbox.metadata.annotations[ANNOTATION_POLICY_HASH] = "before"
     sandbox.metadata.annotations.pop(ANNOTATION_GIT_REPOSITORIES, None)
+
+
+@pytest.mark.parametrize(
+    ("repository", "place", "other", "profile"),
+    [
+        (SHOP, FORGE, VAULT, GIT_PROFILE),
+        (
+            "github:acme/app",
+            GITHUB,
+            "acme/other",
+            f"{FORGE_GIT_PROFILE_PREFIX}github",
+        ),
+    ],
+)
+@pytest.mark.parametrize("named", [True, False])
+def test_a_loan_limits_a_sandbox_of_the_version_before(
+    setup, monkeypatch, repository, place, other, profile, named
+):
+    """The usual loan: for the repository of the clone, before any reconcile."""
+    kind = {"kind": GIT_REPO_TOKEN} if ":" in repository else {}
+    own = repository.partition(":")[2] or repository
+    env = setup.provision("a", repository=repository, git=_git(**kind))
+    _as_before(setup, env, GIT_PROFILE, profile)
+    assert _open(setup.state, env, place, other)
+    create = setup.adapter.client.create_provider
+
+    def made(*args: Any, **kwargs: Any) -> Any:
+        # No provider is attached now: the profile itself, and the sandbox's rule.
+        (endpoint,) = setup.state.profiles[(env.split(".")[0], profile)].endpoints
+        assert [(r.allow.method, r.allow.path) for r in endpoint.rules] == [GIT_CLOSED]
+        assert not _open(setup.state, env, place, other)
+        return create(*args, **kwargs)
+
+    monkeypatch.setattr(setup.adapter.client, "create_provider", made)
+    setup.adapter.attach_git_credential(
+        workspace_id=env,
+        repository=repository,
+        git=_git(principal="bob", **kind),
+        repositories=(repository,) if named else (),
+    )
+    assert _open(setup.state, env, place, own)
+    assert not _open(setup.state, env, place, other)
+
+
+def _nothing_lent(setup: Setup, env: str) -> None:
+    with pytest.raises(CodingEnvironmentError):
+        setup.adapter.attach_git_credential(
+            workspace_id=env,
+            repository=SHOP,
+            git=_git(name="lent"),
+            repositories=(SHOP,),
+        )
+    assert setup.state.attached[tuple(env.split("."))] == []
+    assert "lent" not in [
+        p.metadata.annotations.get("abi.git-token")
+        for p in setup.state.providers.values()
+    ]
+
+
+def test_a_loan_into_a_sandbox_whose_old_rule_stays_gives_no_token(setup):
+    env = setup.provision("a", repository=SHOP, git=_git())
+    _as_before(setup, env, GIT_PROFILE)
+    setup.state.failing_updates.add(env.split(".")[1])
+    _nothing_lent(setup, env)
+
+
+def test_a_loan_whose_profile_is_not_put_right_gives_no_token(setup, monkeypatch):
+    env = setup.provision("a", repository=SHOP, git=_git())
+    _as_before(setup, env, GIT_PROFILE)
+
+    def down(*_a: Any, **_kw: Any) -> None:
+        raise OpenShellError("the gateway is down", code="UNAVAILABLE")
+
+    monkeypatch.setattr(setup.adapter.client, "import_profiles", down)
+    _nothing_lent(setup, env)
+
+
+@pytest.mark.parametrize("write_fails", [False, True])
+def test_a_take_over_of_a_sandbox_of_the_version_before(world, write_fails):  # noqa: F811
+    """With the policy service: the start of the hold writes the policy, and goes on
+    when that fails. The loan does not."""
+    writer = world.ce.sandbox_policy_writer()
+    policies = SandboxPolicyService(
+        store=SandboxPolicyStoreInMemoryAdapter(),
+        writer=writer,
+        guard=ServiceGuard(CATALOG, lambda: None),
+        clock=SystemClock(),
+        record=lambda *_: None,
+    )
+    writer.bind_source(policies)
+    alice, bob = _owner(world, "alice"), _owner(world, "bob")
+    for person in (alice, bob):
+        with _for(world, person):
+            world.ce.services.source_control.ensure_user(
+                email=f"{person.id}@example.com", username=person.id
+            )
+    env = _provision(world, alice, repository="alice/app")
+    sandbox = world.state.sandboxes[tuple(env.split("."))]
+    _open_rule(sandbox.spec.policy.network_policies["abi_git"].endpoints[0])
+    sandbox.metadata.annotations[ANNOTATION_POLICY_HASH] = "before"
+    assert _open(world.state, env, FORGE, "alice/vault")
+    if write_fails:
+        world.state.failing_updates.add(env.split(".")[1])
+    lender = CallContext(principal=service_account("engine"), on_behalf_of=user(bob.id))
+    with as_service_account("engine"):
+        world.ce.revoke_git_credential(workspace_id=env)
+        world.ce.hold(workspace_id=env)
+        with (
+            pytest.raises(CodingEnvironmentError, match="not written")
+            if write_fails
+            else nullcontext()
+        ):
+            world.ce.lend_git_credential(
+                workspace_id=env, repository="alice/app", lender=lender
+            )
+    lent = world.forge.git_token_names(bob.id)
+    assert len(lent) == (0 if write_fails else 1)
+    assert _open(world.state, env, FORGE, "alice/vault") is write_fails
 
 
 def test_the_reconcile_limits_the_sandboxes_that_run_already(setup):

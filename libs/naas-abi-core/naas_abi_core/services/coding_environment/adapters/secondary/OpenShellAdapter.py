@@ -1584,6 +1584,7 @@ class OpenShellAdapter(ISandboxAdapter):
             raise InvalidRequestError("Bad git user name")
         # One provider a variable: an earlier one leaves the sandbox first.
         self.detach_git_credential(workspace_id=workspace_id)
+        self._provider_profile(workspace, profile)
         self._open_for_loan(
             workspace_id,
             opened_repositories(found.metadata.annotations),
@@ -1632,12 +1633,13 @@ class OpenShellAdapter(ISandboxAdapter):
     ) -> None:
         """Before a credential for ``repository`` comes in: the sandbox's git opens
         the names of that repository, and no other. With no ``names`` (the forge did
-        not say), what it opens stays when ``repository`` is in it. The wait for the
-        credential's provider is also the wait for this policy: the sandbox loads
-        the two together."""
+        not say), what it opens stays when ``repository`` is in it. Always asked,
+        also when ``opened`` is what is wanted: a sandbox of an earlier version names
+        its repository and its rule opens the whole forge, and a start goes on when
+        its policy was not written. Nothing is written when the sandbox holds the
+        policy. The wait for the credential's provider is also the wait for this
+        policy: the sandbox loads the two together."""
         wanted = names or (opened if repository in opened else (repository,))
-        if set(wanted) == set(opened):
-            return
         if not self.sandbox_started(workspace_id=workspace_id, repositories=wanted):
             raise CodingEnvironmentError(
                 f"The network policy of {workspace_id} was not written for {repository}"

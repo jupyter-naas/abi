@@ -256,11 +256,17 @@ coding_environment_adapter:
     repository (it gets 401 first, then sends its POST to the old address): use
     `git remote set-url` with the present name.
   - **A loan** (`lend_git_credential`: a push for a person who left, a take-over)
-    opens the repository of the loan alone, before the lender's token comes in. A
-    policy that cannot be written gives no token.
+    opens the repository of the loan alone, before the lender's token comes in. Each
+    loan puts the forge's profile and the policy of the sandbox right first, also for
+    the repository of the clone: the sandbox can be one of an earlier version. A
+    profile or a policy that cannot be written gives no token.
   - **Sandboxes that run already** get the rule from the reconcile of the sandbox
     policies (each 5 minutes), which closes the profiles first. On a named forge, a
     sandbox made by an earlier version has no git between these two writes.
+  - **LFS does not work in ABI's agent image**: it has no `git-lfs`, and git gives
+    the pointer files. The rule has the routes of Forgejo and GitHub (`info/lfs`) for
+    an image that has it. GitLab also serves the objects under
+    `/<project>.git/gitlab-lfs/objects/`, which the rule does not open.
   - **A second repository** (a submodule, for example) is refused with 403, and no
     access request comes: OpenShell proposes nothing for a refused path of a host
     that is allowed. Do that work in a session of the other repository. An
