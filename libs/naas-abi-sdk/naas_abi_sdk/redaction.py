@@ -49,6 +49,20 @@ _PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\b[sr]k_(?:live|test)_[A-Za-z0-9]{10,}"), REDACTED),  # Stripe
     (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"), REDACTED),  # GitHub tokens
     (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"), REDACTED),
+    (
+        re.compile(r"\bgl(?:pat|ptt|rt|dt|cbt|oas)-[A-Za-z0-9_\-.]{16,}"),
+        REDACTED,
+    ),  # GitLab
+    (
+        re.compile(r"\babi_[a-z]{2}_[A-Za-z0-9]{8,}_[A-Za-z0-9_\-]{16,}"),
+        REDACTED,
+    ),  # ABI
+    (
+        re.compile(
+            r"-----BEGIN ([A-Z ]*PRIVATE KEY)-----.*?(?:-----END \1-----|\Z)", re.DOTALL
+        ),
+        REDACTED,
+    ),
     (re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"), REDACTED),  # AWS access key ids
     (re.compile(r"\bxox[abposr]-[A-Za-z0-9\-]{10,}"), REDACTED),  # Slack
     (re.compile(r"\bAIza[0-9A-Za-z_\-]{30,}"), REDACTED),  # Google API keys
