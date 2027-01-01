@@ -27,12 +27,16 @@ class IAMStoreSQLite(IAMStoreSQL):
                 "sqlite://",
                 poolclass=StaticPool,
                 connect_args={"check_same_thread": False, "timeout": timeout},
+                # Never the values of a statement in the text of an error.
+                hide_parameters=True,
             )
         else:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
             engine = create_engine(
                 f"sqlite:///{path}",
                 connect_args={"check_same_thread": False, "timeout": timeout},
+                # Never the values of a statement in the text of an error.
+                hide_parameters=True,
             )
         busy_ms = int(timeout * 1000)
 

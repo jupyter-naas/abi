@@ -8,12 +8,16 @@ Runs only with ``nats-server`` and these variables (else it is skipped):
 - ``SOURCE_CONTROL_LIVE_FORGEJO_ADMIN_TOKEN``: a token of its administrator, with every
   scope.
 
+The test of a mirror needs a forge that listens on port 3000 and has
+``FORGEJO__migrations__ALLOW_LOCALNETWORKS=true`` (else that part is skipped).
+
 It makes an organization, repositories and users of its own, and deletes them at the end.
-On Forgejo 9.0.3 all pass.
+On Forgejo 9.0.3 and 11.0.16 all pass.
 """
 
 from __future__ import annotations
 
+import base64
 import os
 import secrets
 import subprocess
@@ -41,11 +45,15 @@ from naas_abi_core.engine.nats_test_server import (
 from naas_abi_core.services.iam.IAMPorts import KeyRefusedError
 from naas_abi_core.services.iam.names import PLATFORM, encode_segment
 from naas_abi_core.services.iam.tests.iam_harness import IAMHarness, statement
+from naas_abi_core.services.source_control.adapters.secondary.ForgejoAdapter import (
+    ForgejoAdapter,
+)
 from naas_abi_core.services.source_control.adapters.secondary.SourceControlSecondaryAdapterNATSClient import (
     SourceControlSecondaryAdapterNATSClient,
 )
 from naas_abi_core.services.source_control.forge_access import ForgeAccess
 from naas_abi_core.services.source_control.repo_access import grant_repository_access
+from naas_abi_core.services.source_control.SourceControlPorts import SourceControlError
 from naas_abi_core.services.source_control.SourceControlService import (
     SourceControlService,
 )
@@ -54,6 +62,9 @@ pytestmark = pytest.mark.integration
 
 _URL = "SOURCE_CONTROL_LIVE_FORGEJO_URL"
 _TOKEN = "SOURCE_CONTROL_LIVE_FORGEJO_ADMIN_TOKEN"
+
+# The address that a Forgejo container has for itself.
+_SEEN_BY_ITSELF = "http://127.0.0.1:3000"
 
 READS = ["source_control:List*", "source_control:Get*"]
 WRITES = [*READS, "source_control:UpsertFile"]
@@ -500,13 +511,442 @@ def test_a_live_clone_works_during_and_after_the_sweeps(live: Live) -> None:
     assert alice.clones(live.app)
 
 
+def test_a_person_who_goes_on_renaming_their_account_loses_the_access(
+    live: Live,
+) -> None:
+    access = live.by_request()
+    alice, bob = Person(live, "alice"), Person(live, "bob")
+    policy = alice.may(WRITES, live.app)
+    bobs = bob.may(WRITES, live.app)
+    alice.starts(live.app)
+    bob.starts(live.app)
+    alice.may(READS, live.docs)
+    assert access.sweep().complete and alice.clones(live.app)
+    done = threading.Event()
+    names: list[str] = []
+
+    def rename() -> None:
+        while not done.is_set():
+            names.append(f"a{len(names)}-{live.run}")
+            with alice.on_nats():
+                live.remote.ensure_user(
+                    email=f"{alice.username}@example.com", username=names[-1]
+                )
+
+    other = threading.Thread(target=rename)
+    other.start()
+    try:
+        until(lambda: len(names) > 3)
+        alice.loses(policy)
+        bob.loses(bobs)
+        report = access.sweep()
+    finally:
+        done.set()
+        other.join(60)
+    alice.username = names[-1]
+
+    assert report.complete, report.failures
+    assert not alice.clones(live.app)
+    assert not bob.clones(live.app)  # nobody else keeps theirs for it either
+
+
+def _key() -> str:
+    """A public key that no other repository of the forge has."""
+    head = b"\0\0\0\x0bssh-ed25519\0\0\0 "
+    return f"ssh-ed25519 {base64.b64encode(head + secrets.token_bytes(32)).decode()}"
+
+
+class Fork:
+    """A person's fork of ``app`` with all that its owner can open, and an open proposal
+    that follows ``main`` of ``app``."""
+
+    def __init__(self, live: Live, alice: Person, access: ForgeAccess) -> None:
+        self.live, self.alice, self.access = live, alice, access
+        made = self.ask("POST", f"/repos/{live.app}/forks", json={})
+        if made.status_code == 404:
+            pytest.skip("this forge has no forks (DISABLE_FORKS)")
+        assert made.status_code == 202, made.text
+        self.first, self.number = made.json()["full_name"], made.json()["id"]
+        until(lambda: alice.clones(self.first))
+        proposal = {"title": "follow", "head": f"{live.org}:main", "base": "main"}
+        until(lambda: self.owner("POST", "/pulls", json=proposal).ok)
+        assert self.owner("PATCH", "", json={"has_actions": True}).ok
+        assert self.webhook().ok
+        friend = f"friend-{live.run}"
+        email = f"{friend}@example.com"
+        other = {"username": friend, "email": email, "password": secrets.token_hex(12)}
+        assert live.api("POST", "/admin/users", json=other).status_code in (201, 422)
+        may = {"permission": "admin"}
+        assert self.owner("PUT", f"/collaborators/{friend}", json=may).ok
+        assert self.owner("POST", "/keys", json={"title": "k", "key": _key()}).ok
+        mirror = {"remote_address": "https://example.com/x.git", "interval": "0"}
+        assert self.owner("POST", "/push_mirrors", json=mirror).ok
+        for path, sent in (
+            ("/actions/secrets/S1", {"json": {"data": "x"}}),
+            ("/actions/variables/V1", {"json": {"value": "x"}}),
+        ):
+            method = "PUT" if "secrets" in path else "POST"
+            assert self.owner(method, path, **sent).ok
+
+    def ask(self, method: str, path: str, **sent: Any) -> requests.Response:
+        """As the person, with their git token."""
+        return requests.request(
+            method,
+            f"{self.live.url}/api/v1{path}",
+            headers={"Authorization": f"token {self.alice.token}"},
+            timeout=30,
+            **sent,
+        )
+
+    def owner(self, method: str, path: str, **sent: Any) -> requests.Response:
+        return self.ask(method, f"/repos/{self.first}{path}", **sent)
+
+    def webhook(self) -> requests.Response:
+        config = {"url": "http://127.0.0.1:1/", "content_type": "json"}
+        return self.owner("POST", "/hooks", json={"type": "gitea", "config": config})
+
+    @property
+    def now(self) -> dict:
+        return self.live.api("GET", f"/repositories/{self.number}").json()
+
+    @property
+    def name(self) -> str:
+        return self.now["full_name"]
+
+    def follows(self) -> bool:
+        """Whether a new commit of ``app`` comes to the fork."""
+        pushed = self.live.api(
+            "POST",
+            f"/repos/{self.live.app}/contents/{secrets.token_hex(4)}.txt",
+            json={"content": "bGF0ZXI=", "message": "later", "branch": "main"},
+        )
+        commit = pushed.json()["commit"]["sha"]
+        end = time.monotonic() + 8
+        while time.monotonic() < end:
+            found = self.live.api("GET", f"/repos/{self.name}/git/refs/pull/1/head")
+            if commit in found.text:
+                return True
+            time.sleep(0.5)
+        return False
+
+    def transfers_to(self, kind: str) -> str:
+        """Begin a transfer that waits for another person, or for their organization."""
+        other = f"friend-{self.live.run}"
+        to = other
+        if kind == "organization":
+            to = f"group-{self.live.run}"
+            made = self.live.api(
+                "POST", "/orgs", json={"username": to}, headers={"Sudo": other}
+            )
+            assert made.status_code == 201, made.text
+        assert (
+            self.owner("POST", "/transfer", json={"new_owner": to}).status_code == 201
+        )
+        if kind == "inactive":
+            path = f"/admin/users/{other}"
+            assert self.live.api("PATCH", path, json={"active": False}).ok
+        if kind == "deleted":
+            path = f"/admin/users/{other}?purge=true"
+            assert self.live.api("DELETE", path).status_code == 204
+        return to
+
+    def assert_closed(self, but: str = "") -> None:
+        """``but``: an organization that Forgejo cannot remove. It opens nothing."""
+        name = self.name
+        assert name.partition("/")[0] != self.alice.username
+        assert name.endswith(f"-{self.number}")
+        assert not self.alice.clones(self.first) and not self.alice.clones(name)
+        for what in (
+            "collaborators",
+            "keys",
+            "hooks",
+            "push_mirrors",
+            "actions/secrets",
+            "actions/variables",
+            "pulls?state=open",
+        ):
+            found = self.live.api("GET", f"/repos/{name}/{what}").json()
+            assert [one for one in found if one.get("login") != (but or None)] == [], (
+                what
+            )
+        now = self.now
+        assert not now["has_actions"] and now["private"] and not now["archived"]
+        assert not self.follows()
+
+
+@pytest.fixture
+def fork(live: Live) -> Iterator[Fork]:
+    """Its maker has no right to ``app`` any more, and nothing was swept since."""
+    access = live.by_request()
+    alice = Person(live, "alice")
+    policy = alice.may(READS, live.app)
+    alice.may(READS, live.docs)  # so that the token stays
+    alice.starts(live.app, live.docs)
+    made = Fork(live, alice, access)
+    alice.loses(policy)
+    yield made
+    live.api("DELETE", f"/repos/{made.name}")
+    live.api("DELETE", f"/orgs/group-{live.run}")
+    live.api("DELETE", f"/admin/users/friend-{live.run}?purge=true")
+
+
+@pytest.mark.parametrize(
+    "hides", [{}, {"has_pull_requests": False}, {"archived": True}]
+)
+def test_a_fork_does_not_bring_the_commits_after_the_right_ended(
+    live: Live, fork: Fork, hides: dict
+) -> None:
+    """Whatever its owner did to keep the proposal: Forgejo does not list the open ones
+    when proposals are turned off, and they still follow."""
+    assert fork.follows()
+    assert not hides or fork.owner("PATCH", "", json=hides).ok
+
+    report = fork.access.sweep()
+
+    assert report.complete, report.failures
+    assert {(c.kind, c.repo_id) for c in report.changes} == {
+        ("remove_access", live.app),
+        ("take_repository", fork.first),
+    }
+    fork.assert_closed()
+    assert fork.alice.clones(live.docs)
+    assert not fork.access.sweep().changes
+
+
+@pytest.mark.parametrize("kind", ["inactive", "organization"])
+def test_a_transfer_that_waits_does_not_keep_the_fork(
+    live: Live, fork: Fork, kind: str
+) -> None:
+    """For an account that cannot act, and for an organization that the forge's own
+    account is no owner of. Both are as they were after it."""
+    to = fork.transfers_to(kind)
+    path = f"/orgs/{to}/members" if kind == "organization" else f"/users/{to}"
+    before = live.api("GET", path).json()
+
+    report = fork.access.sweep()
+
+    assert report.complete, report.failures
+    assert fork.first in [c.repo_id for c in report.changes]
+    fork.assert_closed(but=to if kind == "organization" else "")
+    assert live.api("GET", path).json() == before
+
+
+def test_a_fork_that_cannot_be_taken_receives_nothing_new(
+    live: Live, fork: Fork
+) -> None:
+    """Its transfer waits for an account that was deleted: Forgejo has no call to end
+    it, and refuses another one. The pass says so each time."""
+    assert fork.follows()
+    fork.transfers_to("deleted")
+
+    for _ in range(2):
+        report = fork.access.sweep()
+        assert not report.complete
+        assert fork.name.partition("/")[0] == fork.alice.username
+        assert not fork.follows()
+        fork.first = fork.name
+        opened = fork.owner("PATCH", "/pulls/1", json={"state": "open"})
+        proposal = {"title": "again", "head": f"{live.org}:main", "base": "main"}
+        assert not opened.ok and not fork.owner("POST", "/pulls", json=proposal).ok
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(requests.ReadTimeout("no answer in time"), id="no answer"),
+        pytest.param(SourceControlError("error", status=500), id="refused"),
+    ],
+)
+def test_a_take_that_fails_once_shuts_the_way_in_and_deletes_nothing(
+    live: Live, fork: Fork, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    """The person is still the owner: the proposal is closed, not deleted, and the next
+    pass takes the repository."""
+    assert fork.follows()
+
+    def fails(repo_id: str, to: str) -> None:
+        raise error
+
+    with monkeypatch.context() as patch:
+        patch.setattr(fork.access.adapter, "_transfer", fails)
+        assert not fork.access.sweep().complete
+    assert fork.name.partition("/")[0] == fork.alice.username
+    assert live.api("GET", f"/repos/{fork.name}/pulls/1").json()["state"] == "closed"
+    assert not fork.follows()
+
+    report = fork.access.sweep()
+
+    assert report.complete, report.failures
+    fork.assert_closed()
+    assert live.api("GET", f"/repos/{fork.name}/pulls/1").ok
+
+
+def test_a_take_that_fails_closes_the_proposal_of_an_author_who_is_gone(
+    live: Live, fork: Fork, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The owner blocked the forge's own account: Forgejo 11 closes no proposal for it
+    then. One has an author who was deleted, and one call gets no answer."""
+    friend, adapter = f"friend-{live.run}", fork.access.adapter
+    assert isinstance(adapter, ForgejoAdapter)
+    own = live.api("GET", "/user").json()["login"]
+    as_friend = {"headers": {"Sudo": friend}}
+    reads = f"/repos/{live.app}/collaborators/{friend}"
+    assert live.api("PUT", reads, json={"permission": "read"}).ok
+    branch = {"new_branch_name": "second", "old_branch_name": "main"}
+    assert fork.owner("POST", "/branches", json=branch).ok
+    proposal = {"title": "2", "head": f"{live.org}:main", "base": "second"}
+    path = f"/repos/{fork.first}/pulls"
+    assert live.api("POST", path, json=proposal, **as_friend).status_code == 201
+    assert live.api("DELETE", reads).ok
+    assert live.api("DELETE", f"/admin/users/{friend}").status_code == 204
+    as_alice = {"headers": {"Sudo": fork.alice.username}}
+    assert live.api("PUT", f"/user/block/{own}", **as_alice).ok
+    real = adapter._request
+    lost: list[str] = []
+
+    def request(method: str, path: str, **sent: Any) -> Any:
+        if method == "POST" and path.endswith("/transfer"):
+            raise SourceControlError("error", status=500)
+        if method == "PATCH" and "/pulls/" in path and not lost:
+            lost.append(path)
+            raise requests.ReadTimeout("no answer in time")
+        return real(method, path, **sent)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(adapter, "_request", request)
+        assert not fork.access.sweep().complete
+
+    assert lost and fork.name.partition("/")[0] == fork.alice.username
+    for number in (1, 2):
+        found = live.api("GET", f"/repos/{fork.name}/pulls/{number}").json()
+        assert found["state"] == "closed"
+    assert live.api("GET", "/user/list_blocked", **as_alice).json()
+    assert not fork.follows()
+    report = fork.access.sweep()
+    assert report.complete, report.failures
+    fork.assert_closed()
+
+
+def test_an_empty_repository_and_a_mirror_are_taken(live: Live) -> None:
+    """A person has them from a time when they could make them. Forgejo has no list of
+    proposals for these (404). Some have the names of parts of its API."""
+    access = live.by_request()
+    alice = Person(live, "alice")
+    alice.may(READS, live.docs)
+    alice.starts(live.docs)
+    own = alice.username
+    names: dict[str, int] = {}
+    for name in ("empty", "branches", "pulls", "merge"):
+        made = live.api("POST", f"/admin/users/{own}/repos", json={"name": name})
+        assert made.status_code == 201, made.text
+        names[f"{own}/{name}"] = made.json()["id"]
+    source = {
+        "clone_addr": f"{_SEEN_BY_ITSELF}/{live.docs}.git",
+        "auth_token": live.session.headers["Authorization"].split()[1],
+        "service": "git",
+        "repo_owner": own,
+        "repo_name": "branches-mirror",
+        "mirror": True,
+        "private": True,
+    }
+    mirror = live.api("POST", "/repos/migrate", json=source)
+    if mirror.status_code == 422 and "disallowed" in mirror.text:
+        source = {}  # a forge without FORGEJO__migrations__ALLOW_LOCALNETWORKS
+    else:
+        assert mirror.status_code == 201, mirror.text
+        names[f"{own}/branches-mirror"] = mirror.json()["id"]
+    try:
+        report = access.sweep()
+
+        assert report.complete, report.failures
+        taken = {(c.kind, c.repo_id, c.username) for c in report.changes}
+        assert taken == {("take_repository", name, own) for name in names}
+        for number in names.values():
+            now = live.api("GET", f"/repositories/{number}").json()
+            assert now["owner"]["login"] != own
+            assert now["name"].endswith(f"-{number}")
+            assert not now["mirror"] or now["mirror_interval"] == "0s"
+        again = access.sweep()
+        assert again.complete and not again.changes, again.failures
+        if not source:
+            pytest.skip("this forge makes no mirror of itself (ALLOW_LOCALNETWORKS)")
+    finally:
+        for number in names.values():
+            now = live.api("GET", f"/repositories/{number}").json()
+            live.api("DELETE", f"/repos/{now['full_name']}")
+
+
+def test_a_fork_that_its_owner_changes_all_the_time_is_taken(
+    live: Live, fork: Fork
+) -> None:
+    """Webhooks that come and go, and a new name again and again: each one is a 404 for
+    a call of the sweep."""
+    done, turns = threading.Event(), [0, 0]
+
+    def hooks() -> None:
+        while not done.is_set():
+            made = fork.webhook()
+            if made.ok:
+                fork.owner("DELETE", f"/hooks/{made.json()['id']}")
+                turns[0] += 1
+
+    def names() -> None:
+        while not done.is_set():
+            found = fork.ask("GET", f"/repositories/{fork.number}")
+            if found.ok:
+                part = ("n", "branches", "pulls")[turns[1] % 3]
+                new = {"name": f"{part}{turns[1]}"}
+                fork.ask("PATCH", f"/repos/{found.json()['full_name']}", json=new)
+                turns[1] += 1
+
+    others = [threading.Thread(target=one) for one in (hooks, hooks, names)]
+    for one in others:
+        one.start()
+    try:
+        until(lambda: min(turns) > 2)
+        report = fork.access.sweep()
+    finally:
+        done.set()
+        for one in others:
+            one.join(60)
+    # Taken, or said not to be: never a pass that is complete without it.
+    taken = [c.repo_id for c in report.changes if c.kind == "take_repository"]
+    assert bool(taken) == report.complete, report.failures
+    if not taken:
+        assert fork.access.sweep().complete
+    fork.assert_closed()
+
+
+def test_an_engine_that_starts_finishes_what_another_one_took(
+    live: Live, fork: Fork, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    adapter = fork.access.adapter
+
+    def stops(repo_id: str) -> bool:
+        raise ConnectionError("the engine stopped")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(adapter, "_close", stops)
+        assert not fork.access.sweep().complete
+    assert fork.name.endswith(f"-{fork.number}-taking")
+    assert live.api("GET", f"/repos/{fork.name}/hooks").json()
+
+    other = live.by_request()  # it knows nothing of the first one
+    report = other.sweep()
+
+    assert report.complete, report.failures
+    assert [c.kind for c in report.changes] == ["take_repository"]
+    fork.assert_closed()
+
+
 def test_a_forge_or_an_iam_that_does_not_answer_takes_nothing(
     live: Live, monkeypatch
 ) -> None:
     alice = Person(live, "alice")
     policy = alice.may(WRITES, live.app)
     alice.starts(live.app)
-    until(lambda: alice.username in live.access._settled)
+    account = str(live.api("GET", f"/users/{alice.username}").json()["id"])
+    until(lambda: account in live.access._settled)
 
     def fails(*_args: Any, **_kwargs: Any) -> Any:
         raise ConnectionError("no answer")

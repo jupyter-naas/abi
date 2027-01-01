@@ -146,7 +146,9 @@ async def _with_db(
         create_async_engine,
     )
 
-    engine = create_async_engine(_resolve_database_url(), pool_pre_ping=True)
+    engine = create_async_engine(
+        _resolve_database_url(), pool_pre_ping=True, hide_parameters=True
+    )
     session_factory = async_sessionmaker(
         engine, class_=AsyncSession, expire_on_commit=False
     )

@@ -28,6 +28,7 @@ from naas_abi_core.services.source_control.forge_access import (
     LOWER,
     REMOVE,
     REVOKE,
+    TAKE,
     ForgeAccess,
     GitTokenUses,
     Report,
@@ -223,12 +224,19 @@ class ForgeAccessHost:
             logger.info(
                 f"Forge access{' (report only)' if report.dry_run else ''}: "
                 f"{counts[REMOVE]} access(es) removed, {counts[LOWER]} lowered, "
-                f"{counts[REVOKE]} git token(s) revoked"
+                f"{counts[REVOKE]} git token(s) revoked, "
+                f"{counts[TAKE]} repository(ies) taken from their owner"
             )
         if report.failures:
             logger.warning(
                 f"Forge access: {len(report.failures)} thing(s) not decided, tried "
                 f"again later: {'; '.join(report.failures[:5])}"
+            )
+        if report.owned:
+            logger.warning(
+                f"Forge access: {len(report.owned)} person(s) with no right in IAM own a "
+                "repository that others use, an administrator must change its owner: "
+                f"{'; '.join(report.owned[:5])}"
             )
         if report.undecided:
             logger.info(

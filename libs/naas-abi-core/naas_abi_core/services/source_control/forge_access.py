@@ -7,6 +7,9 @@ clone. This module takes back what IAM no longer lets them have:
   is made a reader. It does not matter who gave the access: also one that an administrator
   gave by hand on the forge, directly or through a team;
 * a person with no right to any repository loses their git tokens too;
+* a person who owns a repository on the forge that IAM does not give them (a fork: a
+  git token can make one) loses it to the forge's own account. A fork goes on receiving
+  the new commits of the repository it came from, also after the access there ended;
 * a git token of ABI (``GIT_TOKEN_PREFIX``) that nothing uses is revoked, once it was
   seen unused for ``grace_seconds``.
 
@@ -14,7 +17,8 @@ Whom it concerns: the forge users that are ABI's (``list_forge_users``). An acco
 someone made on the forge, an administrator, and a token without the prefix are never
 touched. An account that has no binding to a principal is the principal's whose id is its
 name; else it predates the binding, and is the person's whose email
-in IAM is the account's; with no such person, nobody has a right through it.
+in IAM is the account's; with no such person, nobody has a right through it. An account
+is known by the forge's own id of it: a person can rename theirs at any moment.
 
 IAM is asked for the person, never for a service account. Everything here only takes
 away: what IAM gives is given at the next clone.
@@ -45,6 +49,9 @@ from naas_abi_core.engine.call_context import (
     as_service_account,
     use_call_context,
 )
+from naas_abi_core.services.iam.guard import ServiceGuard
+from naas_abi_core.services.iam.names import PLATFORM
+from naas_abi_core.services.source_control.iam_catalog import CATALOG, SERVICE
 from naas_abi_core.services.source_control.names import full_repo_id
 from naas_abi_core.services.source_control.repo_access import Access, access_to_all
 from naas_abi_core.services.source_control.SourceControlPorts import (
@@ -52,9 +59,12 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     Collaborator,
     ForgeUser,
     ISourceControlAdapter,
+    Repo,
+    RepoNotFoundError,
 )
 from naas_abi_core.services.source_control.SourceControlService import (
     SourceControlService,
+    repo_key,
 )
 
 NO_RIGHT = "no_right"  # IAM lets the person do nothing with the repository
@@ -66,7 +76,9 @@ UNUSED = "unused"  # no sandbox and no person uses the token
 LOWER: Final = "lower_access"
 REMOVE: Final = "remove_access"
 REVOKE: Final = "revoke_token"
-ChangeKind = Literal["lower_access", "remove_access", "revoke_token"]
+TAKE: Final = "take_repository"
+ChangeKind = Literal["lower_access", "remove_access", "revoke_token", "take_repository"]
+OWNER: Final = "owner"  # what a person had on a repository that is taken
 
 # The account that removes and revokes: the one that grants (``repo_access``).
 ACTOR = "api"
@@ -109,13 +121,16 @@ class Report:
     failures: list[str] = field(default_factory=list)
     # ``username on repo``: the right may come from a group of the identity provider.
     undecided: list[str] = field(default_factory=list)
+    # ``username owns repo``: IAM gives the owner no right, and places the repository in
+    # a container, so other people use it by its name. An administrator decides.
+    owned: list[str] = field(default_factory=list)
 
     @property
     def complete(self) -> bool:
         return not self.failures
 
     def counts(self) -> dict[str, int]:
-        found = {REMOVE: 0, LOWER: 0, REVOKE: 0}
+        found = {REMOVE: 0, LOWER: 0, REVOKE: 0, TAKE: 0}
         for change in self.changes:
             found[change.kind] += 1
         return found
@@ -138,6 +153,14 @@ class _Rights:
     @property
     def none_left(self) -> bool:
         return not self.access and not self.possible
+
+
+def _key(account: ForgeUser | Collaborator) -> str:
+    """What an account is known by: the forge's id of it, which a rename does not
+    change; the username only on a forge that gives no id."""
+    if isinstance(account, ForgeUser):
+        return account.id or account.username.lower()
+    return account.user_id or account.username.lower()
 
 
 def _rank(access: str | None) -> int:
@@ -169,13 +192,17 @@ class ForgeAccess:
         self._clock = clock
         self._uses: dict[str, GitTokenUses] = {}
         self._lock = threading.Lock()
-        # What the last pass left on the forge: username -> repository -> access.
+        # An account is known by ``_key`` in each of these.
+        # What the last pass left on the forge: account -> repository -> access.
         self._settled: dict[str, dict[str, str]] = {}
         # The users without any right whose tokens are revoked.
         self._ended: set[str] = set()
         # Unused tokens: name -> when a sweep first saw it unused.
         self._unused_since: dict[str, float] = {}
-        # Removals that raised: (username, repository) -> what was to be done. The
+        # Repositories to take, of which a call raised: the id -> what to take. The
+        # forge may have changed the owner already, and not closed the rest.
+        self._taking: dict[str, tuple[Repo, Change]] = {}
+        # Removals that raised: (account, repository) -> what was to be done. The
         # forge may have made one all the same: the next pass sees it, and records it.
         self._unsure: dict[tuple[str, str], Change] = {}
         self.stopped = threading.Event()
@@ -211,12 +238,13 @@ class ForgeAccess:
             self._iam.authorization_revision()
             groups = self._mapped_groups()
             users = self.adapter.list_forge_users()
-            repos = self._repositories()
+            listed = self.adapter.list_repos()
         except NotImplementedError:
             raise
         except Exception as exc:  # noqa: BLE001 - nothing is decided
             report.failures.append(f"nothing was read ({type(exc).__name__})")
             return report
+        repos = [full_repo_id(repo) for repo in listed]
         rights = self._rights_of(users, repos, groups, report)
         lowered = {
             repo
@@ -226,16 +254,17 @@ class ForgeAccess:
         if not report.dry_run:
             for person in rights:
                 self._raise(person)
+        lowered -= self._end_ownership(rights, listed, groups, report, full=full)
         self._end_access(rights, [r for r in repos if r in lowered], groups, report)
         self._end_tokens(rights, groups, report, every=tokens)
         if not report.dry_run:
-            known = {user.username for user in users}
+            known = {_key(user) for user in users}
             self._settled = {n: a for n, a in self._settled.items() if n in known}
             self._ended &= known
             self._unsure = {
-                (name, repo): change
-                for (name, repo), change in self._unsure.items()
-                if change.username in known and repo in repos
+                (account, repo): change
+                for (account, repo), change in self._unsure.items()
+                if account in known and repo in repos
             }
         return report
 
@@ -298,7 +327,8 @@ class ForgeAccess:
         """The principals whose forge user it is: the one it is bound to. For an account
         without a binding the one with its name as id (a bound account with that name
         looks the same on the forge), and only then each user of IAM with its email: the
-        email can be what a module said."""
+        email can be what a module said. An account of ABI (a service account) only by
+        its id there: one can have the name of a person's account."""
         bound = user.external_id or user.username
         for kind in ("user", "service_account"):
             record = self._iam.resolve_principal(
@@ -308,7 +338,9 @@ class ForgeAccess:
                     name=bound if kind == "service_account" else None,
                 )
             )
-            if record is not None:
+            if record is not None and (
+                user.external_id or kind == "user" or record.id == bound
+            ):
                 return [record]
         if user.external_id:
             return []
@@ -344,6 +376,164 @@ class ForgeAccess:
             if _rank(access) > _rank(into.get(repo)):
                 into[repo] = access
 
+    # -- repositories that a person owns ----------------------------------------------------
+
+    def _end_ownership(
+        self,
+        rights: list[_Rights],
+        listed: list[Repo],
+        groups: frozenset[str],
+        report: Report,
+        *,
+        full: bool,
+    ) -> set[str]:
+        """Take each repository whose owner is a person's forge user, and that IAM does
+        not give them. No access that is left on the forge can end that of an owner.
+        One that IAM places in a container is somebody's by IAM (a module made it under
+        the person's name): the others who use it need its name, so it stays, and is
+        reported. Return the repositories that the rest of the pass leaves alone."""
+        owners = {r.user.id: r for r in rights if r.user.id}
+        done: set[str] = set()
+        for repo in listed:
+            person = owners.get(repo.owner_id) if repo.owner_id else None
+            repo_id = full_repo_id(repo)
+            if person is None:
+                continue
+            if repo_id in person.access:
+                self._forget_take(repo, report)
+                continue
+            if repo_id in person.possible:
+                self._forget_take(repo, report)
+                report.undecided.append(f"{person.user.username} on {repo_id}")
+                continue
+            try:
+                placed = self._placed(repo_id)
+            except Exception as exc:  # noqa: BLE001 - this repository stays as is
+                report.failures.append(
+                    f"the container of {repo_id} was not read ({type(exc).__name__})"
+                )
+                continue
+            if placed:
+                self._forget_take(repo, report)
+                if full:  # once for each sweep, not for each change of IAM
+                    report.owned.append(f"{person.user.username} owns {repo_id}")
+                continue
+            change = Change(
+                kind=TAKE,
+                username=person.user.username,
+                person=person.person,
+                reason=person.reason(None),
+                repo_id=repo_id,
+                before=OWNER,
+            )
+
+            if self._take(repo, change, report, person.user, groups):
+                done.add(repo_id)
+        self._finish_takes(listed, report)
+        return done
+
+    def _forget_take(self, repo: Repo, report: Report) -> None:
+        """IAM does not say to take it any more, and the take before moved nothing."""
+        if not report.dry_run:
+            self._taking.pop(repo.id, None)
+
+    def _finish_takes(self, listed: list[Repo], report: Report) -> None:
+        """What a call that raised began: the repository has its new owner, and the rest
+        of its ways in are not closed. While it is the person's, ``_end_ownership``
+        decides."""
+        owner_of = {repo.id: repo.owner_id for repo in listed}
+        tried = set(self._taking)
+        if not report.dry_run:
+            for number, (repo, change) in list(self._taking.items()):
+                owner = owner_of.get(number)
+                if owner is None:
+                    owner = self._owner_now(repo, report)
+                if owner not in (None, repo.owner_id):
+                    self._take(repo, change, report)
+        try:
+            # Those of an engine that stopped: it knew the person, this one does not.
+            left = self.adapter.half_taken(repos=listed)
+        except Exception as exc:  # noqa: BLE001 - the next pass asks again
+            report.failures.append(
+                f"the repositories taken were not read ({type(exc).__name__})"
+            )
+            return
+        for repo in left:
+            if repo.id not in tried:
+                change = Change(TAKE, repo.owner, "", NO_RIGHT, full_repo_id(repo))
+                self._take(repo, change, report)
+                self._taking.pop(repo.id, None)  # its name on the forge says it
+
+    def _owner_now(self, repo: Repo, report: Report) -> str | None:
+        """The owner of a repository that the list of the forge does not have. None when
+        it was not read, and when it is deleted: nothing is left to take then."""
+        try:
+            now = self.adapter.find_repo(repo=repo)
+        except Exception as exc:  # noqa: BLE001 - the next pass asks again
+            report.failures.append(
+                f"{full_repo_id(repo)} was not read ({type(exc).__name__})"
+            )
+            return None
+        if now is None:
+            del self._taking[repo.id]
+            return None
+        if now.owner_id == repo.owner_id:
+            report.failures.append(f"the forge did not list {full_repo_id(repo)}")
+        return now.owner_id
+
+    def _nobodys(self, owner: ForgeUser, repo_id: str, groups: frozenset[str]) -> bool:
+        """Whether IAM gives the owner on the forge no right to the repository, and
+        places it nowhere."""
+        now = self._rights(owner, [repo_id], groups)
+        return now.none_left and not self._placed(repo_id)
+
+    def _take(
+        self,
+        repo: Repo,
+        change: Change,
+        report: Report,
+        owner: ForgeUser | None = None,
+        groups: frozenset[str] = frozenset(),
+    ) -> bool:
+        """With no ``owner`` the forge's own account has it already, and IAM is not
+        asked."""
+
+        def still() -> bool:
+            return owner is None or self._nobodys(owner, change.repo_id, groups)
+
+        def act() -> bool:
+            self._taking[repo.id] = (repo, change)
+            try:
+                self._service.take_repository(
+                    repo=repo,
+                    owner=change.username if change.before else None,
+                    person=change.person,
+                    reason=change.reason,
+                )
+            except RepoNotFoundError:
+                # Deleted, or somebody else's now. Not when the forge still shows it as
+                # it was, or taken and not closed: then the pass must say so.
+                now = self.adapter.find_repo(repo=repo)
+                if now is not None and (
+                    now.owner_id == repo.owner_id
+                    or self.adapter.half_taken(repos=[now])
+                ):
+                    raise
+                del self._taking[repo.id]
+                return False
+            del self._taking[repo.id]
+            return True
+
+        return self._do(change, report, still, act)
+
+    def _placed(self, repo_id: str) -> bool:
+        """Whether IAM places the repository in a container other than the platform."""
+        key = ServiceGuard(CATALOG, lambda: self._iam).canonical_id(
+            "repo", repo_key(repo_id)
+        )
+        placement = self._iam.placement_of(SERVICE, key)
+        return placement is not None and placement.container != PLATFORM
+
     # -- access --------------------------------------------------------------------------
 
     def _end_access(
@@ -353,7 +543,7 @@ class ForgeAccess:
         groups: frozenset[str],
         report: Report,
     ) -> None:
-        by_name = {r.user.username.lower(): r for r in rights}
+        by_account = {_key(r.user): r for r in rights}
         for repo in repos:
             if self.stopped.is_set():
                 return
@@ -364,9 +554,9 @@ class ForgeAccess:
                     f"the collaborators of {repo} were not read ({type(exc).__name__})"
                 )
                 continue
-            held = {c.username.lower(): c for c in collaborators}
-            for name, person in by_name.items():
-                collaborator = held.get(name)
+            held = {_key(c): c for c in collaborators}
+            for account, person in by_account.items():
+                collaborator = held.get(account)
                 self._confirm(person, repo, collaborator, report)
                 if collaborator is None:
                     self._settle(person, repo, None, report)
@@ -376,14 +566,14 @@ class ForgeAccess:
     def _reduced(self, rights: _Rights, repo: str) -> bool:
         """Whether IAM gives less on ``repo`` than the last pass left there. A user or a
         pass that is not known yet: it may."""
-        settled = self._settled.get(rights.user.username)
-        if settled is None or (rights.user.username.lower(), repo) in self._unsure:
+        settled = self._settled.get(_key(rights.user))
+        if settled is None or (_key(rights.user), repo) in self._unsure:
             return True
         return _rank(settled.get(repo)) > _rank(rights.access.get(repo))
 
     def _raise(self, rights: _Rights) -> None:
         """What IAM gives now, a clone can put on the forge at any time."""
-        settled = self._settled.get(rights.user.username)
+        settled = self._settled.get(_key(rights.user))
         if settled is not None:
             for repo, access in rights.access.items():
                 settled[repo] = max(settled.get(repo, access), access, key=_rank)
@@ -396,7 +586,7 @@ class ForgeAccess:
         if report.dry_run:
             return
         most = max(access, rights.access.get(repo), key=_rank)
-        settled = self._settled.setdefault(rights.user.username, {})
+        settled = self._settled.setdefault(_key(rights.user), {})
         if most:
             settled[repo] = most
         else:
@@ -475,9 +665,10 @@ class ForgeAccess:
                 key=_rank,
             )
             if after:
-                self._service.keep_access(
-                    repo_id=repo, username=held.username, permission=after
-                )
+                with self.adapter.name_held(rights.user) as username:
+                    self._service.keep_access(
+                        repo_id=repo, username=username, permission=after
+                    )
             if _rank(after) < _rank(other.before):
                 ends.append(
                     replace(
@@ -489,32 +680,33 @@ class ForgeAccess:
                     )
                 )
         ends.append(change)
-        name = held.username.lower()
-        self._unsure.update({(name, end.repo_id): end for end in ends})
+        account = _key(rights.user)
+        self._unsure.update({(account, end.repo_id): end for end in ends})
         for end in ends:
-            self._service.reduce_access(
-                repo_id=end.repo_id,
-                username=end.username,
-                permission=end.after or None,
-                person=end.person,
-                reason=end.reason,
-                leave_teams=bool(held.teams),
-            )
-            del self._unsure[(name, end.repo_id)]
+            with self.adapter.name_held(rights.user) as username:
+                self._service.reduce_access(
+                    repo_id=end.repo_id,
+                    username=username,
+                    permission=end.after or None,
+                    person=end.person,
+                    reason=end.reason,
+                    leave_teams=bool(held.teams),
+                )
+            del self._unsure[(account, end.repo_id)]
             if end is not change:
                 self._made(end, report)
         return True
 
     def _opened_too(self, held: Collaborator, repo_id: str) -> list[tuple[Change, str]]:
         """The other repositories that the teams of ``held`` open, with the access that
-        the user has there now, and what they may do on the code: also those of a team that the user leaves because of
-        another one of them. A team is of one organization: the same owner."""
+        the user has there now, and what they may do on the code: also those of a team
+        that the user leaves because of another one of them. A team is of one organization: the same owner."""
         owner = repo_id.rpartition("/")[0].lower()
         opened: list[tuple[str, Collaborator]] = []
         for repo in self._repositories():
             if repo != repo_id and repo.rpartition("/")[0].lower() == owner:
                 for other in self.adapter.list_collaborators(repo_id=repo):
-                    if other.username.lower() == held.username.lower() and other.teams:
+                    if _key(other) == _key(held) and other.teams:
                         opened.append((repo, other))
         return [
             (
@@ -530,7 +722,7 @@ class ForgeAccess:
         """Record a removal that raised, when the forge shows that it was made."""
         if report.dry_run:
             return
-        change = self._unsure.get((rights.user.username.lower(), repo))
+        change = self._unsure.get((_key(rights.user), repo))
         if change is None:
             return
         now = _rank(held.permission if held is not None else None)
@@ -551,7 +743,7 @@ class ForgeAccess:
                 )
                 return
             self._made(change, report)
-        del self._unsure[(rights.user.username.lower(), repo)]
+        del self._unsure[(_key(rights.user), repo)]
 
     # -- tokens --------------------------------------------------------------------------
 
@@ -584,16 +776,17 @@ class ForgeAccess:
         for person in rights:
             if self.stopped.is_set():
                 return
-            username = person.user.username
+            username, account = person.user.username, _key(person.user)
             if not person.none_left:
-                self._ended.discard(username)
-            ended = person.none_left and (report.dry_run or username not in self._ended)
+                self._ended.discard(account)
+            ended = person.none_left and (report.dry_run or account not in self._ended)
             if not ended and in_use is None:
                 continue
             try:
-                names = self.adapter.list_git_tokens(
-                    user_id=username, external_id=person.user.external_id or None
-                )
+                with self.adapter.name_held(person.user) as now:
+                    names = self.adapter.list_git_tokens(
+                        user_id=now, external_id=person.user.external_id or None
+                    )
             except Exception as exc:  # noqa: BLE001 - this person's tokens stay
                 whole = False
                 report.failures.append(
@@ -613,7 +806,7 @@ class ForgeAccess:
                     continue
                 done &= self._revoke(person, name, reason, groups, report)
             if ended and done and not report.dry_run:
-                self._ended.add(username)
+                self._ended.add(account)
         if whole and not report.dry_run:
             # A token that is in use now, or gone, starts again if it is unused later.
             self._unused_since = {
@@ -655,18 +848,17 @@ class ForgeAccess:
                 return True
             return self._rights(rights.user, self._repositories(), groups).none_left
 
-        return self._do(
-            change,
-            report,
-            still,
-            lambda: self._service.end_git_token(
-                user=rights.user,
-                person=rights.person,
-                name=name,
-                reason=reason,
-                repo_id=change.repo_id,
-            ),
-        )
+        def act() -> bool:
+            with self.adapter.name_held(rights.user) as username:
+                return self._service.end_git_token(
+                    user=replace(rights.user, username=username),
+                    person=rights.person,
+                    name=name,
+                    reason=reason,
+                    repo_id=change.repo_id,
+                )
+
+        return self._do(change, report, still, act)
 
     # -- doing it ------------------------------------------------------------------------
 

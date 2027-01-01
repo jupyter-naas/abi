@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 # ---------------------------------------------------------------------------
@@ -48,6 +49,9 @@ class Repo:
     # config), empty on the default forge. Adapters leave it empty: the service
     # sets it. ``names.full_repo_id(repo)`` is the id operations take.
     forge: str = ""
+    # The forge's own id of the account that owns it (``ForgeUser.id``). Empty: the
+    # adapter does not say. In process only: it does not go over NATS.
+    owner_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -239,6 +243,8 @@ class Collaborator:
     # any part of the repository (the wiki, the issues). Empty: nothing, or the
     # adapter does not say. In process only: it does not go over NATS.
     code: str = ""
+    # The forge's own id of the account (``ForgeUser.id``). In process only too.
+    user_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -251,6 +257,9 @@ class ForgeUser:
     # principal's id.
     external_id: str = ""
     email: str = ""
+    # The forge's own id of the account, which a rename does not change: a person can
+    # rename their own at any moment. Empty: the adapter has none.
+    id: str = ""
 
 
 # ---------------------------------------------------------------------------
@@ -476,6 +485,35 @@ class ISourceControlAdapter(ABC):
         can open other repositories too, and the user loses these as well. Only a
         forge whose ``list_collaborators`` names teams has it."""
         raise NotImplementedError("leave_teams is not supported: no teams are known")
+
+    def take_repo(self, *, repo: Repo) -> str:
+        """Make the forge's own account the owner of ``repo``, which one of ABI's
+        forge users owns, and close each way in that the owner could have opened: its
+        collaborators, keys, webhooks, mirrors, open proposals, and what its CI runs
+        and holds. Nothing in the repository is lost.
+        Return its new ``<owner>/<name>``. Called again after an error, it finishes
+        what it began. ``RepoNotFoundError``: it is gone, or has another owner now, and
+        nothing else (not that a part of it was gone already). In
+        process only."""
+        raise NotImplementedError("take_repo is not supported: no user owns one")
+
+    def find_repo(self, *, repo: Repo) -> Repo | None:
+        """``repo`` as it is now, by its id: another owner and name, perhaps. None when
+        it is not there any more. In process only."""
+        raise NotImplementedError("find_repo is not supported: no user owns one")
+
+    def half_taken(self, *, repos: Sequence[Repo]) -> list[Repo]:
+        """Those of ``repos`` that the forge's own account owns, and that a
+        ``take_repo`` which was cut off did not close: call it again for each. In
+        process only."""
+        return []
+
+    @contextmanager
+    def name_held(self, user: ForgeUser) -> Iterator[str]:
+        """The username that ``user`` has now. Until the end, this adapter gives the
+        account no other one: what is done by the name is done to this account. An
+        error when the account is not there any more. In process only."""
+        yield user.username
 
     @abstractmethod
     def list_collaborators(self, *, repo_id: str) -> list[Collaborator]:

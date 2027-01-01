@@ -2172,7 +2172,7 @@ async def migrate_from_cli(
     items are those IAM's policies name (the CLI loads no module)."""
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-    engine = create_async_engine(database_url)
+    engine = create_async_engine(database_url, hide_parameters=True)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     previous = runtime.configure(lambda: services.iam)
     try:

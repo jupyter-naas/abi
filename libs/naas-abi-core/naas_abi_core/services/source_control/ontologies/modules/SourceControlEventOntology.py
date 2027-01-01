@@ -119,7 +119,7 @@ class ProposalMergeBlocked(_SourceControlEvent):
 
 class RepoChange(_SourceControlEvent):
     """A repository was ensured, created or deleted, a collaborator added to it or
-    removed from it, or one of its branches protected; ``operation`` names which.
+    removed from it, taken from its owner, or one of its branches protected; ``operation`` names which.
     A change made because the person's right changed names ``person`` and
     ``reason``."""
 
@@ -140,10 +140,10 @@ class RepoChange(_SourceControlEvent):
     )
     _object_properties: ClassVar[set[str]] = set()
 
-    operation: Annotated[str, Field(description="ensure_repo, create_repo, delete_repo, add_collaborator, remove_collaborator or set_branch_protection.")] | None = None
+    operation: Annotated[str, Field(description="ensure_repo, create_repo, delete_repo, add_collaborator, remove_collaborator, take_repository or set_branch_protection.")] | None = None
     repo_id: Annotated[str, Field(description="Repository id (owner/name).")] | None = None
     branch: Annotated[str, Field(description="Protected branch (set_branch_protection).")] | None = None
-    collaborator: Annotated[str, Field(description="Forge username added or removed (add_collaborator, remove_collaborator).")] | None = None
+    collaborator: Annotated[str, Field(description="Forge username added or removed (add_collaborator, remove_collaborator), or that was the owner (take_repository).")] | None = None
     permission: Annotated[str, Field(description="Permission granted (add_collaborator).")] | None = None
     required_approvals: Annotated[int, Field(description="Approvals required (set_branch_protection).")] | None = None
     person: Annotated[str, Field(description="Principal whose access changed, when its right did.")] | None = None
