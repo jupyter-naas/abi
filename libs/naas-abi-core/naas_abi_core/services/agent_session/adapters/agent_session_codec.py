@@ -20,6 +20,7 @@ from naas_abi_core.services.agent_session.access_requests.AccessRequestPorts imp
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     AgentInfo,
     AgentSettings,
+    AgentsStop,
     AgentValue,
     Answer,
     EventKind,
@@ -65,6 +66,28 @@ FRAME_EVENTS = 200
 
 
 # -- sessions ---------------------------------------------------------------------------
+
+
+def agents_stop_to_pb(stop: AgentsStop) -> pb.AgentsStop:
+    message = pb.AgentsStop(
+        stopped=stop.stopped, reason=stop.reason, ended=stop.ended, version=stop.version
+    )
+    if stop.by is not None:
+        message.by = stop.by
+    if stop.at is not None:
+        message.at.FromDatetime(stop.at)
+    return message
+
+
+def pb_to_agents_stop(message: pb.AgentsStop) -> AgentsStop:
+    return AgentsStop(
+        stopped=message.stopped,
+        by=_optional(message, "by"),
+        at=message.at.ToDatetime(tzinfo=UTC) if message.HasField("at") else None,
+        reason=message.reason,
+        ended=message.ended,
+        version=message.version,
+    )
 
 
 def session_to_pb(session: Session) -> pb.AgentSession:

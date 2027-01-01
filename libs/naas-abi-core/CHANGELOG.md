@@ -1,5 +1,25 @@
 # CHANGELOG
 
+## Next release: a stop of all agents, and limits asked again at each act
+
+- **agent_session**: A platform administrator stops all agents
+  (`stop_all_agents`, `allow_agents_again`, `agents_stop`; IAM actions
+  `StopAllAgents` and `GetAgentsStop`). Live turns and terminals end, no agent
+  starts (`AGENTS_STOPPED`, 503), also after a restart, until a person allows
+  agents again. Audit events `AllAgentsStopped` and `AllAgentsAllowedAgain`.
+- **agent_session**: A workspace administrator lists the live sessions of their
+  workspace (`list_live`, without titles) and ends one (`cancel`, `stop`,
+  `close`; IAM action `EndSessions`). They do not read it or write in it.
+- **agent_session**: Each 30 seconds (`standing_check_seconds`) the live agents
+  of a suspended person, of a person who lost the right, or of a withdrawn offer
+  end. A read of IAM that fails ends nothing.
+  A session of a service account is asked for as that account. A usage wait keeps
+  the groups of its owner's sign-in (`UsageWait.groups`), so a right that comes
+  from one of them counts at its end.
+- **work**: The `work` feature, the right and the stop of all agents are asked
+  again right before a start from the queue, a schedule's fire and a merge. A
+  read that fails keeps the act waiting.
+
 ## Next release: terminal takeover of an agent session
 
 - **agent_session**: The owner takes a session over in the agent's own TUI

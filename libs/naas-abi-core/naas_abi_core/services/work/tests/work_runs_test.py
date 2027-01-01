@@ -475,10 +475,12 @@ def test_the_work_account_reads_no_session_outside_a_project(world: World, proje
             world.agent.events(own.id)
         with pytest.raises((SessionNotFoundError, PermissionDeniedError)):
             world.agent.cancel(own.id)
-    # Nor does a platform admin cancel another person's session.
+    # A platform admin ends another person's session, and writes nothing in it.
     root = world.h.user("root")
     world.h.attach("builtin.platform_admin", root.id)
-    with world.h.as_(root), pytest.raises(PermissionDeniedError):
+    with world.h.as_(root):
+        with pytest.raises(PermissionDeniedError):
+            world.agent.prompt(own.id, "text")
         world.agent.cancel(own.id)
 
 

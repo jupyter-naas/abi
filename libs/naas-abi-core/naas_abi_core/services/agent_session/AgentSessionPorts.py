@@ -99,6 +99,10 @@ ENGINE_SHUTDOWN = "engine shutdown"
 TAKEN_OVER_STOP = "taken over"
 MACHINE_LOST = "machine offline"
 ASKED_STOP = "stopped"  # ``AgentSessions.stop``
+# Past the end of every usage wait: a read of all of them.
+EVERY_WAIT_DAYS = 3650
+ALL_STOPPED = "all agents stopped"  # ``AgentSessions.stop_all_agents``
+NOT_ALLOWED_NOW = "not allowed any more"  # the periodic check said no
 # The detail of the ``status`` event of an agent that did not come up, after its
 # ``error`` event (not a clean stop).
 START_FAILED = "start failed"
@@ -381,11 +385,15 @@ class UsageWait:
     the owner's order with room, and sends ``continue_turn`` (the short prompt
     that continues the turn the limit stopped) or the user's own prompt of
     turn ``resend_turn`` (a prompt that never reached the agent); neither:
-    no prompt. Never a value."""
+    no prompt. Never a value. ``groups``: the ids of IAM's groups that the
+    owner's sign-in carried in the call whose agent met the limit. At ``until``
+    nobody is signed in, and the owner's right may come from one of them. None:
+    not known (a wait stored before they were kept)."""
 
     until: datetime
     continue_turn: bool = False
     resend_turn: str | None = None
+    groups: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -497,6 +505,25 @@ class Session:
 
     def but(self, **changes: Any) -> Session:
         return replace(self, **changes)
+
+    def seen_by_an_administrator(self) -> Session:
+        """What one who may end the session, and not read it, sees of it: whose
+        it is, where, on which profile, its state and its times, and the number
+        of its task (never the task's stage nor its agent)."""
+        task = self.started_for
+        return Session(
+            id=self.id,
+            owner=self.owner,
+            workspace_id=self.workspace_id,
+            profile_id=self.profile_id,
+            state=self.state,
+            created_at=self.created_at,
+            updated_at=self.updated_at,
+            last_activity_at=self.last_activity_at,
+            container=self.container,
+            machine_id=self.machine_id,
+            started_for=StartedFor(task.task_id) if task is not None else None,
+        )
 
     @property
     def open_request_ids(self) -> tuple[str, ...]:
@@ -819,6 +846,16 @@ class FeatureNotOfferedError(AgentSessionError):
         )
 
 
+AGENTS_STOPPED = (
+    "All agents are stopped by a platform administrator: no agent starts until a "
+    "platform administrator allows them again"
+)
+AGENTS_STOP_NOT_READ = (
+    "Whether all agents are stopped could not be read: no agent starts now, try "
+    "again later"
+)
+
+
 class ServiceNotRunningError(AgentSessionError):
     """This engine does not serve sessions now: its runner is not started, or no
     offer check is registered (yet). Nothing was done, and nobody said no: the
@@ -828,12 +865,49 @@ class ServiceNotRunningError(AgentSessionError):
     status = 503
 
 
+class AgentsStoppedError(ServiceNotRunningError):
+    """A platform administrator stopped all agents: no agent starts, and no turn,
+    until a platform administrator allows them again."""
+
+    code = "AGENTS_STOPPED"
+
+    def __init__(self, message: str = "") -> None:
+        super().__init__(message or AGENTS_STOPPED)
+
+
+class AgentsStopNotReadError(ServiceNotRunningError):
+    """Whether all agents are stopped could not be read. As ``UNAVAILABLE``,
+    nobody said no; nothing starts until it is read."""
+
+    code = "AGENTS_STOP_NOT_READ"
+
+    def __init__(self, message: str = "") -> None:
+        super().__init__(message or AGENTS_STOP_NOT_READ)
+
+
 class OfferNotReadError(ServiceNotRunningError):
     """The offer of this one workspace, or whether the caller may use the feature
     there, could not be read. As ``UNAVAILABLE``, nobody said no; a call in
     another workspace may work now."""
 
     code = "OFFER_NOT_READ"
+
+
+class PersonNotAllowedError(AgentSessionError):
+    """The session's person may not use it any more (suspended, or without the
+    right): the periodic check ends its agent. ``barred``: suspended or gone, so
+    no group of a sign-in could give them the right."""
+
+    code = "PERSON_NOT_ALLOWED"
+    status = 403
+
+    def __init__(self, message: str = "", barred: bool = False) -> None:
+        self.barred = barred
+        super().__init__(
+            message
+            or "The person of this session may not use agent sessions here any "
+            "more, so its agent was stopped"
+        )
 
 
 class NoGitIdentityError(AgentSessionError):
@@ -943,7 +1017,10 @@ ERRORS_BY_CODE: dict[str, type[AgentSessionError]] = {
         CapacityError,
         ProfileNotFoundError,
         ServiceNotRunningError,
+        AgentsStoppedError,
+        AgentsStopNotReadError,
         OfferNotReadError,
+        PersonNotAllowedError,
         NoGitIdentityError,
         GitIdentityNotReadError,
         InvalidContentError,
@@ -1174,6 +1251,32 @@ class AgentSessions(ABC):
     def answer(self, session_id: str, request_id: str, answer: Answer) -> None: ...
 
     @abstractmethod
+    def stop_all_agents(self, reason: str = "") -> AgentsStop:
+        """Stop each live agent of the platform, and let no agent and no turn
+        start until ``allow_agents_again`` (``StopAllAgents``, a platform
+        administrator's). It is stored before it returns, so a restart of the
+        engine starts nothing. Again while stopped: what runs still is
+        stopped once more."""
+
+    @abstractmethod
+    def allow_agents_again(self, reason: str = "") -> AgentsStop:
+        """End the stop of all agents (``StopAllAgents``; a person only). No
+        stopped session starts by itself: a prompt or a resume does it."""
+
+    @abstractmethod
+    def agents_stop(self) -> AgentsStop:
+        """Whether all agents are stopped, by whom, when and why
+        (``GetAgentsStop``)."""
+
+    @abstractmethod
+    def list_live(self, *, workspace_id: str) -> builtins.list[Session]:
+        """The sessions of every person in the workspace that have a live
+        agent, or that start again by themselves (a usage limit), for a
+        workspace administrator who may end them (``EndSessions``): who, which
+        profile, the state and the times. Never a title, a content or an
+        agent's detail (``Session.seen_by_an_administrator``)."""
+
+    @abstractmethod
     def cancel(self, session_id: str) -> bool: ...
 
     @abstractmethod
@@ -1359,8 +1462,25 @@ class AgentSessions(ABC):
 # ---------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class AgentsStop:
+    """The stop of all agents of the platform, as stored. While ``stopped``, no
+    agent starts and no turn starts, also after a restart of the engine; only a
+    person who may ``StopAllAgents`` ends it (``allow_agents_again``).
+
+    ``by``, ``at`` and ``reason`` are those of the last change (None: it was
+    never used). ``ended``: how many live agents that stop ended."""
+
+    stopped: bool = False
+    by: str | None = None  # principal id
+    at: datetime | None = None
+    reason: str = ""
+    ended: int = 0
+    version: int = 0  # the store's compare-and-set version (0: not stored)
+
+
 class SessionStore(ABC):
-    """Sessions and their events.
+    """Sessions and their events, and the stop of all agents.
 
     * ``create_session`` is create-only; ``put_session`` replaces the session at
       ``session.version`` (compare-and-set) and returns it at its new version.
@@ -1404,6 +1524,16 @@ class SessionStore(ABC):
         """Every session whose usage wait ends at ``until`` or before (the
         runner's wait check). A session leaves the list when its wait is
         cleared (it continues, closes or fails)."""
+
+    @abstractmethod
+    def get_agents_stop(self) -> AgentsStop:
+        """The stop of all agents as stored now (never a cached one); the
+        default when it was never used. Raises when it can't be read."""
+
+    @abstractmethod
+    def put_agents_stop(self, stop: AgentsStop) -> AgentsStop:
+        """Write it at ``stop.version`` (compare-and-set, 0: the first one), and
+        give it at its new version; else ``StoreConflict``."""
 
     @abstractmethod
     def append_event(self, event: SessionEvent) -> None: ...

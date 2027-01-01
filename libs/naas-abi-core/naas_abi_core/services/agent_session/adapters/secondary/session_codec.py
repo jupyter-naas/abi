@@ -174,6 +174,7 @@ def _wait_to_data(wait: UsageWait | None) -> dict[str, Any] | None:
         "until": _utc(wait.until),
         "continue_turn": wait.continue_turn,
         "resend_turn": wait.resend_turn,
+        "groups": None if wait.groups is None else list(wait.groups),
     }
 
 
@@ -184,6 +185,7 @@ def _wait_from_data(data: Any) -> UsageWait | None:
         until=_utc(data["until"]),
         continue_turn=bool(data.get("continue_turn")),
         resend_turn=data.get("resend_turn"),
+        groups=None if data.get("groups") is None else tuple(data["groups"]),
     )
 
 

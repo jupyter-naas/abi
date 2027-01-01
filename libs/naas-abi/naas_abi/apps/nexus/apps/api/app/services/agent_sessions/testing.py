@@ -46,6 +46,9 @@ from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.adapters.primary i
     agent_sessions__primary_adapter__FastAPI_sandbox_policy as sandbox_policy_routes,
 )
 from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.adapters.primary import (
+    agent_sessions__primary_adapter__FastAPI_stop as stop_routes,
+)
+from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.adapters.primary import (
     agent_sessions__primary_adapter__terminal as terminal_routes,
 )
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.primary.coding_environment__primary_adapter__guard import (  # noqa: E501
@@ -399,6 +402,7 @@ def build_app(
     app = FastAPI()
     app.include_router(profile_routes.router, prefix="/api/agent-sessions")
     app.include_router(sandbox_policy_routes.router, prefix="/api/agent-sessions")
+    app.include_router(stop_routes.router, prefix="/api/agent-sessions")
     app.include_router(routes.router, prefix="/api/agent-sessions")
     app.include_router(terminal_routes.router, prefix="/api/agent-sessions")
     terminal_sign_in = sign_in or CookieNameSignIn(nexus)

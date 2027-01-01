@@ -27,6 +27,7 @@ import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
+from naas_abi_core.engine.call_context import Principal
 from naas_abi_core.services.agent_session.iam_catalog import (
     LOGIN_SELF_ACTIONS as AGENT_SESSION_LOGIN_SELF_ACTIONS,
 )
@@ -116,6 +117,24 @@ def builtin_account_id(name: str) -> str:
     engine, so two engines that boot at once make one account."""
     digest = hashlib.sha256(f"builtin-service-account:{name}".encode()).digest()
     return "sa_" + base64.b32encode(digest).decode().lower()[:26]
+
+
+_SERVICE_ACCOUNT_PREFIXES = ("sa_", "module/")
+
+
+def owner_principal(
+    principal_id: str,
+    service_accounts: frozenset[str] = frozenset(SERVICE_ACCOUNTS),
+) -> Principal:
+    """The principal that a stored owner id names, as a call of theirs would carry
+    it. IAM finds no account under an id that is asked for as a user's."""
+    if principal_id.startswith("sa_"):
+        return Principal(id=principal_id, kind="service_account")
+    if principal_id in service_accounts or principal_id.startswith(
+        _SERVICE_ACCOUNT_PREFIXES
+    ):
+        return Principal(id=principal_id, kind="service_account", name=principal_id)
+    return Principal(id=principal_id, kind="user")
 
 
 _ATTACHMENT_TYPE = ("iam", "attachment")

@@ -238,7 +238,7 @@ def test_catalog_names_follow_the_engine_s_rule():
     assert catalog_service("9lives") == "m_9lives"
 
 
-def test_a_default_grant_never_lists_every_users_agent_sessions():
+def test_a_default_grant_never_administers_agent_sessions():
     from naas_abi_sdk.module import ModuleDependencies
 
     statements = _by_sid(
@@ -248,6 +248,10 @@ def test_a_default_grant_never_lists_every_users_agent_sessions():
     assert statements["NoAgentSessionAdmin"] == {
         "sid": "NoAgentSessionAdmin",
         "effect": "Deny",
-        "actions": ["agent_session:ListAllSessions"],
+        "actions": [
+            "agent_session:ListAllSessions",
+            "agent_session:StopAllAgents",
+            "agent_session:EndSessions",
+        ],
         "resources": ["abi:agent_session:*", "abi:*/agent_session:*"],
     }

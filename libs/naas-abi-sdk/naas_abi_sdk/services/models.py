@@ -419,6 +419,16 @@ class AgentSession:
 
 
 @dataclass
+class AgentsStop:
+    stopped: bool = False
+    by: str | None = None
+    at: datetime | None = None
+    reason: str = ""
+    ended: int = 0
+    version: int = 0
+
+
+@dataclass
 class AgentSessionEvent:
     session_id: str = ""
     seq: int = 0
@@ -1216,6 +1226,7 @@ DTO_TYPES = {
     "abi.agent_session.v1.AgentValue": AgentValue,
     "abi.agent_session.v1.TerminalLease": TerminalLease,
     "abi.agent_session.v1.AgentSession": AgentSession,
+    "abi.agent_session.v1.AgentsStop": AgentsStop,
     "abi.agent_session.v1.AgentSessionEvent": AgentSessionEvent,
     "abi.agent_session.v1.ProfileSpec": ProfileSpec,
     "abi.agent_session.v1.AgentProfile": AgentProfile,

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -14,6 +15,7 @@ from naas_abi_core.services.agent_session.adapters.secondary.SessionStoreInMemor
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
     LIVE_STATES,
     AgentInfo,
+    AgentsStop,
     EventKind,
     McpKeyRef,
     Profile,
@@ -259,7 +261,9 @@ class GenericSessionStoreTest:
         later = T0 + timedelta(hours=2)
         waiting = store.create_session(
             a_session("s1", state=SessionState.STOPPED).but(
-                usage_wait=UsageWait(until=later, continue_turn=True)
+                usage_wait=UsageWait(
+                    until=later, continue_turn=True, groups=("grp_1", "grp_2")
+                )
             )
         )
         store.create_session(
@@ -269,7 +273,7 @@ class GenericSessionStoreTest:
         )
         store.create_session(a_session("s3", state=SessionState.STOPPED))
         assert store.get_session("s1").usage_wait == UsageWait(
-            until=later, continue_turn=True
+            until=later, continue_turn=True, groups=("grp_1", "grp_2")
         )
         assert store.get_session("s3").usage_wait is None
         assert list(store.sessions_waiting(T0)) == []
@@ -304,6 +308,20 @@ class GenericSessionStoreTest:
             store.append_event(an_event("s1", seq))
         assert store.event_exists("s1", 3) and not store.event_exists("s1", 4)
         assert store.newest_seq(session) == 3
+
+    def test_the_stop_of_all_agents_round_trips_at_its_version(
+        self, store: SessionStore
+    ):
+        assert store.get_agents_stop() == AgentsStop()  # never used: agents may run
+        stop = AgentsStop(True, by="usr_1", at=T0, reason="A leaked key", ended=2)
+        stored = store.put_agents_stop(stop)
+        assert stored == replace(stop, version=1) == store.get_agents_stop()
+        with pytest.raises(StoreConflict):
+            store.put_agents_stop(AgentsStop(False))  # at the version before
+        assert store.get_agents_stop() == stored
+        again = store.put_agents_stop(replace(stored, stopped=False, ended=0))
+        assert (again.stopped, again.version) == (False, 2)
+        assert store.get_agents_stop() == again
 
 
 class TestSessionStoreInMemory(GenericSessionStoreTest):

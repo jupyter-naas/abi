@@ -28,7 +28,7 @@ from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStor
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.iam.IAMService import IAMService
 from naas_abi_core.services.iam.roles import WORK_ACCOUNT
-from naas_abi_core.services.iam.tests.iam_harness import NEXUS, IAMHarness, statement
+from naas_abi_core.services.iam.tests.iam_harness import IAMHarness, statement
 from naas_abi_core.services.source_control.iam_catalog import CATALOG as SC_CATALOG
 from naas_abi_core.services.source_control.SourceControlPorts import (
     AccessDeniedError,
@@ -77,6 +77,10 @@ from naas_abi_core.services.work.runs.domain.models import (
 )
 from naas_abi_core.services.work.runs.domain.providers import AgentPreset
 from naas_abi_core.services.work.tests.caps import cap_statements
+from naas_abi_core.services.work.tests.landing_world import (
+    FEATURES,
+    uses_the_features,
+)
 from naas_abi_core.services.work.WorkPorts import (
     NewProject,
     NewTask,
@@ -186,7 +190,7 @@ def branch(task_id: int) -> str:
 def world(work_store, object_storage) -> Iterator[World]:
     iam = IAMService(IAMStoreMemory())
     iam.bootstrap()
-    iam._register_catalog(NEXUS)
+    iam._register_catalog(FEATURES)
     iam._register_catalog(CATALOG)
     iam._register_catalog(SC_CATALOG)
     h = IAMHarness(iam)
@@ -223,6 +227,7 @@ def world(work_store, object_storage) -> Iterator[World]:
             IEngine.Services(iam=iam, source_control=forge.source_control)
         )
         forge.source_control.set_services(IEngine.Services(iam=iam, work=work))
+        host.bind_clearance(work.clearance())  # as `WorkService._build_host` does
         host.start()
         wait_for(lambda: host.serving)
         return host, work
@@ -232,8 +237,10 @@ def world(work_store, object_storage) -> Iterator[World]:
     for role in ("viewer", "member", "admin"):
         people[role] = h.user(role)
         h.attach(f"builtin.{role}", people[role].id, workspace)
+        uses_the_features(h, people[role].id, workspace)
     people["quinn"] = h.user("quinn")  # a second admin
     h.attach("builtin.admin", people["quinn"].id, workspace)
+    uses_the_features(h, people["quinn"].id, workspace)
     host, work = serve()
     world = World(h, work, host, forge, work_store, people, workspace, reads, serve)
     try:

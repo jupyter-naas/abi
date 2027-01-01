@@ -10,6 +10,10 @@
 //   abi.svc.agent_session.v1.close
 //   abi.svc.agent_session.v1.list
 //   abi.svc.agent_session.v1.list_all
+//   abi.svc.agent_session.v1.list_live
+//   abi.svc.agent_session.v1.stop_all_agents
+//   abi.svc.agent_session.v1.allow_agents_again
+//   abi.svc.agent_session.v1.agents_stop
 //   abi.svc.agent_session.v1.get
 //   abi.svc.agent_session.v1.events
 //   abi.svc.agent_session.v1.create_enrol_code
@@ -381,6 +385,59 @@ message ListAllResponse {
   abi.common.v1.CallError error = 1;
   repeated AgentSession items = 2;
   optional string cursor = 3;
+}
+
+// The live sessions of every person in a workspace, for an administrator who may
+// end them: no title, no content, no detail of an agent.
+message ListLiveRequest {
+  abi.common.v1.CallContext context = 1;
+  string workspace_id = 2;
+}
+
+message ListLiveResponse {
+  abi.common.v1.CallError error = 1;
+  repeated AgentSession items = 2;
+}
+
+// The stop of all agents of the platform.
+message AgentsStop {
+  bool stopped = 1;
+  // Who changed it last, when and why; none: it was never used.
+  optional string by = 2;
+  optional google.protobuf.Timestamp at = 3;
+  string reason = 4;
+  // How many live agents that stop ended.
+  int32 ended = 5;
+  int64 version = 6;
+}
+
+message StopAllAgentsRequest {
+  abi.common.v1.CallContext context = 1;
+  string reason = 2;
+}
+
+message StopAllAgentsResponse {
+  abi.common.v1.CallError error = 1;
+  AgentsStop stop = 2;
+}
+
+message AllowAgentsAgainRequest {
+  abi.common.v1.CallContext context = 1;
+  string reason = 2;
+}
+
+message AllowAgentsAgainResponse {
+  abi.common.v1.CallError error = 1;
+  AgentsStop stop = 2;
+}
+
+message AgentsStopRequest {
+  abi.common.v1.CallContext context = 1;
+}
+
+message AgentsStopResponse {
+  abi.common.v1.CallError error = 1;
+  AgentsStop stop = 2;
 }
 
 message GetRequest {

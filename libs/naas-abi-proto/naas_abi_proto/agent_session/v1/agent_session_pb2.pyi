@@ -382,6 +382,84 @@ class ListAllResponse(_message.Message):
     cursor: str
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., items: _Optional[_Iterable[_Union[AgentSession, _Mapping]]] = ..., cursor: _Optional[str] = ...) -> None: ...
 
+class ListLiveRequest(_message.Message):
+    __slots__ = ("context", "workspace_id")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    workspace_id: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ...) -> None: ...
+
+class ListLiveResponse(_message.Message):
+    __slots__ = ("error", "items")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    ITEMS_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    items: _containers.RepeatedCompositeFieldContainer[AgentSession]
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., items: _Optional[_Iterable[_Union[AgentSession, _Mapping]]] = ...) -> None: ...
+
+class AgentsStop(_message.Message):
+    __slots__ = ("stopped", "by", "at", "reason", "ended", "version")
+    STOPPED_FIELD_NUMBER: _ClassVar[int]
+    BY_FIELD_NUMBER: _ClassVar[int]
+    AT_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    ENDED_FIELD_NUMBER: _ClassVar[int]
+    VERSION_FIELD_NUMBER: _ClassVar[int]
+    stopped: bool
+    by: str
+    at: _timestamp_pb2.Timestamp
+    reason: str
+    ended: int
+    version: int
+    def __init__(self, stopped: bool = ..., by: _Optional[str] = ..., at: _Optional[_Union[datetime.datetime, _timestamp_pb2.Timestamp, _Mapping]] = ..., reason: _Optional[str] = ..., ended: _Optional[int] = ..., version: _Optional[int] = ...) -> None: ...
+
+class StopAllAgentsRequest(_message.Message):
+    __slots__ = ("context", "reason")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    reason: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., reason: _Optional[str] = ...) -> None: ...
+
+class StopAllAgentsResponse(_message.Message):
+    __slots__ = ("error", "stop")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    STOP_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    stop: AgentsStop
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., stop: _Optional[_Union[AgentsStop, _Mapping]] = ...) -> None: ...
+
+class AllowAgentsAgainRequest(_message.Message):
+    __slots__ = ("context", "reason")
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    reason: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., reason: _Optional[str] = ...) -> None: ...
+
+class AllowAgentsAgainResponse(_message.Message):
+    __slots__ = ("error", "stop")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    STOP_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    stop: AgentsStop
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., stop: _Optional[_Union[AgentsStop, _Mapping]] = ...) -> None: ...
+
+class AgentsStopRequest(_message.Message):
+    __slots__ = ("context",)
+    CONTEXT_FIELD_NUMBER: _ClassVar[int]
+    context: _common_pb2.CallContext
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ...) -> None: ...
+
+class AgentsStopResponse(_message.Message):
+    __slots__ = ("error", "stop")
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    STOP_FIELD_NUMBER: _ClassVar[int]
+    error: _common_pb2.CallError
+    stop: AgentsStop
+    def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., stop: _Optional[_Union[AgentsStop, _Mapping]] = ...) -> None: ...
+
 class GetRequest(_message.Message):
     __slots__ = ("context", "session_id")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]

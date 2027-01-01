@@ -74,6 +74,9 @@ vi.mock('@/hooks/use-workspace-resources', async (importOriginal) => ({
   reloadWorkspaceResources: async () => undefined,
 }));
 
+// The live agents atop the page read their own API (live-agents.test.ts).
+vi.mock('@/components/agent-session/live-agents', () => ({ LiveAgents: () => null }));
+
 import AgentsPage from './page';
 import { pickColumnFilter as filterColumn } from '@/lib/testing/column-filter';
 import { moduleItemsFake } from '@/lib/testing/module-items-fake';

@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## Next release: the stop of all agents
+
+- **agent_session**: `StopAllAgentsRequest`/`Response`,
+  `AllowAgentsAgainRequest`/`Response`, `AgentsStopRequest`/`Response`,
+  `ListLiveRequest`/`Response` and `AgentsStop`. New messages only: no field number
+  changes, and `contract_major` stays 1.
+
 ## Next release: a task read without its page
 
 - **work**: `GetTaskRequest.card_only` (field 3): the task alone, for a caller that

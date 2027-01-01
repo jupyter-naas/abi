@@ -9,11 +9,14 @@ storage.
 - ``events``: one document per event, id ``<session id>#<seq, 20 digits>``,
   create-only. An event ``n > 1`` is written only when event ``n - 1`` is
   stored, so a session's events are numbered 1..n without a gap.
+- ``switches``: one document, ``agents_stop``: the stop of all agents, written
+  with ``if_version``.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
@@ -25,6 +28,7 @@ from naas_abi_core.services.agent_session.adapters.secondary.session_codec impor
     session_to_data,
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    AgentsStop,
     Session,
     SessionEvent,
     SessionPage,
@@ -48,6 +52,8 @@ from naas_abi_core.services.iam.enforcement import own_storage
 NAMESPACE = "naas_abi_core.services.agent_session"
 SESSIONS = "sessions"
 EVENTS = "events"
+SWITCHES = "switches"
+AGENTS_STOP = "agents_stop"
 
 
 class SessionStoreDocumentAdapter(SessionStore):
@@ -101,8 +107,46 @@ class SessionStoreDocumentAdapter(SessionStore):
                     ),
                 )
             )
+            documents.ensure_collection(CollectionSpec(name=SWITCHES, fields=()))
             self._ensured = True
         return documents
+
+    # -- the stop of all agents ---------------------------------------------------
+
+    def get_agents_stop(self) -> AgentsStop:
+        try:
+            document = self._store().get(SWITCHES, AGENTS_STOP)
+        except DocumentNotFound:
+            return AgentsStop()
+        data: dict[str, Any] = document.data
+        at = data.get("at")
+        return AgentsStop(
+            # Only a stored ``false`` allows agents: what is not one stops them.
+            stopped=data.get("stopped") is not False,
+            by=data.get("by"),
+            at=datetime.fromisoformat(at) if at else None,
+            reason=data.get("reason") or "",
+            ended=int(data.get("ended") or 0),
+            version=document.version,
+        )
+
+    def put_agents_stop(self, stop: AgentsStop) -> AgentsStop:
+        try:
+            stored = self._store().put(
+                SWITCHES,
+                AGENTS_STOP,
+                {
+                    "stopped": stop.stopped,
+                    "by": stop.by,
+                    "at": stop.at.isoformat() if stop.at else None,
+                    "reason": stop.reason,
+                    "ended": stop.ended,
+                },
+                if_version=stop.version,
+            )
+        except VersionConflict as exc:
+            raise StoreConflict("The stop of all agents is at another version") from exc
+        return replace(stop, version=stored.version)
 
     # -- sessions -----------------------------------------------------------------
 

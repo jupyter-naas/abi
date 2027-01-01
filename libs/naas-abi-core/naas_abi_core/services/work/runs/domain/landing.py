@@ -53,6 +53,7 @@ from naas_abi_core.services.work.runs.domain.moves import lower_first
 from naas_abi_core.services.work.runs.domain.providers import AgentPreset
 from naas_abi_core.services.work.runs.ports import (
     Acting,
+    Clearance,
     LandingRepository,
     Lands,
     ProjectSource,
@@ -66,6 +67,8 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 # `_started`'s person by default: the caller's (`Acting.who`).
 _CALLER = object()
+# Seconds between two questions whether a merge that is held may take place.
+HELD_EVERY = 30.0
 
 # How long the head of a task's branch may take to be read before its landing is approved without it.
 HEAD_SECONDS = 20.0
@@ -105,7 +108,9 @@ class LandingService:
 
     A task on a project with pull requests lands through the pull request opened at QA (`PullLanding`): the forge merges
     it, pinned to the head that was read, then its branch goes. While checks run the landing waits, recorded on it
-    ("Waiting for checks on PR #N"), and leaving the column ends the wait; a restart resumes it. A new-branch task lands
+    ("Waiting for checks on PR #N"), and leaving the column ends the wait; a restart resumes it. Right before each merge
+    it is asked whether its person may still land and whether all agents are stopped (`Clearance`): a landing that may
+    not fails with the reason, and one that is held, or whose answer can't be read, waits and asks again. A new-branch task lands
     on its new branch (made on the forge when it isn't there), its pull request left open for others.
 
     A task whose landing is off enters that column without landing: its checkout and branch stay, for you to take what
@@ -130,11 +135,17 @@ class LandingService:
         poll: float = 1.0,
         pull_landing: "PullLanding | None" = None,
         acting: Acting | None = None,
+        clearance: Clearance | None = None,
+        held_every: float = HELD_EVERY,
     ) -> None:
         """The task's agents leave its stages first: landing waits `stop_wait` seconds at most for the ones in its
         sandbox to stop. Without `pull_landing`, every task lands through `Lands.land`. `acting`: whom each landing
         acts for, kept on it, so that one waiting for checks goes on for that person after a restart; without it, it
-        goes on as the adoption's caller."""
+        goes on as the adoption's caller. `clearance`: whether its person may still land, asked right before the merge
+        of a landing with no pull request of its own (`PullLanding` asks for the others), and every `held_every`
+        seconds while the answer holds it."""
+        self._clearance = clearance
+        self._held_every = held_every
         self._tasks = tasks
         self._projects = projects
         self._lander = lander
@@ -512,6 +523,7 @@ class LandingService:
         if (
             landing.status is LandingStatus.LANDING
             and landing.waiting is not None
+            and landing.pull_number is not None
             and self._pull_landing is not None
         ):
             # Waiting for checks on its pull request: it goes on, for the person it acts for.
@@ -938,6 +950,10 @@ class LandingService:
             pin=pin,
             approved=approved,
         )
+        cleared = await self._cleared_to_merge(landing)
+        if cleared is None:
+            return  # refused, or it left the column while it was held
+        landing = cleared
         try:
             result = await self._lander.land(spec)
         except HeadNotReviewed as moved:
@@ -1026,6 +1042,28 @@ class LandingService:
         ):  # nothing to land says it all, its branch note included
             await self._note_local_base(landing.task_id, result.note)
         await self._landed_and_told(landing.task_id)
+
+    async def _cleared_to_merge(self, landing: TaskLanding) -> TaskLanding | None:
+        """Right before the merge: the landing as it goes on, once its person may still land. None: it ended (refused,
+        or the task left while the answer held it). It asks again while the answer holds it, and says why on the
+        landing. Such a wait names no pull request, so a restart ends it for a Retry (`_adopt`)."""
+        if self._clearance is None:
+            return landing
+        wait = _Wait(self, landing)
+        while True:
+            answer = await self._clearance.merge(landing.task_id)
+            if answer.refused is not None:
+                await self._end(
+                    wait.landing, LandingStatus.FAILED, error=answer.refused
+                )
+                return None
+            if answer.held is None:
+                return wait.landing
+            if not await wait.waiting(None, None, answer.held):
+                return None
+            await asyncio.sleep(self._held_every)
+            if not await wait.resume():
+                return None
 
     async def _cloned(self, task: TaskInfo) -> bool:
         """Whether a build of the task, or of a subtask of it, cloned a repository: its work may be on a branch there. A
@@ -1576,14 +1614,14 @@ ARCHIVED_WAITING = "It was archived while it waited for the checks of its pull r
 
 
 class _Wait:
-    """A landing waiting for the checks of its pull request. While it waits git is not at work, so leaving the column
+    """A landing waiting for the checks of its pull request, or for its merge to be allowed. While it waits git is not at work, so leaving the column
     that lands ends it; `landing` is the record as last saved."""
 
     def __init__(self, service: LandingService, landing: TaskLanding) -> None:
         self._service = service
         self.landing = landing
 
-    async def waiting(self, number: int, url: str | None, text: str) -> bool:
+    async def waiting(self, number: int | None, url: str | None, text: str) -> bool:
         service, task_id = self._service, self.landing.task_id
         async with service._lock(task_id):
             if not await service._still(self.landing):

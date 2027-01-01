@@ -33,6 +33,12 @@ refusal at the open, an unreadable frame or event, and a gap
 (`FollowUnreadable`) are raised at once, after the readable events before
 them. A module must know the event kinds of its engine: update modules first. Close it with `aclosing` when you stop early. Core's `services/agent_session/AGENTS.md`, "NATS", has the contract.
 
+For an administrator: `list_live(workspace_id=)` and `stop(session_id)` (a
+workspace's: the live sessions of its people, without their titles, and the end of
+one), and `stop_all_agents(reason)`, `allow_agents_again(reason)` and
+`agents_stop()` (the platform's; an `AgentsStop`). Core's
+`services/agent_session/AGENTS.md`, "The stop of all agents", has the contract.
+
 A terminal takeover (the owner only): `take_over(session_id, cancel_turn=)`,
 `give_back(session_id)`, and `attach_terminal(session_id, cols=, rows=)`, a
 `TerminalTab` (use it in `async with`). `receive()` gives the TUI's output

@@ -36,14 +36,16 @@ as:AgentSessionAnswered a owl:Class ;
 as:AgentSessionCancelled a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
     abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/Cancel> ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/EndSessions> ;
     rdfs:label "Agent Session Cancelled"@en ;
-    rdfs:comment "A person cancelled the running turn of an agent session."@en .
+    rdfs:comment "A person cancelled the running turn of an agent session: its owner, or an administrator of its workspace."@en .
 
 as:AgentSessionClosed a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
     abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/CloseSession> ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/EndSessions> ;
     rdfs:label "Agent Session Closed"@en ;
-    rdfs:comment "A person closed an agent session."@en .
+    rdfs:comment "A person closed an agent session: its owner, or an administrator of its workspace."@en .
 
 as:AgentSessionStartedDirectly a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;
@@ -190,6 +192,18 @@ as:AllSessionsListed a owl:Class ;
     abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/ListAllSessions> ;
     rdfs:label "All Sessions Listed"@en ;
     rdfs:comment "A platform administrator listed every user's agent sessions."@en .
+
+as:AllAgentsStopped a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/StopAllAgents> ;
+    rdfs:label "All Agents Stopped"@en ;
+    rdfs:comment "A platform administrator stopped all agents: every live agent ended, and none starts until they are allowed again."@en .
+
+as:AllAgentsAllowedAgain a owl:Class ;
+    rdfs:subClassOf abi:LogProcess ;
+    abi:realizesAction <http://ontology.naas.ai/abi/action/agent_session/StopAllAgents> ;
+    rdfs:label "All Agents Allowed Again"@en ;
+    rdfs:comment "A platform administrator allowed the agents again after a stop of all agents."@en .
 
 as:AllMachinesListed a owl:Class ;
     rdfs:subClassOf abi:LogProcess ;

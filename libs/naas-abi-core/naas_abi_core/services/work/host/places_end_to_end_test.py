@@ -35,6 +35,7 @@ from naas_abi_core.services.iam import agent_accounts
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.iam.tests.iam_harness import statement
 from naas_abi_core.services.work.host.agent_accounts import AgentAccounts
+from naas_abi_core.services.work.host.clearance import NO_FEATURE_TO_START
 from naas_abi_core.services.work.runs.adapters.secondary.agent_session_runs import (
     MAY_NOT_START,
     MAY_NOT_START_IT,
@@ -1011,21 +1012,23 @@ def test_a_wait_whose_limits_can_not_be_read_starts_nothing(engine, work_store, 
 
 
 @pytest.mark.parametrize(
-    ("lost", "why"),
+    ("lost", "of", "why"),
     [
-        ("nexus:UseFeature", FEATURE_NOT_USABLE),
-        ("agent_session:StartSession", NO_RIGHT),
+        ("nexus:UseFeature", "abi:*/nexus:feature/agent_session", FEATURE_NOT_USABLE),
+        ("nexus:UseFeature", "*", NO_FEATURE_TO_START),
+        ("agent_session:StartSession", "*", NO_RIGHT),
     ],
 )
 def test_a_person_who_may_no_longer_start_agents_gets_no_start_after_a_wait(
-    engine, lost, why
+    engine, lost, of, why
 ):
     with engine(1) as world:
         asked, ahead = in_the_engine(world, "full")
         world.move(asked, "scoping")
         waits(world, asked, "scoping", ahead=0)
 
-        world.h.grant(world.people["ada"].id, statement("Deny", [lost], ["*"]))
+        world.host.run_settled()  # no try is in progress: the next one asks after the change
+        world.h.grant(world.people["ada"].id, statement("Deny", [lost], [of]))
         its_turn(world, ahead)
 
         run = failed(world, asked, "scoping")

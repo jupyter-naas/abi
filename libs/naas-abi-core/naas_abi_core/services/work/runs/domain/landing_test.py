@@ -30,8 +30,10 @@ from naas_abi_core.services.work.runs.domain.landing import (
     nothing_landed,
 )
 from naas_abi_core.services.work.runs.domain.models import (
+    CLEAR,
     NO_REPOSITORY,
     Caller,
+    Cleared,
     DiscardResult,
     DiscardSpec,
     ForgeInfo,
@@ -266,6 +268,7 @@ async def setup(
     target=None,
     lands=True,
     acting=None,
+    clearance=None,
 ):
     lander = lander or Lander()
     repository = InMemoryRunRepository()
@@ -276,7 +279,7 @@ async def setup(
     landings = InMemoryLandingRepository()
     service = LandingService(
         tasks, projects or Projects(), lander, repository, landings, clock=lambda: T0, stop_wait=stop_wait, poll=0.001,
-        acting=acting,
+        acting=acting, clearance=clearance, held_every=0.001,
     )  # fmt: skip
     heard = SimpleNamespace(starts=[], failures=[], landed=[])
     service.on_start(heard.starts.append)
@@ -3116,3 +3119,100 @@ async def test_the_head_of_a_task_is_read_on_the_branch_of_its_build():
     w = await setup(never, projects=NamesAForge())
     Heads(w)
     assert await w.service.head_now(12) is None
+
+
+# A landing with no pull request asks whether its person may still land, right before the merge (`Clearance`)
+
+
+class Answers:
+    """`Clearance`: the answers of a merge, in order; the last one stays."""
+
+    def __init__(self, *answers: Cleared):
+        self.answers = list(answers)
+        self.asked: list[int] = []
+
+    async def merge(self, task_id):
+        self.asked.append(task_id)
+        return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+
+
+STOPPED = Cleared(held="All agents are stopped.")
+NOT_READ = Cleared(held="It could not be read.", unread=True)
+
+
+async def held(w, why):
+    """Until the landing waits for `why`, and asked again since."""
+    async with asyncio.timeout(5):
+        while (found := await w.landings.get(12)) is None or found.waiting != why:
+            await asyncio.sleep(0.001)
+        asked = len(w.service._clearance.asked)
+        while len(w.service._clearance.asked) < asked + 2:
+            await asyncio.sleep(0.001)
+    return found
+
+
+@pytest.mark.parametrize("answer", [STOPPED, NOT_READ])
+async def test_a_merge_that_may_not_go_on_now_waits_and_then_lands(answer):
+    clearance = Answers(answer)
+    w = await setup(clearance=clearance)
+    w.service.task_moved(12, "done", "security")
+
+    waits = await held(w, answer.held)
+
+    assert waits.status is LandingStatus.LANDING and waits.pull_number is None
+    assert w.lander.lands == [] and w.heard.failures == []
+    clearance.answers = [CLEAR]
+    await w.service.settled()
+    landed = await w.landings.get(12)
+    assert (landed.status, landed.waiting) == (LandingStatus.LANDED, None)
+    assert len(w.lander.lands) == 1
+
+
+async def test_a_merge_its_person_may_not_make_any_more_fails_with_the_reason():
+    w = await setup(clearance=Answers(Cleared(refused="You may not land it.")))
+
+    failed = await entered_done(w)
+
+    assert (failed.status, failed.error) == (
+        LandingStatus.FAILED,
+        "You may not land it.",
+    )
+    assert w.lander.lands == [] and w.heard.landed == []
+
+
+async def test_a_held_merge_ends_when_its_task_leaves_the_column():
+    w = await setup(clearance=Answers(STOPPED))
+    w.service.task_moved(12, "done", "security")
+    await held(w, STOPPED.held)
+
+    w.tasks.stage = "qa"
+    w.service.task_moved(12, "qa", "done")
+    async with asyncio.timeout(5):
+        await w.service.settled()
+
+    assert w.lander.lands == []
+    ended = await w.landings.get(12)
+    assert ended is None or ended.status is not LandingStatus.LANDING
+
+
+async def test_a_held_merge_with_no_pull_request_is_for_a_retry_after_a_restart():
+    w = await setup(clearance=Answers(CLEAR))
+    await put(
+        w,
+        TaskLanding(
+            12,
+            10,
+            LandingStatus.LANDING,
+            "work/12-fix-login",
+            T0,
+            "main",
+            waiting=STOPPED.held,
+        ),
+    )
+
+    await w.service.adopt()
+    await w.service.settled()
+
+    failed = await w.landings.get(12)
+    assert failed.status is LandingStatus.FAILED and "Retry" in failed.error
+    assert w.lander.lands == []

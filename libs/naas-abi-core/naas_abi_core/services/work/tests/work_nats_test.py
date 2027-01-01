@@ -40,6 +40,10 @@ from naas_abi_core.services.work.adapters.secondary.WorkSecondaryAdapterNATSClie
 from naas_abi_core.services.work.board.domain.files import MAX_FILE_SIZE
 from naas_abi_core.services.work.host.host import WorkHost
 from naas_abi_core.services.work.tests.caps import cap_statements
+from naas_abi_core.services.work.tests.landing_world import (
+    FEATURES,
+    uses_the_features,
+)
 from naas_abi_core.services.work.tests.nats_support import Served
 from naas_abi_core.services.work.tests.work_contract import (  # noqa: F401 - a fixture
     served,
@@ -526,13 +530,14 @@ class World:
 @pytest.fixture
 def world(nats_url, work_store, object_storage) -> Iterator[World]:
     iam = contract_iam()
-    iam._register_catalog(NEXUS)
+    iam._register_catalog(FEATURES)
     h = IAMHarness(iam)
     workspace = h.register(WS)
     people = {}
     for role in ("viewer", "member", "admin"):
         people[role] = h.user(role)
         h.attach(f"builtin.{role}", people[role].id, workspace)
+        uses_the_features(h, people[role].id, workspace)
     people["stranger"] = h.user("stranger")
     h.attach("builtin.admin", people["stranger"].id, h.register("ws-2"))
     # One host: a short lease is lost on a loaded machine, and nothing here takes it over

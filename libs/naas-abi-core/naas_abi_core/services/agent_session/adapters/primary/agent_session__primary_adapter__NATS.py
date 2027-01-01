@@ -99,6 +99,7 @@ from naas_abi_core.services.agent_session.adapters.agent_session_codec import (
     FRAME_BYTES,
     FRAME_EVENTS,
     access_request_to_pb,
+    agents_stop_to_pb,
     content_to_pb,
     effective_to_pb,
     event_to_pb,
@@ -463,6 +464,22 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
             "close": (pb.CloseRequest, pb.CloseResponse, self._close),
             "list": (pb.ListRequest, pb.ListResponse, self._list),
             "list_all": (pb.ListAllRequest, pb.ListAllResponse, self._list_all),
+            "list_live": (pb.ListLiveRequest, pb.ListLiveResponse, self._list_live),
+            "stop_all_agents": (
+                pb.StopAllAgentsRequest,
+                pb.StopAllAgentsResponse,
+                self._stop_all_agents,
+            ),
+            "allow_agents_again": (
+                pb.AllowAgentsAgainRequest,
+                pb.AllowAgentsAgainResponse,
+                self._allow_agents_again,
+            ),
+            "agents_stop": (
+                pb.AgentsStopRequest,
+                pb.AgentsStopResponse,
+                self._agents_stop,
+            ),
             "get": (pb.GetRequest, pb.GetResponse, self._get),
             "events": (pb.EventsRequest, pb.EventsResponse, self._events),
             "create_enrol_code": (
@@ -812,6 +829,27 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
         page = self._sessions.list_all(**self._filter(req.filter))
         return pb.ListAllResponse(
             items=[session_to_pb(s) for s in page.items], cursor=page.cursor
+        )
+
+    def _list_live(self, req: pb.ListLiveRequest) -> pb.ListLiveResponse:
+        live = self._sessions.list_live(workspace_id=req.workspace_id)
+        return pb.ListLiveResponse(items=[session_to_pb(s) for s in live])
+
+    def _stop_all_agents(
+        self, req: pb.StopAllAgentsRequest
+    ) -> pb.StopAllAgentsResponse:
+        stop = self._sessions.stop_all_agents(req.reason)
+        return pb.StopAllAgentsResponse(stop=agents_stop_to_pb(stop))
+
+    def _allow_agents_again(
+        self, req: pb.AllowAgentsAgainRequest
+    ) -> pb.AllowAgentsAgainResponse:
+        stop = self._sessions.allow_agents_again(req.reason)
+        return pb.AllowAgentsAgainResponse(stop=agents_stop_to_pb(stop))
+
+    def _agents_stop(self, req: pb.AgentsStopRequest) -> pb.AgentsStopResponse:
+        return pb.AgentsStopResponse(
+            stop=agents_stop_to_pb(self._sessions.agents_stop())
         )
 
     def _get(self, req: pb.GetRequest) -> pb.GetResponse:

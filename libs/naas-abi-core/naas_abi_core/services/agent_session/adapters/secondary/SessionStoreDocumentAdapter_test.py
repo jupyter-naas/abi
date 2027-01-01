@@ -18,6 +18,7 @@ from naas_abi_core.services.agent_session.adapters.secondary.SessionStoreDocumen
     EVENTS,
     NAMESPACE,
     SESSIONS,
+    SWITCHES,
     SessionStoreDocumentAdapter,
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import StoreConflict
@@ -80,7 +81,7 @@ def test_the_store_lives_in_its_namespace_with_its_indexes(root):
     store.create_session(a_session("s1"))
     store.append_event(an_event("s1", 1))
     documents = root.for_namespace(NAMESPACE)
-    assert set(documents.collections()) == {SESSIONS, EVENTS}
+    assert set(documents.collections()) == {SESSIONS, EVENTS, SWITCHES}
     assert documents.exists(EVENTS, "s1#00000000000000000001")
     assert documents.get(SESSIONS, "s1").data["_schema"] == 2
     assert documents.get(EVENTS, "s1#00000000000000000001").data["_schema"] == 1
