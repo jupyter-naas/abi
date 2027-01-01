@@ -4,7 +4,7 @@ import type { PageId, SessionPayload } from '@/lib/types';
 import { normalizePageId } from '@/lib/types';
 import { MIN_SESSION_SECRET_LENGTH, configuredSecret } from '@/lib/auth/templateSecrets';
 
-export const SESSION_COOKIE = 'asgard_session';
+export const SESSION_COOKIE = 'financial_cockpit_session';
 const SESSION_MAX_AGE = 60 * 60 * 24 * 7; // 7 days
 const MAGIC_LINK_MAX_AGE = 60 * 15; // 15 minutes
 
