@@ -27,7 +27,7 @@ import { askingSteps, blocksOf } from '@/lib/agent-sessions/steps';
 import type { ContentBlock } from '@/lib/agent-sessions/types';
 import { CutNote } from './cut-note';
 import { FileChip } from './file-chip';
-import { Fold } from './fold';
+import { Fold } from '@/components/ui/fold';
 import { FromTerminal } from './from-terminal';
 import { AgentRequestCard, AnsweredRequest, useRequestWords, type SendAccessAnswer, type SendAnswer } from './request-cards';
 import { PlanFold, StepsFold, ThoughtFold } from './tool-steps';

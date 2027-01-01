@@ -25,6 +25,7 @@ describe('the Theme page', () => {
     expect(themeSections().find((s) => s.id === 'fields')?.entries.map((e) => e.module)).toEqual([
       'input',
       'checkbox',
+      'switch',
       'field',
     ]);
   });

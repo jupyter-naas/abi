@@ -10696,6 +10696,10 @@
             "label": "Case à cocher",
             "use": "Un choix oui/non dans un formulaire ou une ligne de tableau ; indéterminée dans un en-tête « tout sélectionner »."
           },
+          "switch": {
+            "label": "Interrupteur",
+            "use": "Activé ou désactivé, aussitôt, sans Enregistrer. Son nom dit ce qu’il active. Indisponible, il reste dans l’ordre du clavier et dit pourquoi."
+          },
           "field": {
             "label": "Champ",
             "use": "Libellé, contrôle, aide ou erreur. Remplace SettingsField, .org-settings-field, .account-profile-field."
@@ -10799,6 +10803,10 @@
           "side-sheet": {
             "label": "Volet latéral",
             "use": "Un détail à côté de la page : il prend sa propre largeur et ne couvre rien ; sur un téléphone, il prend l’écran. Ce n’est pas une fenêtre modale : la page reste utilisable."
+          },
+          "fold": {
+            "label": "Ligne dépliable",
+            "use": "Une ligne qui s’ouvre : ce qui s’est passé, ou ce qui est réglé, en une phrase ; le reste au clic. Fermée, elle dit encore sa valeur."
           }
         },
         "demo": {
@@ -10958,6 +10966,14 @@
           "sheet": {
             "page": "La page reste utilisable.",
             "title": "Un détail à côté de la page"
+          },
+          "fold": {
+            "summary": "Branche : le travail est intégré à la branche par défaut du projet.",
+            "detail": "Les champs de la branche."
+          },
+          "switch": {
+            "label": "Résumé hebdomadaire",
+            "reason": "Seul un administrateur le modifie."
           }
         }
       },
