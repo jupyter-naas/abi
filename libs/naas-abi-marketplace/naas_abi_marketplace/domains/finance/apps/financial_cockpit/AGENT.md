@@ -457,7 +457,8 @@ generalize it into `components/dashboard/viz/` rather than clone it again.
 
 ## Guardrails
 
-- Work **only** inside this module (`finance/apps/financial_cockpit`) — never `asgard-group/src`.
+- Work **only** inside this module (`finance/apps/financial_cockpit`) — never in the
+  repository of a project that uses it.
 - One dev server at a time.
 - Don't invent an upstream data source; fabricate consistent demo data instead.
 - Signed figures shown against a benchmark or target should be oriented so
