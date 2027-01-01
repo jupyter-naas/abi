@@ -117,21 +117,6 @@ def tool_scope_refused(tool: object) -> tuple[str, str, str] | None:
     return scope
 
 
-# Coding-workspace bridge: base URL + bearer secret of the exec sidecar running
-# inside the caller's Coder coding workspace. Set at the request boundary (the
-# OpenAI shim, from the per-workspace token claims) and read by the workspace
-# filesystem/terminal tools so a server-side agent acts on the right user's
-# workspace. NOTE: distinct from ``agent_container`` (the container of the
-# call, e.g. a Nexus workspace) — this targets the Coder container
-# ``coder-<user>-<ws>``. Code, Documents and Sheets bind it; a Slides deck has
-# no Coder runtime (#2209).
-coder_workspace_base: ContextVar[str | None] = ContextVar(
-    "coder_workspace_base", default=None
-)
-coder_workspace_secret: ContextVar[str | None] = ContextVar(
-    "coder_workspace_secret", default=None
-)
-
 # Open Slides deck in the Nexus UI (pane). Set at the chat stream boundary from
 # client context so Abi tools default to this slug and never ask "which deck?".
 slides_active_slug: ContextVar[str | None] = ContextVar(
@@ -144,8 +129,8 @@ slides_active_mode: ContextVar[str | None] = ContextVar(
     "slides_active_mode", default=None
 )
 
-# Open Code repo context in the Nexus UI. Set at the chat stream boundary so Abi
-# tools default to this repo/branch sandbox (Slides-parity for Code).
+# Open Code repo context in the Nexus UI. Set at the chat stream boundary so the Code
+# tools default to this repository and branch.
 coding_active_repo: ContextVar[str | None] = ContextVar(
     "coding_active_repo", default=None
 )

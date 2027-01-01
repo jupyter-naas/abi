@@ -361,6 +361,7 @@
     rdfs:subClassOf abi:ActionType ;
     rdfs:label "nexus:EnsureProjectRuntime"@en ;
     skos:definition "A run of the IAM action nexus:EnsureProjectRuntime, a write action on project."@en ;
+    rdfs:comment "Deprecated: authorizes nothing (an office project has no runtime)."@en ;
     abi:iamAction "nexus:EnsureProjectRuntime" ;
     abi:actionLevel "write" .
 

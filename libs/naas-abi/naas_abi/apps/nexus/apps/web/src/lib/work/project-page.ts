@@ -22,6 +22,10 @@ export interface ProjectForm {
   /** Empty: the repository's default branch. */
   branch: string;
   pullRequests: boolean;
+  /** Markdown, as written: spaces and blank lines around it stay. */
+  instructions: string;
+  /** One command or more, each on its line. */
+  setup: string;
 }
 
 export type ProjectEdits = Partial<ProjectForm>;
@@ -36,6 +40,11 @@ export function sameRepository(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase();
 }
 
+/** A text as a text area holds it: one sign for each end of line. */
+function lines(text: string): string {
+  return text.replace(/\r\n?/g, '\n');
+}
+
 export function storedForm(project: Project): ProjectForm {
   return {
     name: project.name,
@@ -43,6 +52,8 @@ export function storedForm(project: Project): ProjectForm {
     repository: project.repository ?? '',
     branch: plainBranch(project.default_branch),
     pullRequests: project.pull_requests,
+    instructions: lines(project.instructions),
+    setup: lines(project.setup),
   };
 }
 
@@ -69,11 +80,37 @@ export function projectChanges(project: Project, edits: ProjectEdits): ProjectCh
   if (!sameRepository(form.repository, stored.repository)) changes.repository = form.repository;
   if (form.branch.trim() !== stored.branch) changes.default_branch = form.branch.trim();
   if (form.pullRequests !== stored.pullRequests) changes.pull_requests = form.pullRequests;
+  if (form.instructions !== stored.instructions) changes.instructions = form.instructions;
+  if (form.setup.trim() !== stored.setup.trim()) changes.setup = form.setup.trim();
   return changes;
 }
 
-export type ProjectField = 'name' | 'workflow_id' | 'repository' | 'default_branch' | 'pull_requests';
-const FIELDS: readonly ProjectField[] = ['name', 'workflow_id', 'repository', 'default_branch', 'pull_requests'];
+/** The most characters of each text, as the service has them (`projects/domain/catalog.py`). */
+export const TEXT_LIMITS = { instructions: 20_000, setup: 4_000 } as const;
+export type ProjectText = keyof typeof TEXT_LIMITS;
+
+/** The characters of a text as the service counts them: an emoji of two UTF-16 units is one. */
+export function characters(text: string): number {
+  let count = 0;
+  for (const _ of text) count += 1;
+  return count;
+}
+
+/** The texts to send that are past their limit: the service refuses them. */
+export function tooLong(changes: ProjectChanges): ProjectText[] {
+  return (Object.keys(TEXT_LIMITS) as ProjectText[]).filter((text) => characters(changes[text] ?? '') > TEXT_LIMITS[text]);
+}
+
+export type ProjectField = 'name' | 'workflow_id' | 'repository' | 'default_branch' | 'pull_requests' | ProjectText;
+const FIELDS: readonly ProjectField[] = [
+  'name',
+  'workflow_id',
+  'repository',
+  'default_branch',
+  'pull_requests',
+  'instructions',
+  'setup',
+];
 
 /**
  * Where the words of a refused save (a 422) go: the field it names; else the only field that was

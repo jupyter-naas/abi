@@ -123,7 +123,6 @@ describe('a desktop-only feature on a phone (#2100)', () => {
     state.mobile = true;
     for (const [path, label] of [
       ['/workspace/core-team/ontology', 'Ontology'],
-      ['/workspace/core-team/code/workspaces', 'Code'],
       ['/workspace/core-team/verticals', 'Verticals'],
     ]) {
       state.path = path;

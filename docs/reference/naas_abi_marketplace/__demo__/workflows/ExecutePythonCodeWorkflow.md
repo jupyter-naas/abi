@@ -3,7 +3,7 @@
 ## What it is
 - A development reference: a `Workflow` that executes provided Python code by writing it to a temporary directory of its own and running it in a separate interpreter via `subprocess.run`.
 - Not a sandbox: the child runs on the host, as its user, with its filesystem and network. It gets none of the parent's environment (only `PATH`, `LANG`, `LC_ALL`, `TZ`, and `HOME` set to its directory), that directory as its working directory, and isolated mode (`-I`).
-- No module agent carries it: served agents run code in the caller's coding workspace.
+- No module agent carries it: code runs in the sandbox of an agent session.
 - Supports an execution timeout.
 
 ## Public API

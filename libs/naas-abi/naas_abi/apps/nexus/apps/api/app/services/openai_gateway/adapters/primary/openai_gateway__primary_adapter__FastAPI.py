@@ -1,12 +1,11 @@
 """OpenAI-compatible shim over abi agents.
 
 Exposes a minimal OpenAI Chat Completions surface (`/v1/chat/completions`,
-`/v1/models`) that maps onto abi's in-process agent invocation. This lets the
-Continue VS Code extension (or any OpenAI-compatible client) inside a coding
-workspace talk to abi agents: the OpenAI ``model`` field is the abi agent name.
+`/v1/models`) that maps onto abi's in-process agent invocation. This lets any
+OpenAI-compatible client (the Continue extension of VS Code, for example) talk to
+abi agents: the OpenAI ``model`` field is the abi agent name.
 
-Auth is the normal Nexus bearer token (the workspace is provisioned with a
-per-user token). Every abi agent is a module scope: a caller lists and runs
+Auth is the normal Nexus bearer token. Every abi agent is a module scope: a caller lists and runs
 only the agents it may use (``module:UseAgent``) in a workspace whose chat it
 holds, the one it names (``?workspace_id=``) or else any of its own, and the
 agent reaches only the sub-agents the caller may use there. The agent-invocation and agent-listing are kept as module-level
@@ -67,8 +66,6 @@ from naas_abi.apps.nexus.apps.api.app.services.openai_gateway import conversatio
 from naas_abi_core.services.agent.context import (
     agent_usable_module_scopes,
     agent_workspace_enabled_class_names,
-    coder_workspace_base,
-    coder_workspace_secret,
 )
 from naas_abi_core.services.iam.module_scopes import AGENT
 from pydantic import BaseModel
@@ -141,9 +138,8 @@ def _user_context_preamble(current_user: User, messages: list[ChatMessage]) -> s
 
     Only the profile half of what Nexus injects can be answered here. The
     skills catalog is scoped to a workspace and an OpenAI chat-completions
-    request names none: the credential minted for a coding workspace names its
-    user and its sidecar, and nothing in it identifies a Nexus workspace. The note that ships alongside the catalog would be worse than
-    absent, because it points at the Skills agent and Settings > Skills, a
+    request names none. The note that ships alongside the catalog would be worse
+    than absent, because it points at the Skills agent and Settings > Skills, a
     Nexus UI that an editor client does not have.
 
     The profile is a different matter. ``get_current_user_required`` has
@@ -163,8 +159,6 @@ async def _stream_agent_text(
     model: str,
     messages: list[ChatMessage],
     thread_id: str,
-    ws_base: str | None = None,
-    ws_secret: str | None = None,
     user_context_preamble: str | None = None,
     allowed: frozenset[str] | None = None,
     processes: frozenset[tuple[str, str, str]] | None = None,
@@ -181,12 +175,8 @@ async def _stream_agent_text(
         stream_with_abi_inprocess,
     )
 
-    # Bind the caller's coding workspace so workspace filesystem/terminal tools
-    # act on the right container. Set here (the generator's task context) so it
-    # propagates into the agent run (asyncio tasks + to_thread inherit context).
-    if ws_base:
-        coder_workspace_base.set(ws_base)
-        coder_workspace_secret.set(ws_secret)
+    # Set here (the generator's task context), so it propagates into the agent run
+    # (asyncio tasks and to_thread inherit the context).
     if allowed is not None:
         agent_workspace_enabled_class_names.set(allowed)
     if processes is not None:
@@ -462,47 +452,6 @@ def _thread_id(user_id: str, chat_id: str) -> str:
     return f"openai-{chat_id}-{owner}"
 
 
-async def _sidecar_of(user_id: str, sidecar_base: str) -> tuple[str | None, str | None]:
-    """The exec sidecar Nexus bound to ``user_id``'s workspace at ``sidecar_base``
-    when it provisioned it: ``(base, secret)``, or nothing for an unknown one."""
-    from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
-    from naas_abi.apps.nexus.apps.api.app.models import CodingEnvironmentModel
-    from sqlalchemy import select
-
-    async with AsyncSessionLocal() as db:
-        row = (
-            (
-                await db.execute(
-                    select(CodingEnvironmentModel).where(
-                        CodingEnvironmentModel.user_id == user_id,
-                        CodingEnvironmentModel.sidecar_base == sidecar_base,
-                    )
-                )
-            )
-            .scalars()
-            .first()
-        )
-    if row is None or not row.sidecar_base or not row.sidecar_secret:
-        return None, None
-    return str(row.sidecar_base), str(row.sidecar_secret)
-
-
-async def _workspace_target(request: Request) -> tuple[str | None, str | None]:
-    """Resolve the caller's coding-workspace sidecar (base URL + secret).
-
-    The coding environment's own credential names its workspace: its key is
-    bound to the sidecar (``resource``) when Nexus provisions it, and IAM signs
-    that into the token, so the base is server-derived, never client-supplied;
-    the secret is the one Nexus stored for that sidecar. Any other credential
-    (a session, an API key) names no workspace."""
-    from naas_abi.apps.nexus.apps.api.app.services.auth.credentials import CODING
-
-    credential = getattr(request.state, "nexus_credential", None)
-    if credential is None or credential.kind != CODING or not credential.resource:
-        return None, None
-    return await _sidecar_of(credential.user_id, credential.resource)
-
-
 @router.get(
     "/models",
     dependencies=[declares("UseFeature"), declares("module:UseAgent")],
@@ -606,13 +555,10 @@ async def chat_completions(
 
         # The turn runs on the models of the workspace it is decided in.
         models = await models_in_workspace(where)
-        ws_base, ws_secret = await _workspace_target(request)
         deltas = _stream_agent_text(
             body.model,
             body.messages,
             thread_id,
-            ws_base,
-            ws_secret,
             preamble,
             allowed=allowed,
             processes=processes,

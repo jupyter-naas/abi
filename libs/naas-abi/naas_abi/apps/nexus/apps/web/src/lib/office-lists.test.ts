@@ -79,10 +79,9 @@ describe('the Office gallery lists', () => {
     expect(reads('slides/projects')).toHaveLength(2);
   });
 
-  it('keep the items when an open item starts its sidecar, and another kind is untouched', async () => {
+  it('keep the items when another kind changes', async () => {
     await readOfficeProjects('slides', 'ws-1');
     await readOfficeProjects('sheets', 'ws-1');
-    await authFetch(`${FAKE_API}/api/slides/projects/q4/runtime?workspace_id=ws-1`, { method: 'POST' });
     await authFetch(`${FAKE_API}/api/documents/projects?workspace_id=ws-1`, { method: 'POST', body: '{}' });
     expect(peekOfficeProjects('slides', 'ws-1')).not.toBeNull();
     expect(peekOfficeProjects('sheets', 'ws-1')).not.toBeNull();

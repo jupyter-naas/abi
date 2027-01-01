@@ -1251,6 +1251,13 @@ class ForgejoAdapter(ISourceControlAdapter):
     ) -> FileContent:
         query = f"?ref={quote(ref, safe='')}" if ref else ""
         result = self._request("GET", self._contents(repo_id, path, query))
+        if isinstance(result, list):
+            raise ValidationError(f"{path} is a directory in {repo_id}", status=422)
+        if result.get("type") == "submodule":  # else it reads as an empty file
+            raise ValidationError(
+                f"{path} is a submodule: its files are in another repository",
+                status=422,
+            )
         raw = result.get("content") or ""
         text: str | None = None
         is_binary = False
@@ -2688,10 +2695,12 @@ class ForgejoAdapter(ISourceControlAdapter):
     @staticmethod
     def _source_branch(pull: dict) -> str:
         """The branch the pull request came from. Once that branch is deleted, ``ref`` is
-        ``refs/pull/<n>/head``: only ``label`` still has the name."""
+        ``refs/pull/<n>/head``: only ``label`` still has the name. Not for a fork that
+        is gone (its ``repo_id`` is -1): that name is no branch of this repository."""
         head = pull.get("head") or {}
         ref = str(head.get("ref") or "")
-        if ref.startswith("refs/pull/"):
+        own = head.get("repo_id") == (pull.get("base") or {}).get("repo_id")
+        if ref.startswith("refs/pull/") and own:
             return str(head.get("label") or "") or ref
         return ref
 

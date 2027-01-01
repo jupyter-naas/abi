@@ -4,8 +4,7 @@ The engine revokes each git token of its own that nothing uses
 (``source_control/forge_access.py``). Its own sandboxes name theirs; Nexus names here:
 
 * the token in the clone of a coding environment, in use while the environment exists.
-  Its name is saved before the environment is made (``reserved``): a clone never holds a
-  token that the engine calls unused;
+  Nexus makes no such environment any more: the rows are those of older versions;
 * the token that a person took from the Code page for their own computer, in use for
   ``PERSONAL_TOKEN_DAYS``.
 
@@ -39,102 +38,22 @@ from naas_abi_core.services.coding_environment.CodingEnvironmentService import (
 from naas_abi_core.services.source_control.SourceControlPorts import (
     GIT_TOKEN_PREFIX,
     GitToken,
-    SourceControlError,
 )
-from naas_abi_core.services.source_control.SourceControlService import SourceControlService
 from sqlalchemy import and_, delete, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 # How long a token that a person took for their own computer works.
 PERSONAL_TOKEN_DAYS = 30
-# How long the token of an environment is in use when nothing says that the environment
-# was made: its row could not be saved after it, or the process ended meanwhile.
-RESERVED_DAYS = 30
+# How long the token of an environment stays in use when the deletion of the environment
+# does not finish.
+ENDING_DAYS = 30
 
 _T = TypeVar("_T")
 
 
 def _now() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
-
-
-class TokenNotRecorded(SourceControlError):
-    """Nexus cannot save the name of a new git token, so nothing may use it."""
-
-
-async def reserve(
-    db: AsyncSession, sc: SourceControlService | None, token_name: str | None, *, user_id: str
-) -> None:
-    """Save the name of the token before something clones with it. When that fails, the
-    token is revoked and ``TokenNotRecorded`` is raised: the caller starts nothing."""
-    if not token_name or not token_name.startswith(GIT_TOKEN_PREFIX):
-        return
-    now = _now()
-    try:
-        db.add(
-            CodingGitTokenModel(
-                name=token_name,
-                user_id=user_id,
-                created_at=now,
-                expires_at=now + timedelta(days=RESERVED_DAYS),
-            )
-        )
-        await db.commit()
-    except Exception as exc:
-        await db.rollback()
-        await revoke_now(sc, [token_name])
-        logger.error(f"Git token {token_name} was not recorded: {type(exc).__name__}")
-        raise TokenNotRecorded(
-            "The git token of the environment could not be recorded, so nothing was "
-            "started. Try again."
-        ) from exc
-
-
-async def release(
-    db: AsyncSession, sc: SourceControlService | None, token_name: str | None
-) -> None:
-    """Nothing clones with the reserved token after all: it ends now."""
-    if not token_name:
-        return
-    await revoke_now(sc, [token_name])
-    try:
-        await db.execute(delete(CodingGitTokenModel).where(CodingGitTokenModel.name == token_name))
-        await db.commit()
-    except Exception as exc:  # noqa: BLE001 - it ends after RESERVED_DAYS at the latest
-        await db.rollback()
-        logger.warning(f"Git token {token_name} is still recorded: {type(exc).__name__}")
-
-
-@asynccontextmanager
-async def reserved(
-    db: AsyncSession, sc: SourceControlService | None, token_name: str | None, *, user_id: str
-) -> AsyncIterator[None]:
-    """Around what makes an environment with the token: saved before, ended when it fails.
-    ``remember_for_environment`` then ties it to the environment."""
-    await reserve(db, sc, token_name, user_id=user_id)
-    try:
-        yield
-    except Exception:
-        await release(db, sc, token_name)
-        raise
-
-
-async def remember_for_environment(
-    db: AsyncSession, token_name: str | None, *, user_id: str, environment_id: str
-) -> None:
-    """The clone of ``environment_id`` holds the token. The caller commits, with the
-    environment's own row. A forge that mints no token (local repositories) has none."""
-    if token_name and token_name.startswith(GIT_TOKEN_PREFIX):
-        await db.merge(
-            CodingGitTokenModel(
-                name=token_name,
-                user_id=user_id,
-                environment_id=environment_id,
-                created_at=_now(),
-                expires_at=None,
-            )
-        )
 
 
 async def remember_for_person(
@@ -158,19 +77,26 @@ async def remember_for_person(
 
 
 @asynccontextmanager
-async def ending(
-    db: AsyncSession,
-    sc: SourceControlService | None,
-    environment_id: str,
-    *,
-    gone: Callable[[], bool],
+async def ending(environment_id: str, service: CodingEnvironmentService) -> AsyncIterator[None]:
+    """Around the deletion of an environment by an administrator (the System page), on a
+    session of its own: see ``_ending``."""
+    from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
+
+    async with AsyncSessionLocal() as db:
+        async with _ending(db, environment_id, gone=lambda: is_gone(service, environment_id)):
+            yield
+
+
+@asynccontextmanager
+async def _ending(
+    db: AsyncSession, environment_id: str, *, gone: Callable[[], bool]
 ) -> AsyncIterator[None]:
-    """Around the deletion of an environment: its row, its git tokens and its agent's key
-    (unless another environment of the person has the same one) end with it. The tokens are revoked as the caller; without ``sc``, or when the caller
-    is not their owner, the engine's sweep does it, as nothing uses them now.
+    """The environment's row, its git tokens and its agent's key (unless another
+    environment of the person has the same one) end with it. An administrator cannot
+    revoke the owner's git tokens: the engine's sweep does, as nothing uses them now.
 
     No transaction is open while the backend works. So the tokens first get an end date
-    (``RESERVED_DAYS``), which a deletion that fails takes back: whatever stops in the
+    (``ENDING_DAYS``), which a deletion that fails takes back: whatever stops in the
     middle, no token stays in use for ever. A database that does not answer stops the
     deletion before it starts.
 
@@ -180,7 +106,6 @@ async def ending(
     row = await db.get(CodingEnvironmentModel, environment_id)
     agent = (str(row.user_id), row.sidecar_base) if row is not None else None
     of_it = CodingGitTokenModel.environment_id == environment_id
-    names = list((await db.scalars(select(CodingGitTokenModel.name).where(of_it))).all())
 
     async def until(end: datetime | None) -> None:
         await db.execute(update(CodingGitTokenModel).where(of_it).values(expires_at=end))
@@ -204,7 +129,6 @@ async def ending(
             delete(CodingEnvironmentModel).where(CodingEnvironmentModel.id == environment_id)
         )
         await db.commit()
-        await revoke_now(sc, names)
         if agent is not None and not shared:
             await agent_credentials.arevoke_agent_keys(*agent)
 
@@ -214,11 +138,11 @@ async def ending(
         except Exception as exc:  # noqa: BLE001 - the deletion's own error is told
             await db.rollback()
             logger.error(
-                f"The git tokens of environment {environment_id} end in {RESERVED_DAYS} "
+                f"The git tokens of environment {environment_id} end in {ENDING_DAYS} "
                 f"days, and it was not deleted: {type(exc).__name__}"
             )
 
-    await until(_now() + timedelta(days=RESERVED_DAYS))
+    await until(_now() + timedelta(days=ENDING_DAYS))
     try:
         yield
     except WorkspaceNotFoundError:
@@ -250,30 +174,6 @@ def is_gone(service: CodingEnvironmentService, environment_id: str) -> bool:
     except WorkspaceNotFoundError:
         return True
     return False
-
-
-@asynccontextmanager
-async def ending_for_anyone(
-    environment_id: str, service: CodingEnvironmentService
-) -> AsyncIterator[None]:
-    """``ending`` for an administrator, who cannot revoke the owner's git tokens:
-    nothing uses them now, so the engine's sweep does."""
-    from naas_abi.apps.nexus.apps.api.app.core.database import AsyncSessionLocal
-
-    async with AsyncSessionLocal() as db:
-        async with ending(db, None, environment_id, gone=lambda: is_gone(service, environment_id)):
-            yield
-
-
-async def revoke_now(sc: SourceControlService | None, names: Iterable[str]) -> None:
-    """Revoke tokens as their owner, who is the caller. One that cannot be revoked now is
-    the engine's sweep's, as nothing uses it."""
-    for name in names:
-        try:
-            if sc is not None:
-                await run_in_threadpool(sc.revoke_git_token, name=name)
-        except Exception as exc:  # noqa: BLE001 - the sweep takes it
-            logger.warning(f"Git token {name} not revoked yet: {type(exc).__name__}")
 
 
 async def names_in_use(db: AsyncSession) -> set[str]:

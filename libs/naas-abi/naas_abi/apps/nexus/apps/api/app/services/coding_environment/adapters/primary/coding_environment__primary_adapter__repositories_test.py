@@ -1,9 +1,9 @@
-"""The coding-environments routes, driven through the real router with a real IAM.
+"""The repository routes of Code, driven through the real router with a real IAM.
 
 Roles are IAM's (``code_iam``: ``ws-1`` with an owner, an admin, a member and a
 viewer, ``ws-2`` for the others); the kernel services are wired with the same
-IAM, so a repository or an environment is reachable only once placed in the
-workspace the caller holds a role in.
+IAM, so a repository is reachable only once placed in the workspace the caller
+holds a role in.
 """
 
 from __future__ import annotations
@@ -19,19 +19,17 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
     get_current_user_required,
 )
 from naas_abi.apps.nexus.apps.api.app.core.database import get_db
-from naas_abi.apps.nexus.apps.api.app.models import CodingEnvironmentModel
-from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.primary import (
-    coding_environment__primary_adapter__FastAPI as ce_api,
-)
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.primary import (
     coding_environment__primary_adapter__guard as guard_api,
+)
+from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.primary import (
+    coding_environment__primary_adapter__repositories as repos_api,
 )
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.testing import (
     AsUser,
     code_iam,
     kernel_services,
     place_repo,
-    principal_of,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import workspace_container
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
@@ -40,7 +38,6 @@ from naas_abi_core.services.iam.IAMService import LEGACY_NEXUS_ISSUER
 from naas_abi_core.services.iam.names import encode_segment
 from naas_abi_core.services.iam.tests.iam_harness import IAMHarness, statement
 from naas_abi_core.services.source_control.SourceControlService import repo_key
-from sqlalchemy import Delete
 
 pytestmark = pytest.mark.usefixtures("engine_iam")
 
@@ -50,61 +47,24 @@ MONOREPO = "abi/monorepo"
 
 
 class _FakeResult:
-    def __init__(self, obj: object = None, rows: list | None = None) -> None:
+    def __init__(self, obj: object = None) -> None:
         self._obj = obj
-        self._rows = rows or []
 
     def scalar_one_or_none(self) -> object:
         return self._obj
 
-    def all(self) -> list:
-        return self._rows
-
-    def scalars(self) -> SimpleNamespace:
-        return SimpleNamespace(first=lambda: self._obj)
-
 
 class _FakeSession:
-    """Minimal AsyncSession stand-in: one in-memory workspace row plus an
-    in-memory ``coding_environments`` table (the per-repo workspace bindings)."""
+    """Minimal AsyncSession stand-in: one in-memory workspace row."""
 
     def __init__(self, workspace: object) -> None:
         self._workspace = workspace
-        self._envs: list[CodingEnvironmentModel] = []
 
-    def add(self, obj: object) -> None:
-        if isinstance(obj, CodingEnvironmentModel):
-            self._envs.append(obj)
-
-    async def get(self, model: object, key: object) -> object:
-        if model is CodingEnvironmentModel:
-            return next((e for e in self._envs if e.id == key), None)
+    def add(self, _obj: object) -> None:
         return None
 
-    async def execute(self, statement: object, *args: object, **kwargs: object) -> _FakeResult:
-        # Cleanup on workspace deletion.
-        if isinstance(statement, Delete):
-            try:
-                target = statement.whereclause.right.value  # type: ignore[union-attr]
-                self._envs = [e for e in self._envs if e.id != target]
-            except Exception:
-                pass
-            return _FakeResult()
-        # The (env id -> repo) lookup selects CodingEnvironmentModel columns.
-        descs = getattr(statement, "column_descriptions", []) or []
-        entity = descs[0].get("entity") if descs else None
-        if entity is CodingEnvironmentModel and len(descs) > 1:
-            return _FakeResult(rows=[(e.id, e.repo_id) for e in self._envs])
-        if entity is CodingEnvironmentModel:
-            return _FakeResult()
-        # Everything else is a WorkspaceModel lookup.
+    async def execute(self, *_args: object, **_kwargs: object) -> _FakeResult:
         return _FakeResult(obj=self._workspace)
-
-    async def scalar(self, _query):
-        return None
-
-    async def scalars(self, _query):
-        return _FakeResult()
 
     async def commit(self) -> None:
         return None
@@ -123,18 +83,17 @@ class Client:
         place_repo(nexus, self.source_control, MONOREPO, WS)
         self._holder = {"user": "member"}
         app = FastAPI()
-        app.include_router(ce_api.router, prefix="/coding-environments")
+        app.include_router(repos_api.router, prefix="/coding-environments")
         app.add_middleware(AsUser, nexus=nexus, holder=self._holder)
         app.dependency_overrides[get_current_user_required] = lambda: User.model_construct(
             id=self._holder["user"],
             email=f"{self._holder['user']}@example.com",
             name=self._holder["user"].title(),
         )
-        app.dependency_overrides[ce_api._get_coding_environment_service] = lambda: self.environments
-        app.dependency_overrides[ce_api._get_source_control_service] = lambda: self.source_control
+        app.dependency_overrides[repos_api._get_source_control_service] = lambda: (
+            self.source_control
+        )
         app.dependency_overrides[guard_api.get_iam] = lambda: self.iam
-        # One session shared across requests so the in-memory coding_environments
-        # bindings written at provision time survive into the list request.
         session = _FakeSession(
             SimpleNamespace(id=WS, coding_default_repo_id=None, organization_id="org-1")
         )
@@ -165,19 +124,6 @@ class Client:
         adapter = self.source_control.adapter
         return adapter._repos[repo_id].get("collaborators", {})  # type: ignore[attr-defined]
 
-    def provision(self, name: str = "dev", *, workspace: str = WS, **extra) -> dict:
-        resp = self.post(
-            "",
-            json={
-                "workspace_id": workspace,
-                "name": name,
-                "template_id": "tmpl-default",
-                **extra,
-            },
-        )
-        assert resp.status_code == 200, resp.text
-        return resp.json()
-
 
 @pytest.fixture
 def client() -> Iterator[Client]:
@@ -190,71 +136,6 @@ def _query(**extra: str) -> dict[str, str]:
 
 
 # --- the routes, as a member of the workspace --------------------------------------
-
-
-def test_templates(client: Client) -> None:
-    resp = client.get("/templates", params=_query())
-    assert resp.status_code == 200, resp.text
-    assert any(t["id"] == "tmpl-default" for t in resp.json())
-
-
-def test_provision_lifecycle_and_access(client: Client) -> None:
-    env = client.provision()
-    assert env["phase"] == "running"
-    assert env["agent_ready"] is True
-    env_id = env["id"]
-
-    resp = client.post(f"/{env_id}/stop", params=_query())
-    assert resp.json()["phase"] == "stopped"
-
-    resp = client.post(f"/{env_id}/start", params=_query())
-    assert resp.json()["phase"] == "running"
-
-    resp = client.get(f"/{env_id}/access", params=_query())
-    assert resp.status_code == 200
-    assert "coder_session_token=" in resp.json()["url"]
-
-    resp = client.delete(f"/{env_id}", params=_query())
-    assert resp.status_code == 200
-
-    resp = client.get(f"/{env_id}", params=_query())
-    assert resp.status_code == 404
-
-
-def test_list_environments(client: Client) -> None:
-    # empty before anything is provisioned
-    resp = client.get("", params=_query())
-    assert resp.status_code == 200, resp.text
-    assert resp.json() == []
-    # provision two, then list returns both (scoped to the caller's identity)
-    for name in ("alpha", "beta"):
-        client.provision(name)
-    resp = client.get("", params=_query())
-    assert resp.status_code == 200, resp.text
-    assert sorted(e["name"] for e in resp.json()) == ["alpha", "beta"]
-
-
-def test_workspaces_scoped_to_repo(client: Client) -> None:
-    # A second repo to host its own workspace.
-    assert client.post("/repos", json={"workspace_id": WS, "name": "lib"}).status_code == 200
-    # One workspace per repo.
-    assert client.provision("mono-ws")["repo_id"] == MONOREPO
-    assert client.provision("lib-ws", repo_id="abi/lib")["repo_id"] == "abi/lib"
-
-    # Filtering by repo shows only that repo's workspace.
-    mono_list = client.get("", params=_query(repo_id=MONOREPO)).json()
-    assert [e["name"] for e in mono_list] == ["mono-ws"]
-    lib_list = client.get("", params=_query(repo_id="abi/lib")).json()
-    assert [e["name"] for e in lib_list] == ["lib-ws"]
-
-    # No filter -> both (back-compat).
-    both = client.get("", params=_query()).json()
-    assert sorted(e["name"] for e in both) == ["lib-ws", "mono-ws"]
-
-
-def test_provisioning_an_existing_name_adopts_the_callers_environment(client: Client) -> None:
-    first = client.provision("dup")
-    assert client.provision("dup")["id"] == first["id"]
 
 
 def test_list_branches(client: Client) -> None:
@@ -284,13 +165,6 @@ def test_branch_crud(client: Client) -> None:
     assert "feature/x" not in names()
 
 
-def test_get_logs(client: Client) -> None:
-    env = client.provision("lg")
-    resp = client.get(f"/{env['id']}/logs", params=_query())
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["lines"]
-
-
 def test_get_repo(client: Client) -> None:
     resp = client.get("/repo", params=_query())
     assert resp.status_code == 200, resp.text
@@ -317,74 +191,6 @@ def test_create_repo_is_empty_with_clone_url(client: Client) -> None:
     # empty repo -> no branches yet (the push-setup signal for the UI)
     branches = client.get("/branches", params=_query(repo_id="abi/fresh")).json()
     assert branches == []
-
-
-def _recorded_params(client: Client) -> list[dict]:
-    seen: list[dict] = []
-    real = client.environments.provision
-
-    def recording(**kwargs):
-        seen.append(dict(kwargs.get("params") or {}))
-        return real(**kwargs)
-
-    client.environments.provision = recording  # type: ignore[method-assign]
-    return seen
-
-
-@pytest.mark.parametrize(
-    "params",
-    [
-        {"docker_network": "abi_default"},
-        {"repo_url": "file:///srv/abi"},
-        {"abi_api_base": "http://elsewhere:9879"},
-        {"sidecar_secret": "chosen"},
-        {"dev_port": "0"},
-        {"dev_port": "70000"},
-        {"dev_port": "3000; id"},
-    ],
-)
-def test_provisioning_keeps_template_parameters_to_the_server(
-    client: Client, params: dict[str, str]
-) -> None:
-    seen = _recorded_params(client)
-    resp = client.post(
-        "",
-        json={"workspace_id": WS, "name": "dev", "template_id": "tmpl-default", "params": params},
-    )
-    assert resp.status_code == 422, resp.text
-    assert seen == []
-
-
-def test_provisioning_keeps_the_network_and_repository_of_the_server(
-    client: Client, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from naas_abi.apps.nexus.apps.api.app.core.config import settings
-
-    monkeypatch.setattr(settings, "coding_workspace_docker_network", "acme_coding")
-    seen = _recorded_params(client)
-    client.provision(params={"dev_port": "5173"})
-
-    (params,) = seen
-    assert params["dev_port"] == "5173"
-    assert params["docker_network"] == "acme_coding"
-    assert params["repo_url"].endswith(f"/{MONOREPO}.git")
-    assert params["abi_api_base"] == settings.coding_agent_api_base
-
-
-def test_the_agent_holds_a_key_of_the_user_bound_to_its_sidecar_never_a_session(
-    engine_iam,
-) -> None:
-    import asyncio
-
-    from naas_abi.apps.nexus.apps.api.app.services.auth import credentials
-
-    base = "http://coder-ada-demo:8378"
-    key = asyncio.run(ce_api._mint_agent_token("user-9", "ws-1", base, label="demo"))
-
-    assert key.startswith("abi_pk_")
-    found = asyncio.run(credentials.bearer_credential(key))
-    assert found is not None
-    assert (found.kind, found.user_id, found.resource) == ("coding", "user-9", base)
 
 
 def test_generate_git_token(client: Client) -> None:
@@ -437,28 +243,6 @@ def test_branches_scoped_to_repo_id(client: Client) -> None:
     assert "feat" not in default
 
 
-def test_provision_creates_new_branch_from_source(client: Client) -> None:
-    client.provision("feat", source_branch="main", branch="feature/login")
-    # the new branch was created off main in the monorepo
-    resp = client.get("/branches", params=_query())
-    assert "feature/login" in [b["name"] for b in resp.json()]
-
-
-def test_sandbox_runtime_is_a_write_of_the_workspaces_repository(client: Client) -> None:
-    resp = client.post("/sandbox/runtime", params=_query(repo_id=MONOREPO))
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["ensured"] is True
-    # The sidecar only: no coding harness is reported.
-    assert set(resp.json()) == {
-        "ensured",
-        "sidecar_ready",
-        "environment_id",
-        "label",
-        "branch",
-        "detail",
-    }
-
-
 # --- write access only on a repository the caller may write ---------------
 
 
@@ -477,13 +261,6 @@ def test_a_member_gets_no_write_access_to_another_workspaces_repository(
     client.as_user(user)
     theirs = _other_workspace_repo(client)
     resp = client.post("/git-token", json={"workspace_id": WS, "repo_id": theirs})
-    assert resp.status_code == 404, resp.text
-    resp = client.post(
-        "",
-        json={"workspace_id": WS, "name": "dev", "template_id": "tmpl-default", "repo_id": theirs},
-    )
-    assert resp.status_code == 404, resp.text
-    resp = client.post("/sandbox/runtime", params=_query(repo_id=theirs))
     assert resp.status_code == 404, resp.text
     resp = client.post("/branches", json={"workspace_id": WS, "name": "x", "repo_id": theirs})
     assert resp.status_code == 404, resp.text
@@ -625,67 +402,9 @@ def test_a_viewer_cannot_create_a_repository(client: Client) -> None:
     assert client.iam.placement_of("source_control", "abi%2Fnope") is None
 
 
-# --- environments: personal to their owner and to their workspace ------------------
-
-
-ENVIRONMENT_ROUTES = (
-    ("GET", ""),
-    ("POST", "/start"),
-    ("POST", "/stop"),
-    ("DELETE", ""),
-    ("GET", "/logs"),
-    ("GET", "/access"),
-)
-
-
-def _call_environment(client: Client, method: str, env_id: str, suffix: str, workspace: str):
-    return client.http.request(
-        method, f"/coding-environments/{env_id}{suffix}", params={"workspace_id": workspace}
-    )
-
-
-@pytest.mark.parametrize(("method", "suffix"), ENVIRONMENT_ROUTES)
-def test_an_environment_is_found_only_by_its_owner(
-    client: Client, method: str, suffix: str
-) -> None:
-    env_id = client.provision()["id"]
-    for user in ("admin", "owner"):
-        client.as_user(user)
-        resp = _call_environment(client, method, env_id, suffix, WS)
-        assert resp.status_code in (403, 404), (user, resp.status_code)
-        assert resp.status_code != 200, user
-    client.as_user("member")
-    resp = _call_environment(client, method, env_id, suffix, WS)
-    assert resp.status_code == 200, resp.text
-
-
-def test_an_environment_is_placed_in_the_workspace_it_was_provisioned_for(client: Client) -> None:
-    env_id = client.provision()["id"]
-    owner = principal_of(client.nexus, "member")
-    assert client.iam.resolve_placement("coding_environment", f"{owner}/{env_id}") == WS_CONTAINER
-
-
-@pytest.mark.parametrize(("method", "suffix"), ENVIRONMENT_ROUTES)
-def test_an_environment_is_not_reached_through_another_workspace(
-    client: Client, method: str, suffix: str
-) -> None:
-    """``both`` holds a role in each workspace and owns the environment, which
-    was provisioned for ``ws-2``: ``ws-1`` does not have it."""
-    client.as_user("both")
-    place_repo(client.nexus, client.source_control, "abi/second", "ws-2")
-    env_id = client.provision("theirs", workspace="ws-2", repo_id="abi/second")["id"]
-    assert _call_environment(client, method, env_id, suffix, WS).status_code == 404
-    assert _call_environment(client, method, env_id, suffix, "ws-2").status_code == 200
-
-
-def test_an_environment_of_nobody_in_the_workspace_is_not_found(client: Client) -> None:
-    assert client.get("/no-such-environment", params=_query()).status_code == 404
-
-
 # --- roles: viewers read, members write, admins set the default repository ---------
 
 READS = (
-    ("/templates", {}),
     ("/repos", {}),
     ("/repo-contents", {}),
     ("/repo-file", {"path": "README.md"}),
@@ -693,23 +412,12 @@ READS = (
     ("/default-repo", {}),
     ("/branches", {}),
     ("/repo", {}),
-    ("", {}),
 )
 WRITES = (
     ("POST", "/repos", {"json": {"workspace_id": WS, "name": "w"}}),
     ("POST", "/git-token", {"json": {"workspace_id": WS}}),
     ("POST", "/branches", {"json": {"workspace_id": WS, "name": "w"}}),
     ("DELETE", "/branches", {"params": _query(name="w")}),
-    (
-        "POST",
-        "",
-        {"json": {"workspace_id": WS, "name": "w", "template_id": "tmpl-default"}},
-    ),
-    ("POST", "/sandbox/runtime", {"params": _query(repo_id=MONOREPO)}),
-    ("POST", "/e/start", {"params": _query()}),
-    ("POST", "/e/stop", {"params": _query()}),
-    ("DELETE", "/e", {"params": _query()}),
-    ("GET", "/e/access", {"params": _query()}),
     ("PUT", "/default-repo", {"json": {"workspace_id": WS, "repo_id": MONOREPO}}),
 )
 
@@ -817,30 +525,52 @@ def test_the_code_routes_keep_branches_and_refs_inside_the_repository(
         client.delete("/branches", params=_query(name=ref)),
         client.post("/branches", json={"workspace_id": WS, "name": ref, "source_branch": "main"}),
         client.post("/branches", json={"workspace_id": WS, "name": "b", "source_branch": ref}),
-        client.post(
-            "",
-            json={"workspace_id": WS, "name": "dev", "template_id": "tmpl-default", "branch": ref},
-        ),
     ]
     assert [r.status_code for r in responses] == [422] * len(responses)
     assert calls == []
 
 
+# --- Code starts nothing -----------------------------------------------------------
+
+
+def _page_of_a_repository(client: Client) -> None:
+    """What the page of a repository asks for: the repository, a branch, a folder, a file."""
+    for path, extra in READS:
+        answer = client.get(path, params=_query(repo_id=MONOREPO, **extra))
+        assert answer.status_code == 200, (path, answer.text)
+
+
+def test_opening_a_repository_starts_nothing(client: Client, monkeypatch) -> None:
+    called: list[str] = []
+    for name in ("ensure_user", "provision", "start", "list_environments"):
+        monkeypatch.setattr(
+            client.environments.adapter, name, lambda _name=name, **_: called.append(_name)
+        )
+
+    _page_of_a_repository(client)
+
+    assert called == []
+
+
 @pytest.mark.parametrize(
-    "params",
+    ("method", "path"),
     [
-        {"repo_url": "/srv/other-user/checkout"},
-        {"repo_url": "http://169.254.169.254/latest"},
-        {"sidecar_secret": "chosen"},
-        {"branch": "main"},
+        ("GET", ""),
+        ("POST", ""),
+        ("GET", "/templates"),
+        ("POST", "/sandbox/runtime"),
+        ("GET", "/env-1"),
+        ("DELETE", "/env-1"),
+        ("GET", "/env-1/logs"),
+        ("GET", "/env-1/access"),
+        ("POST", "/env-1/start"),
+        ("POST", "/env-1/stop"),
     ],
 )
-def test_provisioning_keeps_the_repository_to_one_chosen_by_id(
-    client: Client, params: dict
-) -> None:
-    resp = client.post(
-        "",
-        json={"workspace_id": WS, "name": "dev", "template_id": "tmpl-default", "params": params},
+def test_the_routes_of_an_environment_are_gone(client: Client, method: str, path: str) -> None:
+    client.as_user("owner")
+    answer = client.http.request(
+        method, f"/coding-environments{path}", params=_query(repo_id=MONOREPO)
     )
-    assert resp.status_code == 422, resp.text
+    assert answer.status_code == 404, answer.text
     assert client.environments.adapter.list_all_environments() == []

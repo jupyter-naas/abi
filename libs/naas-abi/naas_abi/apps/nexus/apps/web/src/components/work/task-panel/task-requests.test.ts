@@ -65,6 +65,8 @@ function panelOf(stage: string, api: Partial<WorkApi> = {}, extra: { allowed?: s
     task,
     detail: fakeDetail(task, { runs: extra.runs ?? [] }),
     definition: DEFINITION,
+    landsBy: DEFINITION,
+    landsAfter: [],
     allowed: extra.allowed ?? MEMBER,
     tasks: null,
     needTasks: vi.fn(),
@@ -174,7 +176,7 @@ describe("an agent's request in the task", () => {
     await mounted.flush();
     expect($('work-request')?.textContent).toContain('builder has a question');
     expect($('work-request')?.textContent).toContain('Which format?');
-    await mounted.click(button('Accept'));
+    await mounted.click(button('Answer'));
     await mounted.flush();
     expect(api.answer).toHaveBeenCalledWith('s1', 'q2', expect.objectContaining({ action: 'accept' }));
   });
@@ -366,7 +368,7 @@ describe('a landing that failed', () => {
   });
 
   it('still says why when the workflow cannot be read', async () => {
-    mounted = await mount(LandingAlert, { panel: { ...panelOf('done'), definition: null }, landing: failed() });
+    mounted = await mount(LandingAlert, { panel: { ...panelOf('done'), definition: null, landsBy: null }, landing: failed() });
     expect($('work-landing-error')?.textContent).toBe('Another task changed the same lines.');
     expect(buttons()).toEqual([]);
   });

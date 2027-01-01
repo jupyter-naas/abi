@@ -110,7 +110,9 @@ SERVICE = "nexus"
 # 31: a workspace's ontologies versioned (#2200): ``ListOntologyVersions`` and
 #     ``GetOntologyVersion``, ``read``; ``RestoreOntologyVersion``, ``write``. Version 30 on
 #     ``main`` before it met the work platform's 28 above: 31 holds both.
-VERSION = 31
+# 32: Documents and Sheets start no Coder runtime (#2351): ``EnsureProjectRuntime``
+#     deprecated, authorizing nothing.
+VERSION = 32
 
 _MODULES = (
     organizations,

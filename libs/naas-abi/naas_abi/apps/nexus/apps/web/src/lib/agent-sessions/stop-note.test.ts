@@ -35,7 +35,7 @@ describe('stoppedNote', () => {
 
   it('says a usage wait first, whatever the last stop', () => {
     const view = viewOf(status('stopped', 'usage limit'));
-    expect(stoppedNote(view, '2026-12-10T12:00:00Z')).toMatch(/continues by itself/);
+    expect(stoppedNote(view, '2026-12-10T12:00:00Z')).toMatch(/another login/);
     expect(stoppedNote(view, '2026-12-10T12:00:00Z')).not.toBe(idleNote);
   });
 

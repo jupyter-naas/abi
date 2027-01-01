@@ -35,14 +35,14 @@ import { useShortcuts } from '@/components/work/work-shortcuts';
 import { useWorkEvents, useWorkspaceWork } from '@/components/work/workspace-work';
 import { authFetch } from '@/stores/auth';
 import { createAgentSessionsApi, type AgentSessionsApi } from '@/lib/agent-sessions/api';
-import { errorMessage, isWorkError } from '@/lib/work/api';
+import { errorMessage, isWorkError, MAX_BOARD_TASK_IDS } from '@/lib/work/api';
 import { readsOf } from '@/lib/work/changes';
 import { needsYou, runsHere, taskLine, mergeTask, workflowIndex, workflowOfTask, type TaskMap } from '@/lib/work/board-model';
 import { columnOrder, neighbours, readBoardOrder } from '@/lib/work/board-order';
 import { failedLanding } from '@/lib/work/landing';
 import { canSendBack } from '@/lib/work/task-changes';
 import { approvingEdges, isLiveRun, manualAgents, panelActions, runsInOrder } from '@/lib/work/task-panel';
-import { may, type Run, type Task, type TaskState } from '@/lib/work/types';
+import { may, type Board, type Run, type Task, type TaskState } from '@/lib/work/types';
 import { KeptSandboxNotice } from './kept-sandbox';
 import { LandingAlert } from './landing-alert';
 import { PullRequestCard } from './pull-request-card';
@@ -71,6 +71,7 @@ export type TaskPanelTab = 'task' | 'changes' | 'notes' | 'history';
 export const ASIDE_FROM_PX = 980;
 
 const NO_RUNS: readonly Run[] = [];
+const NO_TASKS: readonly number[] = [];
 
 /** Changes of tasks within this time share one read of the workspace's tasks (when the panel reads them). */
 export const LOOKUP_READ_DELAY_MS = 1000;
@@ -152,19 +153,19 @@ export function TaskPanel({
   const [lookup, setLookup] = useState<{ tasks: TaskMap; states: ReadonlyMap<number, TaskState> } | null>(null);
   const [wanted, setWanted] = useState(false);
   const [lookupReads, setLookupReads] = useState(0);
+  // An archived task has its subtasks in the archive with it, where no board has them.
+  const [fromArchive, setFromArchive] = useState<Board | null>(null);
   const needTasks = useCallback(() => setWanted(true), []);
   const archived = detail?.task.id === taskId && detail.task.archived_at !== null;
   useEffect(() => {
     if (boardTasks || !wanted || !api || !workspaceId) return;
     const controller = new AbortController();
-    // An archived task has its subtasks in the archive with it.
-    const reads = archived ? [{}, { archived: true }] : [{}];
-    Promise.all(reads.map((read) => api.board(workspaceId, read, controller.signal))).then(
-      (boards) => {
+    api.board(workspaceId, {}, controller.signal).then(
+      (board) => {
         if (controller.signal.aborted) return;
         setLookup({
-          tasks: new Map(boards.flatMap((board) => board.tasks).map((t) => [t.id, t])),
-          states: new Map(boards.flatMap((board) => board.states ?? []).map((state) => [state.task_id, state])),
+          tasks: new Map(board.tasks.map((t) => [t.id, t])),
+          states: new Map((board.states ?? []).map((state) => [state.task_id, state])),
         });
       },
       () => {
@@ -172,7 +173,22 @@ export function TaskPanel({
       },
     );
     return () => controller.abort();
-  }, [api, archived, boardTasks, lookupReads, wanted, workspaceId]);
+  }, [api, boardTasks, lookupReads, wanted, workspaceId]);
+  const archivedSubtasks = archived ? detail.task.subtask_ids.join(',') : '';
+  useEffect(() => {
+    setFromArchive(null);
+    if (!archivedSubtasks || !api || !workspaceId) return;
+    const controller = new AbortController();
+    const ids = archivedSubtasks.split(',').map(Number);
+    const parts = Array.from({ length: Math.ceil(ids.length / MAX_BOARD_TASK_IDS) }, (_, at) => ids.slice(at * MAX_BOARD_TASK_IDS, (at + 1) * MAX_BOARD_TASK_IDS));
+    // Each read on its own: one that fails does not take the others with it.
+    void Promise.allSettled(parts.map((taskIds) => api.board(workspaceId, { archived: true, taskIds }, controller.signal))).then((reads) => {
+      if (controller.signal.aborted) return;
+      const boards = reads.flatMap((read) => (read.status === 'fulfilled' ? [read.value] : []));
+      if (boards.length > 0) setFromArchive({ allowed: {}, tasks: boards.flatMap((board) => board.tasks), states: boards.flatMap((board) => board.states ?? []) });
+    });
+    return () => controller.abort();
+  }, [api, archivedSubtasks, workspaceId]);
   // Read it again on a sync, and soon after a change of a task (a subtask or a linked task moved).
   const lookupTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
@@ -191,8 +207,16 @@ export function TaskPanel({
       setLookupReads((n) => n + 1);
     }, LOOKUP_READ_DELAY_MS);
   });
-  const tasks = boardTasks ?? lookup?.tasks ?? null;
-  const states = boardStates ?? lookup?.states ?? null;
+  const workspaceTasks = boardTasks ?? lookup?.tasks ?? null;
+  const tasks = useMemo<TaskMap | null>(
+    () => (fromArchive ? new Map([...(workspaceTasks ?? []), ...fromArchive.tasks.map((t) => [t.id, t] as const)]) : workspaceTasks),
+    [fromArchive, workspaceTasks],
+  );
+  const workspaceStates = boardStates ?? lookup?.states ?? null;
+  const states = useMemo<ReadonlyMap<number, TaskState> | null>(
+    () => (fromArchive ? new Map([...(workspaceStates ?? []), ...(fromArchive.states ?? []).map((state) => [state.task_id, state] as const)]) : workspaceStates),
+    [fromArchive, workspaceStates],
+  );
 
   useEffect(() => {
     setRefusal(null);
@@ -239,7 +263,12 @@ export function TaskPanel({
   const line = task ? taskLine(task, definition, state, needs) : null;
   // Which column lands is known once the workflows are read, or can't be.
   const workflowsRead = workflows != null || shared?.workflowsError != null;
-  const failed = workflowsRead && task && detail ? failedLanding(landing.value, definition, task.stage, detail.history) : null;
+  // A task that follows its project's workflow, in a project that cannot be read: no workflow says it.
+  const landsBy = task && task.workflow_id === null && !project && shared?.projectsError != null ? null : definition;
+  const landsAfter = known?.after_hold === 'lands' ? known.after : NO_TASKS;
+  // A failure of before is not what is wrong while the task waits for the tasks it comes after.
+  const landingAlert = workflowsRead && landsAfter.length === 0;
+  const failed = landingAlert && task && detail ? failedLanding(landing.value, landsBy, task.stage, detail.history) : null;
   const sign = failed ? 'fail' : (line?.sign ?? 'wait');
   // A task with no agent at work may be held: only the board's read says so.
   const idle = task !== null && !runsHere(task, state).some(isLiveRun);
@@ -363,6 +392,8 @@ export function TaskPanel({
     task,
     detail,
     definition,
+    landsBy,
+    landsAfter,
     allowed,
     tasks,
     states,
@@ -457,7 +488,7 @@ export function TaskPanel({
                 </span>
               </Notice>
             )}
-            {workflowsRead && <LandingAlert key={`landing-${task.id}`} panel={panel} landing={landing} />}
+            {landingAlert && <LandingAlert key={`landing-${task.id}`} panel={panel} landing={landing} />}
             <KeptSandboxNotice key={`kept-${task.id}`} panel={panel} landing={landing.value} />
             {asking.map((run) => (
               <RunRequests key={run.id} panel={panel} run={run} owner={ownsRun(run, readSessions, you)} sessionsApi={sessions} />

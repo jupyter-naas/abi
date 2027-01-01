@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
 import { useFormatter, useTranslations } from 'next-intl';
@@ -23,7 +23,7 @@ import { StartSessionLink } from '@/components/agent-session/start-session-link'
 import { Dialog } from '@/components/ui/dialog';
 import { authFetch } from '@/stores/auth';
 import { readCodeRepos } from '@/lib/code-repos';
-import { CODE_FILE_UPDATED_EVENT, useCodeStore } from '@/stores/code';
+import { useCodeStore } from '@/stores/code';
 import { ltrText } from '@/i18n/bidi';
 import { msg, UserError, useText, type Text } from '@/i18n/message';
 import { fileSize } from '@/i18n/format';
@@ -52,6 +52,13 @@ interface Commit {
   message: string;
   author: string;
   date: string | null;
+}
+
+/** Why the API refused a read, in its own words when it gives them. */
+async function refusal(res: Response): Promise<Error> {
+  const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
+  if (typeof body?.detail === 'string' && body.detail) return new Error(body.detail);
+  return new UserError(msg('code.errors.failed', { status: res.status }));
 }
 
 export default function RepoCodePage() {
@@ -133,61 +140,45 @@ export default function RepoCodePage() {
   useEffect(() => {
     if (!ref) return;
     useCodeStore.getState().setSelectedRepoId(repoId);
-    useCodeStore.getState().setRuntimeMeta({ activeBranch: ref });
+    useCodeStore.getState().setActiveBranch(ref);
   }, [ref, repoId]);
 
-  // Ensure local sandbox + sidecar for Abi coding tools (Slides-parity).
-  useEffect(() => {
-    if (!workspaceId || !repoId || !ref) return;
-    useCodeStore.getState().setRuntimeMeta({ sandboxRuntimeStatus: 'ensuring' });
-    void (async () => {
-      try {
-        const res = await authFetch(
-          `/api/coding-environments/sandbox/runtime?workspace_id=${encodeURIComponent(workspaceId)}&repo_id=${encodeURIComponent(repoId)}&branch=${encodeURIComponent(ref)}`,
-          { method: 'POST' },
-        );
-        const data = res.ok
-          ? ((await res.json()) as { sidecar_ready?: boolean; ensured?: boolean })
-          : null;
-        const ready = Boolean(data?.sidecar_ready);
-        useCodeStore.getState().setRuntimeMeta({
-          sandboxRuntimeStatus: ready ? 'ready' : data?.ensured ? 'degraded' : 'error',
-        });
-      } catch {
-        useCodeStore.getState().setRuntimeMeta({ sandboxRuntimeStatus: 'error' });
-      }
-    })();
-  }, [workspaceId, repoId, ref]);
-
-  useEffect(() => {
-    const onUpdated = () => {
-      useCodeStore.getState().bumpRefreshToken();
-    };
-    window.addEventListener(CODE_FILE_UPDATED_EVENT, onUpdated);
-    return () => window.removeEventListener(CODE_FILE_UPDATED_EVENT, onUpdated);
-  }, []);
+  // The folder (and its branch) that the entries and the README on the page belong to.
+  const shownDir = useRef('');
 
   const loadDir = useCallback(
     async (dirPath: string, atRef: string) => {
+      const dir = `${atRef}:${dirPath}`;
       setLoading(true);
       setFile(null);
+      setError(null);
       try {
         const res = await authFetch(
           `/api/coding-environments/repo-contents?${q}&path=${encodeURIComponent(dirPath)}&ref=${encodeURIComponent(atRef)}`,
         );
-        const data = res.ok ? ((await res.json()) as Entry[]) : [];
+        if (!res.ok) throw await refusal(res);
+        const data = (await res.json()) as Entry[];
         setEntries(data);
+        if (shownDir.current !== dir) setReadme(null);
+        shownDir.current = dir;
         const readmeEntry = data.find((e) => e.type === 'file' && /^readme\.md$/i.test(e.name));
         if (readmeEntry) {
           const fr = await authFetch(
             `/api/coding-environments/repo-file?${q}&path=${encodeURIComponent(readmeEntry.path)}&ref=${encodeURIComponent(atRef)}`,
           );
-          setReadme(fr.ok ? ((await fr.json()) as FileContent).text : null);
+          if (!fr.ok) throw await refusal(fr);
+          setReadme(((await fr.json()) as FileContent).text);
         } else {
           setReadme(null);
         }
       } catch (e) {
         setError(failureText(e));
+        // A failed read empties no folder: what was read of this one before stays.
+        if (shownDir.current !== dir) {
+          setEntries([]);
+          setReadme(null);
+          shownDir.current = '';
+        }
       } finally {
         setLoading(false);
       }
@@ -199,12 +190,6 @@ export default function RepoCodePage() {
     if (ref) void loadDir(path, ref);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ref, path]);
-
-  const refreshToken = useCodeStore((s) => s.refreshToken);
-  useEffect(() => {
-    if (!ref || refreshToken === 0) return;
-    void loadDir(path, ref);
-  }, [refreshToken, ref, path, loadDir]);
 
   // Latest commit on this branch — the GitHub-style header above the files.
   useEffect(() => {
@@ -223,19 +208,31 @@ export default function RepoCodePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ref]);
 
-  const openFile = async (entry: Entry) => {
+  const openFile = async (entry: Pick<Entry, 'path'>) => {
     setLoading(true);
+    setError(null);
     try {
       const res = await authFetch(
         `/api/coding-environments/repo-file?${q}&path=${encodeURIComponent(entry.path)}&ref=${encodeURIComponent(ref)}`,
       );
-      if (res.ok) setFile((await res.json()) as FileContent);
+      if (!res.ok) throw await refusal(res); // A submodule, for example.
+      setFile((await res.json()) as FileContent);
     } catch (e) {
       setError(failureText(e));
     } finally {
       setLoading(false);
     }
   };
+
+  // Refresh in the footer reads what is open again: the file, else the folder.
+  useEffect(() => {
+    const onRefresh = () => {
+      if (file) void openFile(file);
+      else if (ref) void loadDir(path, ref);
+    };
+    window.addEventListener('nexus-code-refresh', onRefresh);
+    return () => window.removeEventListener('nexus-code-refresh', onRefresh);
+  });
 
   // Local Forgejo serves a self-signed cert, so a clone against a *.localhost
   // host needs TLS verification turned off for that one command. Match the host
@@ -522,7 +519,7 @@ export default function RepoCodePage() {
                   </div>
                 )}
                 <ul>
-                  {entries.length === 0 && (
+                  {entries.length === 0 && !error && (
                   <li className="px-3 py-3 text-xs text-muted-foreground">{t('emptyDirectory')}</li>
                 )}
                 {entries.map((e) => (

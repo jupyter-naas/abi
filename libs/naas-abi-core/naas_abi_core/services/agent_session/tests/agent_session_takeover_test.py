@@ -42,6 +42,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     NotTakenOverError,
     Profile,
     SessionState,
+    StopReason,
     TakenOverError,
     TakeoverUnsupportedError,
     TerminalEnded,
@@ -247,6 +248,28 @@ def test_a_takeover_from_idle_then_a_give_back_imports_the_tui_s_turns(service):
     assert any(isinstance(a, AgentSessionTakenOver) for a in audit)
     given = [a for a in audit if isinstance(a, AgentSessionGivenBack)]
     assert [(a.reason, a.by) for a in given] == [("button", session.owner)]
+
+
+@pytest.mark.parametrize("typed", [b"text\r", None], ids=["worked", "looked"])
+def test_a_failed_turn_is_the_last_one_until_the_person_works_in_the_tui(
+    service, typed
+):
+    session = with_a_turn(service)
+    wait_turn_end(service, session.id, service.prompt(session.id, "error"))
+    wait_state(service, session.id, "idle")
+    service.take_over(session.id)
+    assert service.get(session.id).last_stop_reason == StopReason.ERROR
+    with service.attach_terminal(session.id, cols=80, rows=24) as tab:
+        screen = Reader(tab).until("> ")
+        if typed:
+            tab.send(typed)
+            screen.until("Hello from the fake agent.")
+        service.give_back(session.id)
+    count = of_kind(service, session.id, EventKind.GIVE_BACK)[-1].data["count"]
+    assert bool(count) == bool(typed)
+    assert service.get(session.id).last_stop_reason == (
+        None if typed else StopReason.ERROR
+    )
 
 
 def test_the_tui_gets_its_first_run_settings_and_the_session_id(service):

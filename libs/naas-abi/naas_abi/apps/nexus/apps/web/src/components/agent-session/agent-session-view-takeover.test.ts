@@ -79,12 +79,13 @@ const q = (testId: string) => mounted!.host.querySelector<HTMLButtonElement>(`[d
 const dialogButton = (label: string) =>
   Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find((b) => b.textContent?.includes(label)) ?? null;
 
-async function open(state: SessionState, options: { terminal?: boolean; readOnly?: boolean; lease?: AgentSession['lease'] } = {}) {
+async function open(state: SessionState, options: { terminal?: boolean; readOnly?: boolean; me?: string | null; lease?: AgentSession['lease'] } = {}) {
   session = sessionIn(state, options.lease ?? null);
   mounted = await mount(AgentSessionView, {
     sessionId: 's1',
     api,
     readOnly: options.readOnly,
+    me: options.me === undefined ? 'u1' : options.me,
     hasTerminal: (id: string) => (id === 'tui' ? (options.terminal ?? true) : false),
   });
   await mounted.flush();
@@ -138,16 +139,19 @@ describe('AgentSessionView: terminal takeover', () => {
     expect(toast).not.toHaveBeenCalled();
   });
 
-  it('shows the terminal, turns the prompt box off and gives back while taken over', async () => {
+  it('gives the terminal the place of the text, the conversation a tab, and gives back', async () => {
     const lease = { holder: 'user-1', since: '2026-12-09T10:05:00+00:00' };
     await open('taken_over', { lease });
     expect(mounted!.host.querySelector('[data-testid="terminal-panel-stub"]')).not.toBeNull();
-    expect(panels.at(-1)).toMatchObject({ sessionId: 's1', lease });
-    const composer = mounted!.host.querySelector<HTMLTextAreaElement>('[data-testid="agent-session-composer"]')!;
-    expect(composer.disabled).toBe(true);
-    expect(composer.placeholder).toBe('The session is in the terminal');
-    expect(q('agent-session-send')?.disabled).toBe(true);
-    expect(q('agent-session-attach')?.disabled).toBe(true);
+    expect(panels.at(-1)).toMatchObject({ sessionId: 's1' });
+    expect(q('agent-session-state')?.textContent).toMatch(/You type in its terminal since \d/);
+    // The terminal has the place of the text: the message box, which does not work now, is hidden.
+    expect(mounted!.host.querySelector('[data-testid="agent-session-composer"]')?.closest('[hidden]')).not.toBeNull();
+    expect(mounted!.host.querySelector('[data-testid="agent-session-timeline"]')).toBeNull();
+    // The conversation is the second tab, and the terminal stays connected behind it.
+    await mounted!.click([...mounted!.host.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === 'Conversation') ?? null);
+    expect(mounted!.host.querySelector('[data-testid="agent-session-timeline"]')).not.toBeNull();
+    expect(mounted!.host.querySelector('[data-testid="terminal-panel-stub"]')?.closest('[hidden]')).not.toBeNull();
     expect(q('agent-session-taken-over-note')).not.toBeNull();
     expect(q('agent-session-take-over')).toBeNull();
     await mounted!.click(q('agent-session-give-back'));
@@ -156,6 +160,11 @@ describe('AgentSessionView: terminal takeover', () => {
     // Before a retry, the panel reads the session.
     const still = panels.at(-1)!.stillTakenOver as () => Promise<boolean>;
     await expect(still()).resolves.toBe(true);
+  });
+
+  it.each([['another person', 'u2'], ['a reader who is not known yet', null]])('does not say "you" to %s', async (_, me) => {
+    await open('taken_over', { me, lease: { holder: 'u1', since: '2026-12-09T10:05:00+00:00' } });
+    expect(q('agent-session-state')?.textContent).toBe('tui. The owner of the session types in its terminal.');
   });
 
   it('shows no terminal on a read-only page', async () => {

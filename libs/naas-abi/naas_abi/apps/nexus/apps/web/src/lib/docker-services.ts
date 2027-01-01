@@ -9,7 +9,7 @@
  * docker-compose port; there is no per-service host override.
  *
  * Services without a published host port are reached through their Caddy
- * subdomain (Forgejo at git.<host>, Coder at coder.<host>).
+ * subdomain (Forgejo at git.<host>).
  *
  * Services that need a login (RabbitMQ, Fuseki) are not auto-authenticated:
  * their credentials live in .env but aren't passed into the nexus-web
@@ -85,13 +85,6 @@ export const DOCKER_SERVICES: DockerService[] = [
     description: msg('settings.workspace.shared.dockerServices.forgejo'),
     subdomain: 'git',
     embeddable: false, // sends X-Frame-Options: SAMEORIGIN
-  },
-  {
-    id: 'coder',
-    label: 'Coder',
-    description: msg('settings.workspace.shared.dockerServices.coder'),
-    subdomain: 'coder',
-    embeddable: false, // refuses to be framed by another origin
   },
   {
     id: 'yasgui',

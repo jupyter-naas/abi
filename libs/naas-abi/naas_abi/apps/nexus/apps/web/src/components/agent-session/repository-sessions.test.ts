@@ -14,7 +14,7 @@ afterEach(async () => {
 
 const session = (id: string, over: Partial<AgentSession> = {}) =>
   ({
-    id, title: `Work ${id}`, state: 'idle', profile_id: 'p', workspace_id: 'w1', repository: 'acme/app', branch: 'feat/x',
+    id, title: `Work ${id}`, state: 'idle', profile_id: 'p', workspace_id: 'w1', repository: 'acme/app', branch: 'feat/x', open_requests: [],
     created_at: '2026-12-30T10:00:00Z', last_activity_at: '2026-12-30T10:00:00Z', ...over,
   }) as unknown as AgentSession;
 
@@ -24,7 +24,6 @@ async function shown(list: ReturnType<typeof vi.fn>, branch = '') {
     repoId: 'acme/app',
     branch,
     api: { list } as unknown as AgentSessionsApi,
-    person: 'Ada',
     sessionHref: (id: string) => `/s/${id}`,
   });
   await mounted.flush();
@@ -32,13 +31,14 @@ async function shown(list: ReturnType<typeof vi.fn>, branch = '') {
 }
 
 describe('RepositorySessions', () => {
-  it('asks for this repository only, and shows state, branch and person', async () => {
+  it('asks for this repository only, and shows what happens and the branch, in groups', async () => {
     const list = vi.fn(async () => ({ items: [session('a', { state: 'waiting' }), session('b')], cursor: null }));
     const host = await shown(list);
     expect(list).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'w1', repository: 'acme/app', branch: undefined }));
     const rows = [...host.querySelectorAll<HTMLAnchorElement>('[data-session-id]')];
     expect(rows.map((r) => r.getAttribute('href'))).toEqual(['/s/a', '/s/b']);
-    for (const words of ['Waits for you', 'Work a', 'feat/x', 'Ada']) expect(rows[0].textContent).toContain(words);
+    for (const words of ['Waits for you', 'Work a', 'feat/x']) expect(rows[0].textContent).toContain(words);
+    expect([...host.querySelectorAll('h2')].map((name) => name.textContent)).toEqual(['Needs you', 'Earlier']);
   });
 
   it('keeps the sessions of one branch', async () => {

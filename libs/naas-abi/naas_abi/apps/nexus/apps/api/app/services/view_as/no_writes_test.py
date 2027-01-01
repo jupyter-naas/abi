@@ -2,8 +2,8 @@
 
 Every GET route that names the viewed workspace is called in a view of Dave in Alpha, against
 the test database and the test IAM, with a page's parameters. Beside it, the same routes
-called outside a view show that the writes are real (the maps' seed rows, the Coder user,
-the My Files placement): a view skips them. The view's own record and the viewer's session
+called outside a view show that the writes are real (the maps' seed rows, the
+My Files placement): a view skips them. The view's own record and the viewer's session
 ``last_seen_at`` are the only rows that may change.
 """
 
@@ -17,7 +17,6 @@ from fastapi.routing import APIRoute
 from naas_abi.apps.nexus.apps.api.app.core import database
 from naas_abi.apps.nexus.apps.api.app.services.view_as import confinement
 from naas_abi.apps.nexus.apps.api.app.services.view_as.private_content_test import (  # noqa: F401
-    FakeCoding,
     _as_viewer_of,
     full,
 )
@@ -119,7 +118,6 @@ async def test_no_workspace_page_writes_anything_in_a_view(full) -> None:  # noq
     answers, wrote = await call_all(root, pages, full.iam)
 
     assert wrote == {}  # no Nexus row, no IAM write, by any page
-    assert full.coding.ensured == []  # no Coder user
     assert 200 in answers.values()  # pages did answer: the test ran real routes
 
 
@@ -129,15 +127,13 @@ async def test_the_same_pages_do_write_outside_a_view(full) -> None:  # noqa: F8
     pages = [
         (path, query)
         for path, query in workspace_pages(full.app)
-        if path.startswith(("/api/maps/", "/api/coding-environments", "/api/files/"))
-        and "/x" not in path
+        if path.startswith(("/api/maps/", "/api/files/")) and "/x" not in path
     ]
     dave = await full.sign_in("dave")
 
     _, wrote = await call_all(dave, pages, full.iam)
 
     assert any(path.startswith("/api/maps/") for path in wrote)  # the maps' seed rows
-    assert full.coding.ensured  # the Coder user
     assert wrote["/api/files/"] == {"iam": True}  # the drive's placement in IAM
 
 

@@ -12,9 +12,9 @@ import { CutNote } from './cut-note';
 /** Lines shown before "Show all". */
 export const DIFF_COLLAPSED_LINES = 200;
 
-export function DiffView({ change }: { change: DiffChange }) {
+export function DiffView({ change, defaultOpen = false }: { change: DiffChange; defaultOpen?: boolean }) {
   const t = useTranslations('agentSessions.diff');
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const [all, setAll] = useState(false);
   const diff = useMemo(() => fileDiff(change.path, change.oldText, change.newText), [change]);
   let budget = all ? Number.POSITIVE_INFINITY : DIFF_COLLAPSED_LINES;
@@ -27,11 +27,15 @@ export function DiffView({ change }: { change: DiffChange }) {
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
-        <ChevronRight size={12} aria-hidden="true" className={open ? 'is-open' : undefined} />
-        <span className="agent-session-diff-path">{change.path}</span>
+        <ChevronRight size={12} aria-hidden="true" className="agent-session-chevron" data-open={open ? '' : undefined} />
+        <span className="agent-session-diff-path">
+          <bdi dir="ltr">{change.path}</bdi>
+        </span>
         {diff.isNew && <span className="agent-session-diff-new">{t('new')}</span>}
         <span className="agent-session-diff-counts">
-          <span className="is-add">+{diff.added}</span> <span className="is-del">−{diff.removed}</span>
+          <bdi dir="ltr">
+            <span className="is-add">+{diff.added}</span> <span className="is-del">−{diff.removed}</span>
+          </bdi>
           <span className="sr-only">{diffCounts(diff)}</span>
         </span>
       </button>
@@ -44,7 +48,7 @@ export function DiffView({ change }: { change: DiffChange }) {
             const lines = hunk.lines.slice(0, budget);
             budget -= lines.length;
             return (
-              <div key={h} className="agent-session-diff-hunk">
+              <div key={h} className="agent-session-diff-hunk" dir="ltr">
                 <div className="agent-session-diff-hunk-header">{hunk.header}</div>
                 {lines.map((line, i) => (
                   <div key={i} className={`agent-session-diff-line is-${line.type}`}>

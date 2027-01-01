@@ -63,7 +63,7 @@
   - `SUPPORTED_STREAMING = ["ollama", "cloudflare", "abi", "remote", *OPENAI_COMPATIBLE]`
 - Office/coding context integration (optional; driven by `request.context`):
   - Auto-title for open documents/slides: `_apply_office_auto_title(...)` (best-effort, runs in threadpool)
-  - Binds agent execution context variables (user/workspace/chat ids, open document/deck/sheet slugs, sidecar credentials, coding repo bindings, feature context, research policies).
+  - Binds agent execution context variables (user/workspace/chat ids, open document/deck/sheet slugs, coding repo bindings, feature context, research policies).
 
 ## Usage
 Minimal FastAPI endpoint returning the SSE stream:

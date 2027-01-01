@@ -50,5 +50,4 @@ script, and template design decisions and upstream documentation.
 
 Prefer bounded `update_sheets_cells` for ordinary edits. Use
 `write_sheets_workbook` when replacing the full workbook model is intended.
-Git storage is authoritative; use the Sheets tools rather than editing a sidecar
-file directly. Viewer sessions may read but cannot write.
+Git storage is authoritative; write through the Sheets tools only. Viewer sessions may read but cannot write.

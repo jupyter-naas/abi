@@ -21,6 +21,9 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionEvent,
     SessionState,
     SessionStore,
+    SessionUsage,
+    StartedFor,
+    StopReason,
     StoreConflict,
     StoredSessionNotFound,
     UsageWait,
@@ -276,6 +279,24 @@ class GenericSessionStoreTest:
         # A cleared wait leaves the list.
         store.put_session(waiting.but(usage_wait=None))
         assert [s.id for s in store.sessions_waiting(later)] == ["s2"]
+
+    def test_the_record_of_the_events_and_the_task_round_trip(
+        self, store: SessionStore
+    ):
+        full = a_session("s1").but(
+            usage=SessionUsage(24_000, 200_000, 0.84, "USD"),
+            last_stop_reason=StopReason.ERROR,
+            started_for=StartedFor(7, stage="In progress", agent="Build"),
+        )
+        store.create_session(full)
+        store.create_session(a_session("s2").but(usage=SessionUsage(cost=0.0)))
+        read = store.get_session("s1")
+        assert read.usage == full.usage
+        assert read.last_stop_reason is StopReason.ERROR
+        assert read.started_for == full.started_for
+        read = store.get_session("s2")
+        assert read.usage == SessionUsage(cost=0.0)
+        assert read.last_stop_reason is None and read.started_for is None
 
     def test_newest_seq_reads_past_a_lagging_session(self, store: SessionStore):
         session = store.create_session(a_session("s1").but(last_seq=1))

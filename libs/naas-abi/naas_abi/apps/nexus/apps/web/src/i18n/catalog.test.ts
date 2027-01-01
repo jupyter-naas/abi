@@ -90,6 +90,12 @@ describe('message catalogs (#2138, D2)', () => {
       expect(misfits(shown, code)).toEqual([]);
     });
 
+    // A document is opened from git alone: an old translation must not say otherwise.
+    it(`${code} names no coding workspace on the page of a document, a workbook or a deck`, () => {
+      const shown = flattenMessages(completeMessages(readCatalog(DEFAULT_LOCALE), readCatalog(code), code));
+      expect([...shown].filter(([key, text]) => key.startsWith('documents.') && /coder/i.test(text))).toEqual([]);
+    });
+
     // Read in the translation alone, so a change to the English never trips it.
     it(`${code} writes the plural forms and the isolates its language needs (translation-checks.ts)`, () => {
       const gaps = [...flattenMessages(readCatalog(code))].flatMap(([key, text]) => translationGaps(text, code).map((gap) => `${key}: ${gap}`));

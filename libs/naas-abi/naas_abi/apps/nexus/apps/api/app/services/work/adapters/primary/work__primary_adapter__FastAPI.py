@@ -583,8 +583,9 @@ async def update_project(
 
 
 def _project_summary(body: ProjectChangesRequest) -> str:
-    """What a project change did, as its activity's summary: a rename, and each field that
-    decides where and how its tasks land."""
+    """What a project change did, as its activity's summary: a rename, each field that
+    decides where and how its tasks land, and that the texts of its agents changed (never
+    the texts)."""
     said = [settings_summary(title=body.name)] if body.name is not None else []
     if body.repository is not None:
         repository = body.repository.strip()
@@ -598,6 +599,9 @@ def _project_summary(body: ProjectChangesRequest) -> str:
         )
     if body.pull_requests is not None:
         said.append(f"Turned pull requests {'on' if body.pull_requests else 'off'}")
+    for name, text in (("instructions", body.instructions), ("setup command", body.setup)):
+        if text is not None:
+            said.append(f"{'Changed' if text.strip() else 'Cleared'} its {name}")
     return "; ".join(said) or settings_summary()
 
 

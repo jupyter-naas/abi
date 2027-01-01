@@ -533,7 +533,7 @@ async def test_a_build_starts_an_agent_session_on_the_task_s_branch_and_links_it
     assert "Users land on /home." in spec.brief and spec.brief.endswith(
         f"\n\n{INSTRUCTIONS}"
     )
-    assert spec.instructions == INSTRUCTIONS
+    assert spec.brief.count(INSTRUCTIONS) == 1
     live = await session(w, run.id)
     assert w.tasks.agents() == (live.session_id,)
     assert (live.status, live.origin, live.branch, live.project_id) == (
@@ -1061,6 +1061,18 @@ async def test_a_new_build_records_the_branch_it_was_cut_from():
     # It fixes the task's branch, and fills it in for a task that chose none.
     assert w.tasks.by_id[12].base == "main"
     assert w.sessions.started[0].base == "main"
+
+
+async def test_an_agent_session_has_the_whole_title_and_the_words_of_the_board():
+    title = "Orders export loses rows at a page border when two orders have one date"
+    w = await setup(task(stage="ready", title=title))
+
+    await built(w)
+
+    (started,) = w.sessions.started
+    assert started.label == f"#12 {title}"
+    # The words of its column and of its agent there: two sessions of one task are different.
+    assert (started.stage_label, started.agent_label) == ("In progress", "Build")
 
 
 async def test_a_build_on_a_chosen_branch_is_cut_from_it_and_lands_there():

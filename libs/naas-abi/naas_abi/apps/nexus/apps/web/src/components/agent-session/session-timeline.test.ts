@@ -28,6 +28,15 @@ afterEach(async () => {
 });
 
 describe('SessionTimeline', () => {
+  it('says one time that the agent stopped', async () => {
+    const stopped = (reason: string) => reduceEvents(emptyView(), [ev('turn_start', { turn_id: 't1' }), ev('status', { state: 'stopped' }), ev('turn_end', { turn_id: 't1', stop_reason: reason })]);
+    const lines = () => Array.from(mounted!.host.querySelectorAll('.agent-session-status-line')).map((line) => line.textContent);
+    mounted = await mount(Harness, { initial: stopped('cancelled') });
+    expect(lines()).toEqual(['The agent stopped']);
+    await act(async () => setView(stopped('max_tokens')));
+    expect(lines()).toEqual(['The agent stopped', 'Max tokens']);
+  });
+
   it('keeps the state of the items after a plan when a new plan comes', async () => {
     seq = 0;
     const first = reduceEvents(emptyView(), [
@@ -41,6 +50,8 @@ describe('SessionTimeline', () => {
 
     const input = host.querySelector<HTMLInputElement>('[data-request-id="r1"] input')!;
     await mounted.type(input, 'teal');
+    const fold = () => host.querySelector<HTMLElement>('[data-steps] > [aria-expanded]')!;
+    await mounted.click(fold());
     const toolHead = host.querySelector<HTMLElement>('[data-tool-call-id="c1"] [aria-expanded]')!;
     await mounted.click(toolHead);
     expect(toolHead.getAttribute('aria-expanded')).toBe('true');
@@ -56,6 +67,7 @@ describe('SessionTimeline', () => {
     const toolHeadAfter = host.querySelector<HTMLElement>('[data-tool-call-id="c1"] [aria-expanded]')!;
     expect(toolHeadAfter).toBe(toolHead);
     expect(toolHeadAfter.getAttribute('aria-expanded')).toBe('true');
+    expect(fold().getAttribute('aria-expanded')).toBe('true');
     expect(host.querySelectorAll('[data-plan]')).toHaveLength(1);
   });
 
@@ -110,7 +122,7 @@ describe('SessionTimeline: terminal takeover', () => {
     ]);
     const marked = Array.from(host.querySelectorAll('[data-source="terminal"]'));
     expect(marked.map((node) => node.className)).toEqual(['agent-session-user', '', 'agent-session-agent']);
-    expect(marked[1].querySelector('.agent-session-thought')).not.toBeNull();
+    expect(marked[1].querySelector('[data-thought]')?.textContent).toBe('What the agent thought');
     for (const node of marked) {
       expect(node.querySelector('[data-testid="agent-session-from-terminal"]')?.textContent).toBe('From the terminal');
     }

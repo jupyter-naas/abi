@@ -28,7 +28,7 @@ export default function NewRepoSessionPage() {
   const prompt = search?.get('prompt') ?? '';
   return (
     <div className="agent-sessions-page agent-sessions-page-form">
-      <PageHeader title={t('newAgentSession')} description={t('newHint')} />
+      <PageHeader title={t('newAgentSession')} />
       <StartSessionForm
         // Another link to this page fills the form in again.
         key={`${repoId}\n${branch}\n${prompt}`}

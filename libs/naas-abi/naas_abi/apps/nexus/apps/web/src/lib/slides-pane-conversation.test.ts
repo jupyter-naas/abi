@@ -37,7 +37,7 @@ describe('slidesDeckConversationPath', () => {
 });
 
 describe('slidesOpenDeckPath', () => {
-  it('namespaces the sidecar path with the workspace id', () => {
+  it('namespaces the git path with the workspace id', () => {
     expect(slidesOpenDeckPath('ws-894202a3986f', 'untitled-mtsg9zse')).toBe(
       'slides/ws-894202a3986f/untitled-mtsg9zse/deck.html',
     );

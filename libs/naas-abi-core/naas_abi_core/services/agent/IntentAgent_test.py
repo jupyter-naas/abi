@@ -260,7 +260,6 @@ def test_duplicate_preserves_subclass():
     agent._description = "subclass agent"
     agent._chat_model = MagicMock()
     agent._chat_model_with_tools = agent._chat_model
-    agent._chat_model_without_workspace_tools = agent._chat_model
     agent._original_tools = []
     agent._original_agents = []
     agent._structured_tools = []

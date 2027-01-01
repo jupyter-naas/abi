@@ -109,10 +109,8 @@ async function serve(run: (socket: FakeSocket) => void) {
   await act(async () => run(sockets.at(-1)!));
 }
 
-const LEASE = { holder: 'user-1', since: '2026-12-09T10:05:00+00:00' };
-
 async function mountPanel(onEnded = vi.fn(), stillTakenOver: () => Promise<boolean> = async () => true) {
-  mounted = await mount(TerminalPanel, { sessionId: 's-1', lease: LEASE, stillTakenOver, onEnded, openSocket });
+  mounted = await mount(TerminalPanel, { sessionId: 's-1', stillTakenOver, onEnded, openSocket });
   await mounted.flush();
   return onEnded;
 }
@@ -125,7 +123,6 @@ describe('TerminalPanel', () => {
     expect(terminal.parent?.className).toBe('agent-session-terminal-screen');
     expect(sockets[0].url).toBe('wss://api.example.test/api/agent-sessions/s-1/terminal?cols=80&rows=24');
     expect(mounted!.host.textContent).toContain('Connecting…');
-    expect(mounted!.host.textContent).toContain('Taken over since');
     // No input before the service says this tab is the writer.
     expect(terminal.options.disableStdin).toBe(true);
 
@@ -137,7 +134,7 @@ describe('TerminalPanel', () => {
     });
     expect(terminal.options.disableStdin).toBe(false);
     expect(terminal.written).toEqual(['> ']);
-    expect(mounted!.host.textContent).toContain('You type here');
+    expect(mounted!.host.textContent).not.toContain('Connecting…');
     expect(mounted!.host.querySelector('[data-testid="agent-session-terminal-readonly"]')).toBeNull();
 
     terminal.dataListener!('ls\r');
@@ -148,7 +145,7 @@ describe('TerminalPanel', () => {
     expect(sockets[0].sent[2]).toBe('{"type":"resize","cols":100,"rows":30}');
   });
 
-  it('is read only on a second tab, with "Take the keyboard here"', async () => {
+  it('is read only on a second tab, with "Take the keyboard"', async () => {
     await mountPanel();
     await serve((socket) => {
       socket.readyState = 1;
@@ -157,7 +154,7 @@ describe('TerminalPanel', () => {
     });
     expect(terminals[0].options.disableStdin).toBe(true);
     const banner = mounted!.host.querySelector('[data-testid="agent-session-terminal-readonly"]');
-    expect(banner?.textContent).toContain('Read only: another tab has the keyboard.');
+    expect(banner?.textContent).toContain('You type in another tab. Here you can only read.');
     await mounted!.click(mounted!.host.querySelector('[data-testid="agent-session-take-keyboard"]'));
     expect(sockets[0].sent).toEqual(['{"type":"take_keyboard"}']);
     await serve((socket) => socket.onmessage?.({ data: '{"type":"status","state":"taken_over","writer":true,"holder":"user-1"}' }));
@@ -243,7 +240,7 @@ describe('TerminalPanel', () => {
       socket.onopen?.({});
       socket.onmessage?.({ data: '{"type":"status","state":"taken_over","writer":true,"holder":"user-1"}' });
     });
-    expect(mounted!.host.textContent).toContain('You type here');
+    expect(mounted!.host.textContent).not.toContain('Connecting…');
     expect(terminals[1].options.disableStdin).toBe(false);
   });
 

@@ -170,6 +170,22 @@ def test_get_file_decodes_base64() -> None:
     assert f.data == b"# Hello\n"
 
 
+def test_a_folder_is_refused_as_a_file() -> None:
+    answer = [{"name": "app.py", "path": "src/app.py", "type": "file", "size": 2}]
+    session = FakeSession([("GET", "/repos/abi/monorepo/contents/src", FakeResponse(200, answer))])
+    with pytest.raises(ValidationError, match="src is a directory"):
+        _adapter(session).get_file(repo_id="abi/monorepo", path="src")
+
+
+def test_a_submodule_is_no_empty_file() -> None:
+    answer = {"name": "vendor", "path": "vendor", "type": "submodule", "size": 0}
+    session = FakeSession(
+        [("GET", "/repos/abi/monorepo/contents/vendor", FakeResponse(200, answer))]
+    )
+    with pytest.raises(ValidationError, match="vendor is a submodule"):
+        _adapter(session).get_file(repo_id="abi/monorepo", path="vendor")
+
+
 def test_list_repos_reads_until_a_page_is_empty() -> None:
     """The server's own limit can be smaller than the page that is asked for: a
     short page is not the last one."""
@@ -3765,8 +3781,13 @@ def test_an_answer_without_an_id_does_not_say_who_opened_it(users, pull) -> None
     [
         ({"ref": "agent/a", "label": "agent/a"}, "agent/a"),
         # Merged, then its branch deleted: the forge gives the pull request's own ref.
-        ({"ref": "refs/pull/7/head", "label": "agent/a"}, "agent/a"),
-        ({"ref": "refs/pull/7/head"}, "refs/pull/7/head"),
+        ({"ref": "refs/pull/7/head", "label": "agent/a", "repo_id": 3}, "agent/a"),
+        ({"ref": "refs/pull/7/head", "repo_id": 3}, "refs/pull/7/head"),
+        # From a fork that was deleted: `main` is the fork's, not this repository's.
+        (
+            {"ref": "refs/pull/7/head", "label": "main", "repo_id": -1},
+            "refs/pull/7/head",
+        ),
         (None, ""),
     ],
 )
@@ -3774,4 +3795,5 @@ def test_a_pull_request_keeps_the_name_of_its_deleted_branch(
     head: dict | None, branch: str
 ) -> None:
     pull = {"number": 7, "state": "closed", "merged": True, "head": head}
+    pull["base"] = {"ref": "main", "repo_id": 3}
     assert ForgejoAdapter._to_proposal("alice/proj", pull).source_branch == branch

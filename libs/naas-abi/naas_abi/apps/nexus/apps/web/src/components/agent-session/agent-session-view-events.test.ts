@@ -50,11 +50,14 @@ describe("AgentSessionView: another stream of the session's events (a work run's
     expect(mounted.host.querySelector('.agent-session-title')?.textContent).toBe('Scoping agent');
     expect(mounted.host.textContent).toContain('Scoping · Running');
     expect(mounted.host.querySelector('[data-testid="agent-session-state"]')?.textContent).toContain('Running');
+    expect(mounted.host.querySelector('[data-testid="agent-session-state"] [data-state-sign="run"]')).not.toBeNull();
+    // No words beside the sign say the state: the sign says it to a screen reader.
+    const sign = mounted.host.querySelector('[data-testid="agent-session-state"] [data-state-sign]')!;
+    expect([sign.getAttribute('role'), sign.getAttribute('aria-label')]).toEqual(['img', 'The agent works.']);
     // What the agent works with comes from the events: the reader needs no right on the session.
-    expect(mounted.host.querySelector('header [data-testid="agent-settings-line"]')?.textContent).toBe(
-      'Claude Code · Sonnet 5 · Low (asked for High)',
-    );
-    expect(mounted.host.querySelector('.agent-session-chip-row')?.textContent).toBe('Effort: Low');
+    const facts = mounted.host.querySelector('[data-testid="agent-session-agent-facts"]')!;
+    expect([...facts.querySelectorAll('dd')].map((value) => value.textContent)).toEqual(['Claude Code', 'Sonnet 5', 'Low (asked for High)']);
+    expect(mounted.host.querySelector('[data-kind="settings"]')?.textContent).toBe('Effort: Low');
     expect(mounted.host.querySelector('[data-read-only]')).not.toBeNull();
     expect(mounted.host.querySelector('[data-testid="agent-session-composer"]')).toBeNull();
     expect(mounted.host.querySelector('[data-testid="agent-session-stop"]')).toBeNull();

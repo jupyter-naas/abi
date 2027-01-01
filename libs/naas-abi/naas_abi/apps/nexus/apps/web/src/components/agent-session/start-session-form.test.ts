@@ -108,13 +108,17 @@ async function formWith(machines: Machine[], organisationAllows: boolean) {
   mounted = await mount(StartSessionForm, { workspaceId: 'w1', api, onStarted: vi.fn() });
   await mounted.flush();
   const host = mounted.host;
-  const runOn = () => host.querySelector<HTMLSelectElement>('[data-testid="agent-session-run-on"]');
+  const runOn = () => host.querySelector<HTMLElement>('[data-testid="agent-session-run-on"]');
+  const runIn = async (id: string) => {
+    await mounted!.click(runOn()!.querySelector(`input[value="${id}"]`));
+    await mounted!.flush();
+  };
   const directBox = () => host.querySelector<HTMLInputElement>('[data-testid="agent-session-direct"]');
   const submit = async () => {
     await mounted!.click(host.querySelector('[data-testid="agent-session-start"]'));
     await mounted!.flush();
   };
-  return { host, start, runOn, directBox, submit, api };
+  return { host, start, runOn, runIn, directBox, submit, api };
 }
 
 async function pick(select: HTMLSelectElement, value: string) {
@@ -135,19 +139,19 @@ describe('StartSessionForm › Run on', () => {
       [machine({}), machine({ id: 'm-2', name: 'desk', online: false }), machine({ id: 'm-3', name: 'old', state: 'removed' })],
       false,
     );
-    const options = Array.from(form.runOn()!.options).map((o) => [o.value, o.textContent, o.disabled]);
-    expect(options).toEqual([
-      ['', 'ABI (a sandbox on the platform)', false],
-      ['m-1', 'laptop', false],
-      ['m-2', 'desk (offline)', true],
+    const places = [...form.runOn()!.querySelectorAll('input')].map((place) => [place.value, place.closest('label')?.textContent, place.disabled]);
+    expect(places).toEqual([
+      ['', 'Here, in a sandbox', false],
+      ['m-1', 'On laptop', false],
+      ['m-2', 'On desk (offline)', true],
     ]);
   });
 
   it('sends the machine; a repository is for ABI only', async () => {
     const form = await formWith([machine({})], false);
-    expect(form.host.textContent).toContain('Repository (optional)');
-    await pick(form.runOn()!, 'm-1');
-    expect(form.host.textContent).not.toContain('Repository (optional)');
+    expect(form.host.textContent).toContain('Repository');
+    await form.runIn('m-1');
+    expect(form.host.textContent).not.toContain('Repository');
     // The organization does not allow direct mode: no "directly as you", and the reason.
     expect(form.directBox()).toBeNull();
     expect(form.host.textContent).toContain('your organization does not allow direct mode');
@@ -165,7 +169,7 @@ describe('StartSessionForm › Run on', () => {
     for (const [org, node, offered] of cases) {
       const form = await formWith([machine({ direct_allowed: node })], org);
       expect(form.directBox()).toBeNull(); // ABI first: never there
-      await pick(form.runOn()!, 'm-1');
+      await form.runIn('m-1');
       expect(form.directBox() !== null).toBe(offered);
       if (!offered) {
         expect(form.host.textContent).toContain(org ? 'its node does not allow direct mode' : 'your organization does not allow');
@@ -177,7 +181,7 @@ describe('StartSessionForm › Run on', () => {
 
   it('sends direct when asked', async () => {
     const form = await formWith([machine({ direct_allowed: true }), machine({ id: 'm-2', name: 'desk', direct_allowed: true })], true);
-    await pick(form.runOn()!, 'm-1');
+    await form.runIn('m-1');
     await mounted!.click(form.directBox());
     await form.submit();
     expect(form.start).toHaveBeenLastCalledWith(expect.objectContaining({ machine_id: 'm-1', direct: true }));
@@ -185,10 +189,10 @@ describe('StartSessionForm › Run on', () => {
 
   it('forgets "directly as you" when another machine is picked', async () => {
     const form = await formWith([machine({ direct_allowed: true }), machine({ id: 'm-2', name: 'desk', direct_allowed: true })], true);
-    await pick(form.runOn()!, 'm-1');
+    await form.runIn('m-1');
     await mounted!.click(form.directBox());
     expect(form.directBox()!.checked).toBe(true);
-    await pick(form.runOn()!, 'm-2');
+    await form.runIn('m-2');
     expect(form.directBox()!.checked).toBe(false);
     await form.submit();
     expect(form.start).toHaveBeenLastCalledWith(expect.objectContaining({ machine_id: 'm-2', direct: undefined }));
@@ -252,6 +256,24 @@ async function repoForm(
   };
 }
 
+describe('StartSessionForm › its name and its places', () => {
+  it('takes the first words of the text as the name, when the person gives none', async () => {
+    const form = await formWith([], true);
+    const text = form.host.querySelector('[data-testid="agent-session-first-prompt"]');
+    await mounted!.type(text, '\n  Find why the checkout page is slow on a phone.\nThen tell me.');
+    await form.submit();
+    expect(form.start).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Find why the checkout page is slow on a phone.' }));
+  });
+
+  it('shows many places as a menu', async () => {
+    const form = await formWith([machine({}), machine({ id: 'm-2', name: 'desk' }), machine({ id: 'm-3', name: 'lab' })], false);
+    expect(form.runOn()!.tagName).toBe('SELECT');
+    await pick(form.runOn() as HTMLSelectElement, 'm-3');
+    await form.submit();
+    expect(form.start).toHaveBeenLastCalledWith(expect.objectContaining({ machine_id: 'm-3' }));
+  });
+});
+
 describe('StartSessionForm › from a repository', () => {
   it('works on the branch that is open, and waits for the person to press Start', async () => {
     const form = await repoForm({ repository: 'org/proj', branch: 'feat/x', prompt: 'Fix the title' });
@@ -301,6 +323,13 @@ describe('StartSessionForm › from a repository', () => {
     const form = await repoForm({ repository: 'org/proj', branch: 'old' });
     expect(form.host.textContent).toContain('The branch old is not in the repository any more');
     expect(form.from()!.value).toBe('main');
+  });
+
+  it('says that an empty repository has no branch, and does not start', async () => {
+    const form = await repoForm({ repository: 'org/proj' }, { branches: async () => [] });
+    expect(form.host.textContent).toContain('This repository has no branch yet');
+    expect(form.name()).toBeNull();
+    expect(form.button().disabled).toBe(true);
   });
 
   it('keeps the branch of the page when the branches cannot be read', async () => {

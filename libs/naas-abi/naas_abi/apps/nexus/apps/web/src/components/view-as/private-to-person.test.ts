@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * The pages of the person's own say "Private to <name>" in a view and ask the server for nothing:
- * chat history, My Files, coding environments, the account's API keys and machines.
+ * chat history, My Files, the account's API keys and machines.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
@@ -22,10 +22,9 @@ vi.mock('next/navigation', () => ({
   useParams: () => ({ workspaceId: 'ws-alpha' }),
   useSearchParams: () => new URLSearchParams(),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
-  usePathname: () => '/workspace/ws-alpha/code/workspaces',
+  usePathname: () => '/workspace/ws-alpha/chat',
 }));
 
-import CodeWorkspacesPage from '@/app/workspace/[workspaceId]/code/workspaces/page';
 import ApiKeysPage from '@/app/account/api-keys/page';
 import MachinesPage from '@/app/account/machines/page';
 
@@ -96,16 +95,6 @@ describe('the private pages', () => {
     mounted = await mount(MachinesPage, {});
     expect(mounted.host.querySelector('[data-machines]')).toBeNull();
     expect(text()).toContain('Private to Carol');
-  });
-});
-
-describe('the coding environments', () => {
-  it('are private to the person in a view, and none is asked for', async () => {
-    inView();
-    mounted = await mount(CodeWorkspacesPage, {});
-    await mounted.flush();
-    expect(text()).toContain('Private to Carol');
-    expect(fetcher).not.toHaveBeenCalled();
   });
 });
 

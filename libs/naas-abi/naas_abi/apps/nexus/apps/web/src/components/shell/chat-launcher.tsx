@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { usePathname } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
 import { MessageSquare } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useIsMobile } from '@/hooks/use-is-mobile';
@@ -29,9 +29,13 @@ const RAISED_BOTTOM = 80;
 export const CORNER_BUTTON_CLASS =
   'bg-black/55 text-white shadow-lg backdrop-blur-md transition-colors hover:bg-black/70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary/60 dark:bg-white/85 dark:text-neutral-900 dark:hover:bg-white';
 
-/** Whether the launcher shows: not on a phone, not while the pane is open, not on Chat. */
-export function showsChatLauncher(params: { isMobile: boolean; paneOpen: boolean; pathname: string | null }): boolean {
-  if (params.isMobile || params.paneOpen) return false;
+// A session's page (Agent sessions, and a repository's in Code) and an open task: each has a message box
+// or the actions of the page in that corner. The chat stays in the top bar and under ⌘K.
+const FULL_PAGE = /^\/workspace\/[^/]+\/(?:agent-sessions\/|code\/r\/[^/]+\/[^/]+\/sessions\/|work\/tasks\/)[^/]/;
+
+/** Whether the launcher shows: not on a phone, not while the pane is open, not on Chat, not over a session or a task. */
+export function showsChatLauncher(params: { isMobile: boolean; paneOpen: boolean; pathname: string | null; taskOpen?: boolean }): boolean {
+  if (params.isMobile || params.paneOpen || params.taskOpen || FULL_PAGE.test(params.pathname || '')) return false;
   return getFeatureForWorkspacePath(params.pathname || '') !== 'chat';
 }
 
@@ -45,8 +49,10 @@ export function useChatLauncherShown(): boolean {
   const pathname = usePathname();
   const paneOpen = useWorkspaceStore((s) => s.contextPanelOpen);
   const visible = useWorkspaceStore((s) => s.chatLauncherVisible);
+  // The sheet of a task, beside the board of Work.
+  const taskOpen = Boolean(useSearchParams()?.get('task')) && getFeatureForWorkspacePath(pathname || '') === 'work';
   const mounted = useMounted();
-  return mounted && visible && showsChatLauncher({ isMobile, paneOpen, pathname });
+  return mounted && visible && showsChatLauncher({ isMobile, paneOpen, pathname, taskOpen });
 }
 
 /** On feature pages, follow the workspace theme like the other page controls. */

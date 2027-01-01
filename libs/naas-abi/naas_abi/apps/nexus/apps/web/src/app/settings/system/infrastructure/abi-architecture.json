@@ -1134,8 +1134,7 @@
         "naas_abi_core/services/agent/ontologies/modules/AgentEventOntology.py",
         "naas_abi_core/services/agent/ontologies/modules/__init__.py",
         "naas_abi_core/services/agent/tools/default_tools.py",
-        "naas_abi_core/services/agent/tools/utils.py",
-        "naas_abi_core/services/agent/tools/workspace_tools.py"
+        "naas_abi_core/services/agent/tools/utils.py"
       ]
     },
     {

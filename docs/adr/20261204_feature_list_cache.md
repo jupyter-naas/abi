@@ -99,7 +99,7 @@ A refusal (401, 403, 404) is never kept longer than `RESOURCE_DENIED_TTL_MS` (15
 | Under `/api/datasets` (create, upload, drop), not `…/query` | tables and row counts |
 | Under `/api/vectors` (create, drop, delete vectors, set the model), not `…/search` | collections |
 | Under `/api/files/views` | Files views |
-| Under `/api/{kind}/projects` (create, rename, archive, save, apply a template, slide edits), not `…/runtime` | that kind's items |
+| Under `/api/{kind}/projects` (create, rename, archive, save, apply a template, slide edits) | that kind's items |
 | Abi's write from the chat (`dispatchSlidesDeckUpdated`, `dispatchDocumentUpdated`, `dispatchSheetsWorkbookUpdated`) | that kind's items |
 | `POST /api/coding-environments/repos`, `PUT /api/coding-environments/default-repo` | repositories |
 | Under `/api/tasks` (tasks, comments, iterations, carry-over) | tasks and feed |

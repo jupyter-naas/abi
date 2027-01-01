@@ -67,6 +67,7 @@
 
 .work-project-section-head p,
 .work-project-value-hint,
+.work-project-note,
 .work-project-check p {
   font-size: var(--font-size-xs);
   color: var(--muted-foreground-hex);
@@ -105,6 +106,45 @@
   border: 1px solid var(--border-hex);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* The count of a text is on the line of its label. */
+.work-project-counted {
+  position: relative;
+}
+
+.work-project-counted label {
+  margin-inline-end: 9rem;
+}
+
+.work-project-counted textarea {
+  display: block;
+  resize: vertical;
+}
+
+.work-project-count {
+  position: absolute;
+  top: 2px;
+  inset-inline-end: 0;
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground-hex);
+}
+
+.work-project-count[data-long] {
+  font-weight: var(--font-weight-semibold);
+  color: var(--destructive-hex, var(--foreground-hex));
+}
+
+.work-project-uses {
+  margin: 0;
+  padding-inline-start: var(--space-4);
+  list-style: disc;
+}
+
+.work-project-uses a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .work-project-code {

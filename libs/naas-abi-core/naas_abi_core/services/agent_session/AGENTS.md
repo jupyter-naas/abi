@@ -116,6 +116,7 @@ agent_session/
     ├── agent_session__session_store__generic_test.py   # SessionStore contract
     ├── agent_session__profile_store__generic_test.py   # ProfileStore contract
     ├── agent_session_profiles_test.py        # the offer check, the profile copy, prompts, credentials, CRUD
+    ├── agent_session_record_test.py          # what the session keeps of its events: usage, the last end, the task
     ├── agent_session__sandbox_policy_store__generic_test.py  # SandboxPolicyStore contract
     ├── agent_session_sandbox_policy_test.py  # the operations, IAM, the writes, the audit, the reconcile
     ├── agent_session__access_request_store__generic_test.py  # AccessRequestStore contract
@@ -190,6 +191,23 @@ Its `settings` are the program, the model and the effort that its agent works
 with, as its program last reported them
 ([What the agent works with](#what-the-agent-works-with)); a document stored
 before them has none, and reads as what its profile asks for.
+Three values are for a reader that does not read the events (a list). Each
+one is absent in a session stored before it was recorded:
+
+- `usage`: the context (tokens used, and how many it holds) and the cost, as
+  its program last reported them (the `usage` events). An event that gives only
+  one of them keeps the other. The numbers are the program's own: ABI adds
+  nothing up, and a program that counts from zero again after a restart says so
+  here too.
+- `last_stop_reason`: how the last turn ended (`error`, `end_turn`, ...).
+  After a turn that failed, the state is `idle` or `stopped`, as after one that
+  worked: only this value tells them apart. It stays while the next turn runs.
+  A give-back after work in the TUI clears it.
+- `started_for`: the task that the caller of `start` started it for (its
+  number, its stage then, and the agent of that stage, as people read them).
+  The work service gives it for each agent of a task. It is a label: nobody
+  checks it, it grants nothing, and the task may be in another stage since. The
+  HTTP start does not take it.
 While it is taken over it has a `lease` (the holder, since when, the writer
 tab, the last time a tab came or left); an `import_mark` (the count of the
 ACP history at the takeover and the digest of its last update) waits for the

@@ -69,7 +69,7 @@ actions:
     DeleteView: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
     DropDatasetTable: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
     EditProject: "content authoring: what a member writes in the workspace (its record is the content itself); the generic ActionPerformed records each run"
-    EnsureProjectRuntime: "ephemeral: a cache refreshed, presence broadcast, or a project runtime started or evaluated, no stored change; the generic ActionPerformed records each run"
+    EnsureProjectRuntime: "deprecated: authorizes nothing, so it never runs"
     EvaluateProject: "ephemeral: a cache refreshed, presence broadcast, or a project runtime started or evaluated, no stored change; the generic ActionPerformed records each run"
     ExportProject: "a copy of the project written to the workspace drive, whose files are the record (the Files rules check the write); the generic ActionPerformed records each run"
     GetBilling: "flagged: a read levelled admin, it changes nothing (no event to record; ActionPerformed records its runs)"

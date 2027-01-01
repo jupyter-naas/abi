@@ -25,7 +25,7 @@ export function runOnChoices(machines: readonly Machine[]): RunOnChoice[] {
     { value: ON_ABI, label: translate(msg('agentSessions.runOn.abi')), disabled: false },
     ...active.map((m) => ({
       value: m.id,
-      label: m.online ? m.name || m.id : translate(msg('agentSessions.runOn.offline', { name: m.name || m.id })),
+      label: m.online ? translate(msg('agentSessions.runOn.on', { name: m.name || m.id })) : translate(msg('agentSessions.runOn.offline', { name: m.name || m.id })),
       disabled: !m.online,
     })),
   ];

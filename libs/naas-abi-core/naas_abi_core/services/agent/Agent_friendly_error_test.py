@@ -114,7 +114,7 @@ def test_friendly_model_invoke_error_context_window_on_slides() -> None:
         raw = "Error code: 400 - ContextWindowExceededError: maximum context length"
         text = _friendly_model_invoke_error(Exception(raw))
         assert "read_deck" in text
-        assert "read_file" in text
+        assert "read_file" not in text  # no agent has that tool
     finally:
         slides_active_slug.reset(token)
 
@@ -210,7 +210,7 @@ def test_friendly_model_invoke_error_timeout_on_documents() -> None:
     try:
         text = _friendly_model_invoke_error(Exception("Request timed out."))
         assert "apply_documents_template" in text
-        assert "read_file" in text
+        assert "read_file" not in text  # no agent has that tool
     finally:
         documents_active_slug.reset(token)
 
@@ -221,7 +221,7 @@ def test_friendly_model_invoke_error_context_window_on_documents() -> None:
         raw = "Error code: 400 - ContextWindowExceededError: maximum context length"
         text = _friendly_model_invoke_error(Exception(raw))
         assert "list_document_sections" in text
-        assert "read_file" in text
+        assert "read_file" not in text  # no agent has that tool
     finally:
         documents_active_slug.reset(token)
 

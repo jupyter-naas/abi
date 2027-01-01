@@ -1296,19 +1296,8 @@ def _bind_chat_model(node: Any, base: Any) -> None:
     tools_to_bind.extend(getattr(node, "_native_tools", []) or [])
     if tools_to_bind and can_bind_tools(base):
         node._chat_model_with_tools = base.bind_tools(tools_to_bind)
-        requires_ws = getattr(type(node), "_requires_workspace", None)
-        if callable(requires_ws):
-            gated = [t for t in tools_to_bind if not requires_ws(t)]
-            node._chat_model_without_workspace_tools = (
-                base.bind_tools(gated)
-                if len(gated) != len(tools_to_bind)
-                else node._chat_model_with_tools
-            )
-        else:
-            node._chat_model_without_workspace_tools = node._chat_model_with_tools
         return
     node._chat_model_with_tools = base
-    node._chat_model_without_workspace_tools = base
 
 
 def inprocess_agent_model_ids(agent_name: str) -> set[str]:

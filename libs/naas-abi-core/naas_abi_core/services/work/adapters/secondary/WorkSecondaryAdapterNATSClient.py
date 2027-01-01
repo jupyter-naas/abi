@@ -40,7 +40,11 @@ from typing import Any, NoReturn, Self, TypeVar
 from google.protobuf.message import DecodeError, Message
 from naas_abi_proto.transfer.v1 import transfer_pb2 as transfer_pb
 from naas_abi_proto.work.v1 import work_pb2 as pb
-from naas_abi_sdk.services.work import AGENT_OPERATION_SECONDS, SANDBOX_SECONDS
+from naas_abi_sdk.services.work import (
+    AGENT_OPERATION_SECONDS,
+    DELETE_PROJECT_SECONDS,
+    SANDBOX_SECONDS,
+)
 from naas_abi_sdk.transfer import transfer_subject
 from nats.errors import NoRespondersError
 
@@ -417,6 +421,7 @@ class WorkSecondaryAdapterNATSClient(Work, WorkSchedules, WorkCoordinators):
             "delete_project",
             pb.DeleteProjectRequest(project_id=project_id),
             pb.DeleteProjectResponse,
+            DELETE_PROJECT_SECONDS,
         )
 
     # -- tasks ---------------------------------------------------------------------------

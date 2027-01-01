@@ -80,7 +80,7 @@ The service is synchronous: each call runs in a worker thread
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import asdict, replace
 from functools import partial
 from typing import Annotated, Any, Literal, TypeVar
 
@@ -102,13 +102,13 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
 from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.adapters.primary import (
     agent_sessions__primary_adapter__streaming as sse,
 )
-from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.primary.coding_environment__primary_adapter__FastAPI import (  # noqa: E501
-    _forge_username,
-    _get_source_control_service,
-)
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.primary.coding_environment__primary_adapter__guard import (  # noqa: E501
     KernelRoute,
     get_iam,
+)
+from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.primary.coding_environment__primary_adapter__repositories import (  # noqa: E501
+    _forge_username,
+    _get_source_control_service,
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares
@@ -313,6 +313,14 @@ def session_json(session: Session) -> dict[str, Any]:
         # The program, the model and the effort its agent works with, as the
         # ``agent_settings`` event gives them (None: not known).
         "settings": None if settings is None else settings.told(),
+        # The context and the cost its program last reported (None: not known).
+        "usage": None if session.usage is None else asdict(session.usage),
+        # How its last turn ended: "error" after one that failed, when its state
+        # is "idle" as after one that worked (None: not known).
+        "last_stop_reason": session.last_stop_reason,
+        # The task it was started for: its number, and the stage and the agent at
+        # the start, as people read them (None: for no task, or not known).
+        "started_for": None if session.started_for is None else asdict(session.started_for),
         "current_turn_id": session.current_turn_id,
         "open_requests": [
             {"request_id": request_id, "kind": kind} for request_id, kind in session.open_requests

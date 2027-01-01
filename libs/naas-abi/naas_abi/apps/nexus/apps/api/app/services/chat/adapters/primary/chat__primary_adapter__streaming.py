@@ -364,8 +364,6 @@ async def stream_chat_response(
                     agent_user_id,
                     agent_user_name,
                     agent_workspace_enabled_class_names,
-                    coder_workspace_base,
-                    coder_workspace_secret,
                     documents_active_mode,
                     documents_active_slug,
                     documents_active_title,
@@ -414,13 +412,13 @@ async def stream_chat_response(
                     agent_workspace_enabled_class_names.set(frozenset())
                     await bind_usable_processes(current_user, None)
 
-                # Bind open Slides deck or Documents file + Coder sidecar.
+                # Bind the open Slides deck, document or workbook. None has a Coder
+                # runtime (#2209, #2351): its tools work on its repository.
                 client_ctx = request.context if isinstance(request.context, dict) else {}
                 slides_ctx = client_ctx.get("slides") if isinstance(client_ctx, dict) else None
                 documents_ctx = (
                     client_ctx.get("documents") if isinstance(client_ctx, dict) else None
                 )
-                open_slug = ""
                 if isinstance(slides_ctx, dict):
                     open_slug = str(slides_ctx.get("slug") or "").strip()
                     if open_slug:
@@ -431,7 +429,6 @@ async def stream_chat_response(
                             slides_active_title.set(title)
                         if mode:
                             slides_active_mode.set(mode)
-                open_document_slug = ""
                 if isinstance(documents_ctx, dict):
                     open_document_slug = str(documents_ctx.get("slug") or "").strip()
                     if open_document_slug:
@@ -460,7 +457,6 @@ async def stream_chat_response(
                 )
 
                 sheets_ctx = client_ctx.get("sheets") if isinstance(client_ctx, dict) else None
-                open_sheet_slug = ""
                 if isinstance(sheets_ctx, dict):
                     open_sheet_slug = str(sheets_ctx.get("slug") or "").strip()
                     if open_sheet_slug:
@@ -498,51 +494,6 @@ async def stream_chat_response(
                     client_ctx,
                 )
 
-                # A Slides deck has no Coder runtime (#2209): its tools work on the
-                # deck's repository. Sheets and Documents still bind theirs.
-                if open_sheet_slug and request.workspace_id:
-                    try:
-                        from naas_abi.apps.nexus.apps.api.app.services.sheets.adapters.primary.sheets__primary_adapter__FastAPI import (
-                            lookup_slides_sidecar as lookup_sheets_sidecar,
-                        )
-
-                        ws_base, ws_secret = await lookup_sheets_sidecar(
-                            db,
-                            workspace_id=str(request.workspace_id),
-                            user_id=str(current_user.id),
-                            slug=open_sheet_slug,
-                        )
-                        if ws_base and ws_secret:
-                            coder_workspace_base.set(ws_base)
-                            coder_workspace_secret.set(ws_secret)
-                    except Exception:
-                        logger.warning(
-                            "Failed to bind office sidecar for %s",
-                            open_sheet_slug,
-                            exc_info=True,
-                        )
-                elif open_document_slug and request.workspace_id:
-                    try:
-                        from naas_abi.apps.nexus.apps.api.app.services.documents.adapters.primary.documents__primary_adapter__FastAPI import (
-                            lookup_documents_sidecar,
-                        )
-
-                        ws_base, ws_secret = await lookup_documents_sidecar(
-                            db,
-                            workspace_id=str(request.workspace_id),
-                            user_id=str(current_user.id),
-                            slug=open_document_slug,
-                        )
-                        if ws_base and ws_secret:
-                            coder_workspace_base.set(ws_base)
-                            coder_workspace_secret.set(ws_secret)
-                    except Exception:
-                        logger.warning(
-                            "Failed to bind documents sidecar for %s",
-                            open_document_slug,
-                            exc_info=True,
-                        )
-
                 try:
                     from starlette.concurrency import run_in_threadpool
 
@@ -563,28 +514,6 @@ async def stream_chat_response(
                         coding_active_repo.set(repo_id)
                         if branch:
                             coding_active_branch.set(branch)
-                        if request.workspace_id:
-                            try:
-                                from naas_abi.apps.nexus.apps.api.app.services.coding_environment.adapters.primary.coding_environment__primary_adapter__FastAPI import (
-                                    lookup_code_bindings,
-                                )
-
-                                ws_base, ws_secret, _env_id = await lookup_code_bindings(
-                                    db,
-                                    workspace_id=str(request.workspace_id),
-                                    user_id=str(current_user.id),
-                                    repo_id=repo_id,
-                                    branch=branch or "main",
-                                )
-                                if ws_base and ws_secret:
-                                    coder_workspace_base.set(ws_base)
-                                    coder_workspace_secret.set(ws_secret)
-                            except Exception:
-                                logger.warning(
-                                    "Failed to bind coding runtime for %s",
-                                    repo_id,
-                                    exc_info=True,
-                                )
 
                 provider_messages = await build_provider_messages_with_agents(
                     request=request,

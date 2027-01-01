@@ -45,7 +45,9 @@ def _action(
 
 CATALOG = ActionCatalog(
     service=SERVICE,
-    version=2,
+    # 3: Code's workspaces are gone: no caller reads the build log of an environment
+    #    (``GetLogs``, deprecated, kept so a policy that names it still loads).
+    version=3,
     resource_types=(
         ResourceType(
             "environment",
@@ -70,7 +72,13 @@ CATALOG = ActionCatalog(
             "ListAllEnvironments", "admin", ("environment",), "list_all_environments"
         ),
         _action("GetStatus", "read", ("environment",), "get_status"),
-        _action("GetLogs", "read", ("environment",), "get_logs"),
+        _action(
+            "GetLogs",
+            "read",
+            ("environment",),
+            "get_logs",
+            description="Deprecated: no page or agent reads the log of an environment.",
+        ),
         _action(
             "GetAccess",
             "write",

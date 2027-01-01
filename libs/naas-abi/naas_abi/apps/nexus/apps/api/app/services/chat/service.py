@@ -361,10 +361,9 @@ def _render_documents_context_block(
         "If you do not have apply_document_commands, insert_heading, "
         "insert_paragraph, replace_in_document, or write_document, call "
         "transfer_to_Documents immediately and stop.\n"
-        "You are operating on its Coder workspace files (sidecar) when available; "
-        "Forgejo remains the Save/history snapshot. Do not ask which document, slug, "
-        "file, or template. Omit slug on Documents tool calls; tools default to this "
-        "open file.\n"
+        "Each Documents tool write is saved in its git history. Do not ask which "
+        "document, slug, file, or template. Omit slug on Documents tool calls; tools "
+        "default to this open file.\n"
         "selected_section_index below is the heading the user has selected in the "
         "editor, 0-based, same index space as after_heading on the Documents tools.\n"
         "Plan, then write. For news, current events, or factual briefs:\n"
@@ -424,7 +423,8 @@ def _render_sheets_context_block(
 
 
 def _render_coding_context_block(client_context: dict | None) -> str:
-    """Inject open Code repo/branch so Abi edits the sandbox checkout."""
+    """The repository and branch open in Code. The chat reads them; a change is the work
+    of an agent session, which the user starts."""
     if not isinstance(client_context, dict):
         return ""
     coding = client_context.get("coding")
@@ -434,19 +434,17 @@ def _render_coding_context_block(client_context: dict | None) -> str:
     if not repo_id:
         return ""
     branch = str(coding.get("branch") or "").strip()
-    path = str(coding.get("path") or ".").strip()
     lines = [
         f"- repo_id: {repo_id}",
         f"- branch: {branch or '(default branch)'}",
-        f"- cwd: {path}",
     ]
     return (
         "\n\n## Open Code repository\n"
-        "The user is browsing this repository in the Code overlay. You are operating "
-        "on the live sandbox checkout via coding tools when the sidecar runtime is "
-        "ready. Do not ask which repository or branch. Prefer read_coding_file, "
-        "write_coding_file, list_coding_dir, and run_in_coding_sandbox for "
-        "edits.\n" + "\n".join(lines) + "\n"
+        "The user is browsing this repository in Code. Do not ask which repository or "
+        "branch. If you do not have read_repository_file, call transfer_to_Code. The "
+        "chat reads the repository and changes nothing in it: for a change, give the "
+        "link of agent_session_link, which opens the form that starts an agent "
+        "session.\n" + "\n".join(lines) + "\n"
     )
 
 
@@ -617,7 +615,7 @@ class ChatService:
         """Context prepended for agents published by remote modules (NATS).
 
         Only the first-turn user profile: the skills catalog, open documents,
-        coding workspace and multi-agent notice describe Nexus tooling a remote
+        code repository and multi-agent notice describe Nexus tooling a remote
         agent cannot use, and they crowd out its own system prompt.
         """
         if any(getattr(m, "role", None) == "assistant" for m in prior_messages):

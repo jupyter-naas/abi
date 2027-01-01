@@ -2,20 +2,23 @@
 
 /**
  * The Agent sessions panel: "New session", then the person's sessions in this workspace in
- * three groups (Waiting, Running, Recent). Each row shows the title (else the profile and the
- * start time), what its agent works with, a state mark and the last activity. More pages load on scroll.
+ * three groups (Needs you, At work, Earlier), a `SessionRow` each. More pages load on scroll. On a phone
+ * this is the whole page, so it also says what a session is when there is none.
  */
 import { useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Plus } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { AgentSettingsLine } from '@/components/agent-session/agent-settings-line';
+import { NoSessionYet } from '@/components/agent-session/no-session-yet';
+import { SessionGroups } from '@/components/agent-session/session-groups';
 import { useAgentSessionsList } from '@/components/agent-session/workspace-agent-sessions';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
+import { Skeleton, SkeletonGroup } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
-import { groupSessions, lastActivity, sessionLabel, stateLabel } from '@/lib/agent-sessions/list-model';
+import { useIsMobile } from '@/hooks/use-is-mobile';
+import { groupSessions } from '@/lib/agent-sessions/list-model';
 import {
   agentSessionPath,
   newAgentSessionPath,
@@ -27,6 +30,7 @@ export function AgentSessionsSection() {
   const t = useTranslations('shell.sidebar.agentSessions');
   const tCommon = useTranslations('common');
   const shared = useAgentSessionsList();
+  const phone = useIsMobile();
   const pathname = usePathname();
   const route = parseAgentSessionsRoute(pathname);
   const sentinel = useRef<HTMLDivElement>(null);
@@ -55,7 +59,7 @@ export function AgentSessionsSection() {
       <Link
         href={newAgentSessionPath(workspaceId)}
         aria-current={route.isNew ? 'page' : undefined}
-        className="shell-sidebar-home"
+        className="shell-sidebar-home touch-target"
         data-testid="agent-sessions-new"
       >
         <Plus size={14} aria-hidden="true" />
@@ -67,43 +71,25 @@ export function AgentSessionsSection() {
         </Notice>
       )}
       {sessions === null && !error && (
-        <div className="agent-session-list-loading" role="status" aria-busy="true">
-          <Spinner size={14} />
-          {t('loading')}
-        </div>
+        <SkeletonGroup label={t('loading')} className="agent-session-list-loading">
+          {[0, 1, 2, 3].map((row) => (
+            <div key={row}>
+              <Skeleton className="w-5/6" />
+              <Skeleton className="h-2.5 w-1/2" />
+            </div>
+          ))}
+        </SkeletonGroup>
       )}
-      {sessions !== null && sessions.length === 0 && <p className="agent-session-list-empty">{t('empty')}</p>}
-      {groups.map((group) => (
-        <section key={group.key} className="agent-session-list-group" aria-label={group.label}>
-          <p className="agent-session-list-label">{group.label}</p>
-          {group.items.map((session) => {
-            const active = route.sessionId === session.id;
-            return (
-              <Link
-                key={session.id}
-                href={agentSessionPath(workspaceId, session.id)}
-                aria-current={active ? 'page' : undefined}
-                className={`agent-session-list-row${active ? ' is-active' : ''}`}
-                data-session-id={session.id}
-              >
-                <span
-                  className={`agent-session-state-mark is-${session.state}`}
-                  role="img"
-                  aria-label={stateLabel(session.state)}
-                  title={stateLabel(session.state)}
-                />
-                <span className="agent-session-list-row-text">
-                  <span className="agent-session-list-row-head">
-                    <span className="agent-session-list-row-title">{sessionLabel(session, profiles)}</span>
-                    <span className="agent-session-list-row-time">{lastActivity(session)}</span>
-                  </span>
-                  <AgentSettingsLine settings={session.settings ?? null} />
-                </span>
-              </Link>
-            );
-          })}
-        </section>
-      ))}
+      {sessions !== null && sessions.length === 0 && phone && (
+        <NoSessionYet
+          action={
+            <Link href={newAgentSessionPath(workspaceId)} className={buttonVariants()}>
+              {t('newSession')}
+            </Link>
+          }
+        />
+      )}
+      <SessionGroups groups={groups} hrefOf={(session) => agentSessionPath(workspaceId, session.id)} openId={route.sessionId} profiles={profiles} />
       {hasMore && (
         <div ref={sentinel} className="agent-session-list-more">
           <Button variant="ghost" size="sm" onClick={loadMore} disabled={shared.loadingMore}>

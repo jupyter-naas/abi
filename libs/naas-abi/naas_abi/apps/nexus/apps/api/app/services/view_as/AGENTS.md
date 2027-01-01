@@ -174,7 +174,6 @@ private to them (subtask 4), without asking the server.
 |---|---|---|
 | Conversations | `GET /api/chat/conversations`, `…/{id}`, `/api/chat/ingestion-jobs/{id}`; the export (POST) | `[]`; 404; refused read-only |
 | My Files | `GET /api/files/…?scope=my_drive` (the list, a file, raw, PDF preview, archive: the slides, documents and sheets pages read it there) | an empty list; 404. Workspace Files is shown. **System Files (`scope=system_drive`) is refused whole** (empty list, 404): its root is the entire storage tree, which holds the person's `naas_abi/my-drive/<id>` and `users/<id>` (their own rights reach them) and other workspaces' files |
-| Coding environments | `GET /api/coding-environments?workspace_id=`, `…/{id}`, `…/logs`, `…/access` | `[]`; 404 |
 | Workflow runs | `GET /api/workspaces/{ws}/workflows/runs`, `…/{module}/runs/{id}` | `{"runs": []}`; 404 |
 | Secrets | `GET /api/secrets/{workspace_id}` (names and values) | `[]` |
 | Personal API keys | `GET /api/iam/api-keys` (on `ANSWERED_WITHOUT_A_WORKSPACE`: the account page opens) | `[]` |
@@ -193,7 +192,6 @@ A single-item route that names no workspace is "Outside this view" until it is l
 A GET that stores something (a seed, a placement, a migration, a cache) does nothing in a view: the answer is what is
 stored, as it is. Each asks `viewing()` (`active.py`) or takes a flag its primary adapter sets from it:
 
-- **The Coder user**: `coding_environment`'s `_orchestrator_user` returns the user's id without `ensure_user`.
 - **My Files**: `files` skips the legacy-layout migration (`_migrate_legacy_layout`) and the drive's placement
   (`ensure_workspace_drive_placed`) in a view.
 - **The maps' seed rows**: the layouts', basemaps' and feed layers' `list` (and `get`/`data_source` of a layer) take
@@ -334,7 +332,4 @@ coding_environment, workflows, maps and search.
   is not shown (it is outside the view), and the containers above the workspace show by id, not by name.
 - A view of the maps does not apply the deployment's seeds: a workspace that was never opened outside a view shows
   what is stored (no seeded layouts, basemaps or layers) until someone opens it.
-- The deck of a slides, documents or sheets project is read from the person's coding-environment sidecar
-  (`lookup_slides_sidecar(user_id=…)`): the project is the workspace's shared content, so it is served as is; serving the
-  stored deck in a view instead would be a refinement.
 - `/api/graph/analyze` (the import's upload) is refused in a view; its multipart body is not judged.

@@ -374,8 +374,13 @@ def test_branches_the_caller_may_not_list_do_not_make_the_repository_empty(world
             "Cleared its repository; Cleared its default branch",
         ),
         ({"pull_requests": True}, "Turned pull requests on"),
-        ({"instructions": "x"}, "Edited its settings"),
+        (
+            {"instructions": "Use the secret door.", "setup": "make secret"},
+            "Changed its instructions; Changed its setup command",
+        ),
+        ({"instructions": "", "setup": " "}, "Cleared its instructions; Cleared its setup command"),
+        ({"use_workspace": False}, "Edited its settings"),
     ],
 )
-def test_the_activity_names_each_change_of_where_the_tasks_land(changes, summary):
+def test_the_activity_names_each_change_of_a_project(changes, summary):
     assert _project_summary(ProjectChangesRequest(**changes)) == summary

@@ -1,11 +1,11 @@
 /**
  * The form of a question (an ACP elicitation in form mode): one field for each property of
- * its flat schema (string, number, integer, boolean, and an enum as a select).
+ * its flat schema (string, number, integer, boolean, and an enum: one answer, or several).
  */
 import { msg, translate } from '@/i18n/message';
-import type { QuestionSchema } from './reducer';
+import type { QuestionProperty, QuestionSchema } from './reducer';
 
-export type QuestionFieldType = 'string' | 'number' | 'integer' | 'boolean' | 'enum';
+export type QuestionFieldType = 'string' | 'number' | 'integer' | 'boolean' | 'enum' | 'many';
 
 export interface QuestionField {
   name: string;
@@ -13,18 +13,27 @@ export interface QuestionField {
   description: string | null;
   type: QuestionFieldType;
   required: boolean;
-  options: { value: string; label: string }[];
+  options: { value: string; label: string; about: string | null }[];
 }
 
-export type QuestionValues = Record<string, string | boolean>;
+export type QuestionValue = string | boolean | string[];
+export type QuestionValues = Record<string, QuestionValue>;
+
+/** The answers that a property offers: plain, or each with its title. */
+function choicesOf(prop: QuestionProperty): { value: string | number; label: string; about: string | null }[] {
+  const titled = prop.oneOf ?? prop.items?.anyOf;
+  if (Array.isArray(titled) && titled.length > 0) return titled.map((option) => ({ value: option.const, label: option.title || String(option.const), about: option.description || null }));
+  const plain = prop.enum ?? prop.items?.enum;
+  return Array.isArray(plain) ? plain.map((value, i) => ({ value, label: prop.enumNames?.[i] ?? String(value), about: null })) : [];
+}
 
 export function questionFields(schema: QuestionSchema | null): QuestionField[] {
   if (!schema?.properties) return [];
   const required = new Set(schema.required ?? []);
   return Object.entries(schema.properties).map(([name, prop]) => {
-    const isEnum = Array.isArray(prop.enum) && prop.enum.length > 0;
-    const type: QuestionFieldType = isEnum
-      ? 'enum'
+    const choices = choicesOf(prop);
+    const type: QuestionFieldType = choices.length > 0
+      ? prop.type === 'array' ? 'many' : 'enum'
       : prop.type === 'boolean' || prop.type === 'number' || prop.type === 'integer'
         ? prop.type
         : 'string';
@@ -34,9 +43,7 @@ export function questionFields(schema: QuestionSchema | null): QuestionField[] {
       description: prop.description ?? null,
       type,
       required: required.has(name),
-      options: isEnum
-        ? prop.enum!.map((value, i) => ({ value: String(value), label: prop.enumNames?.[i] ?? String(value) }))
-        : [],
+      options: choices.map((choice) => ({ ...choice, value: String(choice.value) })),
     };
   });
 }
@@ -46,6 +53,7 @@ export function initialValues(schema: QuestionSchema | null): QuestionValues {
   for (const field of questionFields(schema)) {
     const fallback = schema?.properties?.[field.name]?.default;
     if (field.type === 'boolean') values[field.name] = fallback === true;
+    else if (field.type === 'many') values[field.name] = Array.isArray(fallback) ? fallback.map(String) : [];
     else values[field.name] = fallback === undefined || fallback === null ? '' : String(fallback);
   }
   return values;
@@ -67,6 +75,13 @@ export function questionContent(
       content[field.name] = value === true;
       continue;
     }
+    const given = (text: string) => choicesOf(schema?.properties?.[field.name] ?? {}).find((choice) => String(choice.value) === text)?.value ?? text;
+    if (field.type === 'many') {
+      const chosen = Array.isArray(value) ? value : [];
+      if (chosen.length > 0) content[field.name] = chosen.map(given);
+      else if (field.required) errors[field.name] = translate(msg('common.required'));
+      continue;
+    }
     const text = typeof value === 'string' ? value.trim() : '';
     if (!text) {
       if (field.required) errors[field.name] = translate(msg('common.required'));
@@ -82,9 +97,7 @@ export function questionContent(
       continue;
     }
     if (field.type === 'enum') {
-      const enumValues = schema?.properties?.[field.name]?.enum ?? [];
-      const match = enumValues.find((v) => String(v) === text);
-      content[field.name] = match ?? text;
+      content[field.name] = given(text);
       continue;
     }
     content[field.name] = text;

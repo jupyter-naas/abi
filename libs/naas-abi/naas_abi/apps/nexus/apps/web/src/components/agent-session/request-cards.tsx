@@ -1,31 +1,39 @@
 'use client';
 
 /**
- * The cards of what the agent asks: a permission (one button for each option), a question
- * (a form, or a link), and an access request (a host that the session's sandbox denied). A
- * click sends the answer; the card then waits for the answer's event, which shows the answer
- * and who gave it.
+ * What an agent asks, in the kit's one card (`RequestCard`): a permission (one button for each option),
+ * a question (a form, or a link), or network access (a host that the session's sandbox denied). The
+ * session and the task show the same card (`AgentRequestCard`). A click sends the answer; the card then
+ * waits for the answer's event, and an answered request is one line of the text (`AnsweredRequest`).
  */
-import { useId, useState } from 'react';
-import { ExternalLink, Globe, HelpCircle, ShieldQuestion } from 'lucide-react';
+import { useId, useState, type ReactNode } from 'react';
+import { ExternalLink } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { msg, translate, type Message } from '@/i18n/message';
 import { Button, type ButtonProps } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Field } from '@/components/ui/field';
 import { Input, Select } from '@/components/ui/input';
+import { RequestCard } from '@/components/ui/request-card';
 import { Spinner } from '@/components/ui/spinner';
 import type { AnswerInput } from '@/lib/agent-sessions/types';
-import type { AccessRequestView, PermissionRequest, QuestionRequest } from '@/lib/agent-sessions/reducer';
+import { permissionText } from '@/lib/agent-sessions/permission-text';
+import type { AccessRequestView, AgentRequest, PermissionOption, PermissionRequest, QuestionRequest, ToolStep } from '@/lib/agent-sessions/reducer';
 import type { AccessScope, SessionAccessRights } from '@/lib/agent-sessions/sandbox-policy';
 import {
   contentSummary,
   initialValues,
   questionContent,
   questionFields,
+  type QuestionField,
+  type QuestionValue,
   type QuestionValues,
 } from '@/lib/agent-sessions/question-form';
+import { safeLink } from '@/lib/work/landing';
+import { cn } from '@/lib/utils';
 import { CutNote } from './cut-note';
+import { Fold } from './fold';
+import { AskedStep } from './step-details';
 
 /** Sends an answer; resolves false when it was refused (the card can be used again). */
 export type SendAnswer = (requestId: string, answer: AnswerInput) => Promise<boolean>;
@@ -49,11 +57,13 @@ function withBy(text: string, by: string | null, currentUserId: string | null): 
 function optionVariant(kind: string): ButtonProps['variant'] {
   if (kind === 'allow_once') return 'primary';
   if (kind === 'allow_always') return 'secondary';
-  if (kind.startsWith('reject')) return 'destructive-ghost';
+  if (kind.startsWith('reject')) return 'ghost';
   return 'secondary';
 }
 
-/** The answers of a permission, a button each. After a click they wait for the answer's event. */
+const rank = ({ kind }: PermissionOption) => (kind === 'allow_once' ? 0 : kind.startsWith('allow') ? 1 : 2);
+
+/** The answers of a permission, a button each: to allow once first, to reject last. After a click they wait for the answer's event. */
 export function PermissionChoices({ request, onAnswer }: { request: PermissionRequest; onAnswer: SendAnswer }) {
   const [sending, setSending] = useState<string | null>(null);
   const choose = async (optionId: string) => {
@@ -64,7 +74,7 @@ export function PermissionChoices({ request, onAnswer }: { request: PermissionRe
   };
   return (
     <>
-      {request.options.map((option) => (
+      {request.options.toSorted((a, b) => rank(a) - rank(b)).map((option) => (
         <Button
           key={option.id}
           size="sm"
@@ -81,44 +91,38 @@ export function PermissionChoices({ request, onAnswer }: { request: PermissionRe
   );
 }
 
-export function PermissionCard({
-  request,
-  readOnly,
-  currentUserId,
-  onAnswer,
-}: {
-  request: PermissionRequest;
-  readOnly: boolean;
-  currentUserId: string | null;
-  onAnswer: SendAnswer;
-}) {
-  const t = useTranslations('agentSessions.requests');
-  const open = !request.answer && !request.closed;
-  const answer = request.answer;
-  const chosen = answer?.optionId ? request.options.find((o) => o.id === answer.optionId) : undefined;
+/** A list of answers this short shows each as a row; a longer one stays a menu. */
+export const ROWS_UP_TO = 5;
 
+/** Short choices, a row each: radio buttons, so the arrow keys move between them; checkboxes where several count. */
+function ChoiceRows({ field, value, error, disabled, onChange }: { field: QuestionField; value: string | string[]; error?: string; disabled: boolean; onChange: (value: string | string[]) => void }) {
+  const t = useTranslations('agentSessions.requests');
+  const name = useId();
+  const many = Array.isArray(value);
+  // An answer that is not required can be left out again.
+  const options = field.required || many ? field.options : [...field.options, { value: '', label: t('noChoice'), about: null }];
+  const choose = (option: string) => onChange(many ? (value.includes(option) ? value.filter((each) => each !== option) : [...value, option]) : option);
   return (
-    <div className={`agent-session-card${open ? ' is-open' : ''}`} data-request-id={request.requestId} data-kind="permission">
-      <div className="agent-session-card-head">
-        <ShieldQuestion size={14} aria-hidden="true" />
-        <span className="agent-session-card-title">{request.title || t('asksPermission')}</span>
-      </div>
-      {request.truncated && <CutNote />}
-      {open && !readOnly && (
-        <div className="agent-session-card-actions">
-          <PermissionChoices request={request} onAnswer={onAnswer} />
-        </div>
-      )}
-      {open && readOnly && <p className="agent-session-card-note">{t('waits')}</p>}
-      {answer && (
-        <p className="agent-session-card-answer" data-answer="">
-          {answer.outcome === 'cancelled'
-            ? t('cancelled')
-            : withBy(chosen?.name ?? answer.optionId ?? t('answered'), answer.by, currentUserId)}
+    <fieldset className="agent-session-choices" disabled={disabled} aria-describedby={error || field.description ? `${name}-about` : undefined}>
+      <legend>{field.label}</legend>
+      {options.map((option) => {
+        const chosen = many ? value.includes(option.value) : value === option.value;
+        return (
+          <label key={option.value} data-chosen={chosen ? '' : undefined}>
+            <input type={many ? 'checkbox' : 'radio'} name={name} value={option.value} checked={chosen} onChange={() => choose(option.value)} />
+            <span className="own-direction" dir="auto">
+              {option.label}
+              {option.about && <small>{option.about}</small>}
+            </span>
+          </label>
+        );
+      })}
+      {(error || field.description) && (
+        <p id={`${name}-about`} role={error ? 'alert' : undefined} className={cn('text-xs', error ? 'text-destructive' : 'text-muted-foreground')}>
+          {error ?? field.description}
         </p>
       )}
-      {!answer && request.closed && <p className="agent-session-card-answer">{t('closed')}</p>}
-    </div>
+    </fieldset>
   );
 }
 
@@ -129,11 +133,11 @@ function QuestionFieldInput({
   disabled,
   onChange,
 }: {
-  field: ReturnType<typeof questionFields>[number];
-  value: string | boolean;
+  field: QuestionField;
+  value: QuestionValue;
   error?: string;
   disabled: boolean;
-  onChange: (value: string | boolean) => void;
+  onChange: (value: QuestionValue) => void;
 }) {
   const t = useTranslations('agentSessions.requests');
   const id = useId();
@@ -146,6 +150,10 @@ function QuestionFieldInput({
         label={field.label}
       />
     );
+  }
+  // A menu takes one answer: where several count, a long list has its rows too.
+  if (field.type === 'many' || (field.type === 'enum' && field.options.length <= ROWS_UP_TO)) {
+    return <ChoiceRows field={field} value={Array.isArray(value) ? value : String(value)} error={error} disabled={disabled} onChange={onChange} />;
   }
   return (
     <Field label={field.label} htmlFor={id} hint={field.description ?? undefined} error={error}>
@@ -173,8 +181,8 @@ function QuestionFieldInput({
   );
 }
 
-/** The form of a question: its fields, then accept, decline or cancel. */
-export function QuestionForm({ request, onAnswer }: { request: QuestionRequest; onAnswer: SendAnswer }) {
+/** The form of a question: its fields, then answer, do not answer, or cancel. */
+export function QuestionForm({ request, onAnswer, link }: { request: QuestionRequest; onAnswer: SendAnswer; link?: ReactNode }) {
   const t = useTranslations('agentSessions.requests');
   const tCommon = useTranslations('common');
   const [values, setValues] = useState<QuestionValues>(() => initialValues(request.schema));
@@ -212,7 +220,7 @@ export function QuestionForm({ request, onAnswer }: { request: QuestionRequest; 
         <QuestionFieldInput
           key={field.name}
           field={field}
-          value={values[field.name] ?? ''}
+          value={values[field.name] ?? (field.type === 'many' ? [] : '')}
           error={errors[field.name]}
           disabled={sending !== null}
           onChange={(value) => setValues((current) => ({ ...current, [field.name]: value }))}
@@ -231,52 +239,9 @@ export function QuestionForm({ request, onAnswer }: { request: QuestionRequest; 
           {sending === 'cancel' && <Spinner size={12} />}
           {tCommon('cancel')}
         </Button>
+        {link}
       </div>
     </form>
-  );
-}
-
-export function QuestionCard({
-  request,
-  readOnly,
-  currentUserId,
-  onAnswer,
-}: {
-  request: QuestionRequest;
-  readOnly: boolean;
-  currentUserId: string | null;
-  onAnswer: SendAnswer;
-}) {
-  const t = useTranslations('agentSessions.requests');
-  const open = !request.answer && !request.closed;
-  const answer = request.answer;
-
-  return (
-    <div className={`agent-session-card${open ? ' is-open' : ''}`} data-request-id={request.requestId} data-kind="question">
-      <div className="agent-session-card-head">
-        <HelpCircle size={14} aria-hidden="true" />
-        <span className="agent-session-card-title">{request.message || t('asksQuestion')}</span>
-      </div>
-      {request.truncated && <CutNote />}
-      {request.url && (
-        <a className="agent-session-card-link" href={request.url} target="_blank" rel="noopener noreferrer">
-          <ExternalLink size={12} aria-hidden="true" />
-          {t('openLink')}
-        </a>
-      )}
-      {open && !readOnly && <QuestionForm request={request} onAnswer={onAnswer} />}
-      {open && readOnly && <p className="agent-session-card-note">{t('waits')}</p>}
-      {answer && (
-        <p className="agent-session-card-answer" data-answer="">
-          {answer.action === 'accept'
-            ? withBy(answer.content ? t('answeredWith', { summary: contentSummary(answer.content) }) : t('answered'), answer.by, currentUserId)
-            : answer.action === 'decline'
-              ? withBy(t('declined'), answer.by, currentUserId)
-              : t('cancelled')}
-        </p>
-      )}
-      {!answer && request.closed && <p className="agent-session-card-answer">{t('closed')}</p>}
-    </div>
   );
 }
 
@@ -317,29 +282,38 @@ const SETTLED_NOTE: Record<Exclude<AccessAnswerResult, 'failed'>, Message> = {
   not_open: msg('agentSessions.requests.notOpen'),
 };
 
+/** Who a card speaks of: the agent of the session, or an agent of a task by its name. */
+function useAsker(agent: string | undefined): string {
+  const t = useTranslations('agentSessions.requests');
+  return agent ?? t('theAgent');
+}
+
 export function AccessRequestCard({
   request,
   readOnly,
-  currentUserId,
+  agent,
   rights,
   onAnswer,
+  link,
 }: {
   request: AccessRequestView;
   readOnly: boolean;
-  currentUserId: string | null;
+  /** The agent's name, where there may be more than one. */
+  agent?: string;
   /** What the caller may answer; null while it is not read (no button then). */
   rights: SessionAccessRights | null;
   onAnswer: SendAccessAnswer;
+  /** The way to the session, on another page. */
+  link?: ReactNode;
 }) {
   const t = useTranslations('agentSessions.requests');
+  const tWork = useTranslations('work.request');
   const tCommon = useTranslations('common');
+  const asker = useAsker(agent);
   const [sending, setSending] = useState<string | null>(null);
   // A send that the service took, or that found the request not open: no button after it.
   const [settled, setSettled] = useState<Exclude<AccessAnswerResult, 'failed'> | null>(null);
-  const open = !request.answer && !request.closed;
-  const actionable = open && !readOnly && settled === null && rights !== null;
-  const where = request.port === null ? request.host : `${request.host}:${request.port}`;
-  const rule = [request.rule.protocol === 'tcp' ? 'TCP' : 'HTTP', request.rule.access].filter(Boolean).join(', ');
+  const actionable = !readOnly && settled === null && rights !== null;
 
   const send = async (key: string, decision: 'approve' | 'reject', scope?: AccessScope) => {
     setSending(key);
@@ -347,65 +321,223 @@ export function AccessRequestCard({
     setSending(null);
     if (result !== 'failed') setSettled(result);
   };
+  const answers = actionable && (rights.approve || rights.reject) && (
+    <>
+      {rights.approve && (
+        <Button size="sm" disabled={sending !== null} onClick={() => void send('sandbox', 'approve', 'sandbox')}>
+          {sending === 'sandbox' && <Spinner size={12} />}
+          {t('allowSandbox')}
+        </Button>
+      )}
+      {rights.approve && rights.allow_in_workspace && (
+        <Button size="sm" variant="secondary" disabled={sending !== null} onClick={() => void send('workspace', 'approve', 'workspace')}>
+          {sending === 'workspace' && <Spinner size={12} />}
+          {t('allowWorkspace')}
+        </Button>
+      )}
+      {rights.reject && (
+        <Button size="sm" variant="ghost" disabled={sending !== null} onClick={() => void send('reject', 'reject')}>
+          {sending === 'reject' && <Spinner size={12} />}
+          {t('reject')}
+        </Button>
+      )}
+    </>
+  );
 
   return (
-    <div className={`agent-session-card${open ? ' is-open' : ''}`} data-request-id={request.requestId} data-kind="access">
-      <div className="agent-session-card-head">
-        <Globe size={14} aria-hidden="true" />
-        <span className="agent-session-card-title">{t('asksNetwork')}</span>
-      </div>
+    <RequestCard
+      tone={readOnly && !link ? 'wait' : 'need'}
+      title={tWork('wantsAccess', { agent: asker })}
+      command={whereOf(request)}
+      data-request-id={request.requestId}
+      data-kind="access"
+      data-testid={link ? 'work-request' : undefined}
+      actions={answers || link ? (
+        <>
+          {answers}
+          {link}
+        </>
+      ) : undefined}
+    >
       <dl className="agent-session-card-facts">
-        <dt>{t('host')}</dt>
-        <dd>
-          <code>{where}</code>
-        </dd>
         <dt>{tCommon('process')}</dt>
-        <dd>
-          <code>{request.binary || t('notNamed')}</code>
-        </dd>
+        <dd dir="ltr">{request.binary ? <code>{request.binary}</code> : t('notNamed')}</dd>
         <dt>{t('rule')}</dt>
-        <dd>{rule}</dd>
+        <dd>{ruleOf(request)}</dd>
       </dl>
-      {actionable && (rights.approve || rights.reject) && (
-        <div className="agent-session-card-actions">
-          {rights.approve && (
-            <Button size="sm" disabled={sending !== null} onClick={() => void send('sandbox', 'approve', 'sandbox')}>
-              {sending === 'sandbox' && <Spinner size={12} />}
-              {t('allowSandbox')}
-            </Button>
-          )}
-          {rights.approve && rights.allow_in_workspace && (
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={sending !== null}
-              onClick={() => void send('workspace', 'approve', 'workspace')}
-            >
-              {sending === 'workspace' && <Spinner size={12} />}
-              {t('allowWorkspace')}
-            </Button>
-          )}
-          {rights.reject && (
-            <Button size="sm" variant="destructive-ghost" disabled={sending !== null} onClick={() => void send('reject', 'reject')}>
-              {sending === 'reject' && <Spinner size={12} />}
-              {t('reject')}
-            </Button>
-          )}
-        </div>
+      {actionable && !rights.approve && <p className="agent-session-note">{rights.reject ? t('adminMustApproveRejectable') : t('adminMustApprove')}</p>}
+      {readOnly && !link && <p className="agent-session-note">{t('waits')}</p>}
+      {!readOnly && settled !== null && <p className="agent-session-note">{translate(SETTLED_NOTE[settled])}</p>}
+    </RequestCard>
+  );
+}
+
+const whereOf = ({ host, port }: AccessRequestView) => (port === null ? host : `${host}:${port}`);
+const ruleOf = ({ rule }: AccessRequestView) => [rule.protocol === 'tcp' ? 'TCP' : 'HTTP', rule.access].filter(Boolean).join(', ');
+
+/** A question this short is the title of its card. */
+const TITLE_LENGTH = 160;
+const isTitle = (message: string) => message.length > 0 && message.length <= TITLE_LENGTH && !message.includes('\n');
+
+/** An open request of an agent, with its answers; `readOnly`: another person answers it. */
+export function AgentRequestCard({
+  request,
+  step,
+  readOnly = false,
+  agent,
+  link,
+  onAnswer,
+  rights = null,
+  onAccessAnswer,
+}: {
+  request: AgentRequest;
+  /** The step it asks for, as read: the card shows what the agent wrote for it. */
+  step: ToolStep | null;
+  readOnly?: boolean;
+  agent?: string;
+  link?: ReactNode;
+  onAnswer: SendAnswer;
+  rights?: SessionAccessRights | null;
+  onAccessAnswer?: SendAccessAnswer;
+}) {
+  const t = useTranslations('agentSessions.requests');
+  const tWork = useTranslations('work.request');
+  const asker = useAsker(agent);
+  const marks = { 'data-request-id': request.requestId, 'data-kind': request.kind, 'data-testid': link ? 'work-request' : 'agent-session-request' };
+  const tone = readOnly ? 'wait' : 'need';
+  const waits = readOnly && <p className="agent-session-note">{t('waits')}</p>;
+  if (request.kind === 'access') {
+    return <AccessRequestCard request={request} readOnly={readOnly || !onAccessAnswer} agent={agent} rights={rights} onAnswer={onAccessAnswer ?? NO_ANSWER} link={link} />;
+  }
+  if (request.kind === 'permission') {
+    const { asked, reason, runs } = permissionText(request, step);
+    return (
+      <RequestCard
+        {...marks}
+        tone={tone}
+        title={runs ? tWork('wantsToRun', { agent: asker }) : tWork('asksPermission', { agent: asker })}
+        reason={reason}
+        command={asked ?? undefined}
+        actions={
+          readOnly ? (
+            link
+          ) : (
+            <>
+              <PermissionChoices request={request} onAnswer={onAnswer} />
+              {link}
+            </>
+          )
+        }
+      >
+        {step && <AskedStep step={step} runs={runs} />}
+        {(request.truncated || step?.truncated) && <CutNote />}
+        {waits}
+      </RequestCard>
+    );
+  }
+  const page = safeLink(request.url);
+  // In the session it is clear who asks; in a task, the card names the agent.
+  const titled = agent === undefined && isTitle(request.message);
+  return (
+    <RequestCard {...marks} tone={tone} title={titled ? request.message : tWork('asks', { agent: asker })} reason={titled ? undefined : request.message || undefined}>
+      {request.truncated && <CutNote />}
+      {page && (
+        <a className="agent-session-card-link touch-target" href={page} target="_blank" rel="noopener noreferrer">
+          <ExternalLink size={12} aria-hidden="true" />
+          {tWork('openLink')}
+        </a>
       )}
-      {actionable && !rights.approve && (
-        <p className="agent-session-card-note">
-          {rights.reject ? t('adminMustApproveRejectable') : t('adminMustApprove')}
-        </p>
+      {!readOnly && <QuestionForm request={request} onAnswer={onAnswer} link={link} />}
+      {waits}
+    </RequestCard>
+  );
+}
+
+const NO_ANSWER: SendAccessAnswer = async () => 'failed';
+
+/** What a request asks for, for a screen reader that hears of it once. */
+export function useRequestWords(): (request: AgentRequest, step: ToolStep | null) => string {
+  const tWork = useTranslations('work.request');
+  const agent = useAsker(undefined);
+  return (request, step) => {
+    if (request.kind === 'access') return `${tWork('wantsAccess', { agent })}: ${whereOf(request)}`;
+    if (request.kind === 'question') return `${tWork('asks', { agent })}: ${request.message}`;
+    const { asked, runs } = permissionText(request, step);
+    return [runs ? tWork('wantsToRun', { agent }) : tWork('asksPermission', { agent }), asked].filter(Boolean).join(': ');
+  };
+}
+
+/** The answer of a permission, in words: "Allow once (by you)". */
+export function permissionAnswer(request: PermissionRequest, currentUserId: string | null): string {
+  const answer = request.answer;
+  if (!answer) return translate(msg('agentSessions.requests.closed'));
+  if (answer.outcome === 'cancelled') return translate(msg('agentSessions.requests.cancelled'));
+  const chosen = request.options.find((option) => option.id === answer.optionId);
+  return withBy(chosen?.name ?? answer.optionId ?? translate(msg('agentSessions.requests.answered')), answer.by, currentUserId);
+}
+
+function questionAnswer({ answer }: QuestionRequest, currentUserId: string | null): string {
+  if (!answer) return translate(msg('agentSessions.requests.closed'));
+  if (answer.action === 'accept') return withBy(translate(msg('agentSessions.requests.answered')), answer.by, currentUserId);
+  return answer.action === 'decline' ? withBy(translate(msg('agentSessions.requests.declined')), answer.by, currentUserId) : translate(msg('agentSessions.requests.cancelled'));
+}
+
+/** A question or a network access that is not open any more: one line, with what was asked behind it. */
+export function AnsweredRequest({ request, currentUserId }: { request: QuestionRequest | AccessRequestView; currentUserId: string | null }) {
+  const tCommon = useTranslations('common');
+  const t = useTranslations('agentSessions.requests');
+  if (request.kind === 'access') {
+    const said = request.answer ? accessAnswerLabel(request, currentUserId) : t('closed');
+    return (
+      <Fold
+        data-request-id={request.requestId}
+        summary={
+          <>
+            <bdi dir="ltr">{whereOf(request)}</bdi>. <span data-answer="">{said}</span>
+          </>
+        }
+      >
+        <dl className="agent-session-card-facts">
+          <dt>{tCommon('process')}</dt>
+          <dd dir="ltr">{request.binary || t('notNamed')}</dd>
+          <dt>{t('rule')}</dt>
+          <dd>{ruleOf(request)}</dd>
+        </dl>
+      </Fold>
+    );
+  }
+  const labels = new Map(questionFields(request.schema).map((field) => [field.name, field.label]));
+  const content = request.answer?.action === 'accept' ? Object.entries(request.answer.content ?? {}) : [];
+  const summary = content.length === 1 ? String(typeof content[0][1] === 'string' ? content[0][1] : JSON.stringify(content[0][1])) : contentSummary(Object.fromEntries(content));
+  return (
+    <Fold
+      data-request-id={request.requestId}
+      summary={
+        <span data-answer="">
+          {questionAnswer(request, currentUserId)}
+          {summary && (
+            <>
+              {': '}
+              <bdi className="agent-session-answer">{summary}</bdi>
+            </>
+          )}
+        </span>
+      }
+    >
+      <p className="agent-session-asked own-direction" dir="auto">
+        {request.message}
+      </p>
+      {request.truncated && <CutNote />}
+      {content.length > 0 && (
+        <dl className="agent-session-card-facts">
+          {content.map(([name, value]) => (
+            <div key={name} className="contents">
+              <dt>{labels.get(name) ?? name}</dt>
+              <dd dir="auto">{typeof value === 'string' ? value : JSON.stringify(value)}</dd>
+            </div>
+          ))}
+        </dl>
       )}
-      {open && readOnly && <p className="agent-session-card-note">{t('waits')}</p>}
-      {open && !readOnly && settled !== null && <p className="agent-session-card-note">{translate(SETTLED_NOTE[settled])}</p>}
-      {request.answer && (
-        <p className="agent-session-card-answer" data-answer="">
-          {accessAnswerLabel(request, currentUserId)}
-        </p>
-      )}
-      {!request.answer && request.closed && <p className="agent-session-card-answer">{t('closed')}</p>}
-    </div>
+    </Fold>
   );
 }

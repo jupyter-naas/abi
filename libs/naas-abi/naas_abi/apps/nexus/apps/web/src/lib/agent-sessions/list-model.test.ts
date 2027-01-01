@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import { appendPage, groupSessions, mergeFirstPage, sessionLabel, upsertSession, waitingBadge } from './list-model';
+import { appendPage, firstWords, groupSessions, happeningOf, happensWords, mergeFirstPage, sessionLabel, sessionTitle, signOf, upsertSession, waitingBadge } from './list-model';
 import type { AgentSession, SessionState } from './types';
 import { registerTestCatalog } from '@/i18n/testing';
 
@@ -32,7 +32,7 @@ function session(id: string, state: SessionState, minutesAgo = 0, title: string 
 }
 
 describe('groupSessions', () => {
-  it('groups Waiting, Running and Recent, newest first', () => {
+  it('groups Needs you, At work and Earlier, newest first', () => {
     const groups = groupSessions([
       session('a', 'idle', 5),
       session('b', 'waiting', 3),
@@ -43,14 +43,14 @@ describe('groupSessions', () => {
       session('g', 'failed', 0),
     ]);
     expect(groups.map((g) => [g.label, g.items.map((s) => s.id)])).toEqual([
-      ['Waiting', ['b']],
-      ['Running', ['c', 'd']],
-      ['Recent', ['g', 'e', 'a', 'f']],
+      ['Needs you', ['b']],
+      ['At work', ['c', 'd']],
+      ['Earlier', ['g', 'e', 'a', 'f']],
     ]);
   });
 
   it('leaves out an empty group', () => {
-    expect(groupSessions([session('a', 'idle')]).map((g) => g.key)).toEqual(['recent']);
+    expect(groupSessions([session('a', 'idle')]).map((g) => g.key)).toEqual(['earlier']);
     expect(groupSessions([])).toEqual([]);
   });
 });
@@ -62,6 +62,57 @@ describe('sessionLabel', () => {
       fake: { id: 'fake', name: 'Fake agent', description: null, program: 'fake', model: 'm', builtin: true, workspace_id: null, usable: true, model_offered: true },
     });
     expect(label.startsWith('Fake agent · Dec 7')).toBe(true);
+  });
+});
+
+describe('what happens in a session', () => {
+  const at = (state: SessionState, over: Partial<AgentSession> = {}) => {
+    const each = { ...session('a', state), ...over };
+    return [happensWords(each), signOf(happeningOf(each))];
+  };
+
+  it('a turn that failed is red, whether the agent still runs or not', () => {
+    expect(at('idle', { last_stop_reason: 'error' })).toEqual(['Turn failed', 'fail']);
+    expect(at('stopped', { last_stop_reason: 'error' })).toEqual(['Turn failed', 'fail']);
+    expect(at('failed')).toEqual(['Did not start', 'fail']);
+    // The next turn runs: no failure any more.
+    expect(at('running', { last_stop_reason: 'error' })).toEqual(['Works', 'run']);
+  });
+
+  it('only what waits for the person is amber, and it says what', () => {
+    expect(at('waiting', { open_requests: [{ request_id: 'r', kind: 'question' }] as never })).toEqual(['Asks a question', 'need']);
+    expect(at('waiting', { open_requests: [{ request_id: 'r', kind: 'permission' }] as never })).toEqual(['Asks permission', 'need']);
+    expect(at('waiting')).toEqual(['Waits for you', 'need']);
+    for (const state of ['starting', 'running', 'taken_over', 'idle', 'stopped', 'closed', 'failed'] as const) expect(at(state)[1]).not.toBe('need');
+  });
+
+  it('a usage limit says when the session goes on', () => {
+    const [words, sign] = at('stopped', { last_stop_reason: 'error', usage_wait_until: '2026-12-08T15:05:00Z' });
+    expect(words).toMatch(/^Waits until .*\d:05/);
+    expect(sign).toBe('wait');
+  });
+
+  it('a session from before the last end was kept shows as before', () => {
+    expect(at('idle')).toEqual(['Ready', 'done']);
+    expect(at('stopped')).toEqual(['Stopped', 'wait']);
+    expect(at('idle', { last_stop_reason: 'end_turn' })).toEqual(['Done', 'done']);
+  });
+});
+
+describe('the title of a session', () => {
+  it('is whole, however long', () => {
+    const title = `Find why ${'the checkout page is slow and '.repeat(8)}fix it`;
+    expect(sessionTitle(session('a', 'idle', 0, title), 'Builder')).toBe(title);
+    expect(sessionLabel(session('a', 'idle', 0, title))).toBe(title);
+    expect(sessionTitle(session('a', 'idle'), 'Builder')).toBe('Builder');
+  });
+
+  it('from the first words of a text ends at a word', () => {
+    expect(firstWords('\n  Fix   the title \nplease')).toBe('Fix the title');
+    const long = firstWords('word '.repeat(60));
+    expect(long.length).toBeLessThanOrEqual(81);
+    expect(long.endsWith('word…')).toBe(true);
+    expect(firstWords('  \n ')).toBe('');
   });
 });
 

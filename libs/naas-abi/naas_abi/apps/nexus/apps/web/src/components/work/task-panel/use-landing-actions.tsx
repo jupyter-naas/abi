@@ -3,9 +3,10 @@
 /**
  * What a person can do about a task's landing (`landingButtons`): land it, land it again, open its
  * pull request again, or discard its work (after a confirmation). An action that the work service
- * refuses keeps its reason (`refused`) until the next click: a toast alone fades before it is read.
+ * refuses keeps its reason (`refused`) until the next click, or until the landing goes on: a toast alone
+ * fades before it is read.
  */
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import { msg, translate, type Message } from '@/i18n/message';
 import { useConfirm } from '@/components/ui/dialogs';
@@ -44,6 +45,13 @@ export function useLandingActions(
   const [busy, setBusy] = useState<LandingAction | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
   const buttons = landingButtons({ allowed, task, definition, state: landing.value, history: detail.history });
+
+  // A landing that started or ended since: what was refused before says nothing of it.
+  const { landing: latest, starting } = landing.value ?? {};
+  const about = landing.value ? [task.stage, latest?.started_at, latest?.status, starting].join(' ') : null;
+  useEffect(() => {
+    if (about !== null) setRefused(null);
+  }, [about]);
 
   const act = async (action: LandingAction) => {
     if (busy) return;

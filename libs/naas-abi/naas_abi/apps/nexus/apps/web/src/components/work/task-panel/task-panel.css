@@ -458,7 +458,9 @@
   color: var(--muted-foreground-hex);
 }
 
-.work-panel-run-about > * + *::before {
+/* On its own line: no "·" stays at the end of the line before it. */
+.work-panel-run-spent { flex-basis: 100%; }
+.work-panel-run-about > *:not(:last-child, :has(+ .work-panel-run-spent))::after {
   content: '·';
   margin-inline: 6px;
 }

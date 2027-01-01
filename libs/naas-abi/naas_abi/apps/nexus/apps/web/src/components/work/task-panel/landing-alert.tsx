@@ -21,12 +21,12 @@ import { useLandingActions } from './use-landing-actions';
 
 export function LandingAlert({ panel, landing }: { panel: PanelState; landing: Read<TaskLandingState> }) {
   const t = useTranslations('work.landing');
-  const { api, task, detail, definition, allowed } = panel;
+  const { api, task, detail, definition, landsBy, allowed } = panel;
   const { buttons, busy, act, refused, dialog } = useLandingActions(panel, landing);
   const [sending, setSending] = useState(false);
   // The failure that was sent back before, and whether its note is written: tried again, only the rest is left.
   const tried = useRef<{ failure: string; noted: boolean } | null>(null);
-  const result = failedLanding(landing.value, definition, task.stage, detail.history);
+  const result = failedLanding(landing.value, landsBy, task.stage, detail.history);
   if (!result) return null;
 
   const build = buildColumn(definition);

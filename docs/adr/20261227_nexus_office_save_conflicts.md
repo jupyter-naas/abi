@@ -26,7 +26,8 @@ same version both saved, and the second erased the first without a word. A renam
 - **D3: one commit, then the mirror.** The content and `project.json` go in one conditional
   commit (`expected_head`); the sidecar's copy is written only after it. A refused save changes
   neither. A write of settings alone is made on the head it read, and tried again if it lost a
-  race, so it cannot restore older content.
+  race, so it cannot restore older content. *Amended (#2351):* there is no mirror any more:
+  Documents and Sheets have no Coder runtime, and git is the only copy.
 - **D4: git is what is read.** Documents read the sidecar's copy first, which has no revision.
   They now read git, as Sheets did. A save that git refuses is an error, no longer a success
   written to the sidecar alone.
@@ -53,5 +54,6 @@ tools, and `lib/office-revision.ts` in the web app.
 
 - An API client that saves without `base` gets 422.
 - A page open during the deployment has no revision: its save is refused (422) until reloaded.
-- Editing the sidecar's file by hand no longer shows in Documents; the next save replaces it.
+- Editing the sidecar's file by hand no longer shows in Documents; the next save replaces it
+  (until #2351, which removed the sidecar's copy).
 - A save reads one more file when the branch moved since `base`.

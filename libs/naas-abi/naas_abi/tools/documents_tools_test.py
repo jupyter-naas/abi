@@ -1540,19 +1540,10 @@ _DOCUMENT_BRANCH = "documents/ws-test/untitled-local"
 
 @pytest.fixture
 def shared_document(monkeypatch):
-    """The open document in git, and what the tools copied to the sidecar."""
-    from naas_abi.tools import documents_tools as module
-
+    """The open document in git."""
     sc = _seed_in_memory_document(_bind_in_memory_git(monkeypatch), _SAMPLE)
-    mirrored: list[str] = []
-    monkeypatch.setattr(module, "_sidecar_available", lambda: True)
-    monkeypatch.setattr(
-        module,
-        "_write_document_via_sidecar",
-        lambda _slug, html: mirrored.append(html) or {"ok": True},
-    )
     tokens = _sections_context()
-    yield sc, mirrored
+    yield sc
     _reset_tokens(tokens)
 
 
@@ -1580,7 +1571,7 @@ def _section(ident: str, title: str) -> str:
 
 
 def test_write_document_from_a_stale_read_is_refused(shared_document):
-    sc, mirrored = shared_document
+    sc = shared_document
     read = _document_tool("read_document").invoke({})
     _someone_saves(sc, "</body>", "<!-- theirs --></body>")
 
@@ -1590,7 +1581,6 @@ def test_write_document_from_a_stale_read_is_refused(shared_document):
 
     assert result["conflict"] is True
     assert "<!-- theirs -->" in _stored(sc)
-    assert mirrored == []
     # The conflict says to read again: this turn's read limit lets it.
     again = _document_tool("read_document").invoke({})
     assert "error" not in again, again
@@ -1598,7 +1588,7 @@ def test_write_document_from_a_stale_read_is_refused(shared_document):
 
 
 def test_write_document_refuses_a_revision_that_is_not_a_commit(shared_document):
-    sc, _mirrored = shared_document
+    sc = shared_document
     before = _stored(sc)
     for revision in ("", _DOCUMENT_BRANCH, "main", "latest"):
         result = _document_tool("write_document").invoke(
@@ -1613,7 +1603,7 @@ def test_a_save_between_a_tools_read_and_its_write_is_kept(
 ):
     from naas_abi.tools import documents_tools as module
 
-    sc, mirrored = shared_document
+    sc = shared_document
     read = _document_tool("read_document_section").invoke({"index": 1})
     load = module._load_document_text
 
@@ -1633,11 +1623,10 @@ def test_a_save_between_a_tools_read_and_its_write_is_kept(
 
     assert result["conflict"] is True
     assert "<!-- theirs -->" in _stored(sc) and "Mine" not in _stored(sc)
-    assert mirrored == []
 
 
 def test_a_section_changed_since_it_was_read_is_not_replaced(shared_document):
-    sc, _mirrored = shared_document
+    sc = shared_document
     read = _document_tool("read_document_section").invoke({"index": 1})
     _someone_saves(sc, 'id="section-agenda"', 'id="section-agenda" data-theirs="1"')
 
@@ -1662,7 +1651,7 @@ def test_a_section_changed_since_it_was_read_is_not_replaced(shared_document):
 
 
 def test_a_change_to_another_section_does_not_block_a_section_write(shared_document):
-    sc, _mirrored = shared_document
+    sc = shared_document
     read = _document_tool("read_document_section").invoke({"index": 1})
     _someone_saves(sc, 'id="section-cover"', 'id="section-cover" data-theirs="1"')
 

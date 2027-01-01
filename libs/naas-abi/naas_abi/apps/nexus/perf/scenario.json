@@ -1,5 +1,5 @@
 {
-  "description": "What a signed-in user's browser asks the API for, per feature (stores/*.ts and the pages under app/workspace/[workspaceId]/). Read-only: GETs, and the POSTs that only read (marked read_only). Calls a page makes that write (analytics events, web pass, agents sync, tasks iteration, office and code runtimes, maps catalog seeding) are left out of the load; the page-load run makes them, as a browser does.",
+  "description": "What a signed-in user's browser asks the API for, per feature (stores/*.ts and the pages under app/workspace/[workspaceId]/). Read-only: GETs, and the POSTs that only read (marked read_only). Calls a page makes that write (analytics events, web pass, agents sync, tasks iteration, maps catalog seeding) are left out of the load; the page-load run makes them, as a browser does.",
   "auth": true,
   "boot": [
     { "name": "tenant", "path": "/api/tenant" },

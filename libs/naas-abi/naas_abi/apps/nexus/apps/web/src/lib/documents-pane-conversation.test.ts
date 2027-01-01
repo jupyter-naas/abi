@@ -37,7 +37,7 @@ describe('documentConversationPath', () => {
 });
 
 describe('openDocumentPath', () => {
-  it('namespaces the sidecar path with the workspace id', () => {
+  it('namespaces the git path with the workspace id', () => {
     expect(openDocumentPath('ws-894202a3986f', 'untitled-mtsg9zse')).toBe(
       'documents/ws-894202a3986f/untitled-mtsg9zse/document.html',
     );
