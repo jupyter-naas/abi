@@ -415,35 +415,46 @@ function ChatText({ chat, children }: { chat: ReturnType<typeof useCoordinatorCh
   const log = useRef<HTMLDivElement>(null);
   const text = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
+  const top = useRef(0);
+  const pressed = useRef(false);
   const before = useRef({ first: 0, height: 0 });
   const entries = chat.entries;
   const first = entries?.[0]?.id ?? 0;
   const last = newestEntry(entries ?? []);
   const mine = entries?.at(-1)?.kind === 'you';
 
+  const toEnd = (box: HTMLElement) => {
+    box.scrollTop = box.scrollHeight;
+    top.current = box.scrollTop;
+  };
+  const isNearEnd = (box: HTMLElement) => box.scrollHeight - box.scrollTop - box.clientHeight < NEAR_END;
+
   useLayoutEffect(() => {
     const box = log.current;
     if (!box) return;
     // Older entries came above: what the person reads keeps its place.
-    if (before.current.first > first && first > 0) box.scrollTop += box.scrollHeight - before.current.height;
+    if (before.current.first > first && first > 0) {
+      box.scrollTop += box.scrollHeight - before.current.height;
+      top.current = box.scrollTop;
+    }
     before.current = { first, height: box.scrollHeight };
   }, [first, last]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const box = log.current;
-    if (box && (atEnd.current || mine)) box.scrollTop = box.scrollHeight;
-  }, [last, mine]);
-  useEffect(() => {
     if (entries === null) atEnd.current = true; // another chat
-  }, [entries]);
+    if (box && (atEnd.current || mine)) toEnd(box);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- at a new entry, not at each render
+  }, [last, mine, entries === null]);
   useEffect(() => {
     const box = log.current;
     if (!box || !text.current || typeof ResizeObserver === 'undefined') return;
-    let shown = box.clientHeight;
     const sizes = new ResizeObserver(() => {
-      // A request card, or a longer message, takes room from the text: the newest line stays in sight.
-      if (box.clientHeight !== shown && atEnd.current) box.scrollTop = box.scrollHeight;
-      shown = box.clientHeight;
-      // A line that the person opened makes the text longer: older entries are measured from there.
+      // A line that the person opened makes the text longer: what they read stays where it is.
+      if (pressed.current) atEnd.current = isNearEnd(box);
+      // A request card takes room from the text, or the text grows: the newest line stays in sight.
+      else if (atEnd.current) toEnd(box);
+      pressed.current = false;
+      // Older entries are measured from here.
       before.current.height = box.scrollHeight;
     });
     sizes.observe(box);
@@ -462,7 +473,13 @@ function ChatText({ chat, children }: { chat: ReturnType<typeof useCoordinatorCh
       tabIndex={0}
       onScroll={(event) => {
         const box = event.currentTarget;
-        atEnd.current = box.scrollHeight - box.scrollTop - box.clientHeight < NEAR_END;
+        // The browser tells of a scroll later, when the text can be longer: only a move up leaves the end.
+        if (isNearEnd(box)) atEnd.current = true;
+        else if (box.scrollTop < top.current) atEnd.current = false;
+        top.current = box.scrollTop;
+      }}
+      onClick={() => {
+        pressed.current = true;
       }}
       data-testid="coordinator-log"
     >

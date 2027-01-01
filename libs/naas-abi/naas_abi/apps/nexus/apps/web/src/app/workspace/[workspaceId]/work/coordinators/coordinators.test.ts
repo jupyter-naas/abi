@@ -285,6 +285,9 @@ describe('the place in the chat', () => {
     await open('coordinator=project:1');
     Object.defineProperty(log(), 'clientHeight', { get: () => sizes.box });
     Object.defineProperty(log(), 'scrollHeight', { get: () => sizes.text });
+    // As in a browser, it goes no further than its end.
+    let top = 0;
+    Object.defineProperty(log(), 'scrollTop', { get: () => top, set: (to: number) => (top = Math.max(0, Math.min(to, sizes.text - sizes.box))) });
     await resized();
   });
   afterEach(() => vi.unstubAllGlobals());
@@ -306,8 +309,24 @@ describe('the place in the chat', () => {
     expect(log().scrollTop).toBe(100);
   });
 
+  it('text that grows after a scroll stays at its end; a line that the person opens there does not move it', async () => {
+    // The browser tells of the scroll to the end when the text is longer already.
+    sizes.text = 1702;
+    await scrollTo(525);
+    await resized();
+    expect(log().scrollTop + sizes.box).toBeGreaterThanOrEqual(sizes.text);
+    const top = 1702 - 475;
+    await scrollTo(top);
+    await click(log());
+    sizes.text = 2300;
+    await resized();
+    expect(log().scrollTop).toBe(top);
+  });
+
   it('"Load older" keeps the place, also after a line was opened', async () => {
+    await scrollTo(525);
     await scrollTo(0);
+    await click(log());
     sizes.text = 1628;
     await resized();
     sizes.text = 1928;
