@@ -2673,7 +2673,7 @@
         "refreshed": "{noun, select, workbook {Workbook refreshed} other {Preview refreshed}}",
         "syncRaced": "{noun, select, document {Document sync raced on Forgejo; refresh to retry.} workbook {Workbook sync raced on Forgejo; refresh to retry.} other {Deck sync raced on Forgejo; refresh to retry.}}",
         "discardTitle": "Discard your unsaved edits?",
-        "discardDescription": "Refresh loads the saved version in place of your unsaved local edits.",
+        "discardForSaved": "Refresh loads the saved version in place of your unsaved local edits.",
         "updatedOnServer": "{noun, select, document {Document updated on server (unsaved local edits kept; use View → Refresh)} workbook {Workbook updated on server (unsaved local edits kept; use View → Refresh)} other {Deck updated on server (unsaved local edits kept; use View → Refresh)}}",
         "saveFailed": "Save failed ({status})",
         "saved": "{sha, select, none {Saved} other {Saved {sha}}}{newer, select, yes {; newer edits not saved yet} other {}}",

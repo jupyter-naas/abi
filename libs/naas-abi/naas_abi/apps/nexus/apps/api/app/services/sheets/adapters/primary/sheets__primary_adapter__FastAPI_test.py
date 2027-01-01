@@ -16,7 +16,7 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
 from naas_abi.apps.nexus.apps.api.app.core.config import SheetsTemplateSourceConfig
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.testing import (
     NoUserAccountsAdapter,
-    NoWorkspace,
+    no_workspace,
 )
 from naas_abi.apps.nexus.apps.api.app.services.sheets.adapters.primary import (
     sheets__primary_adapter__FastAPI as slides_api,
@@ -337,8 +337,7 @@ def test_list_and_create_projects_seed_in_memory_repo(monkeypatch) -> None:
 def test_a_workbook_starts_no_workspace(monkeypatch) -> None:
     """Created, opened and saved from git alone (#2351)."""
     client = _slides_client(monkeypatch, SourceControlService(InMemoryAdapter()))
-    coding = NoWorkspace()
-    client.app.state.coding_environment = coding
+    used = no_workspace(monkeypatch)
     where = {"workspace_id": "ws-test"}
     project = "/sheets/projects/git-only"
     created = client.post(
@@ -355,7 +354,7 @@ def test_a_workbook_starts_no_workspace(monkeypatch) -> None:
     )
     assert saved.status_code == 200, saved.text
     assert client.post(f"{project}/runtime", params=where).status_code in (404, 405)
-    assert coding.used == []
+    assert used == []
 
 
 def test_patch_project_renames_and_archives_without_changing_slug(monkeypatch) -> None:

@@ -336,7 +336,7 @@ export default function SlidesEditorPage() {
     if (dirtyRef.current) {
       const ok = await confirm({
         title: t('discardTitle'),
-        description: t('discardDescription'),
+        description: t('discardForSaved'),
         confirmLabel: tc('refresh'),
       });
       if (!ok) return;

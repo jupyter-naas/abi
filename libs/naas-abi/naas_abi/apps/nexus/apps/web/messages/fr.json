@@ -2673,7 +2673,7 @@
         "refreshed": "{noun, select, workbook {Classeur actualisé} other {Aperçu actualisé}}",
         "syncRaced": "{noun, select, document {Conflit de synchronisation du document sur Forgejo ; actualisez pour réessayer.} workbook {Conflit de synchronisation du classeur sur Forgejo ; actualisez pour réessayer.} other {Conflit de synchronisation de la présentation sur Forgejo ; actualisez pour réessayer.}}",
         "discardTitle": "Abandonner vos modifications non enregistrées ?",
-        "discardDescription": "Actualiser charge la version enregistrée à la place de vos modifications locales non enregistrées.",
+        "discardForSaved": "Actualiser charge la version enregistrée à la place de vos modifications locales non enregistrées.",
         "updatedOnServer": "{noun, select, document {Document mis à jour sur le serveur (modifications locales non enregistrées conservées ; utilisez Affichage → Actualiser)} workbook {Classeur mis à jour sur le serveur (modifications locales non enregistrées conservées ; utilisez Affichage → Actualiser)} other {Présentation mise à jour sur le serveur (modifications locales non enregistrées conservées ; utilisez Affichage → Actualiser)}}",
         "saveFailed": "L’enregistrement a échoué ({status})",
         "saved": "{sha, select, none {Enregistré} other {Enregistré {sha}}}{newer, select, yes { ; les modifications plus récentes ne sont pas encore enregistrées} other {}}",

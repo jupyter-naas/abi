@@ -223,7 +223,7 @@ export default function SheetsEditorPage() {
     if (dirtyRef.current) {
       const ok = await confirm({
         title: t('discardTitle'),
-        description: t('discardDescription'),
+        description: t('discardForSaved'),
         confirmLabel: tc('refresh'),
       });
       if (!ok) return;

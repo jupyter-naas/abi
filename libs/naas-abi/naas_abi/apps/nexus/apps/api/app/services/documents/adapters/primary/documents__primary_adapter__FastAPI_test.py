@@ -16,7 +16,7 @@ from naas_abi.apps.nexus.apps.api.app.api.endpoints.auth import (
 from naas_abi.apps.nexus.apps.api.app.core.config import DocumentsTemplateSourceConfig
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.testing import (
     NoUserAccountsAdapter,
-    NoWorkspace,
+    no_workspace,
 )
 from naas_abi.apps.nexus.apps.api.app.services.documents.adapters.primary import (
     documents__primary_adapter__FastAPI as documents_api,
@@ -446,8 +446,7 @@ def test_create_project_skips_list_repos(monkeypatch) -> None:
 def test_a_document_starts_no_workspace(monkeypatch) -> None:
     """Created, opened and saved from git alone (#2351)."""
     client = _sections_client(monkeypatch, SourceControlService(InMemoryAdapter()))
-    coding = NoWorkspace()
-    client.app.state.coding_environment = coding
+    used = no_workspace(monkeypatch)
     where = {"workspace_id": "ws-test"}
     project = "/documents/projects/git-only"
     created = client.post(
@@ -464,7 +463,7 @@ def test_a_document_starts_no_workspace(monkeypatch) -> None:
     )
     assert saved.status_code == 200, saved.text
     assert client.post(f"{project}/runtime", params=where).status_code in (404, 405)
-    assert coding.used == []
+    assert used == []
 
 
 def test_patch_project_renames_and_archives_without_changing_slug(monkeypatch) -> None:

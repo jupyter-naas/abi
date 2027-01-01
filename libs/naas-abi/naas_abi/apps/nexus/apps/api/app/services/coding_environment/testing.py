@@ -10,10 +10,12 @@ a test turns it off for one.
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Iterator
 from contextlib import contextmanager
 from urllib.parse import parse_qs
 
+import pytest
 from naas_abi.apps.nexus.apps.api.app.core.config import FeatureFlagsConfig
 from naas_abi.apps.nexus.apps.api.app.core.feature_flags import KNOWN_FEATURE_KEYS
 from naas_abi.apps.nexus.apps.api.app.services.iam.names import (
@@ -50,16 +52,22 @@ from naas_abi_core.services.source_control.SourceControlService import (
 ROLES = ("owner", "admin", "member", "viewer")
 
 
-class NoWorkspace:
-    """The coding environment of a deployment that has one, for a feature that must not
-    use it: any use fails, and is kept in ``used``."""
+def no_workspace(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """For a feature that must not use the coding environment: every operation of the
+    service fails, whoever holds it. Returns the names of those called."""
+    used: list[str] = []
 
-    def __init__(self) -> None:
-        self.used: list[str] = []
+    def trap(name: str):
+        def call(*args, **kwargs):
+            used.append(name)
+            raise AssertionError(f"the coding environment was used: {name}")
 
-    def __getattr__(self, name: str):
-        self.used.append(name)
-        raise AssertionError(f"the coding environment was used: {name}")
+        return call
+
+    for name, member in vars(CodingEnvironmentService).items():
+        if inspect.isfunction(member) and not name.startswith("_"):
+            monkeypatch.setattr(CodingEnvironmentService, name, trap(name))
+    return used
 
 
 def code_flags(*, without_code: tuple[str, ...] = ()) -> FeatureFlagsConfig:
