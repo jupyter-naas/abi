@@ -236,9 +236,11 @@ export function ScheduleFilesDialog({
   );
 }
 
-/** A member the schedule can go to: their IAM principal, and their name. */
+/** A member the schedule can go to: their IAM principal, their Nexus id, and their name. */
 export interface Candidate {
   principalId: string;
+  /** A person of the first sign-in has another id here (`user-…`), and a schedule that they made names them by it. */
+  userId: string | null;
   label: string;
 }
 
@@ -252,7 +254,7 @@ export function candidatesOf(rows: unknown): Candidate[] {
     const principalId = typeof m.principal_id === 'string' && m.principal_id ? m.principal_id : null;
     if (!principalId || m.level === 'viewer') continue;
     const label = (typeof m.name === 'string' && m.name) || (typeof m.email === 'string' && m.email) || principalId;
-    found.set(principalId, { principalId, label });
+    found.set(principalId, { principalId, userId: typeof m.user_id === 'string' && m.user_id ? m.user_id : null, label });
   }
   return [...found.values()].sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
 }
@@ -289,7 +291,7 @@ export function HandOverDialog({
       .then(
         (rows: unknown) => {
           if (controller.signal.aborted) return;
-          setCandidates(candidatesOf(rows).filter((c) => c.principalId !== schedule.owner_id));
+          setCandidates(candidatesOf(rows).filter((c) => c.principalId !== schedule.owner_id && c.userId !== schedule.owner_id));
         },
         (error: unknown) => {
           if (!controller.signal.aborted) setReadError(t('membersNotRead', { error: errorMessage(error) }));

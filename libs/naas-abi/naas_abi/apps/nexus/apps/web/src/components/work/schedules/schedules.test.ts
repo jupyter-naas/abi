@@ -1020,9 +1020,19 @@ describe('the hand over', () => {
 
   it('offers the members by principal, not the viewers', () => {
     expect(candidatesOf(members)).toEqual([
-      { principalId: 'principal-ada', label: 'Ada' },
-      { principalId: 'principal-max', label: 'Max' },
+      { principalId: 'principal-ada', userId: 'u1', label: 'Ada' },
+      { principalId: 'principal-max', userId: 'u2', label: 'Max' },
     ]);
+  });
+
+  it.each(['principal-ada', 'u1'])('does not offer the person who has it, named by %s', async (ownerId) => {
+    const schedule = fakeSchedule(1, { allowed: ADMIN_SCHEDULE, owner_id: ownerId });
+    const { api } = fakeApi([schedule], ADMIN_PROJECT);
+    const fetchMembers = vi.fn(async () => new Response(JSON.stringify(members), { status: 200 }));
+    const shared = { workspaceId: 'ws', api: api as unknown as WorkApi } as Parameters<typeof HandOverDialog>[0]['shared'];
+    mounted = await mount(HandOverDialog, { shared, schedule, onSaved: vi.fn(), onClose: vi.fn(), fetchMembers });
+    await mounted.flush();
+    expect(Array.from(($('work-schedule-owner') as HTMLSelectElement).options).map((o) => o.value)).toEqual(['', 'principal-max']);
   });
 
   it("hands over to a member, and shows a 422's reason on the field", async () => {
