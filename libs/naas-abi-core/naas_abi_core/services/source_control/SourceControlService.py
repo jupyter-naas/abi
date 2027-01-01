@@ -511,10 +511,9 @@ class SourceControlService(ServiceBase):
         for kind in kinds:
             # By the id only: an account of ABI can have a person's name.
             found = iam.resolve_principal(Principal(id=username.lower(), kind=kind))
-            if found is not None and username.lower() in (
-                found.id.lower(),
-                iam.user_name(found).lower(),
-            ):
+            if found is None or found.id == principal:
+                continue  # nobody's, or the caller's own id
+            if username.lower() in (found.id.lower(), iam.user_name(found).lower()):
                 raise AccessDeniedError(
                     f"Forge user {username} belongs to another principal"
                 )
