@@ -486,6 +486,10 @@ class SandboxRequest:
     purpose: str | None = None
     # The work project of the call's container (its sandbox policy applies).
     project: str = ""
+    # What the sandbox's git opens, and no other repository: ``repository``, with
+    # the name that the forge gives it now when that is another one. Empty:
+    # ``repository`` alone.
+    git_repositories: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -632,11 +636,17 @@ class ISandboxAdapter(ICodingEnvironmentAdapter, ISandboxProcessAdapter):
         )
 
     def attach_git_credential(
-        self, *, workspace_id: str, repository: str, git: GitCredential
+        self,
+        *,
+        workspace_id: str,
+        repository: str,
+        git: GitCredential,
+        repositories: Sequence[str] = (),
     ) -> GitLoan:
         """Attach ``git`` to a sandbox that is there already, for its next
         processes, in place of a git credential it still holds (one a sandbox).
-        A failure leaves nothing attached. No error or log holds the token."""
+        Its git then opens ``repositories``, the names of ``repository``, and no
+        other one (empty: the forge did not say its names). A failure leaves nothing attached. No error or log holds the token."""
         raise NotImplementedError(
             f"{type(self).__name__} gives no git credential to a sandbox that runs"
         )
@@ -674,7 +684,10 @@ class ISandboxAdapter(ICodingEnvironmentAdapter, ISandboxProcessAdapter):
         the engine's sandbox policy service."""
         return
 
-    def sandbox_started(self, *, workspace_id: str) -> None:
-        """A sandbox starts, or is taken again: its policy is written again.
-        Never raises."""
-        return
+    def sandbox_started(
+        self, *, workspace_id: str, repositories: Sequence[str] | None = None
+    ) -> bool:
+        """A sandbox starts, or is taken again: its policy is written again, in
+        which its git opens ``repositories`` alone (None: what it opened before).
+        Never raises. False when the sandbox does not hold that policy."""
+        return True

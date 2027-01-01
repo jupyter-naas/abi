@@ -34,7 +34,6 @@ from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
 from naas_abi_core.services.coding_environment.tests.coding_environment__secondary_adapter__generic_test import (
     GenericSandboxAdapterTest,
 )
-from naas_abi_sdk.openshell.client import GIT_ROUTES
 from naas_abi_sdk.openshell.fake_gateway import FakeState, fake_gateway
 
 IMAGE = "registry.example.com/agents@sha256:" + "b" * 64
@@ -202,36 +201,12 @@ def test_the_sandbox_policy_is_whole_and_denies_by_default(gateway):
     read_write = ["/sandbox", "/tmp", "/dev/null"]  # nosec B108 - in the sandbox
     assert list(policy.filesystem.read_write) == read_write
     rules = dict(policy.network_policies)
-    assert sorted(rules) == ["abi_egress_0", "abi_git"]
+    # No clone: git opens no repository (see OpenShellAdapter_git_rule_test.py).
+    assert sorted(rules) == ["abi_egress_0"]
     assert [(e.host, e.port) for e in rules["abi_egress_0"].endpoints] == [
         ("example.com", 443)
     ]
     assert [b.path for b in rules["abi_egress_0"].binaries] == ["/usr/bin/curl"]
-    assert [(e.host, e.port) for e in rules["abi_git"].endpoints] == [
-        ("forge.test", 3000)
-    ]
-    assert [b.path for b in rules["abi_git"].binaries] == ["/usr/bin/git"]
-
-
-def _routes(endpoint) -> set[tuple[str, str]]:
-    return {(rule.allow.method, rule.allow.path) for rule in endpoint.rules}
-
-
-def test_git_reaches_its_own_routes_of_the_forge_and_not_the_forges_api(gateway):
-    # The token is the person's: with the whole host, a program that git starts
-    # could merge or approve with it. What a sandbox may do is what its own rule
-    # or the provider's profile allows, so both must hold the limit.
-    address, state = gateway
-    status = _adapter(address).provision_sandbox(_request())
-    workspace, sandbox = status.id.split(".")
-    policy = state.sandboxes[(workspace, sandbox)].spec.policy
-    (own,) = dict(policy.network_policies)["abi_git"].endpoints
-    (profile,) = state.profiles[(workspace, GIT_PROFILE)].endpoints
-    for endpoint in (own, profile):
-        assert endpoint.access == 0  # no preset: a preset opens every path
-        assert endpoint.protocol == "rest" and endpoint.enforcement != 0
-        assert _routes(endpoint) == set(GIT_ROUTES)
-    assert not [path for _, path in GIT_ROUTES if "api" in path or path == "/**"]
 
 
 def test_ownership_and_lists_come_from_the_gateway(gateway):

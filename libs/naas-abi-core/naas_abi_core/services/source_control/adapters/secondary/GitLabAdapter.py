@@ -567,6 +567,25 @@ class GitLabAdapter(ISourceControlAdapter):
         # A path with no repository id (an empty or odd segment) is left out.
         return [r for r in repos if repo_id_ok(f"{r.owner}/{r.name}", nested=True)]
 
+    def present_name(self, *, repo_id: str) -> str:
+        path = self._project(repo_id)
+        response = self._send("GET", path)
+        if int(getattr(response, "status_code", 0) or 0) == 301:
+            # The old path of a project gives a redirect to the project by its
+            # number. Only that number is taken of it: the token stays at ``api_url``.
+            headers = {
+                str(k).lower(): str(v)
+                for k, v in dict(getattr(response, "headers", None) or {}).items()
+            }
+            moved = re.search(r"/projects/([0-9]{1,18})$", headers.get("location", ""))
+            if moved is None:
+                raise SourceControlError("GitLab did not say where the project is now")
+            path = f"/projects/{moved[1]}"
+        now = str(self._request("GET", path).get("path_with_namespace") or "")
+        if not repo_id_ok(now, nested=True):
+            raise SourceControlError(f"GitLab did not name the repository {repo_id}")
+        return now
+
     def delete_repo(self, *, repo_id: str) -> None:
         # gitlab.com can keep the project "marked for deletion" for some days.
         self._request("DELETE", self._project(repo_id))

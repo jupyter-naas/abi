@@ -952,10 +952,26 @@ class Engine(IEngine):
             if self.__forge_access is not None:
                 self.__forge_access.add_uses(name, uses)
 
+    @staticmethod
+    def __name_repositories(services: IEngine.Services) -> None:
+        """The sandboxes' git opens a repository that was renamed under its present
+        name too, which the forge's own adapter says."""
+        if not (
+            services.source_control_available()
+            and services.coding_environment_available()
+        ):
+            return
+        source_control = services.source_control
+        if not getattr(source_control.adapter, "forwards_forges", False):
+            services.coding_environment.use_repository_names(
+                lambda repository: source_control.present_name(repo_id=repository)
+            )
+
     def __start_forge_access(self) -> None:
         """The forge follows IAM when a right ends, from the one engine that serves:
         it needs the forge's own adapter and IAM's own store."""
         services = self.__services
+        self.__name_repositories(services)
         if not (services.source_control_available() and services.iam_available()):
             return
         source_control, iam = services.source_control, services.iam

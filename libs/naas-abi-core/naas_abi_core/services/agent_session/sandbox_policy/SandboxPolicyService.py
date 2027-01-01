@@ -36,6 +36,7 @@ import contextvars
 import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor, wait
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from naas_abi_core import logger
@@ -226,8 +227,21 @@ class SandboxPolicyService:
         placement: Placement,
         grants: Sequence[AllowedHost] = (),
         cache: dict[str, SandboxPolicyDocument | None] | None = None,
+        repositories: Sequence[str] = (),
     ) -> ComposedSandboxPolicy:
-        return compose(self.writer.base(), self._documents(placement, cache), grants)
+        """``repositories``: what the sandbox's git opens."""
+        return compose(
+            self.writer.base(repositories), self._documents(placement, cache), grants
+        )
+
+    def _composed(
+        self,
+        sandbox: LiveSandbox,
+        cache: dict[str, SandboxPolicyDocument | None] | None,
+    ) -> ComposedSandboxPolicy:
+        return self.compose_for(
+            sandbox.placement, self._grants(sandbox), cache, sandbox.repositories
+        )
 
     # -- operations ---------------------------------------------------------------
 
@@ -433,16 +447,18 @@ class SandboxPolicyService:
         self,
         sandbox: LiveSandbox,
         cache: dict[str, SandboxPolicyDocument | None] | None = None,
+        repositories: Sequence[str] | None = None,
     ) -> str:
         """Write the sandbox's composed policy, unless it holds it already:
         ``updated``, ``failed`` or ``gone``. A lost compare-and-set reads the
-        sandbox and the documents again."""
+        sandbox and the documents again. ``repositories``: what its git opens from
+        now on; None: as the sandbox says."""
         composed: ComposedSandboxPolicy | None = None
         try:
             for _attempt in range(self.max_write_attempts):
-                composed = self.compose_for(
-                    sandbox.placement, self._grants(sandbox), cache
-                )
+                if repositories is not None:
+                    sandbox = replace(sandbox, repositories=tuple(repositories))
+                composed = self._composed(sandbox, cache)
                 if sandbox.policy_hash == composed.hash:
                     return UPDATED
                 try:
@@ -523,9 +539,7 @@ class SandboxPolicyService:
         for sandbox in sandboxes:
             checked += 1
             try:
-                composed = self.compose_for(
-                    sandbox.placement, self._grants(sandbox), cache
-                )
+                composed = self._composed(sandbox, cache)
             except Exception as exc:  # noqa: BLE001 - the next sandbox goes on
                 self._failed(sandbox, None, f"{type(exc).__name__}: {exc}", exc)
                 failed += 1
@@ -586,13 +600,20 @@ class SandboxPolicyService:
 
     # -- the sandbox backend's questions (SandboxPolicySource) ---------------------
 
-    def policy_for(self, placement: Placement) -> ComposedSandboxPolicy:
-        """The policy of a new sandbox at ``placement`` (no grant yet)."""
-        return self.compose_for(placement)
+    def policy_for(
+        self, placement: Placement, repositories: Sequence[str] = ()
+    ) -> ComposedSandboxPolicy:
+        """The policy of a new sandbox at ``placement`` (no grant yet), whose git
+        opens ``repositories``."""
+        return self.compose_for(placement, repositories=repositories)
 
-    def sandbox_started(self, sandbox_id: str) -> None:
-        """A sandbox starts (or is taken again): write its composed policy.
-        Never raises: a failure is logged and recorded, the start goes on."""
+    def sandbox_started(
+        self, sandbox_id: str, repositories: Sequence[str] | None = None
+    ) -> bool:
+        """A sandbox starts (or is taken again, or is lent a git credential): write
+        its composed policy, in which its git opens ``repositories`` (None: what it
+        opened before). Never raises: a failure is logged and recorded, and the
+        start goes on. Whether the sandbox holds the policy."""
         try:
             sandbox = self.writer.sandbox(sandbox_id)
         except Exception as exc:  # noqa: BLE001 - the start goes on
@@ -600,6 +621,7 @@ class SandboxPolicyService:
                 f"agent_session: the sandbox {sandbox_id} was not read for its "
                 f"policy ({type(exc).__name__})"
             )
-            return
-        if sandbox is not None:
-            self.apply_one(sandbox)
+            return False
+        if sandbox is None:
+            return False
+        return self.apply_one(sandbox, repositories=repositories) == UPDATED

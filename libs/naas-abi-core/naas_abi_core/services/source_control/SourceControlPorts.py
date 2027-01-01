@@ -517,6 +517,13 @@ class ISourceControlAdapter(ABC):
         it is not there any more. In process only."""
         raise NotImplementedError("find_repo is not supported: no user owns one")
 
+    def present_name(self, *, repo_id: str) -> str:
+        """The ``<owner>/<name>`` that the forge gives the repository now: a forge
+        answers to the old name of one that was renamed or moved, and sends git to
+        the new one. ``RepoNotFoundError``: no repository has this name. In process
+        only."""
+        raise NotImplementedError("present_name is not supported")
+
     def half_taken(self, *, repos: Sequence[Repo]) -> list[Repo]:
         """Those of ``repos`` that the forge's own account owns, and that a
         ``take_repo`` which was cut off did not close: call it again for each. In

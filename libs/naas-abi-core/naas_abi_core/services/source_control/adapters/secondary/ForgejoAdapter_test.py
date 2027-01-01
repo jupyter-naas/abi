@@ -3893,3 +3893,15 @@ def test_a_pull_request_keeps_the_name_of_its_deleted_branch(
     pull = {"number": 7, "state": "closed", "merged": True, "head": head}
     pull["base"] = {"ref": "main", "repo_id": 3}
     assert ForgejoAdapter._to_proposal("alice/proj", pull).source_branch == branch
+
+
+def test_the_present_name_is_the_one_that_the_forge_gives() -> None:
+    # Forgejo answers the old name with a redirect, which the session follows.
+    now = {"id": 1, "name": "new", "owner": {"login": "acme"}}
+    session = FakeSession([("GET", "/repos/acme/old", FakeResponse(200, now))])
+    assert _adapter(session).present_name(repo_id="acme/old") == "acme/new"
+    with pytest.raises(RepoNotFoundError):
+        _adapter(session).present_name(repo_id="acme/gone")
+    nameless = FakeSession([("GET", "/repos/acme/old", FakeResponse(200, {"id": 1}))])
+    with pytest.raises(SourceControlError):
+        _adapter(nameless).present_name(repo_id="acme/old")

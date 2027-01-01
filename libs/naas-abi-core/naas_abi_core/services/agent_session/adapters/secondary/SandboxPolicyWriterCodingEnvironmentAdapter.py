@@ -13,6 +13,7 @@ wiring then logs a warning once, and the engine hosts no reconcile job
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from naas_abi_core import logger
@@ -69,8 +70,10 @@ class SandboxPolicyWriterCodingEnvironmentAdapter(SandboxPolicyWriter):
         wires this adapter, then whether the wiring found a writer."""
         return self._writer is not None or not self._wired_once
 
-    def base(self) -> PolicyBase:
-        return self._writer.base() if self._writer is not None else PolicyBase()
+    def base(self, repositories: Sequence[str] = ()) -> PolicyBase:
+        if self._writer is None:
+            return PolicyBase()
+        return self._writer.base(repositories)
 
     def live_sandboxes(self, container: str | None) -> list[LiveSandbox]:
         return (

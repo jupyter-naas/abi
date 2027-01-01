@@ -6,7 +6,9 @@
   OpenShell workspace) or of a project (label ``abi.project``), read from the
   gateway; a sandbox that is being deleted is left out. Their placement comes
   from the raw annotations (``abi.org``, ``abi.workspace``, ``abi.project``),
-  the hash of the policy ABI wrote last from ``abi.policy-hash``, and
+  the hash of the policy ABI wrote last from ``abi.policy-hash``, the
+  repositories that its git opens from ``abi.git-repositories`` (none: the one of
+  its clone, ``abi.repository``), and
   ``backend_id`` is the gateway's sandbox id (``metadata.id``), which its OCSF
   records name.
 - ``gateway_identities()``: the subject (CN) of ABI's client certificate,
@@ -36,6 +38,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from google.protobuf.unknown_fields import UnknownFieldSet
@@ -57,6 +60,7 @@ from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts impo
     placement_of,
 )
 from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellAdapter import (
+    ANNOTATION_GIT_REPOSITORIES,
     ANNOTATION_ORG,
     ANNOTATION_OWNER,
     ANNOTATION_POLICY_HASH,
@@ -66,6 +70,7 @@ from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellAdapt
     LABEL_ORG,
     LABEL_PROJECT,
     OpenShellAdapter,
+    opened_repositories,
 )
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     WorkspaceNotFoundError,
@@ -293,8 +298,8 @@ class OpenShellSandboxPolicyWriter(SandboxPolicyWriter):
     def _client(self) -> OpenShellClient:
         return self._adapter.client
 
-    def base(self) -> PolicyBase:
-        return self._adapter.policy_base()
+    def base(self, repositories: Sequence[str] = ()) -> PolicyBase:
+        return self._adapter.policy_base(repositories)
 
     def refresh_backend(self) -> int:
         """ABI's provider profiles in each workspace (``refresh_profiles``)."""
@@ -344,6 +349,7 @@ class OpenShellSandboxPolicyWriter(SandboxPolicyWriter):
             policy_hash=annotations.get(ANNOTATION_POLICY_HASH, ""),
             resource_version=int(meta.resource_version),
             backend_id=meta.id,
+            repositories=opened_repositories(annotations),
         )
 
     def live_sandboxes(self, container: str | None) -> list[LiveSandbox]:
@@ -383,13 +389,17 @@ class OpenShellSandboxPolicyWriter(SandboxPolicyWriter):
             workspace, name = self._adapter.parse_environment(sandbox.id)
         except WorkspaceNotFoundError:
             raise PolicyWriteConflict(f"Sandbox {sandbox.id} is not ABI's") from None
+        annotations = {ANNOTATION_POLICY_HASH: policy.hash}
+        if sandbox.repositories:
+            # In the same write as the policy: what its git opens now.
+            annotations[ANNOTATION_GIT_REPOSITORIES] = ",".join(sandbox.repositories)
         try:
             self._client.update_policy(
                 workspace,
                 name,
                 self._adapter.policy_message(policy),
                 expected_resource_version=sandbox.resource_version,
-                annotations={ANNOTATION_POLICY_HASH: policy.hash},
+                annotations=annotations,
             )
         except OpenShellError as exc:
             if exc.code in _CONFLICT_CODES:
@@ -401,6 +411,7 @@ class OpenShellSandboxPolicyWriter(SandboxPolicyWriter):
             owner=sandbox.owner,
             policy_hash=policy.hash,
             resource_version=sandbox.resource_version + 1,
+            repositories=sandbox.repositories,
         )
 
     # -- drafts -----------------------------------------------------------------------

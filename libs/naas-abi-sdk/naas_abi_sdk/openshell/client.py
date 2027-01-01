@@ -198,12 +198,16 @@ class EgressRule:
     port: int = 443
     binaries: tuple[str, ...] = ()
     protocol: str = "rest"  # rest (inspected HTTP) or tcp
-    # read-only, read-write, full, or git: git's own routes alone (rest only)
+    # read-only, read-write, full, or git: git's own routes of ``repositories``
+    # alone (rest only)
     access: str = "read-write"
     name: str = ""
     # The addresses (CIDRs) that the host may resolve to; none: any address
     # that OpenShell itself allows.
     allowed_ips: tuple[str, ...] = ()
+    # With access git: the repositories, each by its whole path at the forge
+    # (``<owner>/<name>``, ``<group>/<group>/<name>``). None: nothing is open.
+    repositories: tuple[str, ...] = ()
 
 
 def egress_rules(
@@ -224,6 +228,7 @@ def egress_rules(
                 access=str(item.get("access") or "read-write"),
                 name=str(item.get("name") or ""),
                 allowed_ips=tuple(str(a) for a in item.get("allowed_ips") or ()),
+                repositories=tuple(str(r) for r in item.get("repositories") or ()),
             )
         )
         if not _HOST.fullmatch(rule.host) or not 0 < rule.port < 65536:
@@ -239,6 +244,14 @@ def egress_rules(
             GIT_ACCESS,
         ):
             raise ValueError(f"Egress rule {rule.host}: bad protocol or access")
+        if rule.access == GIT_ACCESS:
+            if rule.protocol != "rest" or not rule.repositories:
+                raise ValueError(
+                    f"Egress rule {rule.host}: git access needs protocol rest and "
+                    "the repositories that it opens"
+                )
+            for repository in rule.repositories:
+                git_routes(repository)
         for address in rule.allowed_ips:
             try:
                 ipaddress.ip_network(address)
@@ -253,28 +266,58 @@ def egress_rules(
 #: The name of the forge's rule (``sandbox_policy(git=...)``).
 GIT_RULE = "abi_git"
 GIT_BINARY = "/usr/bin/git"
-#: The access of a rule that lets git's own routes through, and no other. The
-#: token is its person's or the forge's bot's, and the forge's API would merge,
-#: review and change proposals with it. A program that git starts (an alias, a
-#: hook) passes for git. ``profiles/forgejo-git.yaml`` has the same routes: a
-#: sandbox may do what one of the two allows.
+#: The access of a rule that lets git's own routes of its repositories through,
+#: and no other path. The token is its person's or the forge's bot's: with the
+#: forge's API it would merge, review and change proposals, and with git's routes
+#: of each repository an agent would leave its project. A program that git starts
+#: (an alias, a hook) passes for git.
 GIT_ACCESS = "git"
+#: Git's own routes, under the path of a repository.
 GIT_ROUTES = (
-    ("GET", "/**/info/refs"),
-    ("POST", "/**/git-upload-pack"),
-    ("POST", "/**/git-receive-pack"),
-    ("GET", "/**/info/lfs/**"),
-    ("POST", "/**/info/lfs/**"),
-    ("PUT", "/**/info/lfs/**"),
+    ("GET", "info/refs"),
+    ("POST", "git-upload-pack"),
+    ("POST", "git-receive-pack"),
+    ("GET", "info/lfs/**"),
+    ("POST", "info/lfs/**"),
+    ("PUT", "info/lfs/**"),
 )
+#: The one path that the forges' git profiles allow. A sandbox may do what its own
+#: rule or a profile allows, and all sandboxes of a workspace share the profile, so
+#: it opens nothing: no forge has an owner whose name starts with a dot. It is not
+#: empty, because OpenShell withholds the credential of a profile with no endpoint,
+#: and refuses an endpoint with no rule. With this one, the proxy puts the token in
+#: the requests that the sandbox's own rule lets through.
+#: ``profiles/forgejo-git.yaml`` has the same path.
+GIT_CLOSED = ("GET", "/.abi/none")
+# A repository's path as a rule takes it: plain segments. OpenShell reads the path
+# of a rule as a glob, so ``*``, ``?``, ``[`` or ``{`` would open others.
+_REPOSITORY_SEGMENT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
+
+
+def git_routes(repository: str) -> list[tuple[str, str]]:
+    """Git's own routes of one repository, as (method, path): under
+    ``/<owner>/<name>.git``, and under ``/<owner>/<name>``, where a forge sends
+    git when the repository has another name now. A path that is not plain
+    segments is a ``ValueError``."""
+    parts = repository.split("/") if isinstance(repository, str) else []
+    if len(parts) < 2 or not all(_REPOSITORY_SEGMENT.fullmatch(part) for part in parts):
+        raise ValueError(f"Egress rule: {repository!r} is not a repository's path")
+    return [
+        (method, f"/{repository}{end}/{route}")
+        for end in (".git", "")
+        for method, route in GIT_ROUTES
+    ]
 
 
 def named_rules(
-    egress: Sequence[EgressRule], *, git: tuple[str, int] | None = None
+    egress: Sequence[EgressRule],
+    *,
+    git: tuple[str, int] | None = None,
+    repositories: Sequence[str] = (),
 ) -> list[EgressRule]:
     """``egress`` with their names (``abi_egress_<index>`` for a rule with
     none), and with ``git`` (host, port) the forge's rule for
-    ``/usr/bin/git``."""
+    ``/usr/bin/git``, which opens ``repositories`` alone."""
     rules = [
         rule if rule.name else replace(rule, name=f"abi_egress_{index}")
         for index, rule in enumerate(egress)
@@ -287,6 +330,7 @@ def named_rules(
                 binaries=(GIT_BINARY,),
                 access=GIT_ACCESS,
                 name=GIT_RULE,
+                repositories=tuple(repositories),
             )
         )
     return rules
@@ -294,21 +338,28 @@ def named_rules(
 
 def network_rules(rules: Sequence[EgressRule]) -> dict[str, Any]:
     """The network rules of a policy, one for each of ``rules`` (by its name;
-    a rule with none is ``abi_egress_<index>``)."""
+    a rule with none is ``abi_egress_<index>``). A git rule with no repository
+    opens nothing: it is left out."""
     spb = stubs()[4]
     found: dict[str, Any] = {}
     for index, rule in enumerate(rules):
         name = rule.name or f"abi_egress_{index}"
+        git = rule.access == GIT_ACCESS
+        if git and rule.protocol != "rest":
+            raise ValueError(f"Egress rule {rule.host}: git access is rest only")
+        if git and not rule.repositories:
+            continue
         endpoint = spb.NetworkEndpoint(
             host=rule.host,
             port=rule.port,
             protocol=rule.protocol,
             allowed_ips=list(rule.allowed_ips),
         )
-        if rule.protocol == "rest" and rule.access == GIT_ACCESS:
+        if git:
             endpoint.rules.extend(
                 spb.L7Rule(allow=spb.L7Allow(method=method, path=path))
-                for method, path in GIT_ROUTES
+                for repository in rule.repositories
+                for method, path in git_routes(repository)
             )
         elif rule.protocol == "rest":
             endpoint.access = spb.NetworkAccessPreset.Value(
@@ -327,13 +378,16 @@ def network_rules(rules: Sequence[EgressRule]) -> dict[str, Any]:
 
 
 def sandbox_policy(
-    egress: Sequence[EgressRule], *, git: tuple[str, int] | None = None
+    egress: Sequence[EgressRule],
+    *,
+    git: tuple[str, int] | None = None,
+    repositories: Sequence[str] = (),
 ) -> Any:
     """The whole policy of a new sandbox: files read-write on /sandbox and
-    /tmp, no network but ``egress`` and, with ``git`` (host, port), the forge
-    for ``/usr/bin/git``. The attached providers add their own endpoints for
-    their binaries."""
-    return policy_of(named_rules(egress, git=git))
+    /tmp, no network but ``egress`` and, with ``git`` (host, port), the
+    ``repositories`` of that forge for ``/usr/bin/git``. The attached providers
+    add their own endpoints for their binaries."""
+    return policy_of(named_rules(egress, git=git, repositories=repositories))
 
 
 def policy_of(rules: Sequence[EgressRule]) -> Any:

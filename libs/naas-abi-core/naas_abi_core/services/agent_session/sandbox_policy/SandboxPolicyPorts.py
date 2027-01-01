@@ -713,13 +713,17 @@ class PolicyRule:
     # Only to an address in ``PUBLIC_ADDRESSES`` (the rules of entries and
     # grants; see "Public addresses only").
     public_only: bool = False
+    # With access ``git``: the repositories that git opens, by their whole path at
+    # the forge. None: the rule opens nothing, and the backend does not write it.
+    repositories: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class PolicyBase:
     """What every sandbox gets before the documents: the platform's rules
     (``SOURCE_PLATFORM``, the configured egress list) and ABI's own
-    (``SOURCE_ABI``: its MCP endpoint, the forge for ``/usr/bin/git``), the
+    (``SOURCE_ABI``: its MCP endpoint, and for ``/usr/bin/git`` the sandbox's own
+    repository at its forge), the
     binaries of an allowed entry that names none, and the platform's
     ``blocked`` patterns: the configured blocks of every sandbox. They remove
     the platform's rules and every level's entries and grants (never ABI's
@@ -783,7 +787,9 @@ class LiveSandbox:
     ``policy_hash``: the hash of the policy ABI wrote last ('' none);
     ``resource_version``: the backend's version of it, for a compare-and-set
     write; ``backend_id``: the backend's own id of it (OpenShell's sandbox id,
-    which its records name), '' when it has none."""
+    which its records name), '' when it has none; ``repositories``: the
+    repositories that its git opens (``source_control`` ids), none without a
+    clone."""
 
     id: str
     placement: Placement
@@ -791,6 +797,7 @@ class LiveSandbox:
     policy_hash: str = ""
     resource_version: int = 0
     backend_id: str = ""
+    repositories: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -850,8 +857,10 @@ class SandboxPolicyWriter(ABC):
     rules a sandbox asks for (its pending draft chunks) and answers them."""
 
     @abstractmethod
-    def base(self) -> PolicyBase:
-        """The platform's base of every sandbox's policy."""
+    def base(self, repositories: Sequence[str] = ()) -> PolicyBase:
+        """The platform's base of the policy of a sandbox whose git opens
+        ``repositories`` (``LiveSandbox.repositories``). None: its git rule opens
+        nothing."""
 
     @abstractmethod
     def live_sandboxes(self, container: str | None) -> list[LiveSandbox]:
@@ -865,8 +874,8 @@ class SandboxPolicyWriter(ABC):
     @abstractmethod
     def write(self, sandbox: LiveSandbox, policy: ComposedSandboxPolicy) -> LiveSandbox:
         """Replace the sandbox's whole policy, at ``sandbox.resource_version``;
-        ``PolicyWriteConflict`` when the sandbox changed since. Returns it as
-        written."""
+        ``PolicyWriteConflict`` when the sandbox changed since. The backend keeps
+        ``sandbox.repositories`` with the policy. Returns it as written."""
 
     def bind_source(self, source: SandboxPolicySource) -> None:
         """Where the backend gets the policy of a sandbox it makes or starts
@@ -910,9 +919,13 @@ class SandboxPolicySource(Protocol):
     """What the sandbox backend asks ABI: the policy of a new sandbox, and to
     write the policy of one that starts."""
 
-    def policy_for(self, placement: Placement) -> ComposedSandboxPolicy: ...
+    def policy_for(
+        self, placement: Placement, repositories: Sequence[str] = ()
+    ) -> ComposedSandboxPolicy: ...
 
-    def sandbox_started(self, sandbox_id: str) -> None: ...
+    def sandbox_started(
+        self, sandbox_id: str, repositories: Sequence[str] | None = None
+    ) -> bool: ...
 
 
 class SandboxPolicyStore(ABC):

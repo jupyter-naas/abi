@@ -12,7 +12,7 @@
              them)
 
 A block wins over everything except ABI's own rules (``SOURCE_ABI``: its MCP
-endpoint and the forge for git). Each rule of an allowed entry or a grant is
+endpoint, and the sandbox's own repository for git). Each rule of an allowed entry or a grant is
 ``public_only``: the sandbox reaches it only at a public address (see
 ``PUBLIC_ADDRESSES``); the base's rules are not limited. The rules are named and sorted by name, and
 the same inputs give the same rules and the same hash. With no document and
@@ -45,7 +45,7 @@ from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts impo
 )
 
 # The format of the hash: a change of what it covers changes it.
-HASH_FORMAT = "abi-sandbox-policy/2"
+HASH_FORMAT = "abi-sandbox-policy/3"
 BLOCKED = "blocked"
 OUTSIDE_BOUNDARY = "outside_boundary"
 HOST = "host"
@@ -67,7 +67,14 @@ _OWNER = {
 
 def _key(rule: PolicyRule) -> tuple[object, ...]:
     """What the sandbox enforces of a rule (not its name, source or note)."""
-    return (rule.host, rule.port, rule.binaries, rule.protocol, rule.access)
+    return (
+        rule.host,
+        rule.port,
+        rule.binaries,
+        rule.protocol,
+        rule.access,
+        rule.repositories,
+    )
 
 
 def rule_of(
@@ -97,9 +104,19 @@ def rule_of(
 
 def policy_hash(rules: Iterable[PolicyRule]) -> str:
     """The hash of what a policy enforces: its rules' names, hosts, ports,
-    binaries, protocols, access and public-only limit, in name order."""
+    binaries, protocols, access, public-only limit and repositories, in name
+    order."""
     body = [
-        [r.name, r.host, r.port, list(r.binaries), r.protocol, r.access, r.public_only]
+        [
+            r.name,
+            r.host,
+            r.port,
+            list(r.binaries),
+            r.protocol,
+            r.access,
+            r.public_only,
+            list(r.repositories),
+        ]
         for r in sorted(rules, key=lambda r: r.name)
     ]
     text = json.dumps([HASH_FORMAT, body], separators=(",", ":"))
