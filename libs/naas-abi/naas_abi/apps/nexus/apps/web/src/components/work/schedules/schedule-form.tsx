@@ -217,12 +217,16 @@ export function ScheduleForm({
     return () => controller.abort();
   }, [shared.api, shared.workspaceId]);
 
-  /** The stored schedule under the person's own changes, those of this moment. */
-  const rebase = (stored: Schedule) => {
+  /**
+   * The stored schedule under the person's own changes, those of this moment: what differs from the
+   * schedule read, or from the draft that a save `sent` (a field put back during it is a change too).
+   */
+  const rebase = (stored: Schedule, sent?: ScheduleDraft) => {
     const { base: read, draft: current } = now.current;
     if (!read) return;
-    if (current.cron === read.cron && stored.cron !== read.cron) times.follow(stored.cron);
-    setDraft(rebaseDraft(read, stored, current));
+    const before = sent ?? draftOf(read);
+    if (current.cron === before.cron && stored.cron !== before.cron) times.follow(stored.cron);
+    setDraft(rebaseDraft(before, stored, current));
     setBase(stored);
   };
   // The list beside the form changed it: taken at once, unless it is about a field the person edited.
@@ -325,7 +329,7 @@ export function ScheduleForm({
       if (!alive.current) return;
       if (!creating && now.current.draft !== draft) {
         // The person typed on while it was saved: the form stays, with what is not saved yet.
-        rebase(saved);
+        rebase(saved, draft);
         setSaving(false);
       } else onDone();
     } catch (error) {
@@ -371,7 +375,10 @@ export function ScheduleForm({
     <Fold
       summary={t.rich('fold', { name: label, value: () => value })}
       open={lines[name]}
-      onOpenChange={(open) => setLines((kept) => ({ ...kept, [name]: open }))}
+      onOpenChange={(open) => {
+        // The line of the files stays open while one is on its way: its failure shows there.
+        if (name !== 'files' || !filing) setLines((kept) => ({ ...kept, [name]: open }));
+      }}
       data-testid={`work-schedule-line-${name}`}
     >
       <div className="work-schedule-line">{children}</div>

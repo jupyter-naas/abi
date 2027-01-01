@@ -187,7 +187,7 @@ describe('a 409', () => {
     const read = fakeSchedule(1, { title: 'Nightly', cron: '0 9 * * *', description: 'Mine', version: 3 });
     const stored = fakeSchedule(1, { title: 'Nightly', cron: '0 6 * * *', description: 'Theirs', version: 4 });
     const draft = { ...draftOf(read), title: 'Nightly run' };
-    const rebased = rebaseDraft(read, stored, draft);
+    const rebased = rebaseDraft(draftOf(read), stored, draft);
     expect(rebased).toEqual({ ...draftOf(stored), title: 'Nightly run' });
     // The next save sends only the title, on the stored version: the other person's cron stays.
     expect(changesOf(stored, rebased)).toEqual({ title: 'Nightly run', version: 4 });
@@ -196,7 +196,7 @@ describe('a 409', () => {
   it("keeps the person's value of a field the other person changed too", () => {
     const read = fakeSchedule(1, { cron: '0 9 * * *', version: 3 });
     const stored = fakeSchedule(1, { cron: '0 6 * * *', version: 4 });
-    const rebased = rebaseDraft(read, stored, { ...draftOf(read), cron: '0 7 * * *' });
+    const rebased = rebaseDraft(draftOf(read), stored, { ...draftOf(read), cron: '0 7 * * *' });
     expect(rebased.cron).toBe('0 7 * * *');
   });
 

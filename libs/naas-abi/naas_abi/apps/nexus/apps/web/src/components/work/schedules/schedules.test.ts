@@ -935,6 +935,39 @@ describe('the lines and the sheet of the form', () => {
     expect(api.updateSchedule).toHaveBeenLastCalledWith(1, { description: 'And this', version: 4 });
   });
 
+  it('keeps a title and times that the person puts back during a save that ends well', async () => {
+    const { api } = await openOne({ cron: '0 6 * * *' });
+    const save = held<Schedule>();
+    api.updateSchedule.mockImplementationOnce(() => save.promise);
+    await mounted!.type($('work-schedule-title'), 'Renamed');
+    await mounted!.type($('work-schedule-time'), '08:15');
+    await mounted!.type($('work-schedule-description'), 'Sent');
+    await mounted!.click($('work-schedule-save'));
+    expect(api.updateSchedule).toHaveBeenLastCalledWith(1, { title: 'Renamed', cron: '15 8 * * *', description: 'Sent', version: 3 });
+    await mounted!.type($('work-schedule-title'), 'Nightly');
+    await mounted!.type($('work-schedule-time'), '06:00');
+    await act(async () =>
+      save.end(fakeSchedule(1, { allowed: ADMIN_SCHEDULE, title: 'Renamed', cron: '15 8 * * *', description: 'Sent', version: 4 })),
+    );
+    await wait(() => expect(($('work-schedule-save') as HTMLButtonElement).disabled).toBe(false));
+    expect(['title', 'time', 'description'].map((name) => value(`work-schedule-${name}`))).toEqual(['Nightly', '06:00', 'Sent']);
+    api.updateSchedule.mockImplementation(async () => fakeSchedule(1, { allowed: ADMIN_SCHEDULE, version: 5 }));
+    await mounted!.click($('work-schedule-save'));
+    await wait(() => expect(api.updateSchedule).toHaveBeenLastCalledWith(1, { title: 'Nightly', cron: '0 6 * * *', version: 4 }));
+  });
+
+  it('shows the stored times after a save when only another field changed during it', async () => {
+    const { api } = await openOne({ cron: '0 6 * * *' });
+    const save = held<Schedule>();
+    api.updateSchedule.mockImplementationOnce(() => save.promise);
+    await mounted!.type($('work-schedule-title'), 'Renamed');
+    await mounted!.click($('work-schedule-save'));
+    await mounted!.type($('work-schedule-description'), 'Later');
+    await act(async () => save.end(fakeSchedule(1, { allowed: ADMIN_SCHEDULE, title: 'Renamed', cron: '30 9 * * *', version: 4 })));
+    await wait(() => expect(value('work-schedule-time')).toBe('09:30'));
+    expect(value('work-schedule-description')).toBe('Later');
+  });
+
   it.each(WAYS)('does not leave during a save, nor ask: %s', async (_name, leave) => {
     const { api } = await openOne();
     const save = held<Schedule>();
@@ -964,11 +997,15 @@ describe('the lines and the sheet of the form', () => {
     });
     expect(['work-schedule-close', 'work-schedule-cancel', 'work-schedule-save'].map((id) => ($(id) as HTMLButtonElement).disabled)).toEqual([true, true, true]);
     await leave();
+    // Nor does its line close: what fails shows there.
+    await openLine('files');
     await mounted!.flush();
+    expect(line('files')?.getAttribute('aria-expanded')).toBe('true');
     expect(value('work-schedule-title')).toBe('Nightly');
     expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false);
     await act(async () => upload.fail(new WorkApiError('unavailable', 503, 'No storage')));
-    await wait(() => expect($('work-schedule-files-problem')?.textContent).toContain('No storage'));
+    await wait(() => expect($('work-schedule-files-problem')?.textContent).toBe('2 files were not added to Nightly: a.txt, b.txt. No storage'));
+    expect(api.addScheduleFile).toHaveBeenCalledTimes(1);
     await wait(() => expect(($('work-schedule-close') as HTMLButtonElement).disabled).toBe(false));
     await leave();
     await wait(() => expect(value('work-schedule-title')).not.toBe('Nightly'));
@@ -1129,7 +1166,22 @@ describe('the files', () => {
     api.addScheduleFile.mockRejectedValueOnce(new WorkApiError('forbidden', 403, 'no'));
     mounted = await mount(ScheduleFilesDialog, { shared: shared(api), schedule, onChanged: vi.fn(), onClose: vi.fn() });
     await pick($('work-schedule-file-input'), [new File(['x'], 'a.txt')]);
-    await wait(() => expect($('work-schedule-files-problem')?.textContent).toBe('You may not change this schedule.'));
+    await wait(() => expect($('work-schedule-files-problem')?.textContent).toBe('1 file was not added to Schedule 1: a.txt. You may not change this schedule.'));
+  });
+
+  it('names the files that were not added in a message when the person left meanwhile', async () => {
+    const schedule = fakeSchedule(1, { allowed: ADMIN_SCHEDULE });
+    const { api } = fakeApi([schedule], ADMIN_PROJECT);
+    const said = vi.spyOn(toast, 'error');
+    let fail!: (error: unknown) => void;
+    api.addScheduleFile.mockResolvedValueOnce({}).mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+    mounted = await mount(ScheduleFilesDialog, { shared: shared(api), schedule, onChanged: vi.fn(), onClose: vi.fn() });
+    await pick($('work-schedule-file-input'), [new File(['x'], 'a.txt'), new File(['y'], 'b.txt'), new File(['z'], 'c.txt')]);
+    await wait(() => expect(api.addScheduleFile).toHaveBeenCalledTimes(2));
+    await mounted.unmount();
+    mounted = null;
+    await act(async () => fail(new WorkApiError('unavailable', 503, 'No storage')));
+    await vi.waitFor(() => expect(said).toHaveBeenCalledWith('2 files were not added to Schedule 1', 'b.txt, c.txt. No storage'));
   });
 });
 

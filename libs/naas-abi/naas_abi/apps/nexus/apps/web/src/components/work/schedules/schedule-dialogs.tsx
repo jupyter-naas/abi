@@ -78,7 +78,15 @@ export function ScheduleFiles({
 }) {
   const t = useTranslations('work.schedules.dialogs');
   const tCommon = useTranslations('common');
+  const tForm = useTranslations('work.schedules.form');
   const input = useRef<HTMLInputElement>(null);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [uploading, setUploading] = useState<string | null>(null);
   const [removing, setRemoving] = useState<ScheduleFile | null>(null);
@@ -101,13 +109,20 @@ export function ScheduleFiles({
     setRefusal(refused);
     if (refused) return;
     onBusy?.(true);
+    let added = 0;
     try {
       for (const file of picked) {
         setUploading(file.name);
         await shared.api.addScheduleFile(schedule.id, file.name, file, file.type);
+        added += 1;
       }
     } catch (error) {
-      setRefusal(isWorkError(error, 'too_large') ? error.message : scheduleActionError(error));
+      // The files after the one that failed are not sent: each that is not there is named.
+      const missing = picked.slice(added).map((file) => file.name);
+      const title = tForm('filesNotAdded', { title: schedule.title, count: missing.length });
+      const detail = `${missing.join(', ')}. ${isWorkError(error, 'too_large') ? error.message : scheduleActionError(error)}`;
+      if (alive.current) setRefusal(`${title}: ${detail}`);
+      else toast.error(title, detail); // The person left the page meanwhile.
     } finally {
       setUploading(null);
       await readAgain();

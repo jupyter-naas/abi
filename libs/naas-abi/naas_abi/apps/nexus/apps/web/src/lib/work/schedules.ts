@@ -88,13 +88,13 @@ export function emptyDraft(projectId: number | null, timezone: string = browserT
 }
 
 /**
- * The draft after a 409, on the stored schedule (`stored`): the fields the person changed (those
- * that differ from `read`, the copy the form started from) keep the person's values; each other
+ * The draft after a 409 or a save, on the stored schedule (`stored`): the fields the person changed
+ * (those that differ from `before`: the copy the form started from, or the draft that the save sent)
+ * keep the person's values; each other
  * field takes the stored value, so a save does not send back an old value over another person's
  * change.
  */
-export function rebaseDraft(read: Schedule, stored: Schedule, draft: ScheduleDraft): ScheduleDraft {
-  const before = draftOf(read);
+export function rebaseDraft(before: ScheduleDraft, stored: Schedule, draft: ScheduleDraft): ScheduleDraft {
   const after = draftOf(stored);
   const rebased = { ...after };
   for (const key of Object.keys(draft) as (keyof ScheduleDraft)[]) {
