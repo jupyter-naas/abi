@@ -123,9 +123,14 @@ export function masterEnd(request: Pick<MasterRequest, 'state' | 'status' | 'cod
   return failed ? 'fail' : 'done';
 }
 
-/** The open requests of a coordinator's own person, the newest first. */
+/** The requests in the order of a list: those that the person may answer first, then the newest. */
+export function inOrder(requests: readonly CoordinatorRequest[]): CoordinatorRequest[] {
+  return [...requests].sort((a, b) => Number(b.may_approve) - Number(a.may_approve) || b.id - a.id);
+}
+
+/** The open requests of a coordinator's own person. */
 export function requestsOf(coordinator: Pick<Coordinator, 'key'>, requests: readonly CoordinatorRequest[]): CoordinatorRequest[] {
-  return requests.filter((r) => r.yours && requestOpen(r) && r.coordinator === coordinator.key).sort((a, b) => b.id - a.id);
+  return inOrder(requests.filter((r) => r.yours && requestOpen(r) && r.coordinator === coordinator.key));
 }
 
 // -- the text of a chat ------------------------------------------------------------------------

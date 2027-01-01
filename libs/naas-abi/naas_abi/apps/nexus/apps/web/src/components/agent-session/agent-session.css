@@ -249,9 +249,10 @@
   padding-inline-start: var(--space-6);
   list-style: decimal;
 }
+/* Not the colour of the workspace: it can be too light to read on the page. */
 .agent-session-markdown a {
-  color: var(--workspace-accent, var(--color-primary));
   text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .agent-session-markdown code {
   padding: 0 4px;

@@ -514,6 +514,8 @@
     padding-inline: 16px;
   }
 
+  .work-coordinators-agent,
+  .work-coordinators-cards > a,
   .work-coordinators-views [role='tab'],
   .work-coordinators-tabs [role='tab'],
   .work-coordinators-threads > button,
@@ -531,8 +533,14 @@
     padding: 16px 16px 32px;
   }
 
+  .work-coordinators-cards > a {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+  }
+
   .work-coordinators-chat-head {
-    padding-inline: 10px;
+    padding: 10px 10px 2px;
   }
 
   .work-coordinators-threads {
@@ -542,6 +550,15 @@
   .work-coordinators-text,
   .work-coordinators-dock {
     width: calc(100% - 32px);
+  }
+
+  /* Two lines that open, each with its place for a finger. */
+  .work-coordinators-fold {
+    margin-block: 10px;
+  }
+
+  .work-coordinators-fold + .work-coordinators-fold {
+    margin-top: 20px;
   }
 
   .work-coordinators-recipe,

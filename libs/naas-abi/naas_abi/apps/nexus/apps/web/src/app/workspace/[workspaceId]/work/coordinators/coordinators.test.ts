@@ -285,7 +285,7 @@ describe('the requests', () => {
     await open('tab=approvals');
     expect([...document.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent)).toEqual(['Mine2', 'Requests2', 'Master', 'Settings']);
     const signs = (label: string) => [...section(label).querySelectorAll('li [data-state-sign]')].map((sign) => sign.getAttribute('data-state-sign'));
-    expect(signs('Your coordinators ask')).toEqual(['wait', 'need']);
+    expect(signs('Your coordinators ask')).toEqual(['need', 'wait']);
     expect(signs('Other people need your approval')).toEqual(['need']);
     expect(section('Answered').textContent).toContain('Move #6 to Donedeclined');
     expect(section('Answered').textContent).toContain('Not now');

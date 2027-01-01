@@ -52,7 +52,7 @@ export function useRequestAnswers(api: CoordinatorsApi, workspaceId: string, onS
             </Button>
           )}
           {request.may_decline && (
-            <Button size="sm" variant="ghost" onClick={() => setDeclining(request)} disabled={busy !== null} data-testid="request-decline">
+            <Button size="sm" variant={request.may_approve ? 'ghost' : 'secondary'} onClick={() => setDeclining(request)} disabled={busy !== null} data-testid="request-decline">
               {t('decline')}
             </Button>
           )}

@@ -40,6 +40,7 @@ import { RequestList } from '@/components/work/coordinators/request-list';
 import { MasterPanel } from '@/components/work/coordinators/master-panel';
 import { CoordinatorSettingsForm } from '@/components/work/coordinators/settings-form';
 import { errorMessage } from '@/lib/work/api';
+import { inOrder } from '@/lib/work/coordinator-words';
 import {
   answeredRequests,
   approvalsForMe,
@@ -110,8 +111,8 @@ export default function WorkCoordinatorsRoute() {
   // A chat that opens is read: a phone, which shows the list first, opens none by itself.
   const open = named ?? (phone ? null : coordinators.find((c) => c.enabled) ?? coordinators[0] ?? null);
   const requests = state.requests ?? [];
-  const mine = myRequests(requests).sort((a, b) => b.id - a.id);
-  const approvals = approvalsForMe(requests).sort((a, b) => b.id - a.id);
+  const mine = inOrder(myRequests(requests));
+  const approvals = inOrder(approvalsForMe(requests));
   const answered = answeredRequests(requests);
   const unread = coordinators.reduce((n, c) => n + c.unread, 0);
   const toAnswer = [...mine, ...approvals].filter((r) => r.may_approve).length;

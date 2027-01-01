@@ -286,7 +286,7 @@ export function CoordinatorChat({
         </div>
         <Button size="sm" variant="ghost" onClick={() => setOpening(true)} disabled={!coordinator.enabled} data-testid="thread-new">
           <Plus size={14} aria-hidden="true" />
-          {t('newThread')}
+          <span className="phone:sr-only">{t('newThread')}</span>
         </Button>
         {endedThreads.length > 0 && (
           <Menu

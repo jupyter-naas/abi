@@ -73,7 +73,7 @@ export function RequestList({
   const shown = [...requests].sort((a, b) => Number(b.id === focus) - Number(a.id === focus));
   const named = shown[0]?.id === focus;
   useEffect(() => {
-    if (named) focused.current?.scrollIntoView?.({ block: 'nearest' });
+    if (named) focused.current?.scrollIntoView?.({ block: 'center' });
   }, [focus, named]);
 
   return (

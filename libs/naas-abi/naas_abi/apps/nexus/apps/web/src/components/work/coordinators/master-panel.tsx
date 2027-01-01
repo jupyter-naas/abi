@@ -250,7 +250,7 @@ interface RequestProps {
 function useFocused<T extends HTMLElement>(named: boolean) {
   const ref = useRef<T>(null);
   useEffect(() => {
-    if (named) ref.current?.scrollIntoView?.({ block: 'nearest' });
+    if (named) ref.current?.scrollIntoView?.({ block: 'center' });
   }, [named]);
   return ref;
 }
@@ -367,7 +367,7 @@ function AnsweredRequest({ request, workspaceId, api, focus, projectNames }: Req
         )}
         {ended.length > 0 && <p className={sign === 'fail' ? STATE_TEXT.fail : 'work-coordinators-note'}>{ended.join(' · ')}</p>}
         {command !== line && (
-          <Fold summary={t('showBody')}>
+          <Fold className="work-coordinators-fold" summary={t('showBody')}>
             <pre className="work-coordinators-output" dir="ltr">
               {command}
             </pre>
@@ -375,6 +375,7 @@ function AnsweredRequest({ request, workspaceId, api, focus, projectNames }: Req
         )}
         {request.has_output && (
           <Fold
+            className="work-coordinators-fold"
             summary={t('showOutput')}
             onOpenChange={(opened) => {
               if (opened && output === null) void readOutput();
