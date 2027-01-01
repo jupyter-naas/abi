@@ -13,6 +13,9 @@ import pytest
 from naas_abi_core.services.work.board.adapters.secondary.in_memory_board_settings import (
     InMemoryBoardSettings,
 )
+from naas_abi_core.services.work.board.adapters.secondary.in_memory_task_event_repository import (
+    InMemoryTaskEventRepository,
+)
 from naas_abi_core.services.work.board.adapters.secondary.in_memory_task_note_repository import (
     InMemoryTaskNoteRepository,
 )
@@ -159,6 +162,7 @@ async def world(repository: str | None, pull_requests: bool = True):
         InMemoryBoardSettings(),
         InMemoryWorkflowSource(),
         clock=lambda: T0,
+        events=InMemoryTaskEventRepository(),  # a move keeps the head that it approved
     )
     tasks = BoardTasks(board, InMemoryRunWorkflows())
     pull_requests_service = PullRequestService(
@@ -178,6 +182,7 @@ async def world(repository: str | None, pull_requests: bool = True):
         pull_requests_service.task_moved(task.id, task.stage, before.stage)
         service.task_moved(task.id, task.stage, before.stage)
 
+    board.read_landing_heads(service.head_now)
     board.on_move(moved)
     return SimpleNamespace(
         board=board, forge=forge, repository=repository, runs=runs, landings=landings, pulls=pulls,
