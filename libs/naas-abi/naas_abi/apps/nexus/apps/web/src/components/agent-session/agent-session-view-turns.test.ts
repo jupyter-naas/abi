@@ -111,6 +111,7 @@ describe('a message that the agent never got', () => {
     const api = await open();
     await fail('resume_failed');
     expect($('agent-session-failure')?.textContent).toContain('The agent did not get the message.');
+    expect($('agent-session-stopped-note')).not.toBeNull();
     expect($('agent-session-continue')).toBeNull();
     await mounted!.click($('agent-session-send-again'));
     expect(api.prompt).toHaveBeenCalledWith('s1', [{ type: 'text', text: 'Correct the fees' }, file]);
@@ -125,6 +126,7 @@ describe('a message that the agent never got', () => {
   it('has a new session where the conversation is lost', async () => {
     await open({}, { newSessionHref: '/new' });
     await fail('conversation_lost');
+    expect($('agent-session-stopped-note')).toBeNull();
     expect($('agent-session-failure')?.textContent).toContain('This session cannot go on. Start a new one.');
     expect($('agent-session-new-after-failure')?.getAttribute('href')).toBe('/new');
     expect([$('agent-session-send-again'), $('agent-session-continue')]).toEqual([null, null]);

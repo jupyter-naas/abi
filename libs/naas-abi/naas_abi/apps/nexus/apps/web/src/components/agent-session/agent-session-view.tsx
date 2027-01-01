@@ -37,6 +37,7 @@ import { toast } from '@/components/ui/toast';
 import { useAuthStore } from '@/stores/auth';
 import { workTaskPath } from '@/app/workspace/[workspaceId]/work/lib/work-route';
 import { isApiError, type AgentSessionsApi } from '@/lib/agent-sessions/api';
+import { failuresOf, wayOn } from '@/lib/agent-sessions/failure';
 import { lastEnd, openRequests } from '@/lib/agent-sessions/reducer';
 import { placementText } from '@/lib/agent-sessions/run-on';
 import { loginText, usageWaitText } from '@/lib/agent-sessions/credential';
@@ -478,6 +479,9 @@ export function AgentSessionView({
   const canStop = !viewOnly && state !== null && CAN_STOP.includes(state);
   const ended = state !== null && ENDED.includes(state);
   const takenOver = state === 'taken_over';
+  // No message starts a session again that lost its conversation: its card says so.
+  const failure = state === 'stopped' ? failuresOf(view).last : null;
+  const over = failure !== null && wayOn(failure) === 'new';
   const canTakeOver =
     !viewOnly && !!session && hasTerminal?.(session.profile_id) === true && state !== null && CAN_TAKE_OVER.includes(state);
 
@@ -707,7 +711,7 @@ export function AgentSessionView({
               <p className="agent-session-end-note">{state === 'failed' ? t('failedNote') : t('closedNote')}</p>
             ) : (
               <>
-                {state === 'stopped' && (
+                {state === 'stopped' && !over && (
                   <p className="agent-session-note" data-testid="agent-session-stopped-note">
                     {phone && usageWait ? `${usageWait} ` : ''}
                     {stoppedNote(view, usageWaitUntil)}

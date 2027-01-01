@@ -307,6 +307,8 @@ html[dir='rtl'] .agent-session-chevron[data-open] { transform: rotate(90deg); }
 .on-tint .agent-session-diff { border: 1px solid var(--border-hex); background: var(--card-hex); color: var(--foreground-hex); }
 .on-tint .agent-session-diff + .agent-session-diff { margin-top: var(--space-2); }
 .on-tint .agent-session-diff-body { max-height: 240px; overflow-y: auto; }
+/* The person decides on this change: no part of a line is past the edge. */
+.on-tint .agent-session-diff-text { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .agent-session-now {
   display: flex;
@@ -374,9 +376,17 @@ button.agent-session-tool-head:not(:disabled):hover { color: var(--foreground-he
 }
 
 .agent-session-diff-header {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: var(--space-2);
   padding: 6px var(--space-3);
+  text-align: start;
   font-size: var(--font-size-xs);
 }
+
+/* In a row that is centred, the arrow has no space above it. */
+.agent-session-diff-header > .agent-session-chevron { margin-top: 0; }
 
 .agent-session-diff-path {
   flex: 1;
@@ -757,7 +767,8 @@ button.agent-session-tool-head:not(:disabled):hover { color: var(--foreground-he
   .agent-session-footer { padding-bottom: 14px; }
   .agent-session-composer textarea { font-size: 16px; }
   .agent-session-composer-hint { visibility: hidden; }
-  .agent-session-tool-head { min-height: 40px; }
+  .agent-session-tool-head,
+  .agent-session-diff-header { min-height: 40px; }
   /* The place for a finger, over the start of what is open below. */
   .agent-session-fold-head { z-index: 1; }
   .agent-session-tabs [role='tab'] { min-height: 40px; }

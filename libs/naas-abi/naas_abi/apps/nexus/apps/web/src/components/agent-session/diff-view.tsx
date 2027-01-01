@@ -27,7 +27,7 @@ export function DiffView({ change, defaultOpen = false }: { change: DiffChange; 
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
-        <ChevronRight size={12} aria-hidden="true" className={open ? 'is-open' : undefined} />
+        <ChevronRight size={12} aria-hidden="true" className="agent-session-chevron" data-open={open ? '' : undefined} />
         <span className="agent-session-diff-path">{change.path}</span>
         {diff.isNew && <span className="agent-session-diff-new">{t('new')}</span>}
         <span className="agent-session-diff-counts">

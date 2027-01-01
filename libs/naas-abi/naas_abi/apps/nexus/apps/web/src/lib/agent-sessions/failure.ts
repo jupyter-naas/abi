@@ -60,7 +60,7 @@ export function failuresOf(view: Pick<SessionView, 'turns' | 'state'>): Failures
       const error = own ?? (before?.id === null && !at.has(place - 1) ? lastError(before) : null);
       if (error) told.add(error.seq);
       // The agent wrote nothing, and the error says that the turn came to no agent.
-      const unheard = turn.items.every((item) => item.type === 'user' || item === error) && error !== null && (own === null || NO_AGENT.has(error.code));
+      const unheard = turn.items.every((item) => item.type === 'user' || item.type === 'status' || item === error) && error !== null && (own === null || NO_AGENT.has(error.code));
       const lost = unheard ? turn.items.find((item) => item.type === 'user') : undefined;
       at.set(place, { turnId: turn.id, error, start: false, lost: lost?.type === 'user' ? lost : null });
     } else if (turn.id === null) {
