@@ -584,8 +584,10 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   nothing. `Stay.clone`, `Changes.clone` and
   `Family.clone` say that the project has a repository. A project with no repository, or a run with no branch, starts
   with no clone, and its briefs ask for no push. A brief alone is not enough: the agent's own move checks it (see
-  "The call for agents"). `SessionStart.setup` is not
-  run yet.
+  "The call for agents"). The first prompt of a start with a clone
+  asks the agent to run the project's setup command first (`SessionStart.setup`, `_first_prompt`), before the brief:
+  the agent runs it, not the platform, so nothing waits for it, and no start fails on it. A start with no clone, or a
+  project with no command, has no such text.
 
 **The organisations: coordinators, waits and Masters.** Beside the composition of each workspace, the host composes
 one per organisation (`host/organisation.py`, `compose_organisation` → `OrganisationWork`) when it is given an

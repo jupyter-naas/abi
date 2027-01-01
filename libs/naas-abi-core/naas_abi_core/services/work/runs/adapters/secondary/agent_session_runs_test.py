@@ -249,6 +249,52 @@ def test_a_build_starts_with_the_project_s_repository_on_its_branch():
     )
 
 
+def _prompt(spec: SessionStart, repository: str | None = "github:acme/app") -> str:
+    sessions = StartedSessions()
+    _start(_runs(sessions, repository), spec)
+    return sessions.starts[0]["prompt"]
+
+
+def test_a_start_with_a_clone_asks_for_the_setup_command_before_the_brief():
+    prompt = _prompt(_spec(setup="uv sync\nmake install"))
+    before, after = prompt.split("```\nuv sync\nmake install\n```")
+    assert before.startswith(
+        "Before any other work, run this project's setup command once, at the top of your checkout:"
+    )
+    assert "If it fails" in after and "in a note on the task" in after
+    assert prompt.endswith("\n\nbrief")
+
+
+@pytest.mark.parametrize(
+    ("changes", "repository"),
+    [
+        ({"setup": "make"}, None),  # the project names no repository
+        ({"setup": "make", "branch": None, "base": None}, "acme/app"),  # no branch
+        ({"setup": ""}, "acme/app"),
+        ({"setup": " \n"}, "acme/app"),
+    ],
+    ids=["no repository", "no branch", "no command", "a blank command"],
+)
+def test_with_no_clone_or_no_command_the_first_prompt_is_the_brief_alone(
+    changes, repository
+):
+    assert _prompt(_spec(**changes), repository) == "brief"
+
+
+@pytest.mark.parametrize(
+    ("setup", "fence"),
+    [
+        ("echo `date`", "```"),
+        ("cat <<'E'\n```\nnot the end\n```\nE", "````"),
+        ("echo '`````' {not_a_field}", "``````"),
+    ],
+)
+def test_no_backticks_of_the_setup_command_end_its_code_block(setup, fence):
+    assert f":\n\n{fence}\n{setup}\n{fence}\n\nIf it fails" in _prompt(
+        _spec(setup=setup)
+    )
+
+
 def test_a_subtask_s_branch_is_cut_from_its_family_branch_then_from_the_base():
     sessions = StartedSessions()
     started = _start(_runs(sessions), _spec(family="family/7-job"))

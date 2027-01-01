@@ -33,6 +33,9 @@ the sandbox. The reported base is the one asked for: the sandbox cut from it or 
 branch, also while the remote has none (the first subtask that lands makes it), and `family_base` is where that branch
 is cut from. A project with no repository starts with no clone and reports no base (`SessionStarted.cloned`).
 
+**The setup command.** The first prompt of a session with a clone asks its agent to run the project's setup command
+before anything else (`_first_prompt`): this service runs it nowhere, and a start never waits for it or fails on it.
+
 **Profiles.** A run's agent session starts the `agent_session` profile its agent's provider names in `profiles`
 (`claude` -> `claude-code`), else the profile whose id is the provider's. The profile chooses the model: the
 workspace's offer is checked by the `agent_session` service.
@@ -154,6 +157,13 @@ NOT_READ = "The work service cannot read this agent session, so it was not stopp
 # The starts a repeat is answered for: a repeat comes soon after its start (a retry).
 REMEMBERED_STARTS = 1024
 
+# Before the brief of a run that has a clone, when its project has a setup command.
+SETUP_FIRST = """Before any other work, run this project's setup command once, at the top of your checkout:
+
+{command}
+
+If it fails, correct the cause if you can, and say in a note on the task that it failed and what you did. Then do the work below."""
+
 _STATES: dict[AgentState, SessionState] = {
     AgentState.STARTING: SessionState.STARTING,
     AgentState.IDLE: SessionState.IDLE,
@@ -258,7 +268,7 @@ class AgentSessionRuns:
                         workspace_id=workspace_id,
                         profile_id=profile,
                         title=spec.label,
-                        prompt=_first_prompt(spec),
+                        prompt=_first_prompt(spec, cloned=bool(repository)),
                         effort=spec.preset.effort or None,
                         **clone,
                     )
@@ -614,9 +624,20 @@ def _started(session_id: str, spec: SessionStart) -> SessionStarted:
     )
 
 
-def _first_prompt(spec: SessionStart) -> str:
-    """The brief, after the instructions of the run's organisation, workspace and project."""
-    return f"{spec.instructions}\n\n{spec.brief}" if spec.instructions else spec.brief
+def _first_prompt(spec: SessionStart, cloned: bool) -> str:
+    """The brief, which ends with the instructions of the run's organisation, workspace and project. In a clone, after
+    what asks the agent to run the project's setup command first."""
+    command = spec.setup.strip()
+    if not cloned or not command:
+        return spec.brief
+    return f"{SETUP_FIRST.format(command=_fenced(command))}\n\n{spec.brief}"
+
+
+def _fenced(text: str) -> str:
+    """`text` in a code block that no line of it can close: its fence is longer than each run of backticks in it."""
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return f"{fence}\n{text}\n{fence}"
 
 
 async def _not_found(
