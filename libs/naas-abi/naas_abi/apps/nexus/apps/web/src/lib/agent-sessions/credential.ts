@@ -68,15 +68,14 @@ export function credentialToSend(value: string, choices: readonly CredentialChoi
 }
 
 /**
- * What the session page says of a session's credential: "Runs on Work" (one of the person's own
- * logins, by its name when the page could read them), "Runs on the organisation key", or null
- * before its agent first starts (and on an enrolled machine).
+ * What the facts of a session say of its credential: one of the person's own logins, by its name when
+ * the page could read them, or the organisation key. Null before its agent first starts (and on an
+ * enrolled machine).
  */
-export function runsOnText(credential: string | null | undefined, logins: LoginList | null): string | null {
+export function loginText(credential: string | null | undefined, logins: LoginList | null): string | null {
   if (!credential) return null;
-  if (credential === ORGANISATION) return translate(msg('agentSessions.credential.runsOnOrganisation'));
-  const login = logins?.logins.find((each) => each.id === credential);
-  return translate(login ? msg('agentSessions.credential.runsOn', { name: login.name }) : msg('agentSessions.credential.runsOnOne'));
+  if (credential === ORGANISATION) return translate(msg('agentSessions.credential.organisationKey'));
+  return logins?.logins.find((each) => each.id === credential)?.name ?? translate(msg('agentSessions.credential.oneOfYours'));
 }
 
 /**

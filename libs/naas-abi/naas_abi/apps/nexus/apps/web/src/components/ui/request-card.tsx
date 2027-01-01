@@ -51,7 +51,7 @@ export function RequestCard({
         </pre>
       ) : null}
       {children}
-      {actions ? <div className="flex flex-wrap items-center gap-2 phone:[&>button]:min-h-11 phone:[&>button]:flex-1">{actions}</div> : null}
+      {actions ? <div className="flex flex-wrap items-center gap-2 phone:[&>:is(a,button)]:min-h-11 phone:[&>:is(a,button)]:flex-1">{actions}</div> : null}
     </section>
   );
 }

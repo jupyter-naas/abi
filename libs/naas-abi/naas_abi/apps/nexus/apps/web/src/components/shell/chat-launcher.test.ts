@@ -6,11 +6,11 @@ import { useWorkspaceStore } from '@/stores/workspace';
 import { ChatLauncher, CORNER_BUTTON_CLASS, showsChatLauncher } from './chat-launcher';
 
 const world = vi.hoisted(() => ({ pathname: '/workspace/ws-1/files' }));
-vi.mock('next/navigation', () => ({ usePathname: () => world.pathname }));
+vi.mock('next/navigation', () => ({ usePathname: () => world.pathname, useSearchParams: () => new URLSearchParams() }));
 vi.mock('@/hooks/use-is-mobile', () => ({ useIsMobile: () => false }));
 
 describe('showsChatLauncher', () => {
-  const page = (pathname: string, over: Partial<{ isMobile: boolean; paneOpen: boolean }> = {}) =>
+  const page = (pathname: string, over: Partial<{ isMobile: boolean; paneOpen: boolean; taskOpen: boolean }> = {}) =>
     showsChatLauncher({ isMobile: false, paneOpen: false, pathname, ...over });
 
   it('shows on the pages beside which the Abi pane opens, Home included', () => {
@@ -24,6 +24,16 @@ describe('showsChatLauncher', () => {
     expect(page('/workspace/ws-1/chat')).toBe(false);
     expect(page('/workspace/ws-1/chat/conv-1')).toBe(false);
     expect(page('/workspace/ws-1/home', { isMobile: true })).toBe(false);
+  });
+
+  it('hides over a session and a task: their message box and their actions are in that corner', () => {
+    for (const path of ['agent-sessions/s1', 'code/r/acme/shop/sessions/s1', 'work/tasks/7']) {
+      expect(page(`/workspace/ws-1/${path}`), path).toBe(false);
+    }
+    expect(page('/workspace/ws-1/work', { taskOpen: true })).toBe(false);
+    for (const path of ['agent-sessions', 'code/r/acme/shop/sessions', 'code/r/acme/shop/pulls/3', 'work']) {
+      expect(page(`/workspace/ws-1/${path}`), path).toBe(true);
+    }
   });
 });
 

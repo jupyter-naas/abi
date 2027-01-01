@@ -15,15 +15,15 @@ const widths = {
 } as const;
 
 /**
- * Below 768 px (a phone) the dialog is a sheet: anchored at the bottom, full width, rounded
- * top, above the home indicator, no taller than the overlay (which ends above an on-screen
+ * Below 768 px (a phone) the dialog is a sheet: anchored at the bottom, full width,
+ * above the home indicator, no taller than the overlay (which ends above an on-screen
  * keyboard). `full` takes the whole screen of a phone held either way
  * up (`phone:`, the mobile shell's query), clear of the notch and the home indicator.
  * Tablets and desktops keep the centered card. `dvh`, not `vh`: the visible height moves
  * with the browser bars.
  */
 const SHEET = 'max-md:max-w-none max-md:pb-[env(safe-area-inset-bottom)] max-md:animate-[kit-sheet-in_200ms_ease-out] motion-reduce:animate-none';
-const BOTTOM_SHEET = 'max-md:max-h-[min(90dvh,100%)] max-md:rounded-t-xl max-md:border-x-0 max-md:border-b-0';
+const BOTTOM_SHEET = 'max-md:max-h-[min(90dvh,100%)] max-md:border-x-0 max-md:border-b-0';
 const FULL_SHEET =
   'phone:h-[100dvh] phone:max-w-none phone:border-0 phone:pt-[env(safe-area-inset-top)] phone:pb-[env(safe-area-inset-bottom)]';
 

@@ -11,10 +11,8 @@
  * xterm.js loads in the browser only (`xterm-loader.ts`). No terminal byte is kept here.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Keyboard, RotateCw, SquareTerminal } from 'lucide-react';
+import { Keyboard, RotateCw } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { formatter } from '@/i18n/format';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { Spinner } from '@/components/ui/spinner';
@@ -26,18 +24,11 @@ import {
   type SocketLike,
   type TerminalConnectionState,
 } from '@/lib/agent-sessions/terminal-socket';
-import type { TerminalLease } from '@/lib/agent-sessions/types';
 import { loadXterm, type FitLike, type TerminalLike } from './xterm-loader';
 import '@xterm/xterm/css/xterm.css';
 
 /** End reasons after which the terminal may still be there: the panel offers to connect again. */
 const CONNECT_AGAIN = new Set(['lost', 'error', '']);
-
-function sinceLabel(since: string): string | null {
-  const at = Date.parse(since);
-  if (Number.isNaN(at)) return null;
-  return formatter().dateTime(new Date(at), { hour: 'numeric', minute: '2-digit' });
-}
 
 /** A string of `onBinary` (one byte for each character) as bytes. */
 function binaryBytes(data: string): Uint8Array {
@@ -48,13 +39,11 @@ function binaryBytes(data: string): Uint8Array {
 
 export function TerminalPanel({
   sessionId,
-  lease,
   stillTakenOver,
   onEnded,
   openSocket,
 }: {
   sessionId: string;
-  lease: TerminalLease | null;
   /** Before a retry: a read of the session (is it still taken over?). */
   stillTakenOver: () => Promise<boolean>;
   /** The terminal ended for this tab (the page reads the session again). */
@@ -175,29 +164,16 @@ export function TerminalPanel({
     setState('connecting');
     setRound((value) => value + 1);
   }, []);
-  const since = lease ? sinceLabel(lease.since) : null;
   const readOnly = writer === false && ended === null;
 
   return (
     <section className="agent-session-terminal" aria-label={t('title')} data-testid="agent-session-terminal" data-state={state}>
-      <div className="agent-session-terminal-bar">
-        <span className="agent-session-terminal-title">
-          <SquareTerminal size={14} aria-hidden="true" />
-          {t('title')}
-        </span>
-        {since && <span className="agent-session-terminal-lease">{t('since', { since })}</span>}
-        {state === 'connecting' && (
-          <Badge variant="info">
-            <Spinner size={10} /> {' '}{t('connecting')}
-          </Badge>
-        )}
-        {state === 'reconnecting' && (
-          <Badge variant="warning" title={t('reconnectingHint')}>
-            {t('reconnecting')}
-          </Badge>
-        )}
-        {state === 'open' && writer === true && <Badge variant="success">{t('youType')}</Badge>}
-      </div>
+      {(state === 'connecting' || state === 'reconnecting') && ended === null && !failed && (
+        <p className="agent-session-terminal-bar" role="status" title={state === 'reconnecting' ? t('reconnectingHint') : undefined}>
+          <Spinner size={12} />
+          {t(state)}
+        </p>
+      )}
       {readOnly && (
         <div className="agent-session-terminal-readonly" data-testid="agent-session-terminal-readonly">
           <span>{t('readOnly')}</span>

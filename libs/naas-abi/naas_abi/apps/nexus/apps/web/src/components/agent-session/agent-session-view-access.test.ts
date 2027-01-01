@@ -131,11 +131,14 @@ describe('AgentSessionView: access requests', () => {
 
   it('does not count the access requests as answers the agent waits for', async () => {
     seq = 0;
-    mounted = await mount(AgentSessionView, { sessionId: 's1', api: fakeApi() });
+    mounted = await mount(AgentSessionView, { sessionId: 's1', api: fakeApi(), me: 'u1' });
     await mounted.flush();
     await push(mounted, accessRequest('ar_1'));
     expect(mounted.host.textContent).not.toContain('The agent waits for your answer');
-    await push(mounted, event('turn_start', { turn_id: 't1' }, 't1'), event('question', { request_id: 'q1', message: 'Which?' }, 't1'));
-    expect(mounted.host.textContent).toContain('The agent waits for your answer above (1 request).');
+    await push(mounted, event('turn_start', { turn_id: 't1' }, 't1'), event('question', { request_id: 'q1', message: 'Which?' }, 't1'), event('status', { state: 'waiting' }));
+    expect(mounted.host.querySelector('[data-testid="agent-session-state"]')?.textContent).toContain('The agent waits for your answer.');
+    const box = mounted.host.querySelector<HTMLTextAreaElement>('[data-testid="agent-session-composer"]')!;
+    expect(box.disabled).toBe(true);
+    expect(box.placeholder).toBe('Answer the question first');
   });
 });

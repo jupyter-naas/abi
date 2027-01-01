@@ -176,3 +176,51 @@ describe('WorkspaceAgentSessionsProvider: another workspace', () => {
     expect(shared!.loadingMore).toBe(false);
   });
 });
+
+describe('WorkspaceAgentSessionsProvider: the person', () => {
+  let shared: WorkspaceAgentSessions | null = null;
+  const ids = () => shared!.sessions!.map((each) => each.id);
+  async function open(own: AgentSession[]) {
+    const { api } = fakeApi(async (params) => ({ items: params.state ? [] : own, cursor: null }));
+    function Probe() {
+      shared = useAgentSessionsList();
+      return null;
+    }
+    mounted = await mount(({ api: given }: { api: AgentSessionsApi }) => createElement(WorkspaceAgentSessionsProvider, { workspaceId: 'w1', enabled: true, api: given }, createElement(Probe)), { api });
+    await settle();
+  }
+
+  it('is the owner of the sessions in the list', async () => {
+    await open([session('a1')]);
+    expect(shared!.me).toBe('u1');
+  });
+
+  it('is not known with no session', async () => {
+    await open([]);
+    expect(shared!.me).toBeNull();
+  });
+
+  it.each([['some', [session('a1')]], ['no', []]])('does not get the session of another person in a list with %s sessions', async (_, own) => {
+    await open(own);
+    const before = ids();
+    await act(async () => shared!.noteSession({ ...session('b1'), owner: 'u2' }));
+    await settle();
+    expect(ids()).toEqual(before);
+  });
+
+  it('gets a session of their own at once, and its first one with the next read', async () => {
+    const own = [session('a1')];
+    await open(own);
+    const note = shared!.noteSession;
+    await act(async () => note(session('a2')));
+    expect(ids().sort()).toEqual(['a1', 'a2']);
+    await mounted!.unmount();
+
+    const first: AgentSession[] = [];
+    await open(first);
+    first.push(session('a3'));
+    await act(async () => shared!.noteSession(first[0]));
+    await settle();
+    expect(ids()).toEqual(['a3']);
+  });
+});

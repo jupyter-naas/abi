@@ -102,22 +102,25 @@ export function SessionBranch({
   const pull = result?.pull ?? null;
   const canOpen = !readOnly && result?.pushed && result.target && pull?.state !== 'open';
   return (
-    <div className="agent-session-branch" data-testid="agent-session-branch">
-      <GitBranch size={14} aria-hidden="true" />
-      {result?.pushed ? (
-        <Link href={codeRepoPath(workspaceId, repository, branch)} className="agent-session-link" title={t('open')} data-testid="agent-session-branch-link">
-          <Ltr>{branch}</Ltr>
-        </Link>
-      ) : (
-        <span className="agent-session-branch-name">
-          <Ltr>{branch}</Ltr>
-        </span>
-      )}
-      {result && !result.pushed && !pull && <span className="agent-session-branch-note">{t('notPushed')}</span>}
+    <section className="agent-session-fact agent-session-branch" data-testid="agent-session-branch">
+      <h2>{t('title')}</h2>
+      <p>
+        <GitBranch size={14} aria-hidden="true" />
+        {result?.pushed ? (
+          <Link href={codeRepoPath(workspaceId, repository, branch)} className="agent-session-link" title={t('open')} data-testid="agent-session-branch-link">
+            <Ltr>{branch}</Ltr>
+          </Link>
+        ) : (
+          <span className="agent-session-branch-name">
+            <Ltr>{branch}</Ltr>
+          </span>
+        )}
+      </p>
+      {result && !result.pushed && !pull && <p className="agent-session-note">{t('notPushed')}</p>}
       {pull && (
         <Link
           href={repoPullPath(workspaceId, repository, pull.number)}
-          className="agent-session-link"
+          className="agent-session-link touch-target"
           data-testid="agent-session-pull-link"
           data-state={pull.state}
         >
@@ -134,6 +137,6 @@ export function SessionBranch({
           {t('newPull')}
         </Link>
       )}
-    </div>
+    </section>
   );
 }

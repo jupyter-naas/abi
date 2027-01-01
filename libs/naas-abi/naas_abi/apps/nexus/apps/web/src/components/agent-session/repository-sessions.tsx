@@ -1,25 +1,22 @@
 'use client';
 
 /**
- * The person's agent sessions on one repository, newest first: state, title, branch, person and
- * the last activity. `branch` keeps those of one branch. Read again every 20 seconds while the
+ * The person's agent sessions on one repository, in the groups and rows of the list of the workspace,
+ * each with its branch. `branch` keeps those of one branch. Read again every 20 seconds while the
  * page is visible, so a session that waits for an answer shows.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import Link from 'next/link';
-import { Bot, GitBranch } from 'lucide-react';
+import { Bot } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { usePoll } from '@/app/settings/system/use-poll';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
-import { Ltr } from '@/components/ui/ltr';
 import { LoadError } from '@/components/ui/notice';
 import { Loading, Spinner } from '@/components/ui/spinner';
 import type { AgentSessionsApi } from '@/lib/agent-sessions/api';
-import { appendPage, lastActivity, mergeFirstPage, sessionLabel, stateLabel, stateTone } from '@/lib/agent-sessions/list-model';
+import { appendPage, groupSessions, mergeFirstPage } from '@/lib/agent-sessions/list-model';
 import type { AgentProfile, AgentSession } from '@/lib/agent-sessions/types';
-import { AgentSettingsLine } from './agent-settings-line';
+import { SessionGroups } from './session-groups';
 import './agent-session.css';
 
 const POLL_MS = 20_000;
@@ -31,7 +28,6 @@ export function RepositorySessions({
   branch,
   api,
   profiles,
-  person,
   sessionHref,
   start,
 }: {
@@ -41,8 +37,6 @@ export function RepositorySessions({
   branch?: string;
   api: AgentSessionsApi;
   profiles?: Readonly<Record<string, AgentProfile>>;
-  /** The name of the person: the list holds their own sessions only. */
-  person: string;
   sessionHref: (sessionId: string) => string;
   /** The button of an empty list. */
   start?: React.ReactNode;
@@ -129,33 +123,7 @@ export function RepositorySessions({
   return (
     <div className="repository-sessions">
       {error}
-      <ul className="repository-sessions-list" aria-label={t('label')}>
-        {sessions.map((session) => (
-          <li key={session.id}>
-            <Link href={sessionHref(session.id)} className="repository-sessions-row" data-session-id={session.id} data-state={session.state}>
-              <Badge variant={stateTone(session.state)} className="repository-sessions-state">
-                {stateLabel(session.state)}
-              </Badge>
-              <span className="repository-sessions-text">
-                <span className="repository-sessions-title" dir="auto">
-                  {sessionLabel(session, profiles)}
-                </span>
-                <span className="repository-sessions-line">
-                  {session.branch && (
-                    <span className="repository-sessions-branch">
-                      <GitBranch size={12} aria-hidden="true" />
-                      <Ltr>{session.branch}</Ltr>
-                    </span>
-                  )}
-                  <span dir="auto">{person}</span>
-                  <AgentSettingsLine settings={session.settings ?? null} />
-                </span>
-              </span>
-              <span className="repository-sessions-time">{lastActivity(session)}</span>
-            </Link>
-          </li>
-        ))}
-      </ul>
+      <SessionGroups groups={groupSessions(sessions)} hrefOf={(session) => sessionHref(session.id)} profiles={profiles} withBranch />
       {cursor && (
         <Button variant="secondary" size="sm" onClick={loadMore} disabled={loadingMore}>
           {loadingMore && <Spinner size={12} />}

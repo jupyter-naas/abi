@@ -14,7 +14,7 @@ import { ltrText } from '@/i18n/bidi';
 import { createAgentSessionsApi } from '@/lib/agent-sessions/api';
 import type { BranchItem } from '@/lib/agent-sessions/types';
 import { repoSessionPath, repoSessionsPath } from '@/lib/code-routes';
-import { authFetch, useAuthStore } from '@/stores/auth';
+import { authFetch } from '@/stores/auth';
 import { useRepoParams } from './use-repo-params';
 
 export default function RepoSessionsPage() {
@@ -26,7 +26,6 @@ export default function RepoSessionsPage() {
   const shared = useWorkspaceAgentSessions();
   const fallbackApi = useMemo(() => createAgentSessionsApi(authFetch), []);
   const api = shared?.api ?? fallbackApi;
-  const person = useAuthStore((s) => s.user?.name || s.user?.email) ?? t('you');
   const [branches, setBranches] = useState<BranchItem[]>([]);
 
   useEffect(() => {
@@ -81,7 +80,6 @@ export default function RepoSessionsPage() {
           branch={branch}
           api={api}
           profiles={shared?.profiles}
-          person={person}
           sessionHref={(id) => repoSessionPath(workspaceId, repoId, id)}
           start={button}
         />

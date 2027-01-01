@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { act, createElement, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import { WorkApiError, type WorkApi } from '@/lib/work/api';
@@ -23,6 +24,8 @@ const DEFINITION: WorkflowDefinition = {
   columns: FAKE_DEFINITION.columns.map((column) => (column.id === 'done' ? { ...column, lands: true } : column)),
 };
 
+const WITH_PULL: WorkflowDefinition = { ...DEFINITION, columns: DEFINITION.columns.map((column) => (column.id === 'qa' ? { ...column, pull_request: true } : column)) };
+
 const NOTHING = 'Nothing to discard: the work service never built this task on a branch of its own.';
 
 function setUp(discardLanding: () => Promise<unknown>) {
@@ -34,6 +37,8 @@ function setUp(discardLanding: () => Promise<unknown>) {
     task,
     detail: fakeDetail(task),
     definition: DEFINITION,
+    landsBy: DEFINITION,
+    landsAfter: [] as number[],
     allowed: ['GetTask', 'LandTask'],
     tasks: null,
     needTasks: vi.fn(),
@@ -77,7 +82,7 @@ describe('PullRequestCard: a landing that failed', () => {
     const pull = { task_id: 7, number: null, url: null, repository: null, state: null, head: '', base: '', head_commit: null, mergeable: null, checks: [], read_at: null, reason: 'The host does not answer.', failed: true, held_reason: null };
     return {
       openPullRequest,
-      panel: { ...panel, api: { openPullRequest } as unknown as WorkApi, task: fakeTask(7, { stage }), definition: { ...DEFINITION, columns: DEFINITION.columns.map((column) => (column.id === 'qa' ? { ...column, pull_request: true } : column)) } },
+      panel: { ...panel, api: { openPullRequest } as unknown as WorkApi, task: fakeTask(7, { stage }), definition: WITH_PULL, landsBy: WITH_PULL },
       landing: { ...landing, value: { ...landing.value!, lands: true, landing: fakeLanding(7, { status: 'failed', error: 'The checks failed.' }), pull_request: pull as unknown as TaskLandingState['pull_request'] } },
     };
   };
@@ -124,5 +129,52 @@ describe('PullRequestCard: a task with nothing to land', () => {
 
     expect(mounted.host.querySelector('[data-testid="work-landing-status"]')?.textContent).toBe('Nothing to land');
     expect(mounted.host.querySelectorAll('button')).toHaveLength(0);
+  });
+});
+
+describe('PullRequestCard: a task that comes after others', () => {
+  const failed = fakeLanding(7, { status: 'failed', error: 'The checks failed.' });
+
+  it('says what it waits for, with no Land and not the reason of before', async () => {
+    const { panel, landing } = setUp(vi.fn());
+    const value = { ...landing.value!, lands: true, landing: failed };
+    mounted = await mount(PullRequestCard, { panel: { ...panel, landsAfter: [3, 5] }, landing: { ...landing, value } });
+    expect(mounted.host.querySelector('[data-testid="work-landing-after"]')?.textContent).toBe('Waits for #3, #5, then it lands');
+    expect(mounted.host.textContent).not.toContain('Did not land');
+    expect(mounted.host.textContent).not.toContain('The checks failed.');
+    expect(mounted.host.querySelectorAll('button')).toHaveLength(0);
+  });
+
+  it('says that a landing starts, not that the one of before failed', async () => {
+    const { panel, landing } = setUp(vi.fn());
+    const value = { ...landing.value!, lands: true, starting: true, landing: failed };
+    mounted = await mount(PullRequestCard, { panel, landing: { ...landing, value } });
+    expect(mounted.host.querySelector('[data-testid="work-landing"]')?.textContent).toContain('Starting');
+    expect(mounted.host.textContent).not.toContain('Did not land');
+  });
+});
+
+describe('PullRequestCard: a refused Land', () => {
+  it('goes when the work lands', async () => {
+    const refused = new WorkApiError('invalid', 422, 'The branch is behind.', { code: 'INVALID' });
+    const { panel, landing } = setUp(vi.fn());
+    const api = { land: vi.fn(async () => Promise.reject(refused)) } as unknown as WorkApi;
+    let show: (landing: Read<TaskLandingState>) => void = () => undefined;
+    const open = { ...landing, value: { ...landing.value!, lands: true } };
+    const Card = () => {
+      const [read, set] = useState(open);
+      show = set;
+      return createElement(PullRequestCard, { panel: { ...panel, api }, landing: read });
+    };
+    mounted = await mount(Card, {});
+    await mounted.click(mounted.host.querySelector('[data-testid="work-land"]'));
+    await mounted.flush();
+    const notice = () => mounted!.host.querySelector('[data-testid="work-land-refused"]');
+    expect(notice()?.textContent).toContain('The branch is behind.');
+    // The read after the refusal says the same: the reason stays.
+    await act(async () => show({ ...open, value: { ...open.value } }));
+    expect(notice()).not.toBeNull();
+    await act(async () => show({ ...open, value: { ...open.value, landing: fakeLanding(7, { status: 'landed' }) } }));
+    expect(notice()).toBeNull();
   });
 });

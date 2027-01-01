@@ -7,7 +7,7 @@
  */
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'next-intl';
-import { Spinner } from '@/components/ui/spinner';
+import { StateSign } from '@/components/ui/state-sign';
 import './agent-session.css';
 
 /** Longer than this, the page says that the start is slow. */
@@ -38,7 +38,7 @@ export function SessionStarting({
   return (
     <div className="agent-session-starting" data-testid="agent-session-starting">
       <p className="agent-session-starting-title" role="status">
-        <Spinner size={14} /> {t('title')}
+        <StateSign state="run" hidden /> {t('title')}
       </p>
       <ol className="agent-session-starting-steps">
         {first && !direct && <li>{t('sandbox')}</li>}

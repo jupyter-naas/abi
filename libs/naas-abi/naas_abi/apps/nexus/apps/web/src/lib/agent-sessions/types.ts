@@ -44,6 +44,21 @@ export interface AgentSettings {
   effort: AgentValue;
 }
 
+/** What the agent used, as its program last said it (null: the program did not say it). */
+export interface SessionUsage {
+  context_used: number | null;
+  context_size: number | null;
+  cost: number | null;
+  currency: string | null;
+}
+
+/** The task a session was started for, in the words of its board: the stage then, and the agent of that stage. */
+export interface StartedFor {
+  task_id: number;
+  stage: string;
+  agent: string;
+}
+
 export interface AgentSession {
   id: string;
   owner: string;
@@ -74,6 +89,12 @@ export interface AgentSession {
   usage_wait_until?: string | null;
   /** What its agent works with (null: not known; absent from an older API). */
   settings?: AgentSettings | null;
+  /** The last context and cost (null: no report; absent from an older API). */
+  usage?: SessionUsage | null;
+  /** How its last turn ended (null: no turn ended, or a session stored before it was recorded). */
+  last_stop_reason?: string | null;
+  /** The task it works on (null: a session of the person's own, or one stored before it was recorded). */
+  started_for?: StartedFor | null;
 }
 
 export interface SessionPage {

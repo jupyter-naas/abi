@@ -6,21 +6,19 @@
  * start its agent, approve it, move it, or lift its hold). A reader who may not answer sees that the
  * agent waits for its owner, and no button.
  */
-import { useCallback, useState, type ReactNode } from 'react';
+import { useCallback, useState } from 'react';
 import Link from 'next/link';
 import { ExternalLink } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { CutNote } from '@/components/agent-session/cut-note';
-import { PermissionChoices, QuestionForm, type SendAnswer } from '@/components/agent-session/request-cards';
+import { AgentRequestCard, type SendAnswer } from '@/components/agent-session/request-cards';
 import { useAgentSession } from '@/components/agent-session/use-agent-session';
 import { Button } from '@/components/ui/button';
 import { RequestCard } from '@/components/ui/request-card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from '@/components/ui/toast';
 import { AgentSessionApiError, type AgentSessionsApi } from '@/lib/agent-sessions/api';
-import type { AgentRequest, PermissionRequest, SessionView, ToolStep } from '@/lib/agent-sessions/reducer';
+import { openRequests } from '@/lib/agent-sessions/reducer';
 import { columnOf, crossesGate, mayTake, type NeedsYou } from '@/lib/work/board-model';
-import { safeLink } from '@/lib/work/landing';
 import { canSendBack } from '@/lib/work/task-changes';
 import { agentLabel, columnLabel, runsInOrder } from '@/lib/work/task-panel';
 import { may, type Run } from '@/lib/work/types';
@@ -28,19 +26,6 @@ import type { PanelState } from './panel-state';
 
 export function agentSessionPath(workspaceId: string, sessionId: string): string {
   return `/workspace/${workspaceId}/agent-sessions/${encodeURIComponent(sessionId)}`;
-}
-
-/**
- * What a permission is about: always the request's own title, which the agent's program writes. The
- * input of a step is what the model wrote, and any tool may have a `command` and a `description` there:
- * they count only for a shell, when the title is that same command. All else is no command that runs.
- */
-export function permissionText(request: PermissionRequest, step: ToolStep | null): { asked: string | null; reason: string | null; runs: boolean } {
-  const input = step && typeof step.input === 'object' && step.input !== null ? (step.input as Record<string, unknown>) : {};
-  const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : null);
-  const asked = text(request.title);
-  const runs = asked !== null && step?.kind === 'execute' && text(input.command) === asked;
-  return { asked: asked ?? text(step?.title), reason: runs ? text(input.description) : null, runs };
 }
 
 /** The requests of one agent that waits: the owner of its session answers here. */
@@ -100,64 +85,16 @@ function OwnRequests({ panel, sessionId, agent, sessionsApi }: { panel: PanelSta
   return (
     <>
       {open.map((request) => (
-        <OneRequest key={request.requestId} request={request} view={view} agent={agent} onAnswer={answer} link={link} />
+        <AgentRequestCard
+          key={request.requestId}
+          request={request}
+          step={request.toolCallId ? (view.tools[request.toolCallId] ?? null) : null}
+          agent={agent}
+          link={link}
+          onAnswer={answer}
+        />
       ))}
     </>
-  );
-}
-
-function openRequests(view: SessionView): AgentRequest[] {
-  return view.openRequests.flatMap((id) => {
-    const request = view.requests[id];
-    return request && !request.answer && !request.closed ? [request] : [];
-  });
-}
-
-function OneRequest({ request, view, agent, onAnswer, link }: { request: AgentRequest; view: SessionView; agent: string; onAnswer: SendAnswer; link: ReactNode }) {
-  const t = useTranslations('work.request');
-  if (request.kind === 'permission') {
-    const step = request.toolCallId ? (view.tools[request.toolCallId] ?? null) : null;
-    const { asked, reason, runs } = permissionText(request, step);
-    return (
-      <RequestCard
-        data-testid="work-request"
-        title={runs ? t('wantsToRun', { agent }) : t('asksPermission', { agent })}
-        reason={reason}
-        command={asked ?? undefined}
-        actions={
-          <>
-            <PermissionChoices request={request} onAnswer={onAnswer} />
-            {link}
-          </>
-        }
-      >
-        {(request.truncated || step?.truncated) && <CutNote />}
-      </RequestCard>
-    );
-  }
-  if (request.kind === 'question') {
-    const page = safeLink(request.url);
-    return (
-      <RequestCard data-testid="work-request" title={t('asks', { agent })} reason={request.message || undefined}>
-        {request.truncated && <CutNote />}
-        {page && (
-          <a className="work-panel-link-button touch-target" href={page} target="_blank" rel="noopener noreferrer">
-            <ExternalLink size={12} aria-hidden="true" />
-            {t('openLink')}
-          </a>
-        )}
-        <QuestionForm request={request} onAnswer={onAnswer} />
-        {link}
-      </RequestCard>
-    );
-  }
-  return (
-    <RequestCard
-      data-testid="work-request"
-      title={t('wantsAccess', { agent })}
-      command={request.port === null ? request.host : `${request.host}:${request.port}`}
-      actions={link}
-    />
   );
 }
 

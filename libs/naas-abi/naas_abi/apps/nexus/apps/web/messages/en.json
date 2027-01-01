@@ -12943,8 +12943,6 @@
       "effortNotReported": "effort not reported"
     },
     "view": {
-      "contextTitle": "Context: {used, number} of {size, number} tokens ({percent}%)",
-      "contextUsed": "Context used",
       "turnRuns": "A turn runs already",
       "turnRunsDetail": "Wait for it to end, or stop it.",
       "noSlot": "Every place for an agent is in use. Close a session that you do not need, or try again in a few minutes: an agent with no work stops by itself.",
@@ -12979,16 +12977,14 @@
       "giveBackHint": "Stop the terminal and give the session back to the agent",
       "stop": "Stop",
       "newEvents": "New events",
-      "failedNote": "The session failed to start. It is read only: start a new session.",
+      "failedNote": "This session is read only.",
       "closedNote": "The session is closed. It is read only: start a new session.",
-      "terminalNote": "You work in the terminal above. Give it back to write to the agent here.",
-      "waitsForAnswer": "The agent waits for your answer above ({count, plural, one {# request} other {# requests}}).",
+      "terminalNote": "You work in the terminal. Give it back to write to the agent here.",
       "filesToSend": "Files to send",
       "message": "Message",
       "messageToAgent": "Message to the agent",
-      "inTerminal": "The session is in the terminal",
       "working": "The agent is working…",
-      "writeToAgent": "Write to the agent (Ctrl+Enter sends)",
+      "writeToAgent": "Write to the agent",
       "addFiles": "Add files",
       "addFilesHint": "Add files (or paste, or drop them here)",
       "send": "Send",
@@ -13001,21 +12997,22 @@
       "confirmClose": {
         "title": "Close this session?",
         "detail": "The agent stops and the session becomes read only. You cannot open it again."
-      }
+      },
+      "sendKeys": "Ctrl Enter sends",
+      "answerFirst": "Answer the request first",
+      "answerQuestionFirst": "Answer the question first",
+      "startsNow": "You can write when the agent is ready",
+      "giveBackToAgent": "Give back to the agent"
     },
     "requests": {
-      "asksPermission": "The agent asks for permission",
       "waits": "Waits for an answer",
       "cancelled": "Cancelled",
       "answered": "Answered",
       "closed": "Closed with no answer",
       "choose": "Choose…",
-      "asksQuestion": "The agent has a question",
-      "openLink": "Open the link",
-      "accept": "Accept",
-      "decline": "Decline",
-      "answeredWith": "Answered: {summary}",
-      "declined": "Declined",
+      "accept": "Answer",
+      "decline": "Do not answer",
+      "declined": "Not answered",
       "closedReason": "Closed with no answer: {reason}",
       "allowedWorkspace": "Allowed in this workspace",
       "allowedProject": "Allowed in the project",
@@ -13023,8 +13020,6 @@
       "rejected": "Rejected",
       "sent": "Your answer was sent.",
       "notOpen": "This request is not open any more.",
-      "asksNetwork": "The agent’s sandbox asks for network access",
-      "host": "Host",
       "notNamed": "not named",
       "rule": "Rule",
       "allowSandbox": "Allow in this sandbox",
@@ -13034,7 +13029,12 @@
       "adminMustApprove": "A workspace admin must approve it.",
       "withBy": "{who, select, service {{answer} (by the service)} you {{answer} (by you)} other {{answer} (by another person)}}",
       "wholeNumber": "A whole number",
-      "aNumber": "A number"
+      "aNumber": "A number",
+      "theAgent": "The agent",
+      "noChoice": "No choice",
+      "change": "The change, as the agent wrote it",
+      "written": "What the agent wrote for this step",
+      "writtenNote": "The agent wrote this. Your answer is for the request above."
     },
     "timeline": {
       "toolStatus": {
@@ -13048,7 +13048,6 @@
       "result": "Result",
       "terminal": "Terminal {terminal_id}",
       "plan": "Plan",
-      "thinking": "Thinking…",
       "fromTerminal": "From the terminal",
       "status": {
         "stopped": "The agent stopped",
@@ -13065,29 +13064,27 @@
       "imported": "{count, plural, =0 {{why} (nothing new from the terminal)} one {{why} (# event from the terminal)} other {{why} (# events from the terminal)}}",
       "importSkipped": "{why} (the terminal’s turns could not be added here)",
       "tokens": "{count, plural, one {# token} other {# tokens}}",
-      "yourLogins": "Open your logins (Account › Logins)"
+      "yourLogins": "Open your logins (Account › Logins)",
+      "brief": "The agent got its brief",
+      "thought": "What the agent thought"
     },
     "start": {
       "profilesFailed": "The profiles could not be read",
       "notStarted": "The session did not start",
       "loadingProfiles": "Loading the profiles…",
       "noProfile": "No agent profile is available to you in this workspace. Ask a workspace admin.",
-      "chooseProfile": "Choose a profile…",
-      "runOn": "Run on",
+      "chooseProfile": "Choose an agent…",
+      "runOn": "Where it runs",
       "sandboxHint": "In a sandbox on your machine, unless you choose to run directly as you.",
-      "direct": "Run directly as you on this machine, with no sandbox: the agent has your files and logins there.",
-      "repository": "Repository (optional)",
-      "repositoryHint": "Cloned into the session’s sandbox",
+      "direct": "Run directly as me, with no sandbox",
+      "repository": "Repository",
+      "repositoryHint": "The agent gets a copy.",
       "branch": "Branch",
       "runsOn": "Runs on",
-      "runsOnHint": "Your own login stays out of the agent’s sandbox: the sandbox sees a placeholder only.",
-      "title": "Title (optional)",
-      "firstPrompt": "First prompt",
-      "firstPromptHint": "Optional: you can also write it once the agent is ready",
+      "runsOnHint": "Your login stays out of the sandbox.",
       "start": "Start",
       "modelNotOffered": "{name} (model not offered here)",
       "startSession": "Start an agent session",
-      "fixedRepository": "Repository",
       "workOn": "The agent works on",
       "workOnNew": "A new branch from {branch}",
       "workOnSame": "The branch {branch} itself",
@@ -13101,17 +13098,23 @@
       "loginMissing": "You have no login of your own that works for this profile. If the organisation’s key is not open to you, add one first.",
       "addLogin": "Add a login (Account › Logins)",
       "yourSessions": "See your sessions",
-      "noBranch": "This repository has no branch yet: push a first commit, then start a session."
+      "noBranch": "This repository has no branch yet: push a first commit, then start a session.",
+      "ask": "What must the agent do?",
+      "askHint": "You can leave this empty, and write when the agent is ready.",
+      "agent": "Agent",
+      "directHint": "The agent then has your files and your logins on that machine.",
+      "name": "Name",
+      "optional": "optional",
+      "namePlaceholder": "The first words of your text",
+      "keys": "Ctrl Enter"
     },
     "terminal": {
       "title": "Terminal",
-      "since": "Taken over since {since}",
       "connecting": "Connecting…",
       "reconnecting": "Reconnecting…",
       "reconnectingHint": "The connection dropped: it connects again",
-      "youType": "You type here",
-      "readOnly": "Read only: another tab has the keyboard.",
-      "takeKeyboard": "Take the keyboard here",
+      "readOnly": "You type in another tab. Here you can only read.",
+      "takeKeyboard": "Take the keyboard",
       "connectAgain": "Connect again",
       "notLoaded": "The terminal could not load in this browser.",
       "end": {
@@ -13143,12 +13146,14 @@
     "readFailed": "The session could not be read",
     "pages": {
       "title": "Agent sessions",
-      "pick": "Pick a session or start one",
-      "pickHint": "An agent works in a sandbox of its own. It asks you before it does what its profile does not allow.",
+      "pick": "Choose a session, or start a new one",
+      "pickHint": "Your sessions are in the list. A session is an agent that works for you.",
       "new": "New session",
-      "newAgentSession": "New agent session",
-      "newHint": "The agent starts in a sandbox of its own, with the profile you pick.",
-      "session": "Agent session"
+      "newAgentSession": "New session",
+      "session": "Agent session",
+      "none": "No session yet",
+      "noneDetail": "A session is an agent that works for you. It asks before it does what it may not do alone. The agents of your tasks show here too.",
+      "needYou": "{count, plural, one {{shown} session needs you} other {{shown} sessions need you}}"
     },
     "errors": {
       "notFound": "Not found",
@@ -13172,46 +13177,53 @@
     },
     "list": {
       "groups": {
-        "waiting": "Waiting",
-        "running": "Running",
-        "recent": "Recent"
+        "need": "Needs you",
+        "work": "At work",
+        "earlier": "Earlier"
       },
-      "states": {
-        "starting": "Starting",
-        "idle": "Ready",
-        "running": "Running",
+      "happens": {
+        "question": "Asks a question",
+        "permission": "Asks permission",
         "waiting": "Waits for you",
-        "takenOver": "In the terminal",
+        "starting": "Starts",
+        "running": "Works",
+        "terminal": "In your terminal",
+        "usageLimit": "Waits until {clock}",
+        "notStarted": "Did not start",
+        "turnFailed": "Turn failed",
+        "refused": "Refused",
+        "interrupted": "Interrupted",
+        "cut": "Stopped at a limit",
+        "cancelled": "Turn stopped",
+        "ready": "Ready",
         "stopped": "Stopped",
-        "closed": "Closed",
-        "failed": "Failed"
+        "closed": "Closed"
       }
     },
     "runOn": {
-      "abi": "ABI (a sandbox on the platform)",
+      "abi": "Here, in a sandbox",
       "organizationNoDirect": "The agent runs in a sandbox on the machine: your organization does not allow direct mode.",
       "nodeNoDirect": "The agent runs in a sandbox on the machine: its node does not allow direct mode (abi-node up --allow-direct).",
       "refused": {
         "organisation": "your organization does not allow direct mode",
         "machine": "the machine’s node does not allow it (abi-node up --allow-direct)"
       },
-      "offline": "{name} (offline)",
+      "offline": "On {name} (offline)",
       "direct": "{named, select, yes {Runs directly as you on the machine {machine}, with no sandbox.} other {Runs directly as you on an enrolled machine, with no sandbox.}}",
       "directRefused": "{named, select, yes {Runs in a sandbox on the machine {machine}: direct mode was asked, and {reasons}.} other {Runs in a sandbox on an enrolled machine: direct mode was asked, and {reasons}.}}",
-      "sandbox": "{named, select, yes {Runs in a sandbox on the machine {machine}.} other {Runs in a sandbox on an enrolled machine.}}"
+      "sandbox": "{named, select, yes {Runs in a sandbox on the machine {machine}.} other {Runs in a sandbox on an enrolled machine.}}",
+      "on": "On {name}"
     },
     "credential": {
       "yourOrder": "Your order (Account › Logins)",
       "organisationKey": "Organisation key",
-      "runsOnOrganisation": "Runs on the organisation key",
-      "limitNow": "Usage limit until {clock}: it continues now",
-      "limitIn": "Usage limit until {clock}: it continues by itself {in}",
-      "runsOn": "Runs on {name}",
-      "runsOnOne": "Runs on one of your logins"
+      "limitNow": "Usage limit until {clock}: it continues now.",
+      "limitIn": "Usage limit until {clock}: it continues by itself {in}.",
+      "oneOfYours": "One of your logins"
     },
     "stopNote": {
       "idle": "The agent stopped after a time with no work. A new message starts it again.",
-      "usageWait": "The agent waits for the usage limit of your logins and continues by itself at the reset. You can also resume it on another credential.",
+      "usageWait": "You can also resume it now with another login.",
       "usageLimit": "The agent stopped at the usage limit of your logins. A new message starts it again when one of them has room.",
       "loginRemoved": "The agent stopped because its login was removed or got a new token. A new message starts it again on the first credential of your order that has room.",
       "loginNotOffered": "The agent stopped because this workspace no longer offers your own logins. A new message starts it again on a credential that the workspace offers.",
@@ -13233,7 +13245,8 @@
       "open": "Open the branch in Code",
       "notPushed": "Nothing is pushed yet",
       "pull": "{state, select, open {Pull request #{number}} merged {Pull request #{number} (merged)} other {Pull request #{number} (closed)}}",
-      "newPull": "New pull request"
+      "newPull": "New pull request",
+      "title": "Branch"
     },
     "repository": {
       "label": "Your agent sessions on this repository",
@@ -13245,6 +13258,100 @@
       "emptyHint": "An agent works in a sandbox of its own, with a clone of the repository. It asks you its questions, and pushes its work to a branch.",
       "listFailed": "The sessions could not be read.",
       "notOffered": "Agent sessions are not available to you in this workspace."
+    },
+    "header": {
+      "happens": {
+        "question": "The agent waits for your answer.",
+        "starting": "The agent starts.",
+        "running": "The agent works.",
+        "terminal": "You type in its terminal.",
+        "notStarted": "The session did not start.",
+        "turnFailed": "The last turn failed.",
+        "refused": "The agent refused to go on.",
+        "interrupted": "The last turn was interrupted.",
+        "cut": "The last turn came to its limit.",
+        "cancelled": "The last turn was stopped.",
+        "ready": "The agent is ready for your message.",
+        "stopped": "The agent is stopped.",
+        "closed": "The session is closed."
+      },
+      "happensElse": {
+        "question": "The agent waits for an answer.",
+        "terminal": "The owner of the session types in its terminal.",
+        "ready": "The agent is ready for a message."
+      },
+      "terminalSince": "You type in its terminal since {since}.",
+      "ofTask": "{agent} of #{id}",
+      "own": "Your session",
+      "views": "Views of the session",
+      "terminal": "Terminal",
+      "conversation": "Conversation"
+    },
+    "facts": {
+      "title": "Facts of the session",
+      "open": "Open the facts",
+      "task": "Task",
+      "stageOf": "Stage {at} of {total}: {stage}",
+      "stageThen": "{stage}, then {next}",
+      "agent": "Agent",
+      "program": "Program",
+      "profile": "Profile",
+      "model": "Model",
+      "effort": "Effort",
+      "runsOn": "Runs on",
+      "machine": "Machine",
+      "repository": "Repository",
+      "planDone": "{done, number} of {total, number} done",
+      "files": "Files changed",
+      "noFiles": "None yet",
+      "allFiles": "{count, plural, one {Show the # file} other {Show all # files}}",
+      "use": "Use",
+      "context": "{used} of {size} context",
+      "contextUsed": "Context used",
+      "lastTurn": "{count, plural, one {Last turn: # token} other {Last turn: # tokens}}"
+    },
+    "steps": {
+      "sentence": "{steps}.",
+      "read": "{count, plural, one {read # file} other {read # files}}",
+      "changed": "{count, plural, one {changed # file} other {changed # files}}",
+      "deleted": "{count, plural, one {deleted # file} other {deleted # files}}",
+      "moved": "{count, plural, one {moved # file} other {moved # files}}",
+      "searched": "{count, plural, one {searched # time} other {searched # times}}",
+      "ran": "{count, plural, one {ran # command} other {ran # commands}}",
+      "opened": "{count, plural, one {opened # page} other {opened # pages}}",
+      "used": "{count, plural, one {used # tool} other {used # tools}}",
+      "failed": "{count, plural, one {# failed.} other {# failed.}}",
+      "testsPassed": "{passed, plural, one {# test passed.} other {# tests passed.}}",
+      "testsFailed": "{failed, plural, one {# test failed} other {# tests failed}}, {passed, number} passed.",
+      "allowed": "{who, select, you {You allowed it.} service {The service allowed it.} other {Another person allowed it.}}",
+      "rejected": "{who, select, you {You rejected it.} service {The service rejected it.} other {Another person rejected it.}}",
+      "answered": "{count, plural, one {# request answered.} other {# requests answered.}}"
+    },
+    "failure": {
+      "turn": "The turn failed",
+      "turnWhy": "The turn failed: {why}",
+      "start": "The session did not start",
+      "other": "Something failed",
+      "goOn": "The changed files stay. Send a message to go on from here.",
+      "output": "What the program said",
+      "continue": "Continue",
+      "newSession": "New session",
+      "openTask": "Open task #{id}",
+      "why": {
+        "program": "the agent’s program gave an error",
+        "exit": "the agent’s program stopped",
+        "service": "an error in the agent service",
+        "start": "the agent did not start",
+        "conversation": "the conversation was not found",
+        "usage": "the usage limit is reached",
+        "login": "no login can be used",
+        "loginRemoved": "its login was removed",
+        "offer": "the settings were not accepted",
+        "terminal": "the terminal did not start"
+      },
+      "sendAgain": "Send the message again",
+      "notReached": "The agent did not get the message.",
+      "over": "This session cannot go on. Start a new one."
     }
   },
   "work": {
@@ -14091,7 +14198,8 @@
       },
       "number": "Number",
       "base": "Into",
-      "opensAt": "Opens at {column}"
+      "opensAt": "Opens at {column}",
+      "after": "Waits for {tasks}, then it lands"
     },
     "kept": {
       "only_copy": "The sandbox of this task is kept: it has no copy of a repository, so its work is nowhere else. It goes when the task is archived or deleted.",

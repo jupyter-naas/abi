@@ -72,23 +72,26 @@ export function PullRequestCard({ panel, landing, brief = false }: { panel: Pane
 
   if (landing.refused) return null;
   if (!state) return landing.error ? <Notice tone="error">{landing.error}</Notice> : null;
-  const failed = failedLanding(state, panel.definition, panel.task.stage, panel.detail.history) !== null;
-  // The alert has the buttons of a failure; with no alert, to land again is here.
-  const buttons = failed ? NO_BUTTONS : { ...all, land: all.land || all.retry };
+  const after = panel.landsAfter;
+  const failed = after.length === 0 && failedLanding(state, panel.landsBy, panel.task.stage, panel.detail.history) !== null;
+  // The alert has the buttons of a failure; with no alert, to land again is here. While it waits for the
+  // tasks it comes after, the service lands it by itself and refuses a person who asks.
+  const buttons = failed ? NO_BUTTONS : { ...all, land: after.length === 0 && (all.land || all.retry), reopen: after.length === 0 && all.reopen };
   // Not opened yet, and nothing went wrong: the stage that opens it says more than the forge's reason.
   const unopened = !state.pull_request || (state.pull_request.number === null && !state.pull_request.failed);
   const later = brief && unopened && !state.opening ? opensAt(panel.definition, panel.task.stage) : null;
   // With no landing and no pull request yet, it still shows for a button (Land, in the column that lands).
-  if (!hasCard(state, buttons) && later === null) return null;
+  if (!hasCard(state, buttons) && later === null && after.length === 0) return null;
 
   const pull = state.pull_request;
   const link = safeLink(pull?.url);
-  const result = state.landing;
+  // A failure of before says nothing while a new landing starts, or while it waits for other tasks.
+  const result = state.landing?.status === 'failed' && (state.starting || after.length > 0) ? null : state.landing;
   const words = result ? landingWords(result.status, result.nothing) : null;
   // It failed, and the task moved since: what happened last, not what is wrong now.
   const past = result?.status === 'failed' && !failed;
   const opened = pull !== null && pull.number !== null;
-  const nothingYet = !pull && !result && !state.opening && !state.starting && later === null;
+  const nothingYet = !pull && !result && !state.opening && !state.starting && later === null && after.length === 0;
   const number = pull && pull.number !== null ? pullTitle(pull) : null;
 
   return (
@@ -156,7 +159,17 @@ export function PullRequestCard({ panel, landing, brief = false }: { panel: Pane
               name: t('head'),
               value: <span data-testid="work-pr-head">{pull.head_commit ? <code>{shortSha(pull.head_commit)}</code> : t('pull.unknown')}</span>,
             },
-          (result || state.starting) && {
+          after.length > 0 &&
+            !result && {
+              id: 'after',
+              name: t('landing'),
+              value: (
+                <Word tone="neutral" testId="work-landing-after">
+                  {t('after', { tasks: after.map((id) => `#${id}`).join(', ') })}
+                </Word>
+              ),
+            },
+          (result || (state.starting && after.length === 0)) && {
             id: 'landing',
             name: t('landing'),
             value: (

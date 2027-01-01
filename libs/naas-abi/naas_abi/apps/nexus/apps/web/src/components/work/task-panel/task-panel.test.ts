@@ -33,6 +33,7 @@ import { FAKE_DEFINITION, fakeDetail, fakeEvent, fakeKept, fakeLanding, fakeRun,
 import { MAX_FILE_BYTES } from '@/lib/work/task-panel';
 import { CHANGES_READ_DELAY_MS } from './use-changes';
 import { TaskPanel, type TaskPanelProps } from './task-panel';
+import { spentWords } from './task-runs';
 
 const PROJECT: Project = {
   id: 1,
@@ -344,6 +345,21 @@ describe('TaskPanel: the subtasks of an archived task', () => {
     await render(api);
     expect($('work-subtasks')?.textContent).toContain('1 of 1');
     expect($('work-subtask')?.textContent).toContain('A part');
+    // Only its own subtasks, not the whole archive.
+    expect(api.board).toHaveBeenCalledWith('ws', { archived: true, taskIds: [8] }, expect.anything());
+  });
+
+  it('still show when one of the reads fails: each has at most 100 tasks', async () => {
+    const at = '2026-12-02T00:00:00Z';
+    const ids = Array.from({ length: 130 }, (_, index) => 100 + index);
+    const { api } = fakeApi(fakeDetail(task({ stage: 'done', subtask_ids: ids, archived_at: at })));
+    api.board.mockImplementation((async (_ws: string, read: { archived?: boolean; taskIds?: number[] }) => {
+      if (!read.archived) return { tasks: [], allowed: {} };
+      if (read.taskIds!.length === 100) throw new Error('no answer');
+      return { tasks: read.taskIds!.map((id) => fakeTask(id, { title: `Part ${id}`, stage: 'done', parent_id: 7, archived_at: at })), allowed: {} };
+    }) as never);
+    await render(api);
+    expect($('work-subtasks')?.textContent).toContain('Part 229');
   });
 });
 
@@ -360,6 +376,18 @@ describe('TaskPanel: the Changes tab', () => {
     await mounted!.unmount();
     // A person's edge that starts the work: nothing is built, so nothing to review.
     expect(await changes('incoming', [...MEMBER, 'ApproveStage'])).toMatchObject({ box: false, note: true });
+  });
+});
+
+describe('spentWords', () => {
+  const run = { started_at: '2026-12-01T10:00:00Z', ended_at: '2026-12-01T10:08:00Z' };
+  const cost = { context_used: null, context_size: null, cost: 0.42, currency: 'USD' };
+
+  it('is the time and the cost of a run that ended, and only what is known', () => {
+    expect(spentWords(run, { usage: cost })).toBe('8 min · $0.42');
+    expect(spentWords(run, { usage: null })).toBe('8 min');
+    expect(spentWords({ ...run, ended_at: null }, { usage: cost })).toBe('$0.42');
+    expect(spentWords({ ...run, ended_at: null }, {})).toBe('');
   });
 });
 
@@ -393,6 +421,15 @@ describe('TaskPanel: runs', () => {
     expect($('work-run-open-session')?.getAttribute('href')).toBe('/workspace/ws/agent-sessions/session-mine');
     await mounted!.click($('work-run-back'));
     expect($('work-run-session')).toBeNull();
+  });
+
+  it('says the time and the cost of a run only to a reader of its session', async () => {
+    const ended = (id: string, session_id: string) => fakeRun(id, { started_at: '2026-12-01T10:00:00Z', ended_at: '2026-12-01T10:08:00Z', session_id });
+    const { api } = fakeApi(fakeDetail(task(), { runs: [ended('mine', 'session-mine'), ended('old', 'session-other')], you: 'principal-u1' }));
+    await render(api);
+    await mounted!.flush();
+    expect(document.querySelector('[data-run-id="mine"] [data-testid="work-run-spent"]')?.textContent).toBe('8 min');
+    expect(document.querySelector('[data-run-id="old"] [data-testid="work-run-spent"]')).toBeNull();
   });
 
   it('shows Stop only on a live run, to a caller who holds StopRun, and says a refusal', async () => {
