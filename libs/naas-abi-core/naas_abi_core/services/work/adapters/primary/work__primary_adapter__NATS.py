@@ -973,7 +973,7 @@ class WorkPrimaryAdapterNATS(ServiceWithTransfers):
     def _list_coordinator_requests(
         self, req: pb.ListCoordinatorRequestsRequest
     ) -> pb.ListCoordinatorRequestsResponse:
-        requests = self._work.list_coordinator_requests(req.workspace_id)
+        requests = self._work.list_coordinator_requests(req.workspace_id, req.answered)
         return pb.ListCoordinatorRequestsResponse(
             requests=[to_pb(r, pb.CoordinatorRequestEntry) for r in requests]
         )

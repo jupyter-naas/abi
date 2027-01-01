@@ -121,6 +121,7 @@ from naas_abi_core.services.work.coordinators.domain.request_models import (
     MAX_DECLINE_REASON,
 )
 from naas_abi_core.services.work.WorkPorts import (
+    MAX_ANSWERED_REQUESTS,
     Coordinator,
     CoordinatorRecipe,
     CoordinatorSettings,
@@ -545,14 +546,16 @@ async def list_coordinators(
 )
 async def list_coordinator_requests(
     workspace_id: str = OfWorkspace,
+    answered: int = Query(default=0, ge=0, le=MAX_ANSWERED_REQUESTS),
     user: User = Depends(get_current_user_required),
     service: CoordinatorWork = Depends(_coordinators),
     names: WorkspaceNames = Depends(get_workspace_names),
 ) -> CoordinatorRequestList:
     """The open requests the caller settles in the workspace's organisation: their own
-    coordinators', and those that name them as a request approver."""
+    coordinators', and those that name them as a request approver. Then the ``answered``
+    requests of their own coordinators answered last, the last answered first."""
     await _require_feature(user, workspace_id)
-    found = await _call(service.list_coordinator_requests, workspace_id)
+    found = await _call(service.list_coordinator_requests, workspace_id, answered)
     return CoordinatorRequestList(
         items=await _named(names, [CoordinatorRequestResponse.model_validate(r) for r in found])
     )

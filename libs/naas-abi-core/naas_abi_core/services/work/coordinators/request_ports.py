@@ -1,6 +1,7 @@
 """Ports of requests the owner approves and of coordinators' Masters: adapters in `adapters/`, shared tests in
 `adapters/contracts/`."""
 
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Protocol, runtime_checkable
 
@@ -29,6 +30,13 @@ class CoordinatorRequests(Protocol):
 
     async def open(self, key: CoordinatorKey | None = None) -> list[CoordinatorRequest]:
         """The open ones, of that coordinator or of all, oldest first."""
+        ...
+
+    async def settled(
+        self, keys: Sequence[CoordinatorKey], limit: int
+    ) -> list[CoordinatorRequest]:
+        """The settled ones of these coordinators alone, whatever became of them: the `limit` settled last, the last
+        settled first. None with no coordinator, or a limit under 1."""
         ...
 
     async def settle(

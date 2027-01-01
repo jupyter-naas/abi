@@ -3,11 +3,13 @@ numbered by the organisation's counter `coordinator_requests`, in the coordinato
 its open state: read, check it is open, write by the version read, read again on a conflict. What a settled request
 still owes (`follow_ups`) is kept in the same write. `owed_at` is a sparse field: its settle time while it owes
 anything, null otherwise, so `owed` reads the owing ones by its index, oldest settle first, and never every request.
+`settled_at` has an index of its own: `settled` reads the last ones of some coordinators by it.
 A new request is written create-only."""
 
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -49,6 +51,7 @@ REQUESTS = Collection(
         NUMBER,
         STATE,
         FieldSpec(name="owed_at", type="datetime", indexed=True),
+        FieldSpec(name="settled_at", type="datetime", indexed=True),
     ),
     person=person_of,
 )
@@ -146,6 +149,24 @@ class DocumentCoordinatorRequests:
             REQUESTS, ("state", "eq", RequestState.OPEN.value), *of_key
         )
         return sorted((_request(s) for s in opened), key=lambda r: (r.at, r.id))
+
+    async def settled(
+        self, keys: Sequence[CoordinatorKey], limit: int
+    ) -> list[CoordinatorRequest]:
+        found: list[CoordinatorRequest] = []
+        for part in chunks(sorted({key_text(key) for key in keys})):
+            found += map(
+                _request,
+                await self._documents.first(
+                    REQUESTS,
+                    ("key", "in", list(part)),
+                    ("settled_at", "gt", EPOCH),
+                    order_by=("settled_at", "desc"),
+                    limit=limit,
+                ),
+            )
+        newest = sorted(found, key=lambda r: (r.settled_at or r.at, r.id), reverse=True)
+        return newest[: max(limit, 0)]
 
     async def settle(
         self,

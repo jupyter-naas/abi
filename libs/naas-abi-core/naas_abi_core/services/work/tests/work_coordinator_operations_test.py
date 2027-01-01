@@ -35,6 +35,7 @@ from naas_abi_core.services.iam.tests.iam_harness import (
 from naas_abi_core.services.work.coordinators.domain.models import (
     organisation_key,
     project_key,
+    workspace_key,
 )
 from naas_abi_core.services.work.host.history import InMemoryHistory
 from naas_abi_core.services.work.host.host import WorkHost
@@ -613,12 +614,94 @@ def test_an_approver_settles_only_a_request_that_names_them(
         declined = world.work.decline_coordinator_request(WS, own, "Not now.")
         assert declined.state == "declined"
         assert world.work.list_coordinator_requests(WS) == []
+
+    # The answered ones, to their person alone: the last answered first, and no more than asked for.
+    with world.as_("mia"):
+        answered = world.work.list_coordinator_requests(WS, 20)
+        assert [r.id for r in answered] == [own, needs]
+        assert [r.state for r in answered] == ["declined", settled.state]
+        assert answered[0].outcome and "Not now." in answered[0].outcome
+        assert all(r.yours and r.settled_at and r.workspace_id == WS for r in answered)
+        assert not any(r.may_approve or r.may_decline for r in answered)
+        assert [r.id for r in world.work.list_coordinator_requests(WS, 1)] == [own]
+        # An open one stays first.
+        again = _ask(world, "mia", project, moved.id, ["move:review"])
+        listed_now = [r.id for r in world.work.list_coordinator_requests(WS, 20)]
+        assert listed_now == [again, own, needs]
+        world.work.decline_coordinator_request(WS, again)
+        for refused in (-1, 51, True, "5"):
+            with pytest.raises(WorkInvalid):
+                world.work.list_coordinator_requests(WS, refused)
+    for other in (approver, "max"):  # not the one who approved it, either
+        with world.as_(other):
+            assert world.work.list_coordinator_requests(WS, 20) == []
     assert [a["request"] for a in world.recorded("approve_coordinator_request")] == [
         needs
     ]
     assert [a["request"] for a in world.recorded("decline_coordinator_request")] == [
-        own
+        own,
+        again,
     ]
+
+
+def test_a_person_who_lost_the_access_reads_no_answered_request(
+    world: World, project: int
+):
+    """Mia's answered requests go with her access to their project. Those of a coordinator she still has stay, and the
+    limit counts them alone."""
+    with world.as_("mia"):
+        for key in (f"project:{project}", f"workspace:{WS}"):
+            world.work.configure_coordinator(key, True)
+        here = world.work.create_task(project, NewTask("Write docs", stage="ready"))
+        there = world.work.create_task(project, NewTask("Ship it", stage="ready"))
+
+    async def ask_as_workspace() -> int:
+        organisation = await world.host.organisation(ORG)
+        place = await organisation.coordinators._places.place(
+            workspace_key(WS, world.id("mia"))
+        )
+        request, _ = await organisation.requests.ask(
+            place, there.id, ["move:review"], "Done."
+        )
+        return request.id
+
+    kept = world.on_loop(ask_as_workspace)
+    lost = _ask(world, "mia", project, here.id, ["move:review"])
+    with world.as_("mia"):
+        for request in (kept, lost):
+            world.work.decline_coordinator_request(WS, request)
+        assert [r.id for r in world.work.list_coordinator_requests(WS, 1)] == [lost]
+    world.h.grant(
+        world.id("mia"),
+        statement("Deny", ["work:GetCoordinator"], [f"abi:*/project%3A{project}"]),
+    )
+    with world.as_("mia"):
+        assert [r.id for r in world.work.list_coordinator_requests(WS, 1)] == [kept]
+
+
+def test_the_answered_requests_of_an_organisation_coordinator_go_with_the_role(
+    world: World, project: int
+):
+    key = organisation_key(ORG, world.id("wes"))
+    with world.as_("wes"):
+        world.work.configure_coordinator(f"organisation:{ORG}", True)
+        task = world.work.create_task(project, NewTask("Write docs", stage="ready"))
+
+    async def ask() -> int:
+        organisation = await world.host.organisation(ORG)
+        place = await organisation.coordinators._places.place(key)
+        request, _ = await organisation.requests.ask(
+            place, task.id, ["move:review"], "Done."
+        )
+        return request.id
+
+    asked = world.on_loop(ask)
+    with world.as_("wes"):
+        world.work.decline_coordinator_request(WS, asked)
+        assert [r.id for r in world.work.list_coordinator_requests(WS, 20)] == [asked]
+    world.h.grant(world.id("wes"), statement("Deny", ["work:ListProjects"], ["*"]))
+    with world.as_("wes"):
+        assert world.work.list_coordinator_requests(WS, 20) == []
 
 
 def _holders(world: World, project: int) -> frozenset[str]:

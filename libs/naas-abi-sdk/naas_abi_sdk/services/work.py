@@ -1102,12 +1102,15 @@ class WorkService:
     # Requests
 
     async def list_coordinator_requests(
-        self, workspace_id: str
+        self, workspace_id: str, answered: int = 0
     ) -> builtins.list[CoordinatorRequestEntry]:
         """The open requests the caller settles in the workspace's organisation:
-        their own coordinators', and those that name them as an approver."""
+        their own coordinators', and those that name them as an approver. Then the
+        ``answered`` requests (50 at most) of their own coordinators answered last,
+        the last answered first."""
         response = await self._call(
-            "list_coordinator_requests", {"workspace_id": workspace_id}
+            "list_coordinator_requests",
+            {"workspace_id": workspace_id, "answered": answered},
         )
         return [decode(r) for r in response.requests]
 

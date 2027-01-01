@@ -1,4 +1,5 @@
 import dataclasses
+from collections.abc import Sequence
 from datetime import datetime
 
 from naas_abi_core.services.work.actor import Actor
@@ -45,6 +46,17 @@ class InMemoryCoordinatorRequests:
             ),
             key=lambda r: (r.at, r.id),
         )
+
+    async def settled(
+        self, keys: Sequence[CoordinatorKey], limit: int
+    ) -> list[CoordinatorRequest]:
+        found = [
+            r
+            for r in self._requests.values()
+            if r.state is not RequestState.OPEN and r.key in keys
+        ]
+        newest = sorted(found, key=lambda r: (r.settled_at or r.at, r.id), reverse=True)
+        return newest[: max(limit, 0)]
 
     async def settle(
         self,

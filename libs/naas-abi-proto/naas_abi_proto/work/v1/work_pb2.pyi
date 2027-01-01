@@ -2259,12 +2259,14 @@ class ListCoordinatorProposalsResponse(_message.Message):
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ..., proposals: _Optional[_Iterable[_Union[CoordinatorProposal, _Mapping]]] = ..., conflict_detail: _Optional[_Union[ConflictDetail, _Mapping]] = ...) -> None: ...
 
 class ListCoordinatorRequestsRequest(_message.Message):
-    __slots__ = ("context", "workspace_id")
+    __slots__ = ("context", "workspace_id", "answered")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]
     WORKSPACE_ID_FIELD_NUMBER: _ClassVar[int]
+    ANSWERED_FIELD_NUMBER: _ClassVar[int]
     context: _common_pb2.CallContext
     workspace_id: str
-    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ...) -> None: ...
+    answered: int
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., workspace_id: _Optional[str] = ..., answered: _Optional[int] = ...) -> None: ...
 
 class ListCoordinatorRequestsResponse(_message.Message):
     __slots__ = ("error", "requests", "conflict_detail")

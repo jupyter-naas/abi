@@ -607,6 +607,10 @@ class Coordinators:
         """The person's chain: their organisation coordinator, every workspace's coordinator, then every project's."""
         return await self._states(await self._places.places(person))
 
+    async def configured(self, person: str) -> list[CoordinatorKey]:
+        """The person's coordinators that were ever set, on or off now: no other ever asked for anything."""
+        return [c.key for c in await self._store.configs() if c.key.person == person]
+
     async def every_state(self) -> list[CoordinatorState]:
         """Every person's coordinators that were ever set or started, by key: what routing reads. One never set is off,
         and holds nothing. The places are read once, for everyone: a place is the same for each person (as `states`

@@ -70,6 +70,7 @@ from naas_abi_core.services.work.schedules.adapters.secondary.iam_owner_access i
 )
 from naas_abi_core.services.work.WorkPorts import (
     COORDINATOR_KINDS,
+    MAX_ANSWERED_REQUESTS,
     Coordinator,
     CoordinatorLog,
     CoordinatorLogEntry,
@@ -401,7 +402,17 @@ class CoordinatorOperations:
 
     # Requests
 
-    def list_coordinator_requests(self, workspace_id: str) -> list[CoordinatorRequest]:
+    def list_coordinator_requests(
+        self, workspace_id: str, answered: int = 0
+    ) -> list[CoordinatorRequest]:
+        if (
+            isinstance(answered, bool)
+            or not isinstance(answered, int)
+            or not 0 <= answered <= MAX_ANSWERED_REQUESTS
+        ):
+            raise WorkInvalid(
+                f"`answered` is a whole number from 0 to {MAX_ANSWERED_REQUESTS}."
+            )
         person = _person()
         organisation = self._organisation_of(workspace_id)
 
@@ -419,18 +430,23 @@ class CoordinatorOperations:
                 )
             return found
 
+        member: list[bool] = []  # read once, for the first of the organisation's
+
+        def own(key: CoordinatorKey, workspace: str | None) -> bool:
+            """Whether the caller may read this coordinator of theirs."""
+            if key.kind is Kind.ORGANISATION:
+                # Their organisation coordinator: theirs while they have a role in it (`_member`).
+                if not member:
+                    member.append(self._member(organisation, workspace_id))
+                if not member[0]:
+                    return False
+            return self._allowed_coordinator(key, organisation, workspace)
+
         found = self._coordinators_run(listed)
         shown: list[CoordinatorRequest] = []
-        member: list[bool] = []  # read once, for the first of the organisation's
         for request, approvers, project_id, workspace in found:
             if request.person == person:
-                if request.key.kind is Kind.ORGANISATION:
-                    # Their organisation coordinator's: theirs while they have a role in it (`_member`).
-                    if not member:
-                        member.append(self._member(organisation, workspace_id))
-                    if not member[0]:
-                        continue
-                if not self._allowed_coordinator(request.key, organisation, workspace):
+                if not own(request.key, workspace):
                     continue
             elif not (
                 approvers.may_approve(person)
@@ -438,7 +454,45 @@ class CoordinatorOperations:
             ):
                 continue
             shown.append(_request(request, approvers, person, workspace))
+        if answered:
+            shown += self._answered(organisation, workspace_id, person, answered, own)
         return shown
+
+    def _answered(
+        self,
+        organisation: str,
+        workspace_id: str,
+        person: str,
+        limit: int,
+        own: Callable[[CoordinatorKey, str | None], bool],
+    ) -> list[CoordinatorRequest]:
+        """The `limit` requests settled last of the person's own coordinators, of those they may read (`own`) alone:
+        the access is asked first, so the limit counts only what is shown."""
+
+        async def configured() -> dict[CoordinatorKey, str | None]:
+            org = await self._organisation(organisation, workspace_id)
+            return {
+                key: await self._workspace_of(key)
+                for key in await org.coordinators.configured(person)
+            }
+
+        mine = {
+            key: workspace
+            for key, workspace in self._coordinators_run(configured).items()
+            if own(key, workspace)
+        }
+
+        async def settled() -> list[Any]:
+            org = await self._organisation(organisation, workspace_id)
+            return await org.requests.last_settled(list(mine), limit)
+
+        if not mine:
+            return []
+        # Settled: no one approves it any more, so who could is not read.
+        return [
+            _request(request, Approvers(person), person, mine[request.key])
+            for request in self._coordinators_run(settled)
+        ]
 
     def approve_coordinator_request(
         self, workspace_id: str, request_id: int

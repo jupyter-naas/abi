@@ -226,6 +226,12 @@ class Requests:
     async def open(self, key: CoordinatorKey | None = None) -> list[CoordinatorRequest]:
         return await self._store.open(key)
 
+    async def last_settled(
+        self, keys: Sequence[CoordinatorKey], limit: int
+    ) -> list[CoordinatorRequest]:
+        """The `limit` requests of these coordinators settled last, the last settled first."""
+        return await self._store.settled(keys, limit)
+
     async def open_counts(
         self, keys: list[CoordinatorKey]
     ) -> dict[CoordinatorKey, int]:

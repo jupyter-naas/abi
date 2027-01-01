@@ -1300,6 +1300,10 @@ spooled; one frame back, the `ScheduleFile`) and `read_schedule_file` (metadata 
 `decline_coordinator_request`, `get_master`, `start_master`, `new_master`, `stop_master`, `list_master_requests`,
 `approve_master_request`, `deny_master_request`, `read_master_output`, `get_coordinator_settings`,
 `update_coordinator_settings`). A request names a coordinator by its key and a workspace by its id; never a person.
+`list_coordinator_requests` takes `answered` (0 when unset, `MAX_ANSWERED_REQUESTS` 50 at most): after the open
+requests come the ones answered last, of the caller's own coordinators that they may read alone, the last answered first
+(`CoordinatorRequests.settled`, by the index of `settled_at`). The access is asked before the read, so the number counts
+only what is shown. An engine from before the field gives the open ones alone.
 A log entry's `details` and a Master request's `action` are JSON objects (`JSON_OBJECT_FIELDS`). The messages of a
 request are `CoordinatorRequestEntry` and `MasterRequestEntry` (a `...Request` message is an operation's).
 

@@ -341,6 +341,9 @@ async def _drive_coordinators(url: str) -> None:
         assert (await work.close_coordinator_thread(key, thread.id)).status != "open"
         assert await work.list_coordinator_proposals(key) == []
         assert await work.list_coordinator_requests(WS) == []
+        assert await work.list_coordinator_requests(WS, answered=20) == []
+        with pytest.raises(WorkInvalid):
+            await work.list_coordinator_requests(WS, answered=51)
         with pytest.raises(NotFound):
             await work.approve_coordinator_request(WS, 1)
 
