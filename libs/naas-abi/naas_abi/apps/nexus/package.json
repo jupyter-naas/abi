@@ -30,7 +30,7 @@
     },
     "dependencies": {
       "vis-data": "^8.0.6",
-      "vis-network": "^10.3.0"
+      "vis-network": "^10.3.9"
     }
   }
   
