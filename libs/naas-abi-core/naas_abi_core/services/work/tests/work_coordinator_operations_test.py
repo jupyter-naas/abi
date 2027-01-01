@@ -629,7 +629,8 @@ def test_an_approver_settles_only_a_request_that_names_them(
         listed_now = [r.id for r in world.work.list_coordinator_requests(WS, 20)]
         assert listed_now == [again, own, needs]
         world.work.decline_coordinator_request(WS, again)
-        for refused in (-1, 51, True, "5"):
+        not_allowed: list[Any] = [-1, 51, True, "5"]
+        for refused in not_allowed:
             with pytest.raises(WorkInvalid):
                 world.work.list_coordinator_requests(WS, refused)
     for other in (approver, "max"):  # not the one who approved it, either

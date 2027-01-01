@@ -191,25 +191,27 @@ export function MasterPanel({
           )}
 
           {requestsError && <LoadError onRetry={onRetry}>{requestsError}</LoadError>}
-          <section aria-label={t('open')} className="work-coordinators-section">
-            <h3>{t('open')}</h3>
-            {requests === null && !requestsError && (
-              <SkeletonGroup label={t('loadingRequests')}>
-                <Skeleton className="h-28 w-full" />
-              </SkeletonGroup>
-            )}
-            {requests !== null && open.length === 0 && <p className="work-coordinators-note">{t('noRequest')}</p>}
-            {open.map((request) => (
-              <OpenRequest
-                key={request.id}
-                {...row}
-                request={request}
-                busy={busy !== null}
-                onApprove={() => void answer(request, true)}
-                onDeny={() => setDenying(request)}
-              />
-            ))}
-          </section>
+          {(requests !== null || !requestsError) && (
+            <section aria-label={t('open')} className="work-coordinators-section">
+              <h3>{t('open')}</h3>
+              {requests === null && (
+                <SkeletonGroup label={t('loadingRequests')}>
+                  <Skeleton className="h-28 w-full" />
+                </SkeletonGroup>
+              )}
+              {requests !== null && open.length === 0 && <p className="work-coordinators-note">{t('noRequest')}</p>}
+              {open.map((request) => (
+                <OpenRequest
+                  key={request.id}
+                  {...row}
+                  request={request}
+                  busy={busy !== null}
+                  onApprove={() => void answer(request, true)}
+                  onDeny={() => setDenying(request)}
+                />
+              ))}
+            </section>
+          )}
           {requests !== null && (
             <section aria-label={t('answers')} className="work-coordinators-section">
               <h3>{t('answers')}</h3>
