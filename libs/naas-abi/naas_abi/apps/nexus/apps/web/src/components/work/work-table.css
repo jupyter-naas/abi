@@ -1,0 +1,142 @@
+/* The tables of Work (projects, schedules): rows on lines, no frame. One markup for each width: the
+   place that the table has says which columns show, and a narrow one (a phone, a form beside the
+   table) shows each row as a block. The columns are in the page's own file. */
+
+.work-table-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.work-table-main .work-page-header {
+  padding: 20px 22px var(--space-3);
+}
+
+.work-table-main .work-page-header h2 {
+  font-size: 22px;
+  letter-spacing: -0.01em;
+}
+
+.work-table-main .work-page-body {
+  /* The last row goes clear of the page's chat button. */
+  padding: 0 22px 76px;
+}
+
+.work-table {
+  container-type: inline-size;
+  font-size: var(--font-size-sm);
+  color: var(--foreground-hex);
+}
+
+.work-table-row {
+  display: grid;
+  align-items: center;
+  column-gap: 14px;
+  padding: var(--space-2) 10px;
+  border-bottom: 1px solid var(--border-hex);
+}
+
+.work-table-head {
+  min-height: 40px;
+  font-size: 13px;
+  color: var(--muted-foreground-hex);
+}
+
+.work-table-body .work-table-row:hover,
+.work-table-body .work-table-row[data-open] {
+  --muted-foreground-hex: var(--muted-on-tint);
+  background: color-mix(in srgb, var(--muted-bg-hex) 55%, transparent);
+}
+
+.work-table-body .work-table-row[data-open] {
+  background: var(--muted-bg-hex);
+}
+
+.work-table-row[data-press] {
+  cursor: pointer;
+}
+
+.work-table-row > * {
+  min-width: 0;
+}
+
+/* The name of a row: what the keyboard goes to, and what opens the row. */
+.work-table-name {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  font-weight: var(--font-weight-medium);
+  color: var(--foreground-hex);
+  text-align: start;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A name in its own direction, lined up with its column: clipped, it shows its start. */
+:is(.work-table-name, .work-table-sub)[dir='auto'] {
+  text-align: match-parent;
+  text-align: -webkit-match-parent;
+}
+
+a.work-table-name:hover,
+button.work-table-name:hover {
+  text-decoration: underline;
+}
+
+.work-table-name:focus-visible,
+.work-table-link:focus-visible {
+  outline: 1.5px solid var(--foreground-hex);
+  outline-offset: 2px;
+}
+
+.work-table-sub {
+  display: block;
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--muted-foreground-hex);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work-table-quiet {
+  color: var(--muted-foreground-hex);
+}
+
+/* A sign and its words on one line. */
+.work-table-sign {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+}
+
+.work-table-sign > svg {
+  position: relative;
+  top: 2px;
+}
+
+.work-table-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.work-table-link:hover {
+  text-decoration: underline;
+}
+
+.work-table-menu {
+  justify-self: end;
+}
+
+@media (max-width: 767px) {
+  .work-table-main .work-page-header {
+    padding: var(--space-4) var(--space-4) var(--space-2);
+  }
+
+  .work-table-main .work-page-body {
+    padding: 0 var(--space-4) var(--space-4);
+  }
+}

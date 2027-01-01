@@ -1,154 +1,364 @@
-/* The schedules page: a table of the workspace's schedules, and the schedule's form. The page
-   frame (.work-page) is in ../work.css. */
+/* The schedules page: the columns of its table (components/work/work-table.css has the rest), and the
+   form in the sheet beside it. */
 
-.work-schedules-table-frame {
-  overflow-x: auto;
-  border: 1px solid var(--border-hex);
+.work-schedules {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
 }
 
-.work-schedules-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--font-size-sm);
+/* A narrow place (a phone, a form beside a small table): each row is a block. Its title, its times with
+   its project, and its last run; the switch and the menu at its end. */
+.work-schedules-row {
+  row-gap: 3px;
+  align-items: start;
+  padding-block: 11px;
+  grid-template:
+    'title on menu' auto
+    'narrow on menu' auto
+    'last last last' auto
+    'note note note' auto / minmax(0, 1fr) 32px 32px;
 }
 
-.work-schedules-table th {
-  padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--border-hex);
-  font-weight: var(--font-weight-medium);
-  color: var(--muted-foreground-hex);
-  text-align: start;
-  white-space: nowrap;
+.work-schedules-row > [data-column='title'] { grid-area: title; }
+.work-schedules-row > [data-column='on'] { grid-area: on; padding-top: 2px; }
+.work-schedules-row > [data-column='menu'] { grid-area: menu; margin-top: -6px; }
+.work-schedules-row > [data-column='last'] { grid-area: last; }
+.work-schedules-row > .work-schedules-narrow { grid-area: narrow; }
+.work-schedules-row > .work-schedules-note { grid-area: note; }
+
+.work-table-head.work-schedules-row,
+.work-schedules-row > :is([data-column='times'], [data-column='next'], [data-column='owner']),
+.work-schedules-project,
+.work-schedules-beside {
+  display: none;
 }
 
-.work-schedules-table td {
-  padding: var(--space-2) var(--space-3);
-  vertical-align: top;
+/* The whole table. */
+@container (min-width: 840px) {
+  .work-table:not([data-beside]) .work-schedules-row {
+    grid-template: none / minmax(0, 1.2fr) 190px 132px minmax(0, 1fr) 88px 32px 32px;
+  }
 }
 
-.work-schedules-row + .work-schedules-row td {
-  border-top: 1px solid var(--border-hex);
+/* Beside the form: what the schedule is, when it runs, and whether it is on. */
+@container (min-width: 480px) {
+  .work-table[data-beside] .work-schedules-row {
+    grid-template: none / minmax(0, 1fr) 170px 32px 32px;
+  }
+
+  .work-table[data-beside] .work-schedules-row > [data-column='last'] {
+    display: none;
+  }
+
+  /* "Paused" stands in the column of the next run, which is not there. */
+  .work-table[data-beside] .work-schedules-beside {
+    display: inline;
+  }
 }
 
-.work-schedules-row:focus-visible {
-  outline: 2px solid var(--workspace-accent, var(--color-primary));
-  outline-offset: -2px;
+.work-schedules-narrow.work-table-sub {
+  white-space: normal;
 }
 
-.work-schedules-title {
-  display: block;
-  font-weight: var(--font-weight-medium);
+@media (max-width: 767px) {
+  .work-schedules-row.work-table-row {
+    padding-inline: 0;
+  }
+}
+
+.work-schedules-cron,
+.work-schedule-branch {
+  font-family: var(--font-mono), monospace;
+  font-size: 13px;
+}
+
+/* A run: its sign, what it did, and under it how long ago. */
+.work-schedules-run {
+  display: grid;
+  grid-template-columns: 15px minmax(0, 1fr);
+  column-gap: 8px;
+}
+
+.work-schedules-run > svg {
+  margin-top: 3px;
+}
+
+.work-schedules-run > time {
+  grid-column: 2;
+}
+
+.work-schedules-run > span {
+  overflow-wrap: anywhere;
+}
+
+/* What keeps a schedule from its runs: under the whole row. */
+.work-schedules-note {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+  font-size: 13px;
+}
+
+.work-schedules-stopped {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+/* In both tables. */
+@container (min-width: 840px) {
+  .work-table:not([data-beside]) .work-schedules-row {
+    align-items: center;
+    padding-block: var(--space-2);
+  }
+
+  .work-table:not([data-beside]) .work-table-head {
+    display: grid;
+  }
+
+  .work-table:not([data-beside]) .work-table-body .work-schedules-row {
+    min-height: 60px;
+  }
+
+  .work-table:not([data-beside]) .work-schedules-row > [data-column] {
+    grid-area: auto;
+    margin-top: 0;
+    padding-top: 0;
+  }
+
+  .work-table:not([data-beside]) .work-schedules-row > :is([data-column='times'], [data-column='next'], [data-column='owner']),
+  .work-table:not([data-beside]) .work-schedules-project {
+    display: block;
+  }
+
+  .work-table:not([data-beside]) .work-schedules-row > .work-schedules-narrow {
+    display: none;
+  }
+
+  .work-table:not([data-beside]) .work-schedules-row > .work-schedules-note {
+    grid-area: auto / 1 / auto / -1;
+  }
+}
+
+@container (min-width: 480px) {
+  .work-table[data-beside] .work-schedules-row {
+    align-items: center;
+    padding-block: var(--space-2);
+  }
+
+  .work-table[data-beside] .work-table-head {
+    display: grid;
+  }
+
+  .work-table[data-beside] .work-table-body .work-schedules-row {
+    min-height: 60px;
+  }
+
+  .work-table[data-beside] .work-schedules-row > [data-column] {
+    grid-area: auto;
+    margin-top: 0;
+    padding-top: 0;
+  }
+
+  .work-table[data-beside] .work-schedules-row > :is([data-column='times']),
+  .work-table[data-beside] .work-schedules-project {
+    display: block;
+  }
+
+  .work-table[data-beside] .work-schedules-row > .work-schedules-narrow {
+    display: none;
+  }
+
+  .work-table[data-beside] .work-schedules-row > .work-schedules-note {
+    grid-area: auto / 1 / auto / -1;
+  }
+}
+
+/* The form: a sheet beside the table, over it where there is no room for two. */
+
+.work-schedule-sheet {
+  width: min(520px, 56%);
+}
+
+@media (min-width: 768px) and (max-width: 1023px) {
+  .work-schedule-sheet {
+    position: absolute;
+    inset: 0;
+    z-index: 10;
+    width: auto;
+    margin: 0;
+    border-width: 0;
+  }
+
+  .work-schedule-sheet .work-schedule-footer[data-launcher] {
+    padding-inline-end: 68px;
+  }
+}
+
+.work-schedule-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-block: 14px 6px;
+  padding-inline: 28px 20px;
+}
+
+.work-schedule-head h2 {
+  font-size: 18px;
+  font-weight: var(--font-weight-semibold);
   color: var(--foreground-hex);
 }
 
-.work-schedules-meta {
-  display: block;
-  margin-top: 2px;
-  font-size: var(--font-size-xs);
-  color: var(--muted-foreground-hex);
-}
-
-.work-schedules-meta a {
-  color: inherit;
-  text-decoration: underline;
-}
-
-.work-schedules-cron {
-  font-family: var(--font-mono, monospace);
-}
-
-.work-schedules-paused {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-1);
-}
-
-.work-schedules-reason {
-  max-width: 28ch;
-  font-size: var(--font-size-xs);
-  color: var(--muted-foreground-hex);
-}
-
-.work-schedules-busy {
-  margin-top: var(--space-2);
-}
-
-.work-schedules-actions {
-  white-space: nowrap;
-  text-align: end;
-}
-
-/* The form (a dialog). */
-
 .work-schedule-form {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: var(--space-4);
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-2) 28px var(--space-6);
+}
+
+.work-schedule-form > * {
+  flex-shrink: 0;
+}
+
+.work-schedule-part {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border-hex);
 }
 
 .work-schedule-fieldset {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: 14px;
+  min-width: 0;
   margin: 0;
-  padding: 0;
+  padding-inline: 0;
+  border-inline: 0;
+  border-bottom: 0;
+}
+
+.work-schedule-fieldset:not(.work-schedule-part) {
   border: 0;
+  padding: 0;
 }
 
-.work-schedule-legend {
-  margin-bottom: var(--space-2);
-  font-size: var(--font-size-xs);
+.work-schedule-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
-  color: var(--muted-foreground-hex);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  color: var(--foreground-hex);
 }
 
-.work-schedule-pair,
-.work-schedule-triple {
+/* A legend sits on the border of its fieldset: floated, it is the first line in it. */
+.work-schedule-legend {
+  float: inline-start;
+  width: 100%;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--foreground-hex);
+}
+
+.work-schedule-pair {
   display: grid;
-  gap: var(--space-3);
+  gap: 14px;
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-.work-schedule-triple {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+.work-schedule-whole {
+  grid-column: 1 / -1;
 }
 
-@media (max-width: 640px) {
-  .work-schedule-pair,
-  .work-schedule-triple {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-.work-schedule-checks {
+.work-schedule-choices {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+  flex-wrap: wrap;
+  padding-block-end: 1px;
+  padding-inline-start: 1px;
 }
 
-.work-schedule-preview {
-  padding: var(--space-2) var(--space-3);
+.work-schedule-choices > button {
+  min-height: 36px;
+  margin-block-end: -1px;
+  margin-inline-start: -1px;
+  padding: 0 13px;
   border: 1px solid var(--border-hex);
-  background: var(--muted-bg-hex);
   font-size: var(--font-size-sm);
-}
-
-.work-schedule-preview-title {
-  margin: 0 0 var(--space-1);
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-medium);
   color: var(--muted-foreground-hex);
 }
 
-.work-schedule-preview-list {
-  margin: 0;
-  padding-inline-start: var(--space-4);
+.work-schedule-choices > button:hover {
+  color: var(--foreground-hex);
 }
 
-.work-schedule-preview-none,
+.work-schedule-choices > button[aria-pressed='true'] {
+  background: var(--muted-bg-hex);
+  font-weight: var(--font-weight-medium);
+  color: var(--foreground-hex);
+}
+
+.work-schedule-choices > button:focus-visible {
+  position: relative;
+  outline: 1.5px solid var(--foreground-hex);
+  outline-offset: -1.5px;
+}
+
+.work-schedule-days > button {
+  flex: 1 1 40px;
+  padding: 0 2px;
+}
+
+/* A day that is chosen and one that is not: more than a tint between them. */
+.work-schedule-days > button[aria-pressed='true'] {
+  background: var(--foreground-hex);
+  color: var(--background-hex);
+}
+
+.work-schedule-next {
+  min-height: 20px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted-foreground-hex);
+}
+
+.work-schedule-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.work-schedule-line {
+  display: grid;
+  gap: 14px;
+  padding-block: var(--space-1) var(--space-2);
+  color: var(--foreground-hex);
+}
+
+.work-schedule-footer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) 16px;
+  border-top: 1px solid var(--border-hex);
+}
+
+/* Beside the chat button, which stands in this corner of the page. */
+.work-schedule-footer[data-launcher] {
+  padding-inline-end: 56px;
+}
+
+.work-schedule-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
 .work-schedule-none {
   margin: 0;
   color: var(--muted-foreground-hex);
@@ -158,7 +368,45 @@
   margin-top: var(--space-2);
 }
 
-/* The files dialog. */
+.work-schedule-meta {
+  font-size: 13px;
+  color: var(--muted-foreground-hex);
+}
+
+@media (max-width: 767px) {
+  .work-schedule-sheet {
+    width: 100%;
+  }
+
+  .work-schedule-head {
+    padding-block: 14px 6px;
+    padding-inline: var(--space-4);
+  }
+
+  .work-schedule-form {
+    padding-inline: var(--space-4);
+  }
+
+  .work-schedule-footer {
+    padding-bottom: max(var(--space-3), env(safe-area-inset-bottom));
+  }
+}
+
+@media (pointer: coarse) {
+  .work-schedule-choices > button {
+    min-height: 40px;
+  }
+
+  .work-schedule-line > label {
+    min-height: 40px;
+  }
+
+  button.work-schedule-file-name {
+    min-height: 40px;
+  }
+}
+
+/* The files of a schedule, in their dialog and in the form. */
 
 .work-schedule-files {
   display: flex;

@@ -32,7 +32,7 @@ import {
 import { safeLink } from '@/lib/work/landing';
 import { cn } from '@/lib/utils';
 import { CutNote } from './cut-note';
-import { Fold } from './fold';
+import { Fold } from '@/components/ui/fold';
 import { AskedStep } from './step-details';
 
 /** Sends an answer; resolves false when it was refused (the card can be used again). */

@@ -17,6 +17,7 @@ import { Skeleton, SkeletonGroup } from '@/components/ui/skeleton';
 import { StageLine, StageSegments } from '@/components/ui/stage-progress';
 import { SIGN_STATES, STATE_TEXT, StateSign } from '@/components/ui/state-sign';
 import { Field } from '@/components/ui/field';
+import { Fold } from '@/components/ui/fold';
 import { useHoverTip } from '@/components/ui/hover-tip';
 import { Input, Select, Textarea } from '@/components/ui/input';
 import { KpiCard } from '@/components/ui/kpi-card';
@@ -29,6 +30,7 @@ import { StatusLine } from '@/components/ui/status-line';
 import { Progress } from '@/components/ui/progress';
 import { Loading, Spinner } from '@/components/ui/spinner';
 import { ColumnResizeHandle, useColumnResize } from '@/components/ui/split-pane';
+import { Switch } from '@/components/ui/switch';
 import { Tabs } from '@/components/ui/tabs';
 import { toast } from '@/components/ui/toast';
 import { Toolbar, ToolbarGroup, ToolbarSeparator } from '@/components/ui/toolbar';
@@ -144,6 +146,7 @@ export default function ThemePage() {
   const signs = useTranslations('ui.stateSign');
   const menu = useMemo(() => menuItems((key) => d(key as never)), [d]);
   const [search, setSearch] = useState('');
+  const [digest, setDigest] = useState(true);
   const [tab, setTab] = useState<'all' | 'mine' | 'shared'>('all');
   const [segment, setSegment] = useState<'grid' | 'list'>('grid');
   const [dialog, setDialog] = useState<DialogSize | null>(null);
@@ -240,6 +243,11 @@ export default function ThemePage() {
           </Field>
           <Checkbox label={d('weeklyDigest')} defaultChecked />
           <Checkbox label={d('someRowsSelected')} indeterminate />
+          <div className="flex items-center gap-4">
+            <Switch label={d('switch.label')} checked={digest} onChange={setDigest} />
+            <Switch label={d('switch.label')} checked disabled reason={d('switch.reason')} onChange={() => undefined} />
+            <Switch label={d('switch.label')} checked={false} disabled reason={d('switch.reason')} onChange={() => undefined} />
+          </div>
         </div>
       </Specimen>
 
@@ -471,6 +479,9 @@ export default function ThemePage() {
             <p className="p-4 text-sm">{d('sheet.title')}</p>
           </SideSheet>
         </div>
+        <Fold summary={d('fold.summary')}>
+          <p>{d('fold.detail')}</p>
+        </Fold>
       </Specimen>
 
       <Specimen id="dialogs" entries={sections.dialogs}>

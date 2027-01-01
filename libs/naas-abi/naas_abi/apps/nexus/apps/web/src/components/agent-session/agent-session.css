@@ -281,32 +281,12 @@
 }
 
 
-.agent-session-fold { min-width: 0; font-size: var(--font-size-sm); color: var(--muted-foreground-hex); }
-.agent-session-fold-head {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  max-width: 100%;
-  text-align: start;
-  line-height: 1.55;
-}
-.agent-session-fold-head:hover { color: var(--foreground-hex); }
-.agent-session-fold-words { min-width: 0; overflow-wrap: anywhere; }
-.agent-session-fold-body {
-  display: grid;
-  gap: var(--space-2);
-  margin-top: 8px;
-  margin-inline: 7px 0;
-  padding-inline-start: 15px;
-  border-inline-start: 1px solid var(--border-hex);
-}
+/* The sign of a line that opens (a step, a file of a diff). The fold itself is the kit's (ui/fold.tsx). */
 .agent-session-chevron { flex-shrink: 0; margin-top: 4px; transition: transform 0.15s ease; }
 html[dir='rtl'] .agent-session-chevron { transform: scaleX(-1); }
 .agent-session-chevron[data-open],
 html[dir='rtl'] .agent-session-chevron[data-open] { transform: rotate(90deg); }
-/* In a card, a fold has the card's own colour and no line beside it. */
-.on-tint .agent-session-fold { color: color-mix(in srgb, var(--foreground-hex) 75%, transparent); }
-.on-tint .agent-session-fold-body { margin-inline: 0; padding-inline-start: 0; border: 0; }
+/* In a card, what a fold holds keeps close to its line. */
 .on-tint .agent-session-tool-label { margin-top: 0; margin-bottom: 4px; }
 .on-tint .agent-session-diff { border: 1px solid var(--border-hex); background: var(--card-hex); color: var(--foreground-hex); }
 .on-tint .agent-session-diff + .agent-session-diff { margin-top: var(--space-2); }
@@ -773,8 +753,6 @@ button.agent-session-tool-head:not(:disabled):hover { color: var(--foreground-he
   .agent-session-composer-hint { visibility: hidden; }
   .agent-session-tool-head,
   .agent-session-diff-header { min-height: 40px; }
-  /* The place for a finger, over the start of what is open below. */
-  .agent-session-fold-head { z-index: 1; }
   .agent-session-tabs [role='tab'] { min-height: 40px; }
   .agent-session-view[data-narrow] .agent-session-header { padding-block: 8px; align-items: center; }
   /* Where the page has its title (in Code), it takes a row; the line and the buttons share the next one. */

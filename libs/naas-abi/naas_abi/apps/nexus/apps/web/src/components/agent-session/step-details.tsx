@@ -2,7 +2,7 @@
 import { useTranslations } from 'next-intl';
 import type { ToolStep } from '@/lib/agent-sessions/reducer';
 import { DiffView } from './diff-view';
-import { Fold } from './fold';
+import { Fold } from '@/components/ui/fold';
 
 export function json(value: unknown): string {
   if (typeof value === 'string') return value;

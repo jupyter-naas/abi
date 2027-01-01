@@ -57,23 +57,36 @@ export function scheduleActionError(error: unknown): string {
   return errorMessage(error);
 }
 
-export function ScheduleFilesDialog({
+/**
+ * The files of a schedule: each downloads; who may change it adds and removes them, at once (the
+ * dialog, and the form of a schedule that exists).
+ */
+export function ScheduleFiles({
   shared,
   schedule,
   onChanged,
-  onClose,
+  onBusy,
   fetchFile = authFetch,
 }: {
   shared: WorkspaceWork;
   schedule: Schedule;
   /** The schedule read again after a file was added or removed. */
   onChanged: (schedule: Schedule) => void;
-  onClose: () => void;
+  /** A file is on its way, or none is any more. */
+  onBusy?: (busy: boolean) => void;
   fetchFile?: SignedFetch;
 }) {
   const t = useTranslations('work.schedules.dialogs');
   const tCommon = useTranslations('common');
+  const tForm = useTranslations('work.schedules.form');
   const input = useRef<HTMLInputElement>(null);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [uploading, setUploading] = useState<string | null>(null);
   const [removing, setRemoving] = useState<ScheduleFile | null>(null);
@@ -95,22 +108,32 @@ export function ScheduleFilesDialog({
     const refused = scheduleFileRefusal(picked, held);
     setRefusal(refused);
     if (refused) return;
+    onBusy?.(true);
+    let added = 0;
     try {
       for (const file of picked) {
         setUploading(file.name);
         await shared.api.addScheduleFile(schedule.id, file.name, file, file.type);
+        added += 1;
       }
     } catch (error) {
-      setRefusal(isWorkError(error, 'too_large') ? error.message : scheduleActionError(error));
+      // The files after the one that failed are not sent: each that is not there is named.
+      const missing = picked.slice(added).map((file) => file.name);
+      const title = tForm('filesNotAdded', { title: schedule.title, count: missing.length });
+      const detail = `${missing.join(', ')}. ${isWorkError(error, 'too_large') ? error.message : scheduleActionError(error)}`;
+      if (alive.current) setRefusal(`${title}: ${detail}`);
+      else toast.error(title, detail); // The person left the page meanwhile.
     } finally {
       setUploading(null);
       await readAgain();
+      onBusy?.(false);
     }
   };
 
   const remove = async () => {
     if (!removing) return;
     setBusy(true);
+    onBusy?.(true);
     try {
       await shared.api.removeScheduleFile(schedule.id, removing.id);
     } catch (error) {
@@ -119,24 +142,12 @@ export function ScheduleFilesDialog({
       setBusy(false);
       setRemoving(null);
       await readAgain();
+      onBusy?.(false);
     }
   };
 
   return (
-    <Dialog
-      title={t('filesOf', { title: schedule.title })}
-      description={t('filesHint')}
-      icon={<Paperclip size={18} aria-hidden="true" />}
-      onClose={onClose}
-      dismissible={uploading === null && !busy}
-      size="md"
-      data-testid="work-schedule-files"
-      footer={
-        <Button variant="secondary" onClick={onClose} disabled={uploading !== null || busy}>
-          {tCommon('close')}
-        </Button>
-      }
-    >
+    <div>
       {files.length === 0 ? (
         <p className="work-schedule-none">{t('noFile')}</p>
       ) : (
@@ -145,7 +156,7 @@ export function ScheduleFilesDialog({
             <li key={file.id} className="work-schedule-file" data-testid="work-schedule-file">
               <button
                 type="button"
-                className="work-schedule-file-name"
+                className="work-schedule-file-name touch-target"
                 title={t('download', { name: file.name })}
                 onClick={() =>
                   void download(fetchFile, shared.api.scheduleFilePath(schedule.id, file.id), file.name).catch(
@@ -209,13 +220,42 @@ export function ScheduleFilesDialog({
         onConfirm={() => void remove()}
         onCancel={() => setRemoving(null)}
       />
+    </div>
+  );
+}
+
+export function ScheduleFilesDialog({
+  onClose,
+  ...files
+}: Omit<Parameters<typeof ScheduleFiles>[0], 'onBusy'> & { onClose: () => void }) {
+  const t = useTranslations('work.schedules.dialogs');
+  const tCommon = useTranslations('common');
+  const [busy, setBusy] = useState(false);
+  return (
+    <Dialog
+      title={t('filesOf', { title: files.schedule.title })}
+      description={t('filesHint')}
+      icon={<Paperclip size={18} aria-hidden="true" />}
+      onClose={onClose}
+      dismissible={!busy}
+      size="md"
+      data-testid="work-schedule-files"
+      footer={
+        <Button variant="secondary" onClick={onClose} disabled={busy}>
+          {tCommon('close')}
+        </Button>
+      }
+    >
+      <ScheduleFiles {...files} onBusy={setBusy} />
     </Dialog>
   );
 }
 
-/** A member the schedule can go to: their IAM principal, and their name. */
+/** A member the schedule can go to: their IAM principal, their Nexus id, and their name. */
 export interface Candidate {
   principalId: string;
+  /** A person of the first sign-in has another id here (`user-…`), and a schedule that they made names them by it. */
+  userId: string | null;
   label: string;
 }
 
@@ -229,7 +269,7 @@ export function candidatesOf(rows: unknown): Candidate[] {
     const principalId = typeof m.principal_id === 'string' && m.principal_id ? m.principal_id : null;
     if (!principalId || m.level === 'viewer') continue;
     const label = (typeof m.name === 'string' && m.name) || (typeof m.email === 'string' && m.email) || principalId;
-    found.set(principalId, { principalId, label });
+    found.set(principalId, { principalId, userId: typeof m.user_id === 'string' && m.user_id ? m.user_id : null, label });
   }
   return [...found.values()].sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
 }
@@ -266,7 +306,7 @@ export function HandOverDialog({
       .then(
         (rows: unknown) => {
           if (controller.signal.aborted) return;
-          setCandidates(candidatesOf(rows).filter((c) => c.principalId !== schedule.owner_id));
+          setCandidates(candidatesOf(rows).filter((c) => c.principalId !== schedule.owner_id && c.userId !== schedule.owner_id));
         },
         (error: unknown) => {
           if (!controller.signal.aborted) setReadError(t('membersNotRead', { error: errorMessage(error) }));

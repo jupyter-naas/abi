@@ -11,6 +11,8 @@
 import { baseLocale } from '@/i18n/resolve';
 import { registeredLocale } from '@/i18n/registry';
 import { msg, translate } from '@/i18n/message';
+import type { SignState } from '@/components/ui/state-sign';
+import { dayName } from './schedule-times';
 import { formatSize, MAX_FILE_BYTES, MAX_TASK_BYTES } from './task-panel';
 import type {
   ClearableScheduleField,
@@ -25,8 +27,8 @@ import type {
 } from './types';
 
 /** The due times the form's preview shows. */
-export const PREVIEW_COUNT = 5;
-/** The wait after the last key before the preview is read. */
+export const PREVIEW_COUNT = 3;
+/** The wait after the last key in a text field before the preview is read; a choice has none. */
 export const PREVIEW_DELAY_MS = 400;
 
 /** The zone of this browser, else UTC. */
@@ -86,19 +88,28 @@ export function emptyDraft(projectId: number | null, timezone: string = browserT
 }
 
 /**
- * The draft after a 409, on the stored schedule (`stored`): the fields the person changed (those
- * that differ from `read`, the copy the form started from) keep the person's values; each other
+ * The draft after a 409 or a save, on the stored schedule (`stored`): the fields the person changed
+ * (those that differ from `before`: the copy the form started from, or the draft that the save sent)
+ * keep the person's values; each other
  * field takes the stored value, so a save does not send back an old value over another person's
  * change.
  */
-export function rebaseDraft(read: Schedule, stored: Schedule, draft: ScheduleDraft): ScheduleDraft {
-  const before = draftOf(read);
+export function rebaseDraft(before: ScheduleDraft, stored: Schedule, draft: ScheduleDraft): ScheduleDraft {
   const after = draftOf(stored);
   const rebased = { ...after };
   for (const key of Object.keys(draft) as (keyof ScheduleDraft)[]) {
     if (draft[key] !== before[key]) (rebased as Record<keyof ScheduleDraft, unknown>)[key] = draft[key];
   }
   return rebased;
+}
+
+/** Whether the person and someone else changed one field to two values: only then a 409 has to say so. */
+export function draftCollides(read: Schedule, stored: Schedule, draft: ScheduleDraft): boolean {
+  const before = draftOf(read);
+  const after = draftOf(stored);
+  return (Object.keys(draft) as (keyof ScheduleDraft)[]).some(
+    (key) => draft[key] !== before[key] && after[key] !== before[key] && after[key] !== draft[key],
+  );
 }
 
 export function draftOf(schedule: Schedule): ScheduleDraft {
@@ -169,7 +180,8 @@ export function createInput(draft: ScheduleDraft): NewScheduleInput {
   if (workflowId !== null) input.workflow_id = workflowId;
   const stage = textOrNull(draft.stage);
   if (stage) input.stage = stage;
-  const target = textOrNull(draft.target);
+  // A new branch for each task is where its work lands: the service refuses a target beside it.
+  const target = draft.newBranch ? null : textOrNull(draft.target);
   if (target) input.target = target;
   const newFrom = textOrNull(draft.newFrom);
   if (newFrom && draft.newBranch) input.new_from = newFrom;
@@ -217,7 +229,7 @@ export function changesOf(schedule: Schedule, draft: ScheduleDraft): ScheduleCha
   }
   const links = linesOf(draft.links);
   if (links.join('\n') !== schedule.links.join('\n')) changes.links = links;
-  const target = textOrNull(draft.target);
+  const target = draft.newBranch ? null : textOrNull(draft.target);
   if (target !== schedule.target) {
     if (target === null) clear.push('target');
     else changes.target = target;
@@ -281,48 +293,78 @@ export function startColumns(workflow: Workflow | null): WorkflowColumn[] {
 }
 
 /**
- * The words of the start column a schedule takes when it names none: the board's rule, the first
+ * The words of the stage a schedule takes when it names none: the board's rule, the first
  * column that is not Incoming (Incoming takes only tasks from sources), named when the workflow is known.
  */
 export function defaultStartLabel(workflow: Workflow | null): string {
   const columns = workflow?.definition.columns ?? [];
   const first = columns.find((column) => !column.incoming) ?? columns[0];
-  if (!first) return translate(msg('work.schedules.start.notIncoming'));
-  return columns.some((column) => column.incoming)
-    ? translate(msg('work.schedules.start.notIncomingNamed', { label: first.label }))
-    : translate(msg('work.schedules.start.first', { label: first.label }));
+  return translate(first ? msg('work.schedules.start.first', { label: first.label }) : msg('work.schedules.start.notIncoming'));
 }
 
 // -- the list -----------------------------------------------------------------------------
 
 /** A run's outcome, for a person. */
 export interface RunWords {
+  /** The sign beside the words; null for an outcome that is none of the five. */
+  sign: SignState | null;
   label: string;
-  tone: 'success' | 'warning' | 'destructive' | 'neutral';
   /** The task it made, or the open one it skipped for. */
   taskId: number | null;
 }
 
-export function runWords(run: ScheduleRun | null): RunWords | null {
+/** `task`: the words of the run's task ("#4 · Review"). */
+export function runWords(run: ScheduleRun | null, task: (id: number) => string = (id) => `#${id}`): RunWords | null {
   if (!run) return null;
-  const outcome = run.outcome;
-  if (outcome.startsWith('created')) return { label: translate(msg('work.schedules.run.created')), tone: 'success', taskId: run.task_id };
-  if (outcome.startsWith('skipped')) return { label: translate(msg('work.schedules.run.skipped')), tone: 'warning', taskId: run.task_id };
-  if (outcome.startsWith('failed')) {
-    const reason = outcome.replace(/^failed:\s*/, '');
-    return { label: translate(reason ? msg('work.schedules.run.failedFor', { reason }) : msg('work.schedules.run.failed')), tone: 'destructive', taskId: run.task_id };
+  const { outcome, task_id: taskId } = run;
+  if (outcome.startsWith('created')) {
+    const made = taskId === null ? msg('work.schedules.run.created') : msg('work.schedules.run.made', { task: task(taskId) });
+    return { sign: 'done', label: translate(made), taskId };
   }
-  if (outcome === 'caught up') return { label: translate(msg('work.schedules.run.caughtUp')), tone: 'neutral', taskId: run.task_id };
-  return { label: outcome, tone: 'neutral', taskId: run.task_id };
+  if (outcome.startsWith('skipped')) return { sign: 'wait', label: translate(msg('work.schedules.run.skipped')), taskId };
+  if (outcome.startsWith('failed')) {
+    const reason = outcome.replace(/^failed:?\s*/, '');
+    return { sign: 'fail', label: translate(reason ? msg('work.schedules.run.failedFor', { reason }) : msg('work.schedules.run.failed')), taskId };
+  }
+  if (outcome === 'caught up') return { sign: null, label: translate(msg('work.schedules.run.caughtUp')), taskId };
+  return { sign: null, label: outcome, taskId };
 }
 
-/** Why it is paused, for a person: null when it is not. */
+/** Why the work service paused it, for a person: null when it did not. */
 export function pausedWords(schedule: Pick<Schedule, 'paused' | 'paused_reason'>): string | null {
-  if (!schedule.paused) return null;
-  if (schedule.paused_reason) {
-    return translate(msg('work.schedules.pausedOwner'));
+  return schedule.paused && schedule.paused_reason ? translate(msg('work.schedules.pausedOwner')) : null;
+}
+
+/** The day of `date` in the zone, counted from a fixed one; its clock, `HH:MM`. Throws for a zone that is none. */
+function inZone(date: Date, timeZone: string): { day: number; clock: string } {
+  const options: Intl.DateTimeFormatOptions = { timeZone, year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', options).formatToParts(date).map((part) => [part.type, part.value]));
+  return { day: Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day)) / 86_400_000, clock: `${parts.hour}:${parts.minute}` };
+}
+
+/**
+ * A run to come, in the schedule's zone: "Today, 18:00", "Tomorrow, 07:00", the day of the week within
+ * six days ("Monday, 06:00"), then the date ("15 Dec, 06:00").
+ */
+export function dueWords(iso: string, timezone: string, now: number = Date.now(), locale: string = baseLocale(registeredLocale())): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  try {
+    const { day, clock: time } = inZone(date, timezone);
+    const ahead = day - inZone(new Date(now), timezone).day;
+    if (ahead === 0) return translate(msg('work.schedules.times.today', { time }));
+    if (ahead === 1) return translate(msg('work.schedules.times.tomorrow', { time }));
+    const asDate = new Date(day * 86_400_000);
+    if (ahead > 1 && ahead < 7) {
+      const name = dayName(asDate.getUTCDay());
+      return translate(msg('work.schedules.times.on', { day: name.charAt(0).toLocaleUpperCase(locale) + name.slice(1), time }));
+    }
+    const year = asDate.getUTCFullYear() === new Date(now).getUTCFullYear() ? undefined : 'numeric';
+    const text = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', year, timeZone: 'UTC' }).format(asDate);
+    return translate(msg('work.schedules.times.on', { day: text, time }));
+  } catch {
+    return formatDue(iso, timezone, locale);
   }
-  return translate(msg('work.schedules.paused'));
 }
 
 /** A due time, in the schedule's zone ("Mon 8 Dec, 09:00"); the text as given when it cannot be read. */

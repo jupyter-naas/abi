@@ -40,6 +40,11 @@ export function sameRepository(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase();
 }
 
+/** `acme/app` of `github:acme/app`: the forge's name apart. */
+export function repositoryPath(repository: string): string {
+  return repository.slice(repository.indexOf(':') + 1);
+}
+
 /** A text as a text area holds it: one sign for each end of line. */
 function lines(text: string): string {
   return text.replace(/\r\n?/g, '\n');

@@ -41,9 +41,14 @@ export function sinceText(format: Formatter, value: string | null | undefined, n
   return shortDate(format, date);
 }
 
+/** The minute now, as a number that grows by one each minute: for other words that depend on the time. */
+export function useMinute(): number {
+  return useSyncExternalStore(subscribe, minuteNow, minuteNow);
+}
+
 export function Since({ at, className }: { at: string | null | undefined; className?: string }) {
   const format = useFormatter();
-  const minute = useSyncExternalStore(subscribe, minuteNow, minuteNow);
+  const minute = useMinute();
   if (!at) return null;
   return (
     <time dateTime={at} title={dateTime(format, at)} className={className}>
