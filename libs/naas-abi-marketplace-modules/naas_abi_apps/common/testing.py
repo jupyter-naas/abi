@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import builtins
 from types import SimpleNamespace
 from typing import Any
 
@@ -88,6 +89,79 @@ class MemoryStorage:
 
     async def get_object(self, prefix: str, key: str) -> bytes:
         return self.objects[(prefix, key)]
+
+
+class FakeDataset:
+    """The dataset service's ``create`` / ``list`` / ``write`` / ``query``, in
+    memory. ``write(mode="upsert")`` replaces the rows of the same primary
+    key (and refuses two of them in one batch, as DuckLake does); ``query``
+    returns every row of the table its ``FROM`` names, nothing more."""
+
+    def __init__(self) -> None:
+        self.specs: dict[tuple[str, str], Any] = {}
+        self.tables: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        self.writes: list[tuple[str, int, str]] = []
+
+    async def create(self, spec: Any) -> Any:
+        from naas_abi_sdk.services.errors import ServiceError
+
+        key = (spec.namespace, spec.name)
+        if key in self.specs:
+            raise ServiceError("DATASET_ALREADY_EXISTS", f"{spec.name} exists")
+        self.specs[key] = spec
+        self.tables[key] = []
+        return spec
+
+    async def write(
+        self,
+        name: str,
+        rows: list[dict[str, Any]],
+        *,
+        namespace: str = "default",
+        mode: str = "append",
+        snapshot_id: int | None = None,
+    ) -> Any:
+        from naas_abi_sdk.services.errors import ServiceError
+
+        key = (namespace, name)
+        if key not in self.specs:
+            raise ServiceError("DATASET_NOT_FOUND", f"{name} does not exist")
+        table = self.tables[key]
+        primary_key = list(self.specs[key].primary_key)
+        if mode == "upsert" and primary_key:
+            ids = [tuple(row.get(c) for c in primary_key) for row in rows]
+            if len(set(ids)) != len(ids):
+                raise ValueError("upsert batch holds a primary key twice")
+            fresh = set(ids)
+            table[:] = [
+                row
+                for row in table
+                if tuple(row.get(c) for c in primary_key) not in fresh
+            ]
+        table.extend(dict(row) for row in rows)
+        self.writes.append((name, len(rows), mode))
+        return self.specs[key]
+
+    async def query(
+        self, sql: str, *, namespace: str = "default", snapshot_id: int | None = None
+    ) -> Any:
+        import re
+
+        match = re.search(r"\bFROM\s+([A-Za-z0-9_]+)", sql, re.IGNORECASE)
+        rows = self.tables.get((namespace, match.group(1)), []) if match else []
+        return SimpleNamespace(
+            columns=list(rows[0]) if rows else [], rows=[dict(r) for r in rows]
+        )
+
+    def rows(self, name: str, namespace: str = "default") -> list[dict[str, Any]]:
+        return self.tables.get((namespace, name), [])
+
+    async def list(self, *, namespace: str | None = None) -> builtins.list[Any]:
+        return [
+            spec
+            for (ns, _), spec in self.specs.items()
+            if namespace is None or ns == namespace
+        ]
 
 
 def module_secrets(module_id: str, values: dict[str, str]) -> dict[str, str]:

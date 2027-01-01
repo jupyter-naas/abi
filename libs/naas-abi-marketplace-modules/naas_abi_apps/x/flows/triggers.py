@@ -2,7 +2,8 @@
 
 One ``Cron`` or ``Every`` (``naas_abi_sdk.jobs``) per configured entry, each tick
 carrying the run's input; the configured cron dialect (croniter's) is converted to
-the one NATS schedules take.
+the one NATS schedules take (``common.schedule.nats_cron``, shared with the other
+modules and re-exported here).
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import timedelta
 
+from naas_abi_apps.common.schedule import nats_cron
 from naas_abi_apps.x.configuration import (
     DEFAULT_FILES_INTERVAL_SECONDS,
     DEFAULT_SEARCH_INTERVAL_SECONDS,
@@ -20,23 +22,16 @@ from naas_abi_sdk.jobs import MAX_TRIGGERS, Cron, Every
 # A job descriptor holds at most this many triggers.
 MAX_TRIGGERS_PER_WORKFLOW = MAX_TRIGGERS
 
-
-def nats_cron(expression: str) -> str:
-    """A configured cron expression in the form NATS schedules take.
-
-    The configuration keeps the in-engine dialect: 5 fields (``min hour dom mon
-    dow``), or 6 with the seconds **last** (croniter), or an ``@`` macro. NATS
-    takes 6 fields with the seconds **first**.
-    """
-    expression = expression.strip()
-    if expression.startswith("@"):
-        return expression
-    fields = expression.split()
-    if len(fields) == 5:
-        return " ".join(["0", *fields])
-    if len(fields) == 6:
-        return " ".join([fields[5], *fields[:5]])
-    raise ValueError(f"cron needs 5 or 6 fields, got {expression!r}")
+__all__ = [
+    "MAX_TRIGGERS_PER_WORKFLOW",
+    "nats_cron",
+    "reprocess_trigger",
+    "reprocess_triggers",
+    "schedule_trigger",
+    "search_trigger",
+    "search_triggers",
+    "shards",
+]
 
 
 def schedule_trigger(

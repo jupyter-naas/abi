@@ -24,7 +24,8 @@ jupyter-naas/abi#1423.
   configuration from the environment; `__main__.py` is three lines on top of
   it), `agents` (`build_agent`, `read_secrets`, `tools_prompt`), `http`
   (`HttpConfiguration`, `request`, `request_json` over httpx), `storage`
-  (`archive_json`), `graph` (core-free `ABIGraph`, `rows`, `sparql_string`),
+  (`archive_json`), `schedule` (`nats_cron`: a configured cron as NATS
+  schedules take it), `graph` (core-free `ABIGraph`, `rows`, `sparql_string`),
   `sparql_templates` (templatable SPARQL queries of `ontologies/*.ttl` as tools,
   instead of core's `templatablesparqlquery`) and `testing` (fake engine
   services, `FakeTripleStore` running real SPARQL, `no_core_import`).
