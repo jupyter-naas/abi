@@ -98,6 +98,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionClosedError,
     SessionEventStream,
     SessionNotFoundError,
+    StartedFor,
     TurnRunningError,
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
@@ -275,6 +276,7 @@ class AgentSessionRuns:
                         title=spec.label,
                         prompt=_first_prompt(spec, cloned=bool(repository)),
                         effort=spec.preset.effort or None,
+                        started_for=_started_for(spec),
                         **clone,
                     )
                 keys = self._secret_keys(session, profile, workspace_id)
@@ -626,6 +628,17 @@ def _started(session_id: str, spec: SessionStart) -> SessionStarted:
         family_base=spec.base if spec.family else None,
         made_from=spec.new_from if spec.new_branch else None,
         cloned=True,
+    )
+
+
+def _started_for(spec: SessionStart) -> StartedFor | None:
+    """What the session's readers see of its task."""
+    if spec.task_id is None:
+        return None
+    return StartedFor(
+        spec.task_id,
+        stage=spec.stage_label[: StartedFor.MAX_NAME],
+        agent=spec.agent_label[: StartedFor.MAX_NAME],
     )
 
 

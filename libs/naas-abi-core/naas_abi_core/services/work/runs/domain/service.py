@@ -1000,6 +1000,8 @@ class RunService:
             phase=run.phase,
             preset=run.preset,
             label=_label_of(task),
+            stage_label=task.workflow.label(run.column),
+            agent_label=agent.label if agent else run.agent,
             brief=brief,
             branch=branch,
             base=base,
@@ -3830,7 +3832,8 @@ class RunService:
 
 
 def _label_of(task: TaskInfo) -> str:
-    return f"#{task.id} {task.title[:40]}"
+    """The title of the task's agent sessions: its number and its whole title (at most 200 characters)."""
+    return f"#{task.id} {task.title}"
 
 
 def _clones(project: ProjectInfo) -> bool:

@@ -26,6 +26,9 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     Session,
     SessionEvent,
     SessionState,
+    SessionUsage,
+    StartedFor,
+    StopReason,
     TerminalLease,
     UsageWait,
 )
@@ -118,6 +121,16 @@ def session_to_pb(session: Session) -> pb.AgentSession:
         message.settings.program = settings.program
         value_to_pb(settings.model, message.settings.model)
         value_to_pb(settings.effort, message.settings.effort)
+    if session.usage is not None:
+        message.usage.SetInParent()
+        for name in ("context_used", "context_size", "cost", "currency"):
+            value = getattr(session.usage, name)
+            if value is not None:
+                setattr(message.usage, name, value)
+    if session.last_stop_reason is not None:
+        message.last_stop_reason = session.last_stop_reason.value
+    if session.started_for is not None:
+        started_for_to_pb(session.started_for, message.started_for)
     if session.agent is not None:
         message.agent.CopyFrom(
             pb.AgentInfo(
@@ -128,6 +141,16 @@ def session_to_pb(session: Session) -> pb.AgentSession:
             )
         )
     return message
+
+
+def started_for_to_pb(value: StartedFor, message: pb.StartedFor) -> None:
+    message.task_id = value.task_id
+    message.stage = value.stage
+    message.agent = value.agent
+
+
+def pb_to_started_for(message: pb.StartedFor) -> StartedFor:
+    return StartedFor(task_id=message.task_id, stage=message.stage, agent=message.agent)
 
 
 def value_to_pb(value: AgentValue, message: pb.AgentValue) -> None:
@@ -206,6 +229,20 @@ def pb_to_session(message: pb.AgentSession) -> Session:
             effort=pb_to_value(message.settings.effort),
         )
         if message.HasField("settings")
+        else None,
+        usage=SessionUsage(
+            context_used=_optional(message.usage, "context_used"),
+            context_size=_optional(message.usage, "context_size"),
+            cost=_optional(message.usage, "cost"),
+            currency=_optional(message.usage, "currency"),
+        )
+        if message.HasField("usage")
+        else None,
+        last_stop_reason=StopReason(message.last_stop_reason)
+        if message.HasField("last_stop_reason")
+        else None,
+        started_for=pb_to_started_for(message.started_for)
+        if message.HasField("started_for")
         else None,
     )
 

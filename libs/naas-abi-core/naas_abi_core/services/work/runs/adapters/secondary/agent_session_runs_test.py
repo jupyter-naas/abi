@@ -37,6 +37,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionEvent,
     SessionNotFoundError,
     SessionState,
+    StartedFor,
     UsageWait,
 )
 from naas_abi_core.services.agent_session.SessionCredentials import (
@@ -247,6 +248,17 @@ def test_a_build_starts_with_the_project_s_repository_on_its_branch():
     assert started == SessionStarted(
         "s1", base="main", base_remote="origin", cloned=True
     )
+
+
+def test_a_session_is_started_for_its_task_with_the_words_of_its_board():
+    sessions = StartedSessions()
+    spec = _spec(stage_label="In progress", agent_label="Build")
+    _start(_runs(sessions), spec)
+    _start(_runs(sessions), _spec(run_id="r2", agent_label="b" * 300))
+    first, second = (start["started_for"] for start in sessions.starts)
+    assert first == StartedFor(44, stage="In progress", agent="Build")
+    # A label of a workflow may be longer than a session takes: it never stops a start.
+    assert second.agent == "b" * StartedFor.MAX_NAME
 
 
 def _prompt(spec: SessionStart, repository: str | None = "github:acme/app") -> str:

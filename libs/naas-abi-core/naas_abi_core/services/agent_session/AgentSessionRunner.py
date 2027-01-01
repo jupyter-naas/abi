@@ -153,6 +153,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionSandboxes,
     SessionState,
     SessionStore,
+    SessionUsage,
     StopReason,
     StoreConflict,
     StoredSessionNotFound,
@@ -519,6 +520,19 @@ def fit_event_data(data: dict[str, Any], max_bytes: int) -> dict[str, Any]:
         }
     data["truncated"] = True
     return data
+
+
+def _recorded(
+    session: Session, kind: EventKind, data: dict[str, Any]
+) -> dict[str, Any]:
+    """What the session keeps of an event, for a reader that does not read its
+    events (a list): the last usage, and how the last turn ended."""
+    if kind == EventKind.USAGE:
+        usage = (session.usage or SessionUsage()).after(data)
+        return {} if usage == SessionUsage() else {"usage": usage}
+    if kind == EventKind.TURN_END:
+        return {"last_stop_reason": StopReason(data["stop_reason"])}
+    return {}
 
 
 def _text_of(block: Any) -> str | None:
@@ -1556,6 +1570,7 @@ class AcpRunner:
                     break
         if on_stored is not None:
             on_stored()
+        changes = {**_recorded(live.session, kind, data), **changes}
         self._save(
             live, last_seq=event.seq, updated_at=now, last_activity_at=now, **changes
         )
@@ -2094,10 +2109,15 @@ class AcpRunner:
         try:
             # A turn or requests that an earlier failure left open end first.
             left = session.current_turn_id
-            if left is not None and self._turn_end_stored(session, left):
+            ended = None if left is None else self._stored_end(session, left)
+            if ended is not None:
                 with self._waits_closed_after(session):
                     self._save(
-                        live, current_turn_id=None, open_requests=(), taken_requests=()
+                        live,
+                        current_turn_id=None,
+                        open_requests=(),
+                        taken_requests=(),
+                        last_stop_reason=ended,
                     )
             elif left is not None:
                 self._end_turn(
@@ -3526,16 +3546,19 @@ class AcpRunner:
                 live.turn_source = None
                 live.turn_task = None
 
-    def _turn_end_stored(self, session: Session, turn_id: str) -> bool:
-        """Whether the store has the end of ``turn_id`` among the session's
-        newest events (an end whose session write failed)."""
+    def _stored_end(self, session: Session, turn_id: str) -> StopReason | None:
+        """How ``turn_id`` ended, when the store has its end among the session's
+        newest events (an end whose session write failed); None: it has none."""
         recent = self.store.read_events(
             session.id, after_seq=max(0, session.last_seq - 50), limit=100
         )
-        return any(
-            e.kind == EventKind.TURN_END and e.data.get("turn_id") == turn_id
-            for e in recent
-        )
+        for event in recent:
+            if (
+                event.kind == EventKind.TURN_END
+                and event.data.get("turn_id") == turn_id
+            ):
+                return StopReason(event.data["stop_reason"])
+        return None
 
     async def _agent_lost(self, live: _Live, turn_id: str, exc: BaseException) -> None:
         with self._lock:
@@ -3925,7 +3948,8 @@ class AcpRunner:
                     live, GiveBackReason.ENGINE_STOP, SERVICE_ACTOR
                 )
                 left = session.current_turn_id
-                if left is not None and self._turn_end_stored(live.session, left):
+                ended = None if left is None else self._stored_end(live.session, left)
+                if ended is not None:
                     # Its end is stored (a session write failed after it).
                     with self._waits_closed_after(session):
                         self._status(
@@ -3936,6 +3960,7 @@ class AcpRunner:
                             current_turn_id=None,
                             open_requests=(),
                             taken_requests=(),
+                            last_stop_reason=ended,
                             **lease_end,
                         )
                 elif left is not None:
@@ -5058,6 +5083,9 @@ class AcpRunner:
                 "count": count,
             },
             import_mark=None,
+            # The person worked on in the terminal (or did, for all that is
+            # known): the turn before the takeover is not the last one.
+            **({} if matched and not count else {"last_stop_reason": None}),
         )
 
     def _write_imported(self, live: _Live, updates: list[Any]) -> int:

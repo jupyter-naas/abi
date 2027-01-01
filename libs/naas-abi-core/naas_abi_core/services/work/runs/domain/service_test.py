@@ -1063,6 +1063,18 @@ async def test_a_new_build_records_the_branch_it_was_cut_from():
     assert w.sessions.started[0].base == "main"
 
 
+async def test_an_agent_session_has_the_whole_title_and_the_words_of_the_board():
+    title = "Orders export loses rows at a page border when two orders have one date"
+    w = await setup(task(stage="ready", title=title))
+
+    await built(w)
+
+    (started,) = w.sessions.started
+    assert started.label == f"#12 {title}"
+    # The words of its column and of its agent there: two sessions of one task are different.
+    assert (started.stage_label, started.agent_label) == ("In progress", "Build")
+
+
 async def test_a_build_on_a_chosen_branch_is_cut_from_it_and_lands_there():
     w = await setup(task(stage="ready", target="release-2.3"))
 

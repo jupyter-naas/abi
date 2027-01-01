@@ -50,7 +50,11 @@ from naas_abi_core.services.agent_session.adapters.secondary.SessionStoreDocumen
     EVENTS,
     NAMESPACE,
 )
-from naas_abi_core.services.agent_session.AgentSessionPorts import SessionSandbox, SessionSandboxes
+from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    SessionSandbox,
+    SessionSandboxes,
+    StartedFor,
+)
 from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
 from naas_abi_core.services.agent_session.MachinePorts import Machine, NodeFacts
 
@@ -881,3 +885,50 @@ def test_a_start_takes_an_effort_and_a_session_says_what_its_agent_works_with(wo
     for effort in ("default", "Very High"):
         refused = alice.post(PREFIX, json={**body, "effort": effort})
         assert refused.status_code == 422, refused.text
+
+
+def test_a_session_and_the_list_say_how_the_last_turn_ended_and_what_it_cost(world, served):
+    nexus, service, _ = world
+    alice = served.client("alice")
+    sid = alice.post(PREFIX, json={"workspace_id": "ws-1", "profile_id": "fake"}).json()["id"]
+    wait_for(lambda: _state(alice, sid) == "idle", what="idle")
+    new = alice.get(f"{PREFIX}/{sid}").json()
+    assert (new["usage"], new["last_stop_reason"], new["started_for"]) == (None, None, None)
+
+    def ended(text: str, reason: str) -> dict:
+        assert alice.post(f"{PREFIX}/{sid}/prompt", json={"content": text}).status_code == 202
+        wait_for(
+            lambda: (
+                _state(alice, sid) == "idle"
+                and alice.get(f"{PREFIX}/{sid}").json()["last_stop_reason"] == reason
+            ),
+            what=f"a turn that ends with {reason}",
+        )
+        session = alice.get(f"{PREFIX}/{sid}").json()
+        (listed,) = alice.get(PREFIX, params={"workspace_id": "ws-1"}).json()["items"]
+        assert listed == session
+        return session
+
+    used = {"context_used": 1200, "context_size": 200000, "cost": 0.01, "currency": "USD"}
+    assert ended("usage", "end_turn")["usage"] == used
+    # A turn that failed leaves the session idle: only this says that it failed.
+    assert ended("error", "error")["usage"] == used
+    # Another person reads neither the session nor its cost.
+    assert served.client("bob").get(f"{PREFIX}/{sid}").status_code == 404
+
+    stored = service.store.get_session(sid)
+    service.store.put_session(
+        stored.but(started_for=StartedFor(7, stage="In progress", agent="Build"))
+    )
+    assert alice.get(f"{PREFIX}/{sid}").json()["started_for"] == {
+        "task_id": 7,
+        "stage": "In progress",
+        "agent": "Build",
+    }
+
+
+def test_a_start_from_the_browser_names_no_task(world):
+    nexus, service, _ = world
+    client = TestClient(build_app(nexus, service))
+    body = {"workspace_id": "ws-1", "profile_id": "fake", "started_for": {"task_id": 7}}
+    assert _send(client, "alice", "POST", PREFIX, body).status_code == 422
