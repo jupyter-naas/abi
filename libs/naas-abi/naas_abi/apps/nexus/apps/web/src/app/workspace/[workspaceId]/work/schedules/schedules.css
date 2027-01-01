@@ -198,7 +198,8 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  padding: 14px 20px 6px 28px;
+  padding-block: 14px 6px;
+  padding-inline: 28px 20px;
 }
 
 .work-schedule-head h2 {
@@ -272,13 +273,14 @@
 .work-schedule-choices {
   display: flex;
   flex-wrap: wrap;
-  padding: 0 0 1px 1px;
+  padding-block-end: 1px;
+  padding-inline-start: 1px;
 }
 
 .work-schedule-choices > button {
   min-height: 36px;
-  margin: 0 0 -1px -1px;
-  margin-inline: -1px 0;
+  margin-block-end: -1px;
+  margin-inline-start: -1px;
   padding: 0 13px;
   border: 1px solid var(--border-hex);
   font-size: var(--font-size-sm);
@@ -371,7 +373,8 @@
   }
 
   .work-schedule-head {
-    padding: 14px var(--space-4) 6px;
+    padding-block: 14px 6px;
+    padding-inline: var(--space-4);
   }
 
   .work-schedule-form {
