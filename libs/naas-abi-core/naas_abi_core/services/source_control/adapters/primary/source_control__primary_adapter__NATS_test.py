@@ -18,6 +18,9 @@ from naas_abi_core.services.source_control.adapters.primary.source_control__prim
     SUBJECT_PREFIX,
     SourceControlPrimaryAdapterNATS,
 )
+from naas_abi_core.services.source_control.adapters.secondary.SourceControlSecondaryAdapterNATSClient import (
+    _raise_for_error,
+)
 from naas_abi_core.services.source_control.SourceControlPorts import (
     PROPOSAL_OPEN,
     REVIEW_APPROVED,
@@ -43,6 +46,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     MergeResult,
     Proposal,
     ProposalHeadChangedError,
+    ProposalMergedElsewhereError,
     ProposalMergedError,
     ProposalNotFoundError,
     ProposalTargetChangedError,
@@ -51,6 +55,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     RepoNotFoundError,
     RepoToken,
     Review,
+    SourceControlError,
     ValidationError,
     WorkflowRun,
 )
@@ -1352,13 +1357,20 @@ def test_proposal_head_changed_maps_to_call_error_with_status():
     assert response.error.status == 409
 
 
-def test_proposal_target_changed_maps_to_call_error_with_status():
+@pytest.mark.parametrize(
+    ("refused", "code"),
+    [
+        (ProposalTargetChangedError, "PROPOSAL_TARGET_CHANGED"),
+        (ProposalMergedElsewhereError, "PROPOSAL_MERGED_ELSEWHERE"),
+    ],
+)
+def test_proposal_target_changed_maps_to_call_error_with_status(refused, code):
     seen: list[str | None] = []
 
     class _Adapter(_StubAdapter):
         def merge(self, *, target_branch: str | None = None, **values) -> MergeResult:
             seen.append(target_branch)
-            raise ProposalTargetChangedError("goes into main", status=409)
+            raise refused("goes into main", status=409)
 
     adapter = SourceControlPrimaryAdapterNATS(_Adapter(), SECRET)
     response = _call(
@@ -1370,7 +1382,10 @@ def test_proposal_target_changed_maps_to_call_error_with_status():
         source_control_pb2.MergeResponse,
     )
     assert seen == ["release"]
-    assert response.error.code == "PROPOSAL_TARGET_CHANGED"
+    assert response.error.code == code
+    with pytest.raises(SourceControlError) as raised:
+        _raise_for_error(response.error)
+    assert type(raised.value) is refused
     assert response.error.retryable is False
     assert response.error.status == 409
 

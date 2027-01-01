@@ -46,7 +46,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     AccessDeniedError,
     MergeBlockedError,
     ProposalHeadChangedError,
-    ProposalTargetChangedError,
+    ProposalMergedElsewhereError,
     SourceControlError,
     ValidationError,
 )
@@ -597,10 +597,19 @@ def test_a_proposal_that_merged_into_another_branch_is_an_error(
         return merge(**values)
 
     monkeypatch.setattr(world.forge, "merge", moved)
+    told: list[str] = []
+    monkeypatch.setattr(
+        world.sc,
+        "_SourceControlService__publish_event",
+        lambda event: told.append(type(event).__name__),
+    )
     with world.h.as_(actor="api", on_behalf_of=world.alice):
         number = world.open().number
-        with pytest.raises(ProposalTargetChangedError, match="merged into other"):
+        told.clear()
+        with pytest.raises(ProposalMergedElsewhereError, match="merged into other"):
             world.merge(number, target_branch="main")
+    # The forge merged it: the record says so, and never that it was blocked.
+    assert told == ["ProposalMerged"]
 
 
 # A person does not approve their own proposal

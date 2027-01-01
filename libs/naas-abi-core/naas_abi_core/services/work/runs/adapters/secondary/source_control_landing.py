@@ -43,6 +43,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     MergeResult,
     Proposal,
     ProposalHeadChangedError,
+    ProposalMergedElsewhereError,
     ProposalMergedError,
     ProposalNotFoundError,
     ProposalTargetChangedError,
@@ -205,6 +206,14 @@ def pushed_since(branch: str, approved: str, head: str | None) -> str:
     return (
         f"{branch} was {was} when its landing was approved and is {now}, so nothing merged: read what changed, then "
         "Retry to land it."
+    )
+
+
+def merged_into_another(branch: str, number: int, base: str, said: Exception) -> str:
+    """Why a landing failed whose proposal merged, but not into `base`: its code is on the forge, on another branch."""
+    return (
+        f"PR #{number} merged, but not into {base}: the code of {branch} is on the other branch now ({said}). Undo it "
+        f"there if it must not stay, then Retry to land it on {base}."
     )
 
 
@@ -613,6 +622,10 @@ class SourceControlLands:
                     # Pushed to between the read and the merge: what it holds now was not reviewed.
                     raise HeadNotReviewed(None, spec.pin, now) from None
                 raise LandingFailed(f"{moved}: Retry.") from None
+            except ProposalMergedElsewhereError as elsewhere:
+                raise LandingFailed(
+                    merged_into_another(spec.branch, proposal.number, base, elsewhere)
+                ) from None
             except (MergeBlockedError, ProposalTargetChangedError) as blocked:
                 raise LandingFailed(
                     f"The forge refused to merge PR #{proposal.number}: {blocked}"
@@ -758,6 +771,10 @@ class SourceControlLands:
         except ProposalHeadChangedError:
             raise LandingFailed(
                 f"{branch} moved after it was read at {head[:SHORT]}, so {name} did not take it: Retry."
+            ) from None
+        except ProposalMergedElsewhereError as elsewhere:
+            raise LandingFailed(
+                merged_into_another(branch, proposal.number, name, elsewhere)
             ) from None
         except (MergeBlockedError, ProposalTargetChangedError) as blocked:
             raise LandingFailed(

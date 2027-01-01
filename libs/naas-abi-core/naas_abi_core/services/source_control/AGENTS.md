@@ -103,17 +103,21 @@ call. So:
   only for a branch where tasks land (`tasks_land_on`). Else the refusal stands
   (`MergeBlockedError`);
 - after the merge, the service reads the proposal again. Another target is an
-  error in the log and `ProposalTargetChangedError`. A read that fails gives a
-  warning only.
+  error in the log and `ProposalMergedElsewhereError` (a
+  `ProposalTargetChangedError`): the proposal **is** merged, so the event is
+  `ProposalMerged`, and the caller says that the code is on the other branch. A
+  read that fails gives a warning only.
 
 Some milliseconds stay between the last read and the merge: the last rule
 reports a change in that time. Over NATS: `MergeRequest.target_branch` (6) and
-the error code `PROPOSAL_TARGET_CHANGED`. The work service gives the branch on
+the error codes `PROPOSAL_TARGET_CHANGED` and `PROPOSAL_MERGED_ELSEWHERE`. The work service gives the branch on
 each merge.
 
 ### A branch with more than one merge base
 
-`ForgejoAdapter.get_diff` refuses it (`ValidationError`, 409): from one merge
+The merge bases are the commits of the base branch that the branch was made on or
+merged, without each one that another of them holds. `ForgejoAdapter.get_diff`
+refuses a branch with more than one (`ValidationError`, 409): from one merge
 base, the diff can hide a file that the merge changes, so the person would
 approve less than what lands. To merge the base branch into the branch corrects
 it.
@@ -1261,7 +1265,8 @@ port. Wire contracts live under `naas_abi_core/proto/source_control/v1/`.
 A `NotImplementedError` in the wrapped adapter crosses NATS as the non-retryable
 code `UNIMPLEMENTED` and is raised again as `NotImplementedError` by the client.
 `ProposalHeadChangedError` crosses as `PROPOSAL_HEAD_CHANGED`,
-`ProposalTargetChangedError` as `PROPOSAL_TARGET_CHANGED`, and
+`ProposalTargetChangedError` as `PROPOSAL_TARGET_CHANGED`,
+`ProposalMergedElsewhereError` as `PROPOSAL_MERGED_ELSEWHERE`, and
 `ProposalMergedError` as `PROPOSAL_MERGED`. The RPCs
 `mint_repo_token` and `revoke_repo_token` carry a token only in the reply to
 the caller (`MintRepoTokenResponse.repo_token`) and in the revoke request; no

@@ -96,7 +96,8 @@ def test_an_abi_key_is_redacted(prefix):
 
 def test_a_gitlab_token_and_a_private_key_are_redacted():
     assert scrub_secrets("with " + "glpat" + "-" + "x1Y2" * 6) == "with [REDACTED]"
-    kind = "OPENSSH PRIVATE KEY"
-    block = f"-----BEGIN {kind}-----\nAAAA\nBBBB\n-----END {kind}-----"
-    assert scrub_secrets(f"read {block} there") == "read [REDACTED] there"
-    assert scrub_secrets(f"cut -----BEGIN {kind}-----\nAAAA\nBB") == "cut [REDACTED]"
+    for kind in ("OPENSSH PRIVATE KEY", "PGP PRIVATE KEY BLOCK"):
+        block = f"-----BEGIN {kind}-----\nAAAA\nBBBB\n-----END {kind}-----"
+        assert scrub_secrets(f"read {block} there") == "read [REDACTED] there"
+        cut = f"cut -----BEGIN {kind}-----\nAAAA\nBB"
+        assert scrub_secrets(cut) == "cut [REDACTED]"

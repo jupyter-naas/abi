@@ -1577,9 +1577,17 @@ read; None until a read finds the branch). `pushed` stays the lease of the next 
   the task's own branch read with it (`PushResult.branch_commit`; the same commit as `reviewed` for any other task).
   - A re-open in QA pins the push to it (`PushSpec.pin`): a branch with work at another head is put nowhere
     (`HeadNotReviewed` before `_put`), and the record fails with the reason, as above.
-  - Every landing in a repository also keeps the head that its branch had when it was approved (`LandSpec.approved`,
-    read before the wait for the task's agents): a branch pushed to since lands nothing, and a Retry lands its head then.
-    A head that is not read fails the landing. Each merge also names the branch it is for (`target_branch`).
+  - Every landing in a repository also keeps the head that its branch had when it was approved (`LandSpec.approved`): a
+    branch pushed to since lands nothing. The board reads that head just before it saves the move into the column that
+    lands (`TaskBoard.read_landing_heads`, `LandingService.head_now`), not under its lock, and keeps it on the move's
+    event (`TaskEvent.head`, `MovedIn.head`). So a landing that a link holds lands, when the link lifts, the head of the
+    move and not a later one. The landing keeps it too (`TaskLanding.approved`), for a restart and a retry.
+  - Only a person's Retry takes the head that the branch has now. A retry by an agent (`task.land` of a landing agent,
+    `coordinator_retry_landing`) lands the head that was approved last, and fails again when the branch moved.
+  - A head that was not read (the forge did not answer, or the move is older than this rule) fails the landing for a
+    person's Retry (`NO_HEAD_KEPT`). The move itself is not refused.
+  - Each merge also names the branch it is for (`target_branch`). One that went into another branch all the same fails
+    the landing, which says that the code is on that branch (`ProposalMergedElsewhereError`).
   - Done lands such a task through `Lands.land`, its pull request left open, as before, but pinned
     (`PullLanding.reviewed`, `LandSpec.pin`): a task branch at another head, gone, or put back onto the new branch,
     merges nothing and fails with "The task's branch moved after the review at …" (`HeadNotReviewed`, before "nothing

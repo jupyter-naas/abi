@@ -462,8 +462,8 @@ class TaskSource(Protocol):
         ...
 
     async def moved_in(self, task_id: int) -> MovedIn | None:
-        """The newest move of the task into the column it is in, as its history says, with the person who made it;
-        None when none is recorded. A task that lands once its links lift lands for that person, when nothing landed it
+        """The newest move of the task into the column it is in, as its history says, with the person who made it and
+        the head of its branch they approved; None when none is recorded. A task that lands once its links lift lands for that person, when nothing landed it
         since and the link was there before. Raises LookupError."""
         ...
 

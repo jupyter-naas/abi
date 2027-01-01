@@ -611,10 +611,13 @@ class SessionStart:
 @dataclass(frozen=True)
 class MovedIn:
     """The newest move of a task into the column it is in, as its history says: when (`at`), and the person who made it
-    (`by`, a principal id); `by` is None when an agent or the work service made it."""
+    (`by`, a principal id); `by` is None when an agent or the work service made it. `head`: the head commit of the
+    task's branch just before a move into the column that lands, which is what that move approved ("" when the forge
+    had no such branch); None when it was not read."""
 
     at: datetime
     by: str | None = None
+    head: str | None = None
 
 
 @dataclass(frozen=True)
@@ -802,6 +805,10 @@ class TaskLanding:
     # Why it is landed with nothing on a branch: `NO_REPOSITORY`. None: its work landed, its branch had no commits, or
     # the landing was stored before the field.
     nothing: str | None = None
+    # The head commit of the task's branch that was approved: read before its move into the column that lands, or when a
+    # person asked for a Retry ("" when the forge had no such branch). Only that head lands, and an agent's retry keeps
+    # it. None: it was not read, or there is no repository.
+    approved: str | None = None
     version: int = field(default=0, compare=False)
 
 

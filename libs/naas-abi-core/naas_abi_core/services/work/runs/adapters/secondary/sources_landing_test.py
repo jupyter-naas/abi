@@ -88,6 +88,48 @@ async def test_a_task_lands_for_the_person_whose_move_put_it_into_its_column():
         await tasks.moved_in(999)
 
 
+async def test_a_move_into_the_column_that_lands_keeps_the_head_its_mover_approved():
+    board = new_board()
+    tasks = BoardTasks(board, InMemoryRunWorkflows())
+    heads, asked = ["a" * 40], []
+
+    async def read(task_id):
+        asked.append((task_id, (await board.task(task_id)).stage))
+        return heads[-1]
+
+    board.read_landing_heads(read)
+    task = await board.create(3, "Fix login", stage="qa")
+    await board.move(task.id, "done", by=ADA)
+    heads.append("b" * 40)  # a push after the move
+    moved = await tasks.moved_in(task.id)
+    assert moved is not None and moved.head == "a" * 40
+    assert asked == [(task.id, "qa")]  # once, before the task moved
+
+    await board.move(task.id, "qa", by=BOB)  # no landing: nothing to read
+    moved = await tasks.moved_in(task.id)
+    assert moved is not None and moved.head is None
+    assert len(asked) == 1
+
+    heads.append(
+        None
+    )  # the forge does not answer: it moves, and its landing says why it waits for a Retry
+    await board.move(task.id, "done", by=BOB)
+    moved = await tasks.moved_in(task.id)
+    assert moved is not None and (moved.by, moved.head) == ("user:bob", None)
+
+
+async def test_a_task_with_its_landing_off_has_no_head_to_keep():
+    board = new_board()
+
+    async def read(task_id):
+        raise AssertionError("nothing lands")
+
+    board.read_landing_heads(read)
+    task = await board.create(3, "Fix login", stage="qa")
+    await board.choose_landing(task.id, False)
+    assert (await board.move(task.id, "done", by=ADA)).stage == "done"
+
+
 async def test_the_work_service_sends_a_task_back_without_counting_it_against_the_task():
     board = new_board()
     task = await board.create(3, "Fix login", stage="done")

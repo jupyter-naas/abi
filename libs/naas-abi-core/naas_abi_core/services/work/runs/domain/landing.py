@@ -67,6 +67,9 @@ log = logging.getLogger(__name__)
 # `_started`'s person by default: the caller's (`Acting.who`).
 _CALLER = object()
 
+# How long the head of a task's branch may take to be read before its landing is approved without it.
+HEAD_SECONDS = 20.0
+
 # Nothing can land, or be discarded, while one of these goes on, or after it.
 BUSY = {
     LandingStatus.LANDING: "It is landing already.",
@@ -247,6 +250,53 @@ class LandingService:
         else:
             _uncount(self._entering, task_id)
 
+    async def head_now(self, task_id: int) -> str | None:
+        """The head of the branch the task's work is on, read now for the caller: what a move into the column that lands,
+        or a person's Retry, approves ("" when the forge has no such branch). None when nothing was built on a branch,
+        with no repository, and when it can't be read: a landing that needs it then fails for a Retry."""
+        try:
+            build = await self._build_of(task_id)
+            if build is None:
+                return None
+            project = await self._projects.project(build.project_id)
+            if project.forge is None or project.forge.repository is None:
+                return None
+            return await asyncio.wait_for(
+                self._lander.head(project.forge.repository, _branch(build)),
+                HEAD_SECONDS,
+            )
+        except Exception:
+            log.warning(
+                "work: the head of task %s's branch was not read for its landing",
+                task_id,
+                exc_info=True,
+            )
+            return None
+
+    async def _head_moved_in(self, task_id: int) -> str | None:
+        """The head kept with the task's move into the column it is in (`MovedIn.head`); None when it has none."""
+        try:
+            moved = await self._tasks.moved_in(task_id)
+        except LookupError:
+            return None
+        return moved.head if moved is not None else None
+
+    async def _head_kept(self, task_id: int) -> str | None:
+        """The head a person or the workflow approved last, which an agent's retry lands: the one of the task's latest
+        landing, or of its move into the column that lands when that came later or the landing has none."""
+        try:
+            moved = await self._tasks.moved_in(task_id)
+        except LookupError:
+            moved = None
+        landing = await self._landings.get(task_id)
+        if (
+            landing is not None
+            and landing.approved is not None
+            and (moved is None or landing.started_at >= moved.at)
+        ):
+            return landing.approved
+        return moved.head if moved is not None else None
+
     def task_deleted(self, task_id: int) -> None:
         self._spawn(self._forget(task_id))
 
@@ -260,14 +310,15 @@ class LandingService:
         """It lands for the person whose move put it into the column that lands (`TaskSource.moved_in`), never for the
         caller that lifted its last link (the work service's refresh, the person who landed the other task, or who
         changed a link). Only when that move is what the lift lets go on (`_lift_refusal`): a landing that ran since
-        the move stays as it is, for a Retry; no person, a link made after the move, or a hold fails it for a Retry."""
-        moved: MovedIn | None = None
-        if self._acting is not None:
-            try:
-                moved = await self._tasks.moved_in(task_id)
-            except LookupError:
-                moved = None
+        the move stays as it is, for a Retry; no person, a link made after the move, or a hold fails it for a Retry. It
+        lands the head of its branch kept with that move, never what was pushed while it waited."""
+        moved: MovedIn | None
+        try:
+            moved = await self._tasks.moved_in(task_id)
+        except LookupError:
+            moved = None
         person = moved.by if moved is not None else None
+        approved = moved.head if moved is not None else None
         refusal: str | None = None
         try:
             async with self._lock(task_id):
@@ -283,7 +334,9 @@ class LandingService:
                         return
                 if refusal is not None:
                     person = None  # it acts for no one: it only fails
-                ready = await self._record_entering(task_id, person=person)
+                ready = await self._record_entering(
+                    task_id, person=person, approved=approved
+                )
         finally:
             _uncount(self._entering, task_id)
         if ready is None:
@@ -339,7 +392,10 @@ class LandingService:
         `expect` (and `unchanged_since`), a landing you approved from a coordinator's request starts only while the
         task is still in that column (and last saved then), checked under the same lock: TaskChanged otherwise. With
         `reopen` (Reopen and retry), the task's pull request, closed on the forge without being merged, is reopened
-        once the task may land, then it lands: a refused reopen raises RunRefused, and nothing lands."""
+        once the task may land, then it lands: a refused reopen raises RunRefused, and nothing lands.
+
+        A person's Retry approves the head its branch has now. An agent's (`by`, or `allow_held=False`) lands the head
+        that was approved before (`_head_kept`): a branch pushed to since fails again, for a person."""
         async with self._lock(task_id):
             task = await self._tasks.task(task_id)
             if not allow_held and task.held and not task.archived:
@@ -369,7 +425,11 @@ class LandingService:
                         f"#{task.id} has no pull request the work service opened: there is nothing to reopen."
                     )
                 await self._pull_landing.reopen(task_id)
-            landing = await self._started(task_id, build)
+            agents = by is not None or not allow_held
+            approved = await (
+                self._head_kept(task_id) if agents else self.head_now(task_id)
+            )
+            landing = await self._started(task_id, build, approved=approved)
             if landing is None:
                 raise RunRefused(SAVED_ELSEWHERE)
         self._spawn(self._land(landing, build, project))
@@ -513,17 +573,24 @@ class LandingService:
     async def _land_on_entering(self, task_id: int) -> None:
         try:
             async with self._lock(task_id):
-                ready = await self._record_entering(task_id)
+                ready = await self._record_entering(
+                    task_id, approved=await self._head_moved_in(task_id)
+                )
         finally:
             _uncount(self._entering, task_id)
         if ready is not None:
             await self._land(*ready)
 
     async def _record_entering(
-        self, task_id: int, *, person: str | None | object = _CALLER
+        self,
+        task_id: int,
+        *,
+        approved: str | None,
+        person: str | None | object = _CALLER,
     ) -> tuple[TaskLanding, Run, ProjectInfo] | None:
         """The landing of a task that entered the column that lands, saved as landing; None when nothing lands (it
-        failed, with the reason, when there was something to land). With its landing off, its work stays for you."""
+        failed, with the reason, when there was something to land). With its landing off, its work stays for you.
+        `approved`: the head of its branch kept with its move there."""
         try:
             task = await self._tasks.task(task_id)
             if not task.lands and not task.archived:
@@ -548,10 +615,12 @@ class LandingService:
             if landed is not None and landed.status in BUSY:
                 return None  # back in Done while git lands or discards its work: that finishes
             # The task waits where it lands with the reason, for a Retry.
-            if (started := await self._started(task_id, found, person)) is not None:
+            started = await self._started(task_id, found, person, approved=approved)
+            if started is not None:
                 await self._end(started, LandingStatus.FAILED, error=str(refusal))
             return None
-        if (landing := await self._started(task_id, build, person)) is None:
+        landing = await self._started(task_id, build, person, approved=approved)
+        if landing is None:
             return None  # saved elsewhere meanwhile: what is stored stands
         return landing, build, project
 
@@ -704,10 +773,15 @@ class LandingService:
         return family_work(task, sessions)
 
     async def _started(
-        self, task_id: int, build: Run, person: str | None | object = _CALLER
+        self,
+        task_id: int,
+        build: Run,
+        person: str | None | object = _CALLER,
+        *,
+        approved: str | None,
     ) -> TaskLanding | None:
         """The landing saved as landing; None when another process saved the task's landing meanwhile. It acts for
-        `person`, by default the caller's (`Acting.who`)."""
+        `person`, by default the caller's (`Acting.who`), and lands the head `approved`."""
         current = await self._landings.get(task_id)
         if person is _CALLER:
             acting_for = self._acting.who() if self._acting is not None else None
@@ -722,6 +796,7 @@ class LandingService:
                 self._clock(),
                 base=build.base,
                 acting_for=acting_for,
+                approved=approved,
                 version=current.version if current is not None else 0,
             )
         )
@@ -742,7 +817,6 @@ class LandingService:
     ) -> None:
         for listener in self._start_listeners:
             listener(landing.task_id)
-        # Before the wait for the task's agents, which may push while they stop.
         approved = await self._approved(landing, project)
         if blocker := await self._agents_left(build, landing, "Retry"):
             await self._end_if_still(landing, LandingStatus.FAILED, error=blocker)
@@ -775,14 +849,18 @@ class LandingService:
     async def _approved(
         self, landing: TaskLanding, project: ProjectInfo
     ) -> str | LandingFailed | None:
-        """The head of the task's branch as its landing starts (`LandSpec.approved`). None with no repository. The
-        failure when it is not read: nothing says then what was approved, so a landing that needs it fails."""
+        """The head that was approved (`LandSpec.approved`), as its landing keeps it. None with no repository, or where
+        no head is read. The failure when none was kept: nothing says then what was approved, so a landing that needs it
+        fails, for a person's Retry."""
+        if landing.approved is not None:
+            return landing.approved
         if project.forge is None or project.forge.repository is None:
             return None
         try:
-            return await self._lander.head(project.forge.repository, landing.branch)
+            now = await self._lander.head(project.forge.repository, landing.branch)
         except LandingFailed as failed:
             return failed
+        return None if now is None else LandingFailed(NO_HEAD_KEPT)
 
     async def _land_at(
         self,
@@ -1473,6 +1551,10 @@ LAND_BROKE = "The landing failed without saying why: Retry, and ask for help whe
 DISCARD_BROKE = "The discard failed without saying why: Discard again, and ask for help when it fails again."
 PULL_NOT_CLOSED = "Its pull request may still be open on the forge: close it there."
 SAVED_ELSEWHERE = "Its landing was saved elsewhere meanwhile: look again."
+NO_HEAD_KEPT = (
+    "The head of its branch was not read when its landing was approved, so nothing says which code to land: read its "
+    "changes, then Retry, and the head it has then lands."
+)
 LINKED_AFTER_MOVE = (
     "The link that held it was made after it was moved into this column, so it lands for no one: Retry, and it lands "
     "for you."

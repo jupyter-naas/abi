@@ -71,6 +71,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     MergeResult,
     Proposal,
     ProposalHeadChangedError,
+    ProposalMergedElsewhereError,
     ProposalMergedError,
     ProposalNotFoundError,
     ProposalTargetChangedError,
@@ -645,6 +646,16 @@ class SourceControlPrimaryAdapterNATS(ServicePrimary):
                 request,
                 response_cls,
                 "PROPOSAL_HEAD_CHANGED",
+                str(exc),
+                retryable=False,
+                status=exc.status,
+            )
+            return
+        except ProposalMergedElsewhereError as exc:
+            await self._respond_error(
+                request,
+                response_cls,
+                "PROPOSAL_MERGED_ELSEWHERE",
                 str(exc),
                 retryable=False,
                 status=exc.status,

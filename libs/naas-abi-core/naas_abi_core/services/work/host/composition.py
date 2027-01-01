@@ -790,6 +790,7 @@ def _follow_landing(
             # When the link was made: a link made after the move into the column that lands lends no one's rights.
             landing.links_lifted(task.id, linked_at=link.created_at)
 
+    board.read_landing_heads(landing.head_now)
     board.on_move(moved)
     board.on_delete(deleted)
     board.on_landing_choice(chosen)

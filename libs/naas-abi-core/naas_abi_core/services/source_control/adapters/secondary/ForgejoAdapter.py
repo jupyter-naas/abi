@@ -1770,20 +1770,28 @@ class ForgejoAdapter(ISourceControlAdapter):
         outside = [sha for sha in parents if sha not in shas]
         if not outside:
             return tip, None
-        best = outside[0]
-        for other in outside[1:]:
-            newer = self._newer(repo_id, best, other)
-            if newer is not None:
-                best = newer
-            elif one_base:
-                raise ValidationError(
-                    "The branch has more than one merge base with the base "
-                    "branch, so its diff would not show all that the merge "
-                    "changes: merge the base branch into it, then try again.",
-                    status=409,
-                )
-            # Else a criss-cross merge: git also keeps one of them.
-        return tip, best
+        # The merge bases are the parents that no other one holds. Two that do
+        # not hold each other are no proof of several: a later one can hold both.
+        bases: list[str] = []
+        for other in outside:
+            kept = []
+            for base in bases:
+                newer = self._newer(repo_id, base, other)
+                if newer == base:
+                    break  # ``other`` is older: nothing changes
+                if newer is None:
+                    kept.append(base)
+            else:
+                bases = [*kept, other]
+        if one_base and len(bases) > 1:
+            raise ValidationError(
+                "The branch has more than one merge base with the base "
+                "branch, so its diff would not show all that the merge "
+                "changes: merge the base branch into it, then try again.",
+                status=409,
+            )
+        # Several in a criss-cross merge: git also keeps one of them.
+        return tip, bases[0]
 
     def _newer(self, repo_id: str, one: str, other: str) -> str | None:
         """Which of two commits holds the other one. None: neither does."""
