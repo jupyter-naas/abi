@@ -14,7 +14,7 @@ jobs:
       apps: ${{ steps.out.outputs.apps }}
       run_tests: ${{ steps.out.outputs.run_tests }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
       - id: out
@@ -74,7 +74,7 @@ jobs:
       matrix:
         python: ['3.11', '3.12']
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           python-version: ${{ matrix.python }}
@@ -91,7 +91,7 @@ jobs:
       matrix:
         app: ${{ fromJson(needs.changed.outputs.apps) }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       # The build fails if naas_abi_core (or naas_abi, naas_abi_marketplace) is
       # installed, or if the module cannot be imported without it.
       - name: Build the SDK-only image
