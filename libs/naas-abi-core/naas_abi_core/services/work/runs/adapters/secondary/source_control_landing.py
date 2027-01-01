@@ -82,6 +82,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     SecretFound,
     SecretsUnopened,
     forge_says,
+    pushed_since,
 )
 from naas_abi_core.services.work.runs.domain.scan import (
     added_lines,
@@ -197,16 +198,6 @@ def _unreachable(exc: BaseException) -> bool:
     if isinstance(exc, (OSError, TimeoutError)):
         return True
     return isinstance(exc, SourceControlError) and exc.status in (502, 503, 504)
-
-
-def pushed_since(branch: str, approved: str, head: str | None) -> str:
-    """Why a branch pushed to after its approval lands nothing."""
-    was = f"at {approved[:SHORT]}" if approved else "not on the forge"
-    now = f"at {head[:SHORT]}" if head else "gone"
-    return (
-        f"{branch} was {was} when its landing was approved and is {now}, so nothing merged: read what changed, then "
-        "Retry to land it."
-    )
 
 
 def merged_into_another(branch: str, number: int, base: str, said: Exception) -> str:

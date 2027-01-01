@@ -48,6 +48,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     SecretsInPush,
     SessionState,
     TaskInfo,
+    pushed_since,
 )
 from naas_abi_core.services.work.runs.ports import (
     Forges,
@@ -265,7 +266,9 @@ class PullRequestService:
         except Exception:
             log.exception("could not open the pull request of #%s", task_id)
 
-    async def open_for_landing(self, task: TaskInfo) -> PullRequestRecord | None:
+    async def open_for_landing(
+        self, task: TaskInfo, approved: str | LandingFailed | None
+    ) -> PullRequestRecord | None:
         """Done's first step on a project with pull requests: pushes the task's branch again when it moved since the
         last push, and opens the pull request, or updates it, as entering the column does. The task's checkout must
         hold nothing uncommitted. Raises GitRefused when git or the remote refused the push and SecretsInPush when a
@@ -274,10 +277,13 @@ class PullRequestService:
         finishes without a merge. Raises HeadNotReviewed, before NothingToLand, when the record has a pull request or
         a head that was reviewed (the one its pull request was opened or updated at in the column that opens it, kept
         when opening it failed there) and the branch's head is not that head, or there is no such head: nothing is
-        published, and the record keeps it. Anything else is on the record (`failed`, with the reason); a record with
+        published, and the record keeps it. With no review started, raises LandingFailed, before NothingToLand too, when
+        the branch's head is not `approved` (the head its landing was approved at), or is that failure (it was not
+        read): nothing is published, and the record keeps no head, so a person's Retry can take the new one. Anything
+        else is on the record (`failed`, with the reason); a record with
         no number has no pull request to merge."""
         async with self._lock(task.id):
-            return await self._open(task, landing=True)
+            return await self._open(task, landing=True, approved=approved)
 
     async def rebase(self, task_ids: Iterable[int], new: str) -> None:
         """The tasks' work lands on `new` now (a change of the task's branch): an open pull request of theirs moves onto
@@ -515,7 +521,11 @@ class PullRequestService:
         return status
 
     async def _open(
-        self, task: TaskInfo, landing: bool = False, review: bool = False
+        self,
+        task: TaskInfo,
+        landing: bool = False,
+        review: bool = False,
+        approved: str | LandingFailed | None = None,
     ) -> PullRequestRecord | None:
         """`review`: the task enters the column that opens its pull request. A new review starts: the record says so
         (`review_entered`) and forgets the head reviewed before, before anything is pushed; the first head this stay in
@@ -582,7 +592,7 @@ class PullRequestService:
         self._changed()  # the board shows it is being opened
         try:
             return await self._push_and_open(
-                task, project, record, build, forge, landing, review
+                task, project, record, build, forge, landing, review, approved
             )
         finally:
             self._opening.discard(task.id)
@@ -597,6 +607,7 @@ class PullRequestService:
         forge: ForgeInfo,
         landing: bool = False,
         review: bool = False,
+        approved: str | LandingFailed | None = None,
     ) -> PullRequestRecord:
         new_branch = lands_on_new_branch(task, build.base)
         base = _base_of(task, build)
@@ -678,6 +689,14 @@ class PullRequestService:
             raise HeadNotReviewed(
                 record.number if followed else None, record.reviewed, pushed.commit
             )
+        if landing and not followed and not in_review(record):
+            # No review says what was read: the move into the column that lands does.
+            if isinstance(approved, LandingFailed):
+                raise LandingFailed(str(approved))
+            if approved is not None and (pushed.branch_commit or "") != approved:
+                raise LandingFailed(
+                    pushed_since(branch, approved, pushed.branch_commit)
+                )
         if pushed.nothing is not None:
             # The branch has no commits ahead of its target, so a pull request would hold nothing.
             if landing:
@@ -711,8 +730,9 @@ class PullRequestService:
             return await self._failed(task, record, _reopen_refused(task, moved))
         assert pushed.head is not None and pushed.base is not None
         if landing and not followed and not in_review(record):
-            # Done opens the pull request itself (the task started no review): it merges the head it reads now, so a
-            # Retry or a resume after this landing compares with that head, and a push after it merges nothing.
+            # Done opens the pull request itself (the task started no review): it merges the head it reads now, which is
+            # the one approved. A Retry or a resume after this landing compares with that head, and a push after it
+            # merges nothing.
             record = dataclasses.replace(
                 record or PullRequestRecord(task.id, task.project_id),
                 reviewed=pushed.commit,

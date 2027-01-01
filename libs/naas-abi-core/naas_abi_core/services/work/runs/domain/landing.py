@@ -891,7 +891,9 @@ class LandingService:
             task, project, build
         ):
             wait = _Wait(self, landing)
-            outcome = await self._pull_landing.land(task, project, build, wait)
+            outcome = await self._pull_landing.land(
+                task, project, build, wait, approved
+            )
             landing = wait.landing
             if outcome is not None:
                 await self._by_pull(landing, build, outcome)
