@@ -2018,7 +2018,10 @@ moved again at each publish; no mirror, no submodule (`apps/api/app/services/git
 Dev output is `.next-dev`, separate from the production `.next` build directory.
 
 **Next.js 16 and lint (#2212).** `next dev` and `next build` run on Turbopack; there is no webpack
-configuration. `src/proxy.ts` (Next 15's `middleware.ts`) runs on Node.js. `pnpm lint` is ESLint 9 with
+configuration. `src/proxy.ts` (Next 15's `middleware.ts`) runs on Node.js. Its matcher leaves out
+`/app-html/`: when the proxy runs for a request, Next keeps only the first 10 MB of its body and drops
+the rest with no error to the caller, and the API checks the credential of `/app-html/` itself
+(`proxy.test.ts`). `pnpm lint` is ESLint 9 with
 `apps/web/eslint.config.mjs`, and CI runs it (`nexus-web-tests`): an error fails the pull request, a
 warning does not. The React Compiler rules that came with eslint-config-next 16 are off, listed in
 `NOT_ADOPTED` there: adopt one by deleting its line and fixing what it reports.
