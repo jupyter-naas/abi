@@ -1152,7 +1152,8 @@ class WorkService(CoordinatorOperations, ServiceBase):
 
     def owner_access(self) -> IAMOwnerAccess | None:
         """Whether a schedule's owner works on a project: `work:CreateTask` there, and the `work` feature in its
-        workspace, asked of IAM's authorizer for the owner. None without IAM, or with an IAM that has no authorizer here (a client's): owners always do."""
+        workspace, asked of IAM's authorizer for the owner. None without IAM, or with an IAM that has no authorizer here
+        (a client's): owners always do."""
         iam = self._iam()
         authorizer = getattr(iam, "authorizer", None)
         if iam is None or authorizer is None:
@@ -3174,7 +3175,8 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 if owner is not None and not await owners.works_on(owner, moved_to):
                     raise WorkInvalid(
                         f"{owner} does not work on project {moved_to}: a schedule's runs make tasks that are its "
-                        "owner's, so hand it over first to someone who creates tasks there (work:CreateTask)."
+                        "owner's, so hand it over first to someone who uses Work and creates tasks there "
+                        "(nexus:UseFeature, work:CreateTask)."
                     )
             return await work.schedules.edit(
                 schedule_id, edits, version=version, project_id=project
@@ -3243,7 +3245,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
         if owners is not None and not owners.works_on_now(owner_id, project):
             raise WorkInvalid(
                 f"{owner_id} does not work on project {project}: a schedule's runs make tasks that are its owner's, "
-                "so its owner needs to create tasks there (work:CreateTask)."
+                "so its owner needs to use Work and to create tasks there (nexus:UseFeature, work:CreateTask)."
             )
         handed = self._schedule_in(
             workspace,

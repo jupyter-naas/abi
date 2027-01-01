@@ -20,7 +20,6 @@ from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import IAMStor
 from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
 from naas_abi_core.services.iam.IAMService import IAMService
 from naas_abi_core.services.iam.tests.iam_harness import (
-    NEXUS,
     IAMHarness,
     statement,
 )
@@ -30,6 +29,10 @@ from naas_abi_core.services.work.host.schedules_tick_test import served
 from naas_abi_core.services.work.iam_catalog import CATALOG
 from naas_abi_core.services.work.schedules.domain.schedules import OWNER_LOST
 from naas_abi_core.services.work.tests.caps import cap_statements
+from naas_abi_core.services.work.tests.landing_world import (
+    FEATURES,
+    uses_the_features,
+)
 from naas_abi_core.services.work.WorkPorts import (
     NewProject,
     NewSchedule,
@@ -66,7 +69,7 @@ def wait_for(condition, seconds: float = 20.0) -> None:
 def h() -> IAMHarness:
     iam = IAMService(IAMStoreMemory())
     iam.bootstrap()
-    iam._register_catalog(NEXUS)
+    iam._register_catalog(FEATURES)
     iam._register_catalog(CATALOG)
     return IAMHarness(iam)
 
@@ -99,9 +102,11 @@ def people(h):
     for role in ("viewer", "member", "admin"):
         found[role] = h.user(role)
         h.attach(f"builtin.{role}", found[role].id, workspace)
+        uses_the_features(h, found[role].id, workspace)
     other = h.register("ws-2")
     found["stranger"] = h.user("stranger")
     h.attach("builtin.admin", found["stranger"].id, other)
+    uses_the_features(h, found["stranger"].id, other)
     return found
 
 
