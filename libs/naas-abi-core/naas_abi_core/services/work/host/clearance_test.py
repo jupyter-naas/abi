@@ -470,15 +470,16 @@ class Allows:
     """IAM's authorizer: it allows these actions, and records who asked."""
 
     def __init__(self, *actions: str) -> None:
-        self.actions, self.asked = actions, []
+        self.actions = actions
+        self.asked: list[tuple[Any, ...]] = []
 
     def check(self, context: Any, action: str, resource: str) -> Any:
         self.asked.append((context.principal.id, context.on_behalf_of, action))
         return SimpleNamespace(allowed=action in self.actions)
 
 
-def clearance(*actions: str) -> tuple[IAMClearance, Allows]:
-    iam = Allows(*actions)
+def clearance(*actions: str) -> tuple[IAMClearance, Any]:
+    iam: Any = Allows(*actions)
     return IAMClearance(lambda _id: ("task", "switch"), iam, None), iam
 
 

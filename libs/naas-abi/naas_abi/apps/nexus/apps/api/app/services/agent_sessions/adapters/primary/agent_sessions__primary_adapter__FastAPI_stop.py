@@ -75,15 +75,18 @@ class AgentsStopRequest(BaseModel):
 
 
 async def _names(people: set[str]) -> dict[str, str]:
-    """The names of these people, as IAM has them. One that is not read is left out:
-    the page shows the id."""
+    """The names of these people, as IAM has them: by their principal id, or by the
+    Nexus id of a user of the old login. One that is not read is left out: the page
+    shows the id."""
 
     def read() -> dict[str, str]:
         found: dict[str, str] = {}
+        iam = runtime.iam()
         with as_service_account("engine"):
             for person in people:
                 try:
-                    name = runtime.iam().get_principal(person).display_name
+                    record = iam.resolve_user(person) or iam.get_principal(person)
+                    name = record.display_name
                 except Exception:  # noqa: BLE001 - a name is only a help
                     continue
                 if name:

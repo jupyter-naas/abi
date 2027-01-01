@@ -6,9 +6,10 @@ real router, a real IAM and the core service with the fake agent.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import pytest
@@ -79,7 +80,7 @@ def test_a_platform_admin_stops_all_agents_and_lets_them_start_again(world):
     assert stopped.status_code == 200, stopped.text
     body = stopped.json()
     assert (body["stopped"], body["reason"], body["ended"]) == (True, "A leaked key", 2)
-    assert body["by"] == world.nexus.principal("root") or body["by"]
+    assert body["by"] == world.nexus.principal("root")
     assert (world.state(one), world.state(two)) == ("stopped", "stopped")
     assert world.call("root", "GET", STOP).json() == body
     for refused in (
@@ -95,6 +96,20 @@ def test_a_platform_admin_stops_all_agents_and_lets_them_start_again(world):
     assert world.state(one) == "stopped"  # nothing by itself
     prompt = world.call("alice", "POST", f"{PREFIX}/{one}/prompt", {"content": "text"}, "ws-1")
     assert prompt.status_code == 202, prompt.text
+
+
+def test_a_person_has_a_name_by_each_of_their_ids(world, monkeypatch):
+    """A call of the old Nexus login names its person by the Nexus id."""
+    record = world.nexus.iam.resolve_user("root")
+    assert record.id == world.nexus.principal("root") != "root"
+    named = replace(record, display_name="Root")
+    monkeypatch.setattr(
+        world.nexus.iam, "resolve_user", lambda user: named if user in ("root", record.id) else None
+    )
+
+    names = asyncio.run(routes._names({"root", record.id, "gone"}))
+
+    assert names == {"root": "Root", record.id: "Root"}
 
 
 @pytest.mark.parametrize("who", ["olga", "ada", "alice"])

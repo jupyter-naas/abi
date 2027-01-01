@@ -118,7 +118,7 @@ class SessionStoreDocumentAdapter(SessionStore):
             document = self._store().get(SWITCHES, AGENTS_STOP)
         except DocumentNotFound:
             return AgentsStop()
-        data = document.data
+        data: dict[str, Any] = document.data
         at = data.get("at")
         return AgentsStop(
             # Only a stored ``false`` allows agents: what is not one stops them.
