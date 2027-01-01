@@ -69,6 +69,12 @@ function project(id: number, name: string, allowed: string[]): Project {
   };
 }
 
+/** A time of the day `days` from now, in UTC. */
+const inDays = (days: number, hour: number) => {
+  const date = new Date(Date.now() + days * 86_400_000);
+  date.setUTCHours(hour, 0, 0, 0);
+  return date.toISOString();
+};
 const AT = '2026-12-08T09:00:00Z';
 const DUE = ['2026-12-08T09:00:00Z', '2026-12-09T09:00:00Z', '2026-12-10T09:00:00Z', '2026-12-11T09:00:00Z', '2026-12-14T09:00:00Z'];
 
@@ -143,6 +149,24 @@ const row = (id: number) => document.querySelector(`[data-schedule-id="${id}"]`)
 /** A button of the open dialog, by its words. */
 const dialogButton = (words: string) =>
   Array.from(document.querySelectorAll('[role="dialog"] button')).find((b) => b.textContent?.trim() === words) ?? null;
+/** Open the menu of a schedule's row. */
+async function openMenu(id: number) {
+  const button = $('work-schedule-menu', row(id))!;
+  // The key goes to the button that has the focus. With none, jsdom's first focus is a `blur` of the
+  // window, which closes the menu.
+  await act(async () => button.focus());
+  await act(async () => {
+    button.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+  });
+}
+/** Use an item of a schedule's menu. */
+async function choose(id: number, testId: string) {
+  await openMenu(id);
+  await mounted!.click($(testId));
+}
+const toggle = (id: number) => $('work-schedule-on', row(id)) as HTMLButtonElement | null;
+/** Open a line of the form: the agent, the branch, or the files and links. */
+const openLine = (name: string) => mounted!.click($(`work-schedule-line-${name}`)?.querySelector('[aria-expanded]') ?? null);
 /** The error under an input (its `Field`). */
 const fieldError = (testId: string) => $(testId)?.closest('div')?.querySelector('[role="alert"]')?.textContent ?? null;
 
@@ -153,14 +177,8 @@ async function wait(check: () => void) {
   });
 }
 
-const CONTROLS = [
-  'work-schedule-edit',
-  'work-schedule-pause',
-  'work-schedule-resume',
-  'work-schedule-run',
-  'work-schedule-hand-over-open',
-  'work-schedule-delete',
-];
+/** The items of the menu that change a schedule. */
+const CONTROLS = ['work-schedule-edit', 'work-schedule-run', 'work-schedule-hand-over-open', 'work-schedule-delete'];
 
 describe('the list', () => {
   it('shows each schedule: title, project, times, next run, last run with its task, paused reason, owner', async () => {
@@ -184,20 +202,24 @@ describe('the list', () => {
     const first = row(1);
     expect(first.textContent).toContain('Nightly checks');
     expect(first.textContent).toContain('Site');
-    expect(first.textContent).toContain('0 3 * * *');
-    expect(first.textContent).toContain('Europe/Paris');
+    expect($('work-schedule-times', first)?.textContent).toBe('Every day at 03:00Paris time');
+    expect(first.querySelector('[title="Europe/Paris"]')).not.toBeNull();
     expect($('work-schedule-next', first)?.textContent).toContain('03:00');
-    expect($('work-schedule-last', first)?.textContent).toContain('Created');
+    expect($('work-schedule-last', first)?.querySelector('[data-state-sign]')?.getAttribute('data-state-sign')).toBe('done');
     const task = $('work-schedule-task', first) as HTMLAnchorElement;
     expect(task.getAttribute('href')).toBe('/workspace/ws/work/tasks/7');
-    expect(task.textContent).toBe('#7 · Review');
+    expect(task.textContent).toBe('Made #7 · Review');
     expect(first.textContent).toContain('Ada');
     // The tasks it shows are read by id, not the whole board.
     expect(api.board).toHaveBeenCalledWith('ws', { taskIds: [7] });
 
     const second = row(2);
     expect($('work-schedule-next', second)?.textContent).toContain('Paused');
-    expect($('work-schedule-next', second)?.textContent).toContain('no longer works on this project');
+    const stopped = $('work-schedule-paused', second)!;
+    expect(stopped.textContent).toContain('no longer works on this project');
+    // It waits for someone who may hand it over: not for this reader.
+    expect(stopped.querySelector('[data-state-sign]')?.getAttribute('data-state-sign')).toBe('wait');
+    expect(stopped.querySelector('button')).toBeNull();
     expect(second.textContent).toContain('You');
     expect($('work-schedule-last', second)?.textContent).toContain('Not yet');
   });
@@ -213,11 +235,15 @@ describe('the list', () => {
     await render(api);
 
     expect($$('work-schedule-row')).toHaveLength(2);
-    for (const control of CONTROLS) expect($(control)).toBeNull();
+    expect([toggle(1), toggle(2), $('work-schedule-open')]).toEqual([null, null, null]);
     expect($('work-new-schedule')).toBeNull();
+    await mounted!.click(row(1));
+    expect($('work-schedule-form')).toBeNull();
     // The files of a schedule are a read: a Viewer downloads them, and changes nothing there.
-    expect($('work-schedule-files-open', row(1))).toBeNull();
-    await mounted!.click($('work-schedule-files-open', row(2)));
+    expect($('work-schedule-menu', row(1))).toBeNull();
+    await openMenu(2);
+    for (const control of CONTROLS) expect($(control)).toBeNull();
+    await mounted!.click($('work-schedule-files-open'));
     expect($('work-schedule-files')).not.toBeNull();
     expect($('work-schedule-file-remove')).toBeNull();
     expect($('work-schedule-file-input')).toBeNull();
@@ -226,7 +252,9 @@ describe('the list', () => {
   it('gives an admin every control', async () => {
     const { api } = fakeApi([fakeSchedule(1, { allowed: ADMIN_SCHEDULE })], ADMIN_PROJECT);
     await render(api);
-    for (const control of CONTROLS.filter((c) => c !== 'work-schedule-resume')) expect($(control, row(1))).not.toBeNull();
+    expect(toggle(1)?.getAttribute('aria-checked')).toBe('true');
+    await openMenu(1);
+    for (const control of [...CONTROLS, 'work-schedule-files-open']) expect($(control)).not.toBeNull();
     expect($('work-new-schedule')).not.toBeNull();
   });
 
@@ -235,6 +263,38 @@ describe('the list', () => {
     api.schedules.mockRejectedValueOnce(new WorkApiError('forbidden', 403, 'no'));
     await render(api);
     expect(document.body.textContent).toContain('You may not see the schedules of this workspace.');
+  });
+
+  it('keeps the last copy after a failed read, with "Try again"', async () => {
+    const { api } = fakeApi([fakeSchedule(1, { title: 'Nightly' })], VIEWER_PROJECT);
+    await render(api);
+    api.schedules.mockRejectedValueOnce(new WorkApiError('unavailable', 503, 'The board does not answer.'));
+    await act(async () => live.onSync!('reset'));
+    await wait(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('The board does not answer.'));
+    expect(row(1).textContent).toContain('Nightly');
+    await mounted!.click(document.querySelector('[data-action="retry"]'));
+    await wait(() => expect(document.querySelector('[role="alert"]')).toBeNull());
+  });
+
+  it('says an expression that has no words as it is', async () => {
+    const { api } = fakeApi([fakeSchedule(1, { cron: '0 0 1 * 1' })], VIEWER_PROJECT);
+    await render(api);
+    expect($('work-schedule-times', row(1))?.querySelector('[dir="ltr"]')?.textContent).toBe('0 0 1 * 1');
+  });
+
+  it('a schedule that the service paused: the reason on its row, "Hand over", and no switch nor run before that', async () => {
+    const { api } = fakeApi([fakeSchedule(1, { allowed: ADMIN_SCHEDULE, paused: true, paused_reason: 'owner lost', next_run: null })], ADMIN_PROJECT);
+    await render(api);
+    const stopped = $('work-schedule-paused', row(1))!;
+    expect(stopped.querySelector('[data-state-sign]')?.getAttribute('data-state-sign')).toBe('need');
+    await mounted!.click(toggle(1));
+    expect(api.resumeSchedule).not.toHaveBeenCalled();
+    expect(toggle(1)?.getAttribute('aria-disabled')).toBe('true');
+    expect(document.getElementById(toggle(1)!.getAttribute('aria-describedby')!)?.textContent).toContain('no longer works on this project');
+    await openMenu(1);
+    expect($('work-schedule-run')?.getAttribute('aria-disabled')).toBe('true');
+    await mounted!.click(stopped.querySelector('button'));
+    expect($('work-schedule-hand-over')).not.toBeNull();
   });
 });
 
@@ -301,21 +361,36 @@ describe('live updates', () => {
     await act(async () => {
       live.onChange!({ workspace: 'ws', project: 1, documents: [{ collection: 'schedules', id: '1:1', version: 2 }] });
     });
-    await wait(() => expect($('work-schedule-last', row(1))?.textContent).toContain('Skipped: the last task is still open'));
-    await wait(() => expect($('work-schedule-task', row(1))?.textContent).toBe('#7 · Review'));
+    await wait(() => expect($('work-schedule-last', row(1))?.textContent).toContain('Skipped, the last task is open'));
+    expect($('work-schedule-task', row(1))?.getAttribute('href')).toBe('/workspace/ws/work/tasks/7');
+    await wait(() => expect(api.board).toHaveBeenCalledWith('ws', { taskIds: [7] }));
+
+    state.schedules = [
+      fakeSchedule(1, { version: 3, latest_task: 7, last_run: { due: AT, at: AT, outcome: 'created #7', task_id: 7 } }),
+    ];
+    await act(async () => {
+      live.onChange!({ workspace: 'ws', project: 1, documents: [{ collection: 'schedules', id: '1:1', version: 3 }] });
+    });
+    await wait(() => expect($('work-schedule-task', row(1))?.textContent).toBe('Made #7 · Review'));
 
     api.board.mockImplementation(async () => ({ tasks: [fakeTask(7, { stage: 'done' })], allowed: {} }));
     await act(async () => {
       live.onChange!({ workspace: 'ws', project: 1, documents: [{ collection: 'task_cards', id: '7', version: 4 }] });
     });
-    await wait(() => expect($('work-schedule-task', row(1))?.textContent).toBe('#7 · Done'));
+    await wait(() => expect($('work-schedule-task', row(1))?.textContent).toBe('Made #7 · Done'));
+
+    api.board.mockImplementation(async () => ({ tasks: [fakeTask(7, { stage: 'done', archived_at: AT, version: 5 })], allowed: {} }));
+    await act(async () => {
+      live.onChange!({ workspace: 'ws', project: 1, documents: [{ collection: 'task_cards', id: '7', version: 5 }] });
+    });
+    await wait(() => expect($('work-schedule-task', row(1))?.textContent).toBe('Made #7 · archived'));
   });
 
   it('keeps a moved schedule (its dialog stays open) and shows its changes after the move', async () => {
     const stored = fakeSchedule(1, { title: 'Nightly', project_id: 1, allowed: ADMIN_SCHEDULE, version: 3 });
     const { api, state } = fakeApi([stored, fakeSchedule(2)], ADMIN_PROJECT);
     await render(api);
-    await mounted!.click($('work-schedule-files-open', row(1)));
+    await choose(1, 'work-schedule-files-open');
     await wait(() => expect($('work-schedule-files')).not.toBeNull());
 
     // The move: the new project's document, then the old one's delete, both heard before a read ends.
@@ -335,7 +410,7 @@ describe('live updates', () => {
     await act(async () => {
       live.onChange!({ workspace: 'ws', project: 2, documents: [{ collection: 'schedules', id: '2:1', version: 2 }] });
     });
-    await wait(() => expect($('work-schedule-last', row(1))?.textContent).toContain('Created'));
+    await wait(() => expect($('work-schedule-last', row(1))?.textContent).toContain('Made #8'));
 
     // The sweep's delete of a copy a stopped move left: the schedule stays.
     await act(async () => {
@@ -354,7 +429,7 @@ describe('live updates', () => {
     await act(async () => {
       live.onChange!({ workspace: 'ws', project: 1, documents: [{ collection: 'schedules', id: '1:1', version: 2 }] });
     });
-    await mounted!.click($('work-schedule-delete', row(1)));
+    await choose(1, 'work-schedule-delete');
     await mounted!.click(dialogButton('Delete'));
     await wait(() => expect(row(1)).toBeNull());
 
@@ -378,7 +453,7 @@ describe('live updates', () => {
     await act(async () => live.onSync!('reset'));
     expect(api.schedules).toHaveBeenCalledTimes(2);
 
-    await mounted!.click($('work-schedule-pause', row(1)));
+    await mounted!.click(toggle(1));
     await wait(() => expect($('work-schedule-next', row(1))?.textContent).toContain('Paused'));
     state.schedules = [...state.schedules, fakeSchedule(3, { title: 'Made meanwhile' })];
     await act(async () => {
@@ -401,23 +476,26 @@ describe('the form', () => {
     await mounted!.flush();
   }
 
-  it('previews the next 5 due times after a short delay, on the project chosen', async () => {
+  it('previews the next 3 runs after a short delay while the person types, on the project chosen', async () => {
     const { api } = fakeApi([], ADMIN_PROJECT);
+    api.previewSchedule.mockImplementation(async () => ({ due: [7, 8, 9].map((days) => inDays(days, 9)) }));
     await openNew(api);
     await mounted!.select($('work-schedule-project'), '2');
+    await mounted!.click($('work-schedule-choice-cron'));
+    await wait(() => expect(api.previewSchedule).toHaveBeenCalled());
+    api.previewSchedule.mockClear();
     await mounted!.type($('work-schedule-cron'), '0 9 * *');
     await mounted!.type($('work-schedule-cron'), '0 9 * * 1');
     await mounted!.type($('work-schedule-timezone'), 'Europe/Paris');
     // Nothing is read while the person types.
     expect(api.previewSchedule).not.toHaveBeenCalled();
-    await wait(() => expect($$('work-schedule-due')).toHaveLength(5));
-    expect(api.previewSchedule).toHaveBeenCalledTimes(1);
+    await wait(() => expect(api.previewSchedule).toHaveBeenCalledTimes(1));
     expect(api.previewSchedule).toHaveBeenCalledWith(
       'ws',
-      { cron: '0 9 * * 1', timezone: 'Europe/Paris', count: 5, projectId: 2 },
+      { cron: '0 9 * * 1', timezone: 'Europe/Paris', count: 3, projectId: 2 },
       expect.anything(),
     );
-    expect($('work-schedule-preview')?.textContent).toContain('10:00');
+    await wait(() => expect($('work-schedule-preview')?.textContent).toMatch(/^Next runs: .*1[01]:00 · .*1[01]:00 · .*1[01]:00$/));
   }, PREVIEW_DELAY_MS * 10);
 
   it("clears the start column when the project changes on the project's workflow", async () => {
@@ -437,8 +515,9 @@ describe('the form', () => {
     const { api } = fakeApi([stored], ADMIN_PROJECT);
     api.updateSchedule.mockImplementation(async () => ({ ...stored, project_id: 2, version: 4 }));
     await render(api);
-    await mounted!.click($('work-schedule-edit', row(1)));
+    await choose(1, 'work-schedule-edit');
     await mounted!.flush();
+    await openLine('agent');
     const workflow = () => ($('work-schedule-workflow') as HTMLSelectElement).value;
     const stage = () => ($('work-schedule-stage') as HTMLSelectElement).value;
     expect([workflow(), stage()]).toEqual(['1', 'review']);
@@ -464,7 +543,7 @@ describe('the form', () => {
     const { api } = fakeApi([stored], ADMIN_PROJECT);
     api.updateSchedule.mockImplementation(async () => ({ ...stored, project_id: 2, stage: null, version: 4 }));
     await render(api);
-    await mounted!.click($('work-schedule-edit', row(1)));
+    await choose(1, 'work-schedule-edit');
     await mounted!.flush();
     await mounted!.select($('work-schedule-project'), '2');
     await mounted!.click($('work-schedule-save'));
@@ -476,13 +555,15 @@ describe('the form', () => {
     const { api } = fakeApi([], ADMIN_PROJECT);
     api.previewSchedule.mockRejectedValue(new WorkApiError('invalid', 422, 'Hour 25 is out of range', { field: 'cron' }));
     await openNew(api);
+    await mounted!.click($('work-schedule-choice-cron'));
     await mounted!.type($('work-schedule-cron'), '0 25 * * *');
     await wait(() => expect(fieldError('work-schedule-cron')).toBe('Hour 25 is out of range'));
     expect($('work-schedule-preview')).toBeNull();
 
     api.previewSchedule.mockRejectedValue(new WorkApiError('forbidden', 403, 'no'));
+    api.previewSchedule.mockClear();
     await mounted!.type($('work-schedule-cron'), '0 5 * * *');
-    await wait(() => expect(api.previewSchedule).toHaveBeenCalledTimes(2));
+    await wait(() => expect(api.previewSchedule).toHaveBeenCalledTimes(1));
     await mounted!.flush();
     expect($('work-schedule-preview')).toBeNull();
     expect(fieldError('work-schedule-cron')).toBeNull();
@@ -503,9 +584,11 @@ describe('the form', () => {
 
     await mounted!.select($('work-schedule-project'), '1');
     await mounted!.type($('work-schedule-title'), 'Nightly checks');
-    await mounted!.type($('work-schedule-cron'), '0 3 * * *');
+    await mounted!.click($('work-schedule-choice-day'));
+    await mounted!.type($('work-schedule-time'), '03:00');
     await mounted!.type($('work-schedule-timezone'), 'UTC');
     await mounted!.select($('work-schedule-stage'), 'scoping');
+    await openLine('agent');
     await wait(() => expect(($('work-schedule-provider') as HTMLSelectElement).options.length).toBe(2));
     await mounted!.select($('work-schedule-provider'), 'claude-code');
     await mounted!.select($('work-schedule-effort'), 'high');
@@ -552,7 +635,7 @@ describe('the form', () => {
       })
       .mockImplementationOnce(async () => ({ ...stored, title: 'Nightly run', version: 5 }));
     await render(api);
-    await mounted!.click($('work-schedule-edit', row(1)));
+    await choose(1, 'work-schedule-edit');
     await mounted!.flush();
     await mounted!.type($('work-schedule-title'), 'Nightly run');
     await mounted!.click($('work-schedule-save'));
@@ -567,13 +650,247 @@ describe('the form', () => {
   });
 });
 
+describe('the times in the form', () => {
+  /** Open a stored schedule, and say what a save sends. */
+  async function openStored(extra: Partial<Schedule>) {
+    const stored = fakeSchedule(1, { title: 'Nightly', allowed: ADMIN_SCHEDULE, version: 3, ...extra });
+    const { api } = fakeApi([stored], ADMIN_PROJECT);
+    api.updateSchedule.mockImplementation(async () => ({ ...stored, version: 4 }));
+    await render(api);
+    await choose(1, 'work-schedule-edit');
+    await mounted!.flush();
+    return {
+      api,
+      saved: async () => {
+        await mounted!.click($('work-schedule-save'));
+        await wait(() => expect(api.updateSchedule).toHaveBeenCalled());
+        return (api.updateSchedule.mock.calls[0] as unknown[])[1];
+      },
+    };
+  }
+  const pressed = () =>
+    $$('work-schedule-choices')[0].querySelector('[aria-pressed="true"]')?.getAttribute('data-testid')?.replace('work-schedule-choice-', '');
+  const cannotSave = () => ($('work-schedule-save') as HTMLButtonElement).disabled;
+
+  it.each(['00 07 * * mon-fri', '@daily', '0 0 1 * 1', '0 9-18 * * *'])('never sends %s when only the title changes', async (cron) => {
+    const { saved } = await openStored({ cron });
+    await mounted!.type($('work-schedule-title'), 'Renamed');
+    expect(await saved()).toEqual({ title: 'Renamed', version: 3 });
+  });
+
+  it.each([
+    ['00 07 * * mon-fri', 'week', 'weekday'],
+    ['@daily', 'month', 'day'],
+    ['0 0 1 * 1', 'day', 'cron'],
+  ])('%s: to %s and back to %s is no change', async (cron, other, own) => {
+    await openStored({ cron });
+    expect(pressed()).toBe(own);
+    await mounted!.click($(`work-schedule-choice-${other}`));
+    expect(cannotSave()).toBe(false);
+    await mounted!.click($(`work-schedule-choice-${own}`));
+    expect(cannotSave()).toBe(true);
+  });
+
+  it('a choice that means the same as the stored text keeps that text', async () => {
+    await openStored({ cron: '00 07 * * mon,thu' });
+    await mounted!.type($('work-schedule-time'), '08:00');
+    expect(cannotSave()).toBe(false);
+    await mounted!.type($('work-schedule-time'), '07:00');
+    expect(cannotSave()).toBe(true);
+  });
+
+  it('Week takes one day or more, and says so with none', async () => {
+    const { api, saved } = await openStored({ cron: '0 6 * * 1' });
+    await mounted!.click($('work-schedule-day-1'));
+    await mounted!.click($('work-schedule-save'));
+    expect(api.updateSchedule).not.toHaveBeenCalled();
+    expect($('work-schedule-form')?.querySelector('[role="alert"]')?.textContent).toBe('Choose one day or more.');
+    await wait(() => expect(document.activeElement).toBe($('work-schedule-day-1')));
+    await mounted!.click($('work-schedule-day-4'));
+    await mounted!.click($('work-schedule-day-0'));
+    expect(await saved()).toEqual({ cron: '0 6 * * 0,4', version: 3 });
+  });
+
+  it('Month says that a short month has no run, from day 29', async () => {
+    const { saved } = await openStored({ cron: '0 6 1 * *' });
+    const form = () => $('work-schedule-form')!.textContent;
+    await mounted!.type($('work-schedule-date'), '28');
+    expect(form()).not.toContain('A month without this day has no run.');
+    await mounted!.type($('work-schedule-date'), '29');
+    expect(form()).toContain('A month without this day has no run.');
+    expect(await saved()).toEqual({ cron: '0 6 29 * *', version: 3 });
+  });
+
+  it('Cron shows the text of the choice before it', async () => {
+    await openStored({ cron: '0 6 * * 1' });
+    await mounted!.click($('work-schedule-choice-day'));
+    await mounted!.click($('work-schedule-choice-cron'));
+    expect(($('work-schedule-cron') as HTMLInputElement).value).toBe('0 6 * * *');
+  });
+
+  it('reads the next runs at once after a choice', async () => {
+    const { api } = await openStored({ cron: '0 6 * * 1' });
+    await wait(() => expect(api.previewSchedule).toHaveBeenCalled());
+    api.previewSchedule.mockClear();
+    const before = Date.now();
+    await mounted!.click($('work-schedule-choice-day'));
+    await wait(() => expect(api.previewSchedule).toHaveBeenCalled());
+    expect(Date.now() - before).toBeLessThan(PREVIEW_DELAY_MS);
+  });
+
+  it("after a 409, shows the stored times, and sends the person's own only", async () => {
+    const { api } = await openStored({ cron: '0 6 * * 1' });
+    api.updateSchedule.mockImplementationOnce(async () => {
+      throw new WorkApiError('conflict', 409, 'changed', { code: 'CONFLICT', version: 4 });
+    });
+    api.schedule.mockImplementation(async () =>
+      fakeSchedule(1, { title: 'Nightly', allowed: ADMIN_SCHEDULE, cron: '30 05 * * mon-fri', version: 4 }),
+    );
+    await mounted!.type($('work-schedule-title'), 'Renamed');
+    await mounted!.click($('work-schedule-save'));
+    await wait(() => expect(pressed()).toBe('weekday'));
+    expect(($('work-schedule-time') as HTMLInputElement).value).toBe('05:30');
+    await mounted!.click($('work-schedule-save'));
+    await wait(() => expect(api.updateSchedule).toHaveBeenCalledTimes(2));
+    expect(api.updateSchedule).toHaveBeenLastCalledWith(1, { title: 'Renamed', version: 4 });
+  });
+});
+
+describe('the lines and the sheet of the form', () => {
+  const line = (name: string) => $(`work-schedule-line-${name}`)?.querySelector('[aria-expanded]') ?? null;
+
+  async function openOne(extra: Partial<Schedule> = {}) {
+    const fake = fakeApi([fakeSchedule(1, { title: 'Nightly', allowed: ADMIN_SCHEDULE, version: 3, ...extra }), fakeSchedule(2, { allowed: ADMIN_SCHEDULE })], ADMIN_PROJECT);
+    await render(fake.api);
+    await mounted!.click($('work-schedule-open', row(1)));
+    await mounted!.flush();
+    return fake;
+  }
+
+  it('says the value of each closed line', async () => {
+    await openOne();
+    expect(line('agent')?.textContent).toBe('Agent: The workflow’s agent. The project’s workflow.');
+    expect(line('branch')?.textContent).toBe('Branch: The work lands on the project’s default branch.');
+    expect(line('files')?.textContent).toBe('Files and links: None');
+  });
+
+  it('says where the work of each task goes', async () => {
+    await openOne({ target: 'release', links: ['https://a.example', 'https://b.example'], files: [fakeFile(5, 1)], choice: { provider: 'claude-code', model: 'opus', effort: 'high' }, workflow_id: 1 });
+    await wait(() => expect(line('agent')?.textContent).toMatch(/^Agent: .+, opus, high\. The .+ workflow\.$/));
+    expect(line('files')?.textContent).toBe('Files and links: 1 file, 2 links');
+    expect(line('branch')?.textContent).toBe('Branch: The work lands on release.');
+    await openLine('branch');
+    await mounted!.click($('work-schedule-new-branch'));
+    expect($('work-schedule-target')).toBeNull();
+    expect(line('branch')?.textContent).toBe('Branch: The work lands on a new branch for each task, from the project’s default branch.');
+    await mounted!.type($('work-schedule-new-from'), 'main');
+    expect(line('branch')?.textContent).toBe('Branch: The work lands on a new branch for each task, from main.');
+    await mounted!.click($('work-schedule-lands'));
+    expect(line('branch')?.textContent).toBe('Branch: The work does not land.');
+  });
+
+  it('opens the line of a refused field, and goes to the field', async () => {
+    const { api } = await openOne({ target: 'release' });
+    api.updateSchedule.mockRejectedValueOnce(new WorkApiError('invalid', 422, 'No branch release', { field: 'target' }));
+    await mounted!.type($('work-schedule-title'), 'Renamed');
+    expect($('work-schedule-target')).toBeNull();
+    await mounted!.click($('work-schedule-save'));
+    await wait(() => expect(fieldError('work-schedule-target')).toBe('No branch release'));
+    expect(document.activeElement).toBe($('work-schedule-target'));
+  });
+
+  it('leaves at once without changes, and the focus goes back to the row', async () => {
+    await openOne();
+    expect(document.activeElement).toBe($('work-schedule-form'));
+    expect(row(1).hasAttribute('data-open')).toBe(true);
+    await act(async () => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    await wait(() => expect($('work-schedule-form')).toBeNull());
+    await wait(() => expect(document.activeElement).toBe($('work-schedule-open', row(1))));
+  });
+
+  it('asks before changes are lost: the close button, Escape, another row, "New schedule"; Cancel does not', async () => {
+    await openOne();
+    await mounted!.type($('work-schedule-title'), 'Renamed');
+    const unload = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    expect(unload()).toBe(true);
+    const ways = [
+      () => mounted!.click($('work-schedule-close')),
+      () =>
+        act(async () => {
+          $('work-schedule-title')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        }),
+      () => mounted!.click($('work-schedule-open', row(2))),
+      () => mounted!.click($('work-new-schedule')),
+    ];
+    for (const leave of ways) {
+      await leave();
+      await wait(() => expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Discard your changes?'));
+      await mounted!.click(dialogButton('Cancel'));
+      await wait(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+      expect(($('work-schedule-title') as HTMLInputElement).value).toBe('Renamed');
+    }
+    await mounted!.click($('work-schedule-open', row(2)));
+    await mounted!.click(dialogButton('Discard the changes'));
+    await wait(() => expect(($('work-schedule-title') as HTMLInputElement).value).toBe('Schedule 2'));
+
+    await mounted!.type($('work-schedule-title'), 'Again');
+    await mounted!.click($('work-schedule-cancel'));
+    await wait(() => expect($('work-schedule-form')).toBeNull());
+    expect(unload()).toBe(false);
+  });
+
+  it('saves with Ctrl+Enter from a field', async () => {
+    const { api } = await openOne();
+    api.updateSchedule.mockImplementation(async () => fakeSchedule(1, { allowed: ADMIN_SCHEDULE, version: 4 }));
+    await mounted!.type($('work-schedule-title'), 'Renamed');
+    await act(async () => {
+      $('work-schedule-title')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    await wait(() => expect(api.updateSchedule).toHaveBeenCalledWith(1, { title: 'Renamed', version: 3 }));
+  });
+
+  it('takes a change of the row beside it, and keeps what the person wrote', async () => {
+    const { api } = await openOne();
+    api.updateSchedule.mockImplementation(async () => fakeSchedule(1, { allowed: ADMIN_SCHEDULE, version: 10 }));
+    await mounted!.type($('work-schedule-title'), 'Renamed');
+    await mounted!.click(toggle(1));
+    await wait(() => expect(toggle(1)?.getAttribute('aria-checked')).toBe('false'));
+    await mounted!.click($('work-schedule-save'));
+    await wait(() => expect(api.updateSchedule).toHaveBeenCalledWith(1, { title: 'Renamed', version: 9 }));
+  });
+
+  it('sends the files of a new schedule after it is made; one that fails is named, and the schedule stays', async () => {
+    const { api } = fakeApi([], ADMIN_PROJECT);
+    const failed = vi.spyOn(toast, 'error');
+    api.addScheduleFile.mockResolvedValueOnce({}).mockRejectedValueOnce(new WorkApiError('unavailable', 503, 'No storage'));
+    await render(api);
+    await mounted!.click($('work-new-schedule'));
+    await mounted!.select($('work-schedule-project'), '1');
+    await mounted!.type($('work-schedule-title'), 'Nightly');
+    await openLine('files');
+    const input = $('work-schedule-new-files')!;
+    Object.defineProperty(input, 'files', { value: [new File(['a'], 'a.txt'), new File(['b'], 'b.txt')], configurable: true });
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(line('files')?.textContent).toBe('Files and links: 2 files');
+    await mounted!.click($('work-schedule-save'));
+    await wait(() => expect($('work-schedule-form')).toBeNull());
+    expect(api.addScheduleFile.mock.calls.map((call) => (call as unknown[]).slice(0, 2))).toEqual([[50, 'a.txt'], [50, 'b.txt']]);
+    expect(failed).toHaveBeenCalledWith('1 file was not added to Nightly', 'b.txt. No storage');
+    expect(row(50)).not.toBeNull();
+  });
+});
+
 describe('the actions', () => {
   it('links to the open task when run now is busy', async () => {
     const { api } = fakeApi([fakeSchedule(1, { allowed: ADMIN_SCHEDULE })], ADMIN_PROJECT);
     api.runSchedule.mockRejectedValueOnce(new WorkApiError('conflict', 409, 'busy', { code: 'BUSY', taskId: 12 }));
     await render(api);
-    await mounted!.click($('work-schedule-run', row(1)));
-    await wait(() => expect($('work-schedule-busy')?.textContent).toContain('still open'));
+    await choose(1, 'work-schedule-run');
+    await wait(() => expect($('work-schedule-busy')?.textContent).toContain('the last task is open'));
     expect($('work-schedule-busy')?.querySelector('a')?.getAttribute('href')).toBe('/workspace/ws/work/tasks/12');
   });
 
@@ -581,8 +898,8 @@ describe('the actions', () => {
     const { api } = fakeApi([fakeSchedule(1, { allowed: ADMIN_SCHEDULE })], ADMIN_PROJECT);
     api.runSchedule.mockRejectedValueOnce(new WorkApiError('conflict', 409, 'busy', { code: 'BUSY' }));
     await render(api);
-    await mounted!.click($('work-schedule-run', row(1)));
-    await wait(() => expect($('work-schedule-busy')?.textContent).toContain('still open'));
+    await choose(1, 'work-schedule-run');
+    await wait(() => expect($('work-schedule-busy')?.textContent).toContain('the last task is open'));
     expect($('work-schedule-busy')?.querySelector('a')).toBeNull();
   });
 
@@ -600,7 +917,7 @@ describe('the actions', () => {
       throw new WorkApiError('invalid', 422, 'no column review');
     });
     await render(api);
-    await mounted!.click($('work-schedule-run', row(1)));
+    await choose(1, 'work-schedule-run');
     await wait(() => expect($('work-schedule-last', row(1))?.textContent).toContain('Failed: no column review'));
     expect(failed).toHaveBeenCalledWith('Schedule 1: not done', 'no column review');
   });
@@ -609,25 +926,25 @@ describe('the actions', () => {
     const { api } = fakeApi([fakeSchedule(1, { allowed: ADMIN_SCHEDULE })], ADMIN_PROJECT);
     const failed = vi.spyOn(toast, 'error');
     await render(api);
-    await mounted!.click($('work-schedule-pause', row(1)));
-    await wait(() => expect($('work-schedule-resume', row(1))).not.toBeNull());
+    await mounted!.click(toggle(1));
+    await wait(() => expect(toggle(1)?.getAttribute('aria-checked')).toBe('false'));
     expect(api.pauseSchedule).toHaveBeenCalledWith(1);
 
     api.resumeSchedule.mockRejectedValueOnce(new WorkApiError('invalid', 422, 'Its owner does not work on project 1'));
-    await mounted!.click($('work-schedule-resume', row(1)));
+    await mounted!.click(toggle(1));
     await wait(() => expect(failed).toHaveBeenCalledWith('Schedule 1: not done', 'Its owner does not work on project 1'));
   });
 
   it('deletes after a confirmation, and keeps the dialog open with the reason of a refusal', async () => {
     const { api } = fakeApi([fakeSchedule(1, { allowed: ADMIN_SCHEDULE }), fakeSchedule(2, { allowed: ADMIN_SCHEDULE })], ADMIN_PROJECT);
     await render(api);
-    await mounted!.click($('work-schedule-delete', row(1)));
+    await choose(1, 'work-schedule-delete');
     expect(api.deleteSchedule).not.toHaveBeenCalled();
     await mounted!.click(dialogButton('Cancel'));
     expect(api.deleteSchedule).not.toHaveBeenCalled();
 
     api.deleteSchedule.mockRejectedValueOnce(new WorkApiError('forbidden', 403, 'no'));
-    await mounted!.click($('work-schedule-delete', row(1)));
+    await choose(1, 'work-schedule-delete');
     await mounted!.click(dialogButton('Delete'));
     await wait(() => expect(document.querySelector('[role="dialog"]')?.textContent).toContain('You may not change this schedule.'));
     expect(row(1)).not.toBeNull();

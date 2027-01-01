@@ -57,18 +57,23 @@ export function scheduleActionError(error: unknown): string {
   return errorMessage(error);
 }
 
-export function ScheduleFilesDialog({
+/**
+ * The files of a schedule: each downloads; who may change it adds and removes them, at once (the
+ * dialog, and the form of a schedule that exists).
+ */
+export function ScheduleFiles({
   shared,
   schedule,
   onChanged,
-  onClose,
+  onBusy,
   fetchFile = authFetch,
 }: {
   shared: WorkspaceWork;
   schedule: Schedule;
   /** The schedule read again after a file was added or removed. */
   onChanged: (schedule: Schedule) => void;
-  onClose: () => void;
+  /** A file is on its way, or none is any more. */
+  onBusy?: (busy: boolean) => void;
   fetchFile?: SignedFetch;
 }) {
   const t = useTranslations('work.schedules.dialogs');
@@ -95,6 +100,7 @@ export function ScheduleFilesDialog({
     const refused = scheduleFileRefusal(picked, held);
     setRefusal(refused);
     if (refused) return;
+    onBusy?.(true);
     try {
       for (const file of picked) {
         setUploading(file.name);
@@ -105,12 +111,14 @@ export function ScheduleFilesDialog({
     } finally {
       setUploading(null);
       await readAgain();
+      onBusy?.(false);
     }
   };
 
   const remove = async () => {
     if (!removing) return;
     setBusy(true);
+    onBusy?.(true);
     try {
       await shared.api.removeScheduleFile(schedule.id, removing.id);
     } catch (error) {
@@ -119,24 +127,12 @@ export function ScheduleFilesDialog({
       setBusy(false);
       setRemoving(null);
       await readAgain();
+      onBusy?.(false);
     }
   };
 
   return (
-    <Dialog
-      title={t('filesOf', { title: schedule.title })}
-      description={t('filesHint')}
-      icon={<Paperclip size={18} aria-hidden="true" />}
-      onClose={onClose}
-      dismissible={uploading === null && !busy}
-      size="md"
-      data-testid="work-schedule-files"
-      footer={
-        <Button variant="secondary" onClick={onClose} disabled={uploading !== null || busy}>
-          {tCommon('close')}
-        </Button>
-      }
-    >
+    <div>
       {files.length === 0 ? (
         <p className="work-schedule-none">{t('noFile')}</p>
       ) : (
@@ -145,7 +141,7 @@ export function ScheduleFilesDialog({
             <li key={file.id} className="work-schedule-file" data-testid="work-schedule-file">
               <button
                 type="button"
-                className="work-schedule-file-name"
+                className="work-schedule-file-name touch-target"
                 title={t('download', { name: file.name })}
                 onClick={() =>
                   void download(fetchFile, shared.api.scheduleFilePath(schedule.id, file.id), file.name).catch(
@@ -209,6 +205,33 @@ export function ScheduleFilesDialog({
         onConfirm={() => void remove()}
         onCancel={() => setRemoving(null)}
       />
+    </div>
+  );
+}
+
+export function ScheduleFilesDialog({
+  onClose,
+  ...files
+}: Omit<Parameters<typeof ScheduleFiles>[0], 'onBusy'> & { onClose: () => void }) {
+  const t = useTranslations('work.schedules.dialogs');
+  const tCommon = useTranslations('common');
+  const [busy, setBusy] = useState(false);
+  return (
+    <Dialog
+      title={t('filesOf', { title: files.schedule.title })}
+      description={t('filesHint')}
+      icon={<Paperclip size={18} aria-hidden="true" />}
+      onClose={onClose}
+      dismissible={!busy}
+      size="md"
+      data-testid="work-schedule-files"
+      footer={
+        <Button variant="secondary" onClick={onClose} disabled={busy}>
+          {tCommon('close')}
+        </Button>
+      }
+    >
+      <ScheduleFiles {...files} onBusy={setBusy} />
     </Dialog>
   );
 }

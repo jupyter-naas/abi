@@ -36,6 +36,8 @@ import { SideSheet } from '@/components/ui/side-sheet';
 import { Skeleton, SkeletonGroup } from '@/components/ui/skeleton';
 import { StateSign, type SignState } from '@/components/ui/state-sign';
 import { toast } from '@/components/ui/toast';
+import { RepositoryField, useRepositoryLabel } from '@/components/work/repository-field';
+import { useRead } from '@/components/work/use-read';
 import { useWorkEvents, useWorkspaceWork } from '@/components/work/workspace-work';
 import { errorMessage, isWorkError } from '@/lib/work/api';
 import { readsOf } from '@/lib/work/changes';
@@ -45,7 +47,6 @@ import {
   awaitsProtection,
   characters,
   chooseRepository,
-  forgeSilent,
   projectChanges,
   projectForm,
   readyLines,
@@ -61,37 +62,13 @@ import {
   type ReadyLine,
   type ReadyState,
 } from '@/lib/work/project-page';
-import { may, type Project, type RepositoryBranches, type RepositoryList, type RepositoryOption, type Workflow } from '@/lib/work/types';
+import { may, type Project, type RepositoryBranches, type RepositoryList, type Workflow } from '@/lib/work/types';
 import { workPath, workProjectsPath, workSchedulesPath } from '../../lib/work-route';
 import { projectWriteError } from '../projects';
 import '../../work.css';
 import './project.css';
 
-const LOADING = { state: 'loading' } as const;
 const NO_EDITS: ProjectEdits = {};
-
-/**
- * What `read` gave last for `key` (null: nothing to read), again at each `turn`. The last answer
- * stays while it is read again; a failure replaces it: an old answer must not say that all is well.
- */
-function useRead<T>(key: string | null, turn: number, read: (signal: AbortSignal) => Promise<T>): Read<T> {
-  const [held, setHeld] = useState<{ key: string | null; read: Read<T> }>({ key: null, read: LOADING });
-  const latest = useRef(read);
-  latest.current = read;
-  useEffect(() => {
-    if (key === null) return;
-    const controller = new AbortController();
-    const hold = (next: Read<T>) => {
-      if (!controller.signal.aborted) setHeld({ key, read: next });
-    };
-    latest.current(controller.signal).then(
-      (value) => hold({ state: 'read', value }),
-      (err: unknown) => hold({ state: isWorkError(err, 'not_found') ? 'gone' : 'failed' }),
-    );
-    return () => controller.abort();
-  }, [key, turn]);
-  return held.key === key ? held.read : LOADING;
-}
 
 export default function WorkProjectRoute() {
   const t = useTranslations('work.projects');
@@ -481,10 +458,6 @@ function GeneralSection({
 }
 
 /** `github:acme/app` without its forge, which the label names after it. */
-function pathOf(repository: string): string {
-  return repository.slice(repository.indexOf(':') + 1);
-}
-
 function RepositorySection({
   form,
   editor,
@@ -506,12 +479,10 @@ function RepositorySection({
   onAgain: () => void;
 }) {
   const t = useTranslations('work.projects');
-  const repositoryId = useId();
   const branchId = useId();
   const pullId = useId();
   const listed = repositoryOf(repositories, form.repository);
-  const labelOf = (option: RepositoryOption) =>
-    option.forge_label ? t('repositoryOnForge', { repository: pathOf(option.id), forge: option.forge_label }) : pathOf(option.id);
+  const labelOf = useRepositoryLabel();
   const defaultName = (branches?.state === 'read' ? branches.value.default_branch : null) ?? listed?.default_branch ?? null;
   const defaultLabel = defaultName ? t('defaultBranchNamed', { branch: defaultName }) : t('defaultBranch');
 
@@ -533,50 +504,18 @@ function RepositorySection({
     );
   }
 
-  const list = repositories.state === 'read' ? repositories.value : null;
-  const option = (item: RepositoryOption) => (
-    <option key={item.id} value={item.id} disabled={item.empty && !sameRepository(item.id, form.repository)}>
-      {item.empty ? t('emptyRepository', { repository: labelOf(item) }) : labelOf(item)}
-    </option>
-  );
-  const own = list?.items.filter((item) => item.in_workspace) ?? [];
-  const others = list?.items.filter((item) => !item.in_workspace) ?? [];
   const branchNames = branches?.state === 'read' ? branches.value.items.map((branch) => branch.name) : [];
   const byHand = branches !== null && (branches.state === 'failed' || branches.state === 'gone');
   return (
     <Section title={t('repository')} hint={t('repositoryHint')}>
-      <Field
-        label={t('repository')}
-        htmlFor={repositoryId}
+      <RepositoryField
+        value={form.repository}
+        repositories={repositories}
+        none={t('noRepositoryLands')}
         error={errorAt('repository')}
-        hint={
-          list && !list.available
-            ? t('ready.noForge')
-            : list && list.unanswered.length > 0
-              ? t('unanswered', { forges: list.unanswered.map((f) => f.label || t('defaultForge')).join(', ') })
-              : undefined
-        }
-      >
-        <Select
-          id={repositoryId}
-          value={listed?.id ?? form.repository}
-          onChange={(event) => onRepository(event.target.value)}
-          aria-invalid={errorAt('repository') ? true : undefined}
-          data-testid="work-project-repository"
-        >
-          <option value="">{t('noRepositoryLands')}</option>
-          {form.repository !== '' && !listed && (
-            <option value={form.repository}>
-              {list && !forgeSilent(list, form.repository) ? t('notListed', { repository: form.repository }) : form.repository}
-            </option>
-          )}
-          {own.length > 0 && <optgroup label={t('ofWorkspace')}>{own.map(option)}</optgroup>}
-          {others.length > 0 && <optgroup label={t('ofOthers')}>{others.map(option)}</optgroup>}
-        </Select>
-      </Field>
-      {(repositories.state === 'failed' || repositories.state === 'gone') && (
-        <LoadError onRetry={onAgain}>{t('repositoriesNotRead')}</LoadError>
-      )}
+        onChange={onRepository}
+        onAgain={onAgain}
+      />
       <Field
         label={t('branch')}
         htmlFor={branchId}

@@ -5,9 +5,11 @@ import {
   changesOf,
   createInput,
   defaultStartLabel,
+  draftCollides,
   draftFieldOf,
   draftOf,
   draftProblems,
+  dueWords,
   emptyDraft,
   formatDue,
   mergeScheduleList,
@@ -70,13 +72,15 @@ describe('the form', () => {
     expect(createInput(full)).toMatchObject({
       workflow_id: 2,
       stage: 'review',
-      target: 'release',
       new_branch: true,
       new_from: 'main',
       choice: { provider: 'claude-code', model: 'opus', effort: null },
     });
-    // A base branch counts only with a new branch.
+    // With a new branch for each task, the service refuses a target: the form does not send it.
+    expect(createInput(full).target).toBeUndefined();
+    // A base branch counts only with a new branch, and the target only without one.
     expect(createInput({ ...full, newBranch: false }).new_from).toBeUndefined();
+    expect(createInput({ ...full, newBranch: false }).target).toBe('release');
   });
 
   it('names what is missing', () => {
@@ -124,6 +128,12 @@ describe('the form', () => {
     });
   });
 
+  it('takes the target away with a new branch for each task, and keeps it without one', () => {
+    const schedule = fakeSchedule(4, { target: 'release', version: 2 });
+    expect(changesOf(schedule, { ...draftOf(schedule), newBranch: true })).toEqual({ new_branch: true, clear: ['target'], version: 2 });
+    expect(changesOf(schedule, draftOf(schedule))).toBeNull();
+  });
+
   it('on a move, sends the workflow and the column the draft keeps: else the project\'s first column is taken', () => {
     const schedule = fakeSchedule(4, { workflow_id: 2, stage: 'review', version: 7 });
     expect(changesOf(schedule, { ...draftOf(schedule), projectId: 9 })).toEqual({
@@ -163,12 +173,12 @@ describe('the form', () => {
   });
 
   it('names the column a schedule that names none starts in: the first that is not Incoming', () => {
-    expect(defaultStartLabel(fakeWorkflow())).toBe('The first column that is not Incoming (Scoping)');
+    expect(defaultStartLabel(fakeWorkflow())).toBe('Scoping (the first stage)');
     const plain = fakeWorkflow({
       definition: { ...FAKE_DEFINITION, columns: FAKE_DEFINITION.columns.filter((column) => !column.incoming) },
     });
-    expect(defaultStartLabel(plain)).toBe('The first column (Scoping)');
-    expect(defaultStartLabel(null)).toBe('The first column that is not Incoming');
+    expect(defaultStartLabel(plain)).toBe('Scoping (the first stage)');
+    expect(defaultStartLabel(null)).toBe('The first stage');
   });
 });
 
@@ -189,29 +199,56 @@ describe('a 409', () => {
     const rebased = rebaseDraft(read, stored, { ...draftOf(read), cron: '0 7 * * *' });
     expect(rebased.cron).toBe('0 7 * * *');
   });
+
+  it('collides only on a field that both changed, to two values', () => {
+    const read = fakeSchedule(1, { title: 'Nightly', cron: '0 9 * * *' });
+    const mine = { ...draftOf(read), title: 'Mine' };
+    expect(draftCollides(read, { ...read, paused: true, version: 2 }, mine)).toBe(false);
+    expect(draftCollides(read, { ...read, cron: '0 6 * * *', version: 2 }, mine)).toBe(false);
+    expect(draftCollides(read, { ...read, title: 'Mine', version: 2 }, mine)).toBe(false);
+    expect(draftCollides(read, { ...read, title: 'Theirs', version: 2 }, mine)).toBe(true);
+  });
 });
 
 describe('the list', () => {
   it('says a run in words, with its task', () => {
     const at = '2026-12-08T08:00:00Z';
     expect(runWords(null)).toBeNull();
-    expect(runWords({ due: at, at, outcome: 'created #12', task_id: 12 })).toEqual({ label: 'Created', tone: 'success', taskId: 12 });
-    expect(runWords({ due: at, at, outcome: 'skipped: #12 still open', task_id: 12 })).toMatchObject({
-      label: 'Skipped: the last task is still open',
-      tone: 'warning',
+    const task = (id: number) => `#${id} · Review`;
+    expect(runWords({ due: at, at, outcome: 'created #12', task_id: 12 }, task)).toEqual({ sign: 'done', label: 'Made #12 · Review', taskId: 12 });
+    expect(runWords({ due: at, at, outcome: 'created #12', task_id: null })?.label).toBe('Made a task');
+    expect(runWords({ due: at, at, outcome: 'skipped: #12 still open', task_id: 12 }, task)).toEqual({
+      sign: 'wait',
+      label: 'Skipped, the last task is open',
       taskId: 12,
     });
-    expect(runWords({ due: at, at, outcome: 'failed: no column review', task_id: null })).toMatchObject({
+    expect(runWords({ due: at, at, outcome: 'failed: no column review', task_id: null })).toEqual({
+      sign: 'fail',
       label: 'Failed: no column review',
-      tone: 'destructive',
+      taskId: null,
     });
-    expect(runWords({ due: at, at, outcome: 'caught up', task_id: 3 }).tone).toBe('neutral');
+    expect(runWords({ due: at, at, outcome: 'caught up', task_id: 3 })?.sign).toBeNull();
   });
 
-  it('says why it is paused', () => {
+  it('says why the service paused it, and nothing for a pause by hand', () => {
     expect(pausedWords({ paused: false, paused_reason: null })).toBeNull();
-    expect(pausedWords({ paused: true, paused_reason: null })).toBe('Paused');
+    expect(pausedWords({ paused: true, paused_reason: null })).toBeNull();
     expect(pausedWords({ paused: true, paused_reason: 'owner lost' })).toContain('no longer works on this project');
+  });
+
+  it('says a run to come by its day in the zone of the schedule: today, tomorrow, the day of the week, the date', () => {
+    const now = Date.parse('2026-12-08T22:30:00Z');
+    const words = (iso: string, zone = 'Europe/Paris') => dueWords(iso, zone, now, 'en-GB');
+    expect(words('2026-12-08T22:45:00Z')).toBe('Today, 23:45');
+    expect(words('2026-12-09T06:00:00Z')).toBe('Tomorrow, 07:00');
+    // 23:30 in Paris is 07:30 of the next day in Tokyo.
+    expect(words('2026-12-09T06:00:00Z', 'Asia/Tokyo')).toBe('Today, 15:00');
+    expect(words('2026-12-10T06:00:00Z')).toBe('Thursday, 07:00');
+    expect(words('2026-12-14T05:00:00Z')).toBe('Monday, 06:00');
+    expect(words('2026-12-15T05:00:00Z')).toBe('15 Dec, 06:00');
+    expect(words('2027-02-01T05:00:00Z')).toBe('1 Feb 2027, 06:00');
+    expect(words('2026-12-09T06:00:00Z', 'Nowhere/Here')).toContain('UTC');
+    expect(words('not a date')).toBe('not a date');
   });
 
   it('names the owner', () => {

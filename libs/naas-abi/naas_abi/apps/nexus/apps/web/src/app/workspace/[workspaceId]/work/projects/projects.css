@@ -1,123 +1,122 @@
-/* The projects page: one row for each project (name, repository, workflow, Settings). The page frame
-   (.work-page) is in ../work.css. */
-
-.work-projects-list {
-  display: flex;
-  flex-direction: column;
-  margin: 0;
-  padding: 0;
-  border: 1px solid var(--border-hex);
-  list-style: none;
-}
+/* The projects page: the columns of its table (components/work/work-table.css has the rest), and the
+   "New project" dialog. */
 
 .work-projects-row {
-  display: flex;
-  flex-wrap: wrap;
+  grid-template-columns: minmax(0, 1.3fr) 144px 84px 84px minmax(0, 1fr) 80px 32px;
+}
+
+.work-table-body .work-projects-row {
+  min-height: 52px;
+}
+
+.work-projects-row > .work-projects-narrow {
+  display: none;
+}
+
+.work-projects-workflow {
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-2) var(--space-4);
-  min-height: 48px;
-  padding: var(--space-2) var(--space-3);
+  gap: 9px;
+  max-width: 100%;
+  min-height: 28px;
 }
 
-.work-projects-row + .work-projects-row {
-  border-top: 1px solid var(--border-hex);
+button.work-projects-workflow {
+  margin-inline-start: calc(-1 * var(--space-2));
+  padding-inline: var(--space-2);
 }
 
-.work-projects-name {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  color: var(--foreground-hex);
-  text-decoration: none;
+button.work-projects-workflow:hover,
+button.work-projects-workflow[data-state='open'] {
+  background: var(--muted-bg-hex);
 }
 
-.work-projects-name > svg {
-  flex-shrink: 0;
-  color: var(--muted-foreground-hex);
+button.work-projects-workflow:disabled {
+  opacity: 0.6;
 }
 
-.work-projects-name:hover .work-projects-name-text {
-  text-decoration: underline;
+button.work-projects-workflow:focus-visible {
+  outline: 1.5px solid var(--foreground-hex);
 }
 
-.work-projects-name:focus-visible {
-  outline: 2px solid var(--workspace-accent, var(--color-primary));
-  outline-offset: 2px;
-}
-
-.work-projects-name-text {
+.work-projects-workflow > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.work-projects-repository {
-  display: flex;
-  flex: 0 1 240px;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-  font-size: var(--font-size-xs);
-  color: var(--muted-foreground-hex);
-}
-
-.work-projects-repository > svg {
+.work-projects-workflow > svg {
   flex-shrink: 0;
 }
 
 .work-projects-repository-name {
+  display: block;
   overflow: hidden;
+  font-family: var(--font-mono), monospace;
+  font-size: 13px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.work-projects-workflow {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: var(--space-2);
-  width: 280px;
-}
-
-.work-projects-workflow-label {
-  flex-shrink: 0;
-  font-size: var(--font-size-xs);
-  color: var(--muted-foreground-hex);
-}
-
-.work-projects-workflow-text {
-  font-size: var(--font-size-sm);
-  color: var(--foreground-hex);
-}
-
 .work-projects-unprotected {
-  flex-basis: 100%;
+  font-size: 13px;
+  color: var(--state-need);
 }
 
-.work-projects-dialog-notice {
-  margin-top: var(--space-3);
+.work-projects-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
 }
 
-@media (max-width: 767px) {
+/* A narrower table: the repository goes under the name, and the last change is not there. */
+@container (max-width: 859px) {
   .work-projects-row {
-    gap: var(--space-2);
+    grid-template:
+      'name workflow open needs menu' auto
+      'repository workflow open needs menu' auto / minmax(0, 1fr) 144px 84px 84px 32px;
   }
 
-  .work-projects-name {
-    flex-basis: 100%;
-    min-height: 44px;
+  .work-table-head.work-projects-row {
+    grid-template-rows: auto;
+    grid-template-areas: 'name workflow open needs menu';
   }
 
-  .work-projects-repository {
-    flex-basis: 100%;
+  .work-projects-row > [data-column='name'] { grid-area: name; }
+  .work-projects-row > [data-column='workflow'] { grid-area: workflow; }
+  .work-projects-row > [data-column='open'] { grid-area: open; }
+  .work-projects-row > [data-column='needs'] { grid-area: needs; }
+  .work-projects-row > [data-column='repository'] { grid-area: repository; }
+  .work-projects-row > [data-column='menu'] { grid-area: menu; }
+
+  .work-projects-row > [data-column='changed'],
+  .work-table-head > [data-column='repository'] {
+    display: none;
+  }
+}
+
+/* A phone: the name, its workflow and its open tasks, and the number that needs the reader. */
+@container (max-width: 559px) {
+  .work-projects-row {
+    row-gap: 2px;
+    padding: 11px 0;
+    grid-template:
+      'name needs menu' auto
+      'narrow needs menu' auto
+      'repository needs menu' auto / minmax(0, 1fr) auto 32px;
   }
 
-  .work-projects-workflow {
-    flex: 1;
-    width: auto;
+  .work-table-head.work-projects-row,
+  .work-projects-row > [data-column='workflow'],
+  .work-projects-row > [data-column='open'],
+  .work-projects-row > [data-column='needs'][data-none],
+  .work-projects-row > [data-column='repository']:not([data-unprotected]),
+  .work-projects-row > [data-column='repository'] > :first-child:not(:last-child) {
+    display: none;
+  }
+
+  .work-projects-row > .work-projects-narrow {
+    display: block;
+    grid-area: narrow;
   }
 }

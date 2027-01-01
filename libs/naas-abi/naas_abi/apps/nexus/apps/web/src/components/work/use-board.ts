@@ -40,6 +40,8 @@ export interface BoardState {
   you: string | null;
   /** True until the first read ends. */
   loading: boolean;
+  /** True once a read of the whole board ended well: before, "no task" is not known. */
+  read: boolean;
   error: string | null;
   /** Read the board again now. */
   reload: () => void;
@@ -132,6 +134,7 @@ export function useBoard(
   const [waiting, setWaiting] = useState<ReadonlySet<string>>(NO_SESSIONS);
   const [you, setYou] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [read, setRead] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reads, setReads] = useState(0);
   const current = useRef<TaskMap>(EMPTY);
@@ -281,6 +284,7 @@ export function useBoard(
     setStates(NO_STATES);
     setWaiting(NO_SESSIONS);
     setLoading(true);
+    setRead(false);
     setError(null);
   }, [workspaceId, projectId, archived]);
 
@@ -296,6 +300,7 @@ export function useBoard(
         setAllowed(board.allowed);
         setYou(board.you ?? null);
         setError(null);
+        setRead(true);
         setLoading(false);
       },
       (err: unknown) => {
@@ -328,5 +333,5 @@ export function useBoard(
 
   const apply = useCallback((written: Task[]) => setTasks((map) => mergeTasks(map, written)), []);
 
-  return { tasks, allowed, states, waiting, you, loading, error, reload, apply };
+  return { tasks, allowed, states, waiting, you, loading, read, error, reload, apply };
 }
