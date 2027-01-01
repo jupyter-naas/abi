@@ -214,7 +214,12 @@ coding_environment_adapter:
   binaries too) in its `package-lock.json`, which `npm ci` checks.
 - **Policy.** The adapter writes the whole policy at create: files read-write
   on `/sandbox` and `/tmp` only (not `/var/tmp`), the network denied except the
-  `egress` hosts (by host, port and binary), the forge for `/usr/bin/git`, and
+  `egress` hosts (by host, port and binary), the forge for `/usr/bin/git`
+  (**git's own routes alone**, `GIT_ROUTES`: `info/refs`, `git-upload-pack`,
+  `git-receive-pack` and `info/lfs`; the forge's API is refused, because the
+  token is a person's or the bot's, and a program that git starts, an alias or
+  a hook, passes for git. The sandbox's rule `abi_git` and the git profiles
+  hold the same routes: a sandbox may do what one of them allows), and
   the endpoints of the attached providers (for their binaries). The network
   part is the **composed sandbox policy** of the sandbox's organisation,
   workspace and project (`agent_session`'s `AGENTS.md`, "Sandbox policy"):

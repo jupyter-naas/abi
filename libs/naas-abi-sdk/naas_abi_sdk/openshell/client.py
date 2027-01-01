@@ -198,7 +198,8 @@ class EgressRule:
     port: int = 443
     binaries: tuple[str, ...] = ()
     protocol: str = "rest"  # rest (inspected HTTP) or tcp
-    access: str = "read-write"  # read-only, read-write or full (rest only)
+    # read-only, read-write, full, or git: git's own routes alone (rest only)
+    access: str = "read-write"
     name: str = ""
     # The addresses (CIDRs) that the host may resolve to; none: any address
     # that OpenShell itself allows.
@@ -235,6 +236,7 @@ def egress_rules(
             "read-only",
             "read-write",
             "full",
+            GIT_ACCESS,
         ):
             raise ValueError(f"Egress rule {rule.host}: bad protocol or access")
         for address in rule.allowed_ips:
@@ -251,6 +253,20 @@ def egress_rules(
 #: The name of the forge's rule (``sandbox_policy(git=...)``).
 GIT_RULE = "abi_git"
 GIT_BINARY = "/usr/bin/git"
+#: The access of a rule that lets git's own routes through, and no other. The
+#: token is its person's or the forge's bot's, and the forge's API would merge,
+#: review and change proposals with it. A program that git starts (an alias, a
+#: hook) passes for git. ``profiles/forgejo-git.yaml`` has the same routes: a
+#: sandbox may do what one of the two allows.
+GIT_ACCESS = "git"
+GIT_ROUTES = (
+    ("GET", "/**/info/refs"),
+    ("POST", "/**/git-upload-pack"),
+    ("POST", "/**/git-receive-pack"),
+    ("GET", "/**/info/lfs/**"),
+    ("POST", "/**/info/lfs/**"),
+    ("PUT", "/**/info/lfs/**"),
+)
 
 
 def named_rules(
@@ -265,7 +281,13 @@ def named_rules(
     ]
     if git is not None:
         rules.append(
-            EgressRule(host=git[0], port=git[1], binaries=(GIT_BINARY,), name=GIT_RULE)
+            EgressRule(
+                host=git[0],
+                port=git[1],
+                binaries=(GIT_BINARY,),
+                access=GIT_ACCESS,
+                name=GIT_RULE,
+            )
         )
     return rules
 
@@ -283,10 +305,16 @@ def network_rules(rules: Sequence[EgressRule]) -> dict[str, Any]:
             protocol=rule.protocol,
             allowed_ips=list(rule.allowed_ips),
         )
-        if rule.protocol == "rest":
+        if rule.protocol == "rest" and rule.access == GIT_ACCESS:
+            endpoint.rules.extend(
+                spb.L7Rule(allow=spb.L7Allow(method=method, path=path))
+                for method, path in GIT_ROUTES
+            )
+        elif rule.protocol == "rest":
             endpoint.access = spb.NetworkAccessPreset.Value(
                 "NETWORK_ACCESS_PRESET_" + rule.access.upper().replace("-", "_")
             )
+        if rule.protocol == "rest":
             endpoint.enforcement = spb.NetworkEnforcementMode.Value(
                 "NETWORK_ENFORCEMENT_MODE_ENFORCE"
             )

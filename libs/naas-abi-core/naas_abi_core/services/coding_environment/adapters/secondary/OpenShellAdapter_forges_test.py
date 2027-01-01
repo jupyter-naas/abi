@@ -32,6 +32,7 @@ from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
     InvalidRequestError,
     WorkspaceNotFoundError,
 )
+from naas_abi_sdk.openshell.client import GIT_ROUTES
 from naas_abi_sdk.openshell.fake_gateway import FakeState
 
 FORGES = {
@@ -91,6 +92,9 @@ def test_each_named_forge_has_a_git_profile_at_its_host(gateway):  # noqa: F811
     profile = state.profiles[(workspace, f"{FORGE_GIT_PROFILE_PREFIX}gitlab")]
     (endpoint,) = profile.endpoints
     assert (endpoint.host, endpoint.port) == ("gitlab.test", 8443)
+    # Git's own routes alone: the forge's API is closed to what git starts.
+    assert endpoint.access == 0
+    assert {(r.allow.method, r.allow.path) for r in endpoint.rules} == set(GIT_ROUTES)
     assert [b.path for b in profile.binaries] == ["/usr/bin/git"]
     (credential,) = profile.credentials
     assert list(credential.env_vars) == [GIT_TOKEN_ENV]
