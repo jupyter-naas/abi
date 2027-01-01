@@ -105,7 +105,17 @@ export const WorkflowPanel = forwardRef<HTMLElement, WorkflowPanelProps>(functio
   const here = refusal && refusal.at && sameSelection(refusal.at, selection) ? refusal.message : null;
 
   return (
-    <SideSheet ref={ref} label={`${title}, ${about}`} testId="workflow-panel" onFieldEscape={onClose} className="work-flow-panel w-[340px] max-w-[46%] phone:max-w-none">
+    <SideSheet
+      ref={ref}
+      label={`${title}, ${about}`}
+      testId="workflow-panel"
+      className="work-flow-panel w-[340px] max-w-[46%] phone:max-w-none"
+      // The page's own key does not act in a field.
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
+        if ((event.target as Element).matches('input, textarea, select')) onClose();
+      }}
+    >
       <header className="work-flow-panel-head">
         {stage && (
           <Button variant="ghost" size="icon" onClick={() => onSelect({ kind: 'column', id: stage })} aria-label={t('backTo', { label: labelOf(graph, stage) })}>
