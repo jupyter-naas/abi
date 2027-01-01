@@ -284,9 +284,7 @@
 
 /* The sign of a line that opens (a step, a file of a diff). The fold itself is the kit's (ui/fold.tsx). */
 .agent-session-chevron { flex-shrink: 0; margin-top: 4px; transition: transform 0.15s ease; }
-html[dir='rtl'] .agent-session-chevron { transform: scaleX(-1); }
-.agent-session-chevron[data-open],
-html[dir='rtl'] .agent-session-chevron[data-open] { transform: rotate(90deg); }
+.agent-session-chevron[data-open] { transform: rotate(90deg); }
 /* In a card, what a fold holds keeps close to its line. */
 .on-tint .agent-session-tool-label { margin-top: 0; margin-bottom: 4px; }
 .on-tint .agent-session-diff { border: 1px solid var(--border-hex); background: var(--card-hex); color: var(--foreground-hex); }

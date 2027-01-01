@@ -38,11 +38,15 @@ describe('direction guard: nothing tied to a side (#2241)', () => {
     expect(lines, message).toEqual([]);
   });
 
-  // `app/globals.css` turns each icon that points a way. A class that turns it too turns it back.
+  // `app/globals.css` turns each icon that points a way. A class or a rule that turns it too turns it back.
   it('turns nothing by hand', () => {
     const src = path.join(WEB_DIR, 'src');
-    const byHand = readdirSync(src, { recursive: true, encoding: 'utf8' })
-      .filter((file) => file.endsWith('.tsx') && /rtl:(?:-scale-x|rotate-180)/.test(readFileSync(path.join(src, file), 'utf8')));
+    const byHand = readdirSync(src, { recursive: true, encoding: 'utf8' }).filter((file) => {
+      const turn = file.endsWith('.tsx')
+        ? /rtl:(?:-scale-x|rotate-180)/
+        : file.endsWith('.css') && file !== path.join('app', 'globals.css') && /scale(?:X|3d)?\(\s*-|scale:\s*-/;
+      return turn && turn.test(readFileSync(path.join(src, file), 'utf8'));
+    });
     expect(byHand, 'The icon turns by itself in Arabic. For another element, use `rtl-mirror`.').toEqual([]);
   });
 

@@ -13781,7 +13781,7 @@
         "anotherPerson": "une autre personne",
         "needs": "Elle requiert : {what}",
         "answered": "La réponse était {status}",
-        "requestState": "{state, select, pending {en attente} approved {approuvée} denied {refusée} expired {expirée} other {{state}}}",
+        "requestState": "{state, select, pending {en attente} approved {approuvée} running {en cours} denied {refusée} expired {expirée} other {{state}}}",
         "oldSession": "Ouvrir l’ancienne session",
         "name": "Master",
         "kind": "Masters",
@@ -13804,6 +13804,7 @@
         "code": "Elle a fini avec le code {code}",
         "project": "Projet",
         "notForYou": "Une autre personne y répond.",
+        "body": "Corps",
         "showBody": "Afficher tout ce qu’elle a envoyé"
       },
       "list": {
@@ -14068,6 +14069,7 @@
       "finalReview": "Une tâche découpée revient à",
       "start": "Comme sous-tâches, les tâches commencent à",
       "internalName": "Nom interne",
+      "internalNameIs": "Nom interne : {id}",
       "idHint": "Il reste après le premier enregistrement. Utilisez a-z, 0-9 et _, une lettre d’abord.",
       "agentIdHint": "L’agent signe ses notes avec. Utilisez a-z, 0-9 et _, une lettre d’abord. Chaque agent du workflow a le sien.",
       "earlier": "Plus tôt",

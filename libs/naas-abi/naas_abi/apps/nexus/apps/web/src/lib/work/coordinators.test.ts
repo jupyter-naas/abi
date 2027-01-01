@@ -13,6 +13,7 @@ import {
   firstUnread,
   keptSession,
   kindLabel,
+  inPlainSight,
   masterAction,
   masterState,
   mergeEntries,
@@ -326,6 +327,15 @@ describe('requests', () => {
     expect(masterAction({ kind: 'other' })).toBe('other');
     // One argument reads as one.
     expect(masterAction({ kind: 'git', argv: ['commit', '-m', 'a b', ''] })).toBe('git commit -m "a b" ""');
+  });
+
+  it('shows each character that hides or turns the text as its code', () => {
+    const unseen = [0x0, 0xd, 0x7f, 0xad, 0x34f, 0x61c, 0x115f, 0x1160, 0x180e, 0x200b, 0x202e, 0x2028, 0x2066, 0x3164, 0xfe00, 0xfe0f, 0xfeff, 0xffa0];
+    for (const code of unseen) expect(inPlainSight(`a${String.fromCodePoint(code)}b`)).toBe(`a\\u${code.toString(16).padStart(4, '0')}b`);
+    expect(inPlainSight('a\u{e0061}\u{e007f}\u{e0100}b')).toBe('a\\u{e0061}\\u{e007f}\\u{e0100}b');
+    // What a person reads stays as it is, with its lines.
+    const text = 'Déjà vu: “ok”\n\tمرحبا 日本語 🚀';
+    expect(inPlainSight(text)).toBe(text);
   });
 });
 

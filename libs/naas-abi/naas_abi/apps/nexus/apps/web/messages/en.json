@@ -13781,7 +13781,7 @@
         "anotherPerson": "another person",
         "needs": "It needs: {what}",
         "answered": "The answer was {status}",
-        "requestState": "{state, select, pending {waits} approved {approved} denied {denied} expired {expired} other {{state}}}",
+        "requestState": "{state, select, pending {waits} approved {approved} running {runs} denied {denied} expired {expired} other {{state}}}",
         "oldSession": "Open the old session",
         "name": "Master",
         "kind": "Masters",
@@ -13804,6 +13804,7 @@
         "code": "It ended with code {code}",
         "project": "Project",
         "notForYou": "Another person answers it.",
+        "body": "Body",
         "showBody": "Show all that it sent"
       },
       "list": {
@@ -14068,6 +14069,7 @@
       "finalReview": "A split task comes back to",
       "start": "As subtasks, tasks begin at",
       "internalName": "Internal name",
+      "internalNameIs": "Internal name: {id}",
       "idHint": "It stays after the first save. Use a-z, 0-9 and _, a letter first.",
       "agentIdHint": "The agent signs its notes with it. Use a-z, 0-9 and _, a letter first. Each agent of the workflow has its own.",
       "earlier": "Earlier",

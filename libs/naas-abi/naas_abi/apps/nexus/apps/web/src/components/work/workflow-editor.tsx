@@ -47,6 +47,9 @@ import { WorkflowPanel, type PanelRefusal } from './workflow-panel';
 import { WorkflowStages, stageRow } from './workflow-stages';
 import './workflow-editor.css';
 
+/** What the sheet gives the focus to; `refused`: the field that a save refused, else the sheet, which says why. */
+type SheetFocus = 'sheet' | 'field' | 'refused' | 'connect';
+
 export interface WorkflowEditorProps {
   api: Pick<WorkApi, 'updateWorkflow'>;
   workspaceId: string;
@@ -96,9 +99,10 @@ export function WorkflowEditor({ api, workspaceId, workflow, options, others, ed
   const [numberAsked, setNumberAsked] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // Where the sheet takes the focus: a new object for each ask, also for the selection that it shows already.
+  const [focusAsked, setFocusAsked] = useState<{ on: SheetFocus } | null>(null);
   const panel = useRef<HTMLElement>(null);
   const connectField = useRef<HTMLSelectElement>(null);
-  const focusAfter = useRef<'sheet' | 'field' | 'connect' | null>(null);
   const dirty = isDirty(state);
   const limits = options?.limits ?? null;
   const canEdit = editable && limits !== null;
@@ -122,14 +126,14 @@ export function WorkflowEditor({ api, workspaceId, workflow, options, others, ed
 
   // The sheet takes the focus that Enter, `c` or a click on a row asked for, once it shows the selection.
   useEffect(() => {
-    if (!panelOpen || !focusAfter.current) return;
-    const wanted = focusAfter.current;
-    focusAfter.current = null;
-    const field = () => panel.current?.querySelector<HTMLElement>('.work-flow-panel-body :is(input, select, textarea)');
-    const target = wanted === 'connect' ? connectField.current : wanted === 'field' ? field() : panel.current;
-    target?.focus({ preventScroll: wanted === 'sheet' });
-    if (wanted === 'field' && target instanceof HTMLInputElement) target.select();
-  });
+    if (!focusAsked) return;
+    const wanted = focusAsked.on;
+    const field = (which = '') => panel.current?.querySelector<HTMLElement>(`.work-flow-panel-body :is(input, select, textarea)${which}`);
+    const target =
+      wanted === 'connect' ? connectField.current : wanted === 'field' ? field() : (wanted === 'refused' && field('[aria-invalid="true"]')) || panel.current;
+    target?.focus({ preventScroll: target === panel.current });
+    if (target instanceof HTMLInputElement) target.select();
+  }, [focusAsked]);
 
   const newRecipe: Recipe = useMemo(() => {
     const first = options?.profiles[0]?.id ?? saved.columns.flatMap((c) => c.agents)[0]?.recipe.provider ?? '';
@@ -149,12 +153,12 @@ export function WorkflowEditor({ api, workspaceId, workflow, options, others, ed
     setNotice(null);
   }, []);
 
-  /** The sheet shows it. The focus goes to its first field (a key), to the sheet (a row), or stays (the graph). */
+  /** The sheet shows it. The focus goes to its first field (a key), to the refused one, to the sheet (a row), or stays (the graph). */
   const open = useCallback(
-    (next: GraphSelection, focus: 'sheet' | 'field' | 'connect' | null = null) => {
+    (next: GraphSelection, focus: SheetFocus | null = null) => {
       select(next);
       setPanelOpen(true);
-      focusAfter.current = focus;
+      setFocusAsked(focus && { on: focus });
     },
     [select],
   );
@@ -196,7 +200,7 @@ export function WorkflowEditor({ api, workspaceId, workflow, options, others, ed
     // On a phone the sheet covers the list: what is removed is gone from it, so the list shows.
     if (phone && target.kind === 'column') setPanelOpen(false);
     else if (!panelOpen) focusStage(next.selection);
-    else if (panel.current?.contains(document.activeElement)) focusAfter.current = 'sheet';
+    else if (panel.current?.contains(document.activeElement)) setFocusAsked({ on: 'sheet' });
   };
 
   const add = () => {
@@ -219,7 +223,7 @@ export function WorkflowEditor({ api, workspaceId, workflow, options, others, ed
     if (!canEdit || !dirty || savingRef.current) return;
     if (problem) {
       setNumberAsked(true);
-      open(problem.at);
+      open(problem.at, 'refused');
       return;
     }
     setNumberAsked(false);
@@ -248,7 +252,7 @@ export function WorkflowEditor({ api, workspaceId, workflow, options, others, ed
       onReload();
     } else if (outcome.kind === 'invalid') {
       setRefusal({ message: outcome.message, at: outcome.at });
-      if (outcome.at) open(outcome.at);
+      if (outcome.at) open(outcome.at, 'refused');
     } else {
       setRefusal({ message: outcome.message, at: null });
     }
@@ -299,7 +303,7 @@ export function WorkflowEditor({ api, workspaceId, workflow, options, others, ed
     </Button>
   );
   const saveButton = canEdit && (
-    <Button size="sm" onClick={() => void save()} disabled={!dirty || saving || problem !== null} title={problem ? problem.message : t('saveKey')}>
+    <Button size="sm" onClick={() => void save()} disabled={!dirty || saving} title={t('saveKey')}>
       {saving ? tCommon('saving') : tCommon('save')}
     </Button>
   );
@@ -370,7 +374,7 @@ export function WorkflowEditor({ api, workspaceId, workflow, options, others, ed
               tone="error"
               action={
                 refusal.at ? (
-                  <Button variant="secondary" size="sm" onClick={() => open(refusal.at ?? WORKFLOW, 'field')}>
+                  <Button variant="secondary" size="sm" onClick={() => open(refusal.at ?? WORKFLOW, 'refused')}>
                     {t('showIt')}
                   </Button>
                 ) : undefined

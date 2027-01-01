@@ -147,6 +147,21 @@ export const WorkflowPanel = forwardRef<HTMLElement, WorkflowPanelProps>(functio
   );
 });
 
+/**
+ * The closed line of the internal name: it opens when a save refuses the name of this element, which
+ * is the field to correct. The API names the element, not the field: its words say "id".
+ */
+function useInternalName(refusal: PanelRefusal | null, here: GraphSelection, id: string) {
+  const [open, setOpen] = useState(false);
+  const [seen, setSeen] = useState<{ refusal: PanelRefusal; id: string } | null>(null);
+  const mine = refusal?.at && sameSelection(refusal.at, here) && /\bid\b/.test(refusal.message) ? refusal : null;
+  if (mine && seen?.refusal !== mine) {
+    setSeen({ refusal: mine, id });
+    setOpen(true);
+  }
+  return { open, setOpen, refused: mine !== null && seen?.refusal === mine && seen.id === id };
+}
+
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="work-flow-section">
@@ -321,6 +336,7 @@ function StageSettings({
   profiles,
   providers,
   editable,
+  refusal,
   column,
   onChange,
   onSelect,
@@ -338,6 +354,7 @@ function StageSettings({
   // The id as typed: it goes into the draft only while no other stage has it.
   const [idText, setIdText] = useState(column.id);
   useEffect(() => setIdText(column.id), [column.id]);
+  const name = useInternalName(refusal, { kind: 'column', id: column.id }, column.id);
   const taken = idText !== column.id && Boolean(columnOf(graph, idText));
   const set = (changes: Partial<WorkflowColumn>) => onChange(updateColumn(graph, column.id, changes));
   const leaving = edgesFrom(graph, column.id);
@@ -494,7 +511,7 @@ function StageSettings({
         )}
         <Option label={t('final')} detail={t('finalHint')} checked={column.final} disabled={off} onChange={(final) => set({ final })} />
       </Section>
-      <Fold summary={t('internalName')} className="work-flow-internal">
+      <Fold summary={t('internalNameIs', { id: column.id })} className="work-flow-internal" open={name.open} onOpenChange={name.setOpen}>
         <Field
           label={t('internalName')}
           htmlFor={`${id}-id`}
@@ -506,6 +523,7 @@ function StageSettings({
             id={`${id}-id`}
             value={idText}
             readOnly={fixed}
+            aria-invalid={name.refused || taken || undefined}
             disabled={off}
             spellCheck={false}
             maxLength={MAX_ID}
@@ -557,6 +575,7 @@ function AgentSettings({
   column,
   agent,
   index,
+  refusal,
   onChange,
   onRemove,
 }: WorkflowPanelProps & { column: WorkflowColumn; agent: WorkflowAgent; index: number }) {
@@ -565,6 +584,7 @@ function AgentSettings({
   const id = useId();
   const off = !editable;
   const set = (changes: Partial<WorkflowAgent>) => onChange(updateAgent(graph, column.id, index, changes));
+  const name = useInternalName(refusal, { kind: 'agent', column: column.id, index }, agent.id);
   const role = ROLES.find((r) => r.role === agent.role);
   const start = STARTS.find((s) => s.start === agent.start);
   return (
@@ -591,11 +611,12 @@ function AgentSettings({
         </Select>
       </Field>
       <RecipeFields recipe={agent.recipe} profiles={profiles} providers={providers} disabled={off} onChange={(recipe) => set({ recipe })} />
-      <Fold summary={t('internalName')} className="work-flow-internal">
+      <Fold summary={t('internalNameIs', { id: agent.id })} className="work-flow-internal" open={name.open} onOpenChange={name.setOpen}>
         <Field label={t('internalName')} htmlFor={`${id}-id`} hint={t('agentIdHint')} className="[&>label]:sr-only">
           <Input
             id={`${id}-id`}
             value={agent.id}
+            aria-invalid={name.refused || undefined}
             maxLength={MAX_ID}
             spellCheck={false}
             disabled={off}

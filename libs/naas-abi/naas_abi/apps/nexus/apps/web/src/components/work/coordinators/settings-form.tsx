@@ -134,7 +134,8 @@ export function CoordinatorSettingsForm({
       }}
       data-testid="coordinator-settings"
     >
-      <LeaveGuard on={dirty} />
+      {/* The settings are a tab: a link to the same path, with no `tab`, leaves them. */}
+      <LeaveGuard on={dirty} pageParam="tab" />
       <p className="work-coordinators-note">{t('description')}</p>
       {error && <LoadError onRetry={readAgain}>{error}</LoadError>}
       {stale && (

@@ -191,14 +191,15 @@ describe('the workflow editor', () => {
 
     await type(limit, '');
     expect(editor().getAttribute('data-dirty')).toBe('true');
-    expect(button('Save').disabled).toBe(true);
-    expect(button('Save').title).toContain('The send-back limit is not a number');
     expect(limit.getAttribute('aria-invalid')).toBe('true');
     expect(document.querySelector('[role="alert"]')?.textContent).toBe('Type a whole number from 1 to 20.');
+    // Save answers: it says which field, and goes to it.
+    await press1(button('Save'));
     expect(updateWorkflow).not.toHaveBeenCalled();
+    expect(document.querySelector('.work-flow-notices [role="alert"]')!.textContent).toContain('The send-back limit is not a number');
+    expect(document.activeElement).toBe(limit);
 
     await type(limit, '4');
-    expect(button('Save').disabled).toBe(false);
     expect(document.querySelector('[role="alert"]')).toBeNull();
     await click('Save');
     const sent = (updateWorkflow.mock.calls[0] as unknown[])[2] as { send_back_limit: number };
@@ -327,7 +328,60 @@ describe('the two views', () => {
   });
 });
 
+describe('a refused id', () => {
+  const refuse = (element: string, message: string) =>
+    propsWith(vi.fn(async () => Promise.reject(new WorkApiError('invalid', 422, message, { element }))) as never);
+  const field = () => document.activeElement as HTMLInputElement;
+
+  it('of an agent opens the line that holds it, and has the focus', async () => {
+    await render(refuse('agent:work', "An agent's id can't be work: the work service signs with it. Give it another id."));
+    await click('Add stage');
+    await type(labelled('Name'), 'Work');
+    await click('Add agent');
+    expect(labelled('Internal name')).toBeNull();
+    await press1(button('Save'));
+    expect(field()).toBe(labelled('Internal name'));
+    expect([field().value, field().getAttribute('aria-invalid')]).toEqual(['work', 'true']);
+    await type(field(), 'worker');
+    expect(field().value).toBe('worker');
+    expect(field().getAttribute('aria-invalid')).toBeNull();
+    expect(button('Internal name: worker')).toBeDefined();
+  });
+
+  it('of a stage opens its line too, and "Show it" goes back to the field', async () => {
+    await render(refuse('column:work', "A column's id 'work' is fixed once saved."));
+    await click('Add stage');
+    await type(labelled('Name'), 'Work');
+    await press1(button('Save'));
+    expect(field()).toBe(labelled('Internal name'));
+    // The sheet shows this stage already: only the focus moves.
+    button('Show it').focus();
+    await press1(button('Show it'));
+    expect(field()).toBe(labelled('Internal name'));
+  });
+
+  it('is not what a refusal of something else opens: the sheet says why', async () => {
+    await render(refuse('column:work', 'Only one column lands tasks: Build and Work both do.'));
+    await click('Add stage');
+    await type(labelled('Name'), 'Work');
+    await press1(button('Save'));
+    expect(labelled('Internal name')).toBeNull();
+    expect(document.activeElement).toBe(sheet());
+  });
+});
+
 describe('the keyboard', () => {
+  it('Enter goes into the sheet that shows the stage already', async () => {
+    await render({ ...propsWith(vi.fn()), view: 'graph' });
+    await act(async () => canvas.onOpen({ kind: 'column', id: 'build' }));
+    expect(sheet()!.contains(document.activeElement)).toBe(false);
+    await press('Enter');
+    expect(document.activeElement).toBe(labelled('Name'));
+    (document.activeElement as HTMLElement).blur();
+    await press('Enter');
+    expect(document.activeElement).toBe(labelled('Name'));
+  });
+
   const standard = () => ({ ...propsWith(vi.fn()), workflow: fakeWorkflow({ definition: FAKE_STANDARD, allowed: ['UpdateWorkflow'] }) });
 
   it('goes through the stages, into the sheet and back to the row', async () => {

@@ -22,7 +22,7 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { Fold } from '@/components/ui/fold';
 import { Menu } from '@/components/ui/menu';
 import { LoadError, Notice } from '@/components/ui/notice';
-import { RequestCard } from '@/components/ui/request-card';
+import { CommandText, RequestCard } from '@/components/ui/request-card';
 import { Skeleton, SkeletonGroup } from '@/components/ui/skeleton';
 import { StateSign, STATE_TEXT } from '@/components/ui/state-sign';
 import { toast } from '@/components/ui/toast';
@@ -30,7 +30,7 @@ import { useReadSessions } from '@/components/agent-session/use-read-sessions';
 import { Since } from '@/components/work/since';
 import type { AgentSessionsApi } from '@/lib/agent-sessions/api';
 import { errorMessage } from '@/lib/work/api';
-import { inPlainSight, masterAction, masterCommand, type CoordinatorsApi, type MasterRequest, type MasterState } from '@/lib/work/coordinators';
+import { masterAction, masterBody, type CoordinatorsApi, type MasterRequest, type MasterState } from '@/lib/work/coordinators';
 import { isPending, masterEnd, masterNow } from '@/lib/work/coordinator-words';
 import type { RecipeOption } from '@/lib/work/types';
 import { MasterFacts } from './master-facts';
@@ -280,6 +280,7 @@ function OpenRequest({ request, focus, projectNames, busy, onApprove, onDeny }: 
   const ref = useFocused<HTMLDivElement>(request.id === focus);
   const about = useAbout(projectNames);
   const { kind } = request.action;
+  const body = masterBody(request.action);
   const buttons = (request.may_approve || request.may_decline) && (
     <>
       {request.may_approve && (
@@ -305,12 +306,19 @@ function OpenRequest({ request, focus, projectNames, busy, onApprove, onDeny }: 
             {request.why && <span className="work-coordinators-why">“{request.why}”</span>}
           </>
         }
-        command={masterCommand(request.action)}
         actions={buttons || undefined}
         className="work-coordinators-card"
         data-marked={request.id === focus || undefined}
         data-testid={`master-request-${request.id}`}
       >
+        {/* Whole: the person approves what they can read. The body has its own box, so that no path reads as a body. */}
+        <CommandText data-testid="master-request-line">{masterAction(request.action)}</CommandText>
+        {body && (
+          <div className="grid gap-1">
+            <p className="text-foreground/75">{t('body')}</p>
+            <CommandText data-testid="master-request-body">{body}</CommandText>
+          </div>
+        )}
         <p className="text-foreground/75">
           {[
             request.expires_at && t('expires', { time: dateTime(format, request.expires_at) }),
@@ -340,8 +348,7 @@ function AnsweredRequest({ request, workspaceId, api, focus, projectNames }: Req
       setError(errorMessage(err));
     }
   };
-  const command = masterCommand(request.action);
-  const line = inPlainSight(masterAction(request.action));
+  const body = masterBody(request.action);
   const ended = [
     request.status !== null && t('answered', { status: request.status }),
     request.code !== null && t('code', { code: request.code }),
@@ -352,8 +359,8 @@ function AnsweredRequest({ request, workspaceId, api, focus, projectNames }: Req
       <StateSign state={sign} className="mt-[3px]" />
       <div className="work-coordinators-request-text">
         <div className="work-coordinators-request-head">
-          <code dir="ltr">{line}</code>
-          <span>{t('requestState', { state: request.state })}</span>
+          <code dir="ltr">{masterAction(request.action)}</code>
+          <span>{t('requestState', { state: sign === 'run' ? 'running' : request.state })}</span>
           <Since at={request.finished_at ?? request.decided_at ?? request.created_at} />
         </div>
         <span className="work-coordinators-from">{about(request)}</span>
@@ -368,10 +375,10 @@ function AnsweredRequest({ request, workspaceId, api, focus, projectNames }: Req
           </p>
         )}
         {ended.length > 0 && <p className={sign === 'fail' ? STATE_TEXT.fail : 'work-coordinators-note'}>{ended.join(' · ')}</p>}
-        {command !== line && (
+        {body && (
           <Fold className="work-coordinators-fold" summary={t('showBody')}>
             <pre className="work-coordinators-output" dir="ltr">
-              {command}
+              {body}
             </pre>
           </Fold>
         )}

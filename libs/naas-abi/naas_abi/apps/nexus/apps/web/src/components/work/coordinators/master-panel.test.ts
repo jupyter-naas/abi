@@ -102,10 +102,13 @@ describe('MasterPanel: what an approver reads', () => {
 
   it('shows the method, the path and the whole body before the buttons', async () => {
     mounted = await mount(MasterPanel, props([request({ needs: [] })]));
-    const command = row().querySelector('pre')!;
-    expect(command.textContent).toBe('POST /api/work/tasks/4/move\n\n{\n  "stage": "done"\n}');
+    const [command, body] = row().querySelectorAll('pre');
+    expect(command.textContent).toBe('POST /api/work/tasks/4/move');
+    expect(body.textContent).toBe('{\n  "stage": "done"\n}');
+    // Whole: no part of it is out of sight in a box that scrolls.
+    for (const box of [command, body]) expect(box.className).not.toMatch(/max-h|overflow-(auto|hidden|y)/);
     const approve = row().querySelector('[data-testid="master-request-approve"]')!;
-    expect(command.compareDocumentPosition(approve) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(body.compareDocumentPosition(approve) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(row().getAttribute('data-tone')).toBe('need');
     expect(row().textContent).toContain('It expires at');
   });
@@ -117,7 +120,27 @@ describe('MasterPanel: what an approver reads', () => {
     expect(row().querySelector('h3')!.textContent).toBe('It asks to call the API');
     expect(row().textContent).toContain(`“${why}”`);
     // A character that reorders or hides the text shows as its code.
-    expect(row().querySelector('pre')!.textContent).toContain('safe \\u202e tac \\u200b');
+    expect(row().querySelector('[data-testid="master-request-body"]')!.textContent).toContain('safe \\u202e tac \\u200b');
+  });
+
+  it('no path reads as a body: its line breaks show as codes, in the box of the path', async () => {
+    const path = '/api/work/tasks/4/move?x=1\n\n{"stage": "qa"}';
+    const action = { kind: 'api', method: 'POST', path, body: { stage: 'done' } };
+    const line = 'POST /api/work/tasks/4/move?x=1\\u000a\\u000a{"stage":\\u0020"qa"}';
+    mounted = await mount(MasterPanel, props([request({ action })]));
+    expect([...row().querySelectorAll('pre')].map((each) => each.textContent)).toEqual([line, '{\n  "stage": "done"\n}']);
+    await mounted.unmount();
+    mounted = await mount(MasterPanel, props([request({ action, state: 'denied', may_approve: false })]));
+    expect(row().querySelector('code')!.textContent).toBe(line);
+  });
+
+  it('an approved one runs until it has an end', async () => {
+    mounted = await mount(MasterPanel, props([request({ state: 'approved', may_approve: false })]));
+    expect(row().querySelector('[data-state-sign]')!.getAttribute('data-state-sign')).toBe('run');
+    expect(row().querySelector('.work-coordinators-request-head')!.textContent).toContain('runs');
+    await mounted.unmount();
+    mounted = await mount(MasterPanel, props([request({ state: 'approved', status: 200, finished_at: '2026-12-15T10:01:00Z', may_approve: false })]));
+    expect(row().querySelector('[data-state-sign]')!.getAttribute('data-state-sign')).toBe('done');
   });
 
   it('shows a git command with its arguments as they are, and where it runs', async () => {
@@ -136,7 +159,7 @@ describe('MasterPanel: what an approver reads', () => {
 
   it('keeps the answered ones, with how they ended and their output', async () => {
     const masterOutput = vi.fn(async () => ({ output: 'moved' }));
-    const answered = request({ state: 'approved', status: 409, error: 'The task moved.', comment: 'go ahead', has_output: true, may_approve: false });
+    const answered = request({ state: 'approved', finished_at: '2026-12-15T10:01:00Z', status: 409, error: 'The task moved.', comment: 'go ahead', has_output: true, may_approve: false });
     mounted = await mount(MasterPanel, props([answered], { masterOutput }));
     expect(row().querySelector('[data-state-sign]')!.getAttribute('data-state-sign')).toBe('fail');
     for (const words of ['approved', 'go ahead', 'The answer was 409', 'The task moved.']) expect(row().textContent).toContain(words);

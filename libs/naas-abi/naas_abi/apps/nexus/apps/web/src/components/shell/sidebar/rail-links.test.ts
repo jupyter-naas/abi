@@ -7,6 +7,7 @@
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stubMatchMedia } from '@/lib/testing/match-media';
+import { setLeaveGuard } from '@/lib/leave-guard';
 import { mount, type Mounted } from '@/lib/testing/mount';
 
 const nav = vi.hoisted(() => ({
@@ -114,6 +115,21 @@ describe('rail items are links (#2063)', () => {
     await act(async () => void el.dispatchEvent(click));
     expect(nav.push).toHaveBeenCalledWith('/workspace/ws-1/datasets');
     expect(click.defaultPrevented).toBe(true);
+  });
+
+  it('keeps its column when the person stays on a page with changes that are not saved', async () => {
+    mounted = await mount(Sidebar, {});
+    const column = () => useWorkspaceStore.getState().activePanelSection;
+    await act(async () => useWorkspaceStore.getState().setActivePanelSection('work'));
+    let agreed = () => {};
+    const removeGuard = setLeaveGuard((go) => (agreed = go));
+    await press(item(mounted.host, 'datasets'));
+    expect(nav.push).not.toHaveBeenCalled();
+    expect(column()).toBe('work');
+    await act(async () => agreed());
+    removeGuard();
+    expect(nav.push).toHaveBeenCalledWith('/workspace/ws-1/datasets');
+    expect(column()).toBe('datasets');
   });
 
   it('makes Settings, pinned under the list, a link too', async () => {

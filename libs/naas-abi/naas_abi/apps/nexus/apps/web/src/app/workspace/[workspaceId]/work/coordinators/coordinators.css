@@ -212,6 +212,8 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  /* The page keeps the place itself when older entries come (`ChatText`): the browser would move it a second time. */
+  overflow-anchor: none;
   outline: none;
 }
 

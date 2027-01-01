@@ -283,9 +283,11 @@ export function Sidebar() {
     const path = getDefaultPath(section.id);
     const home = getHomePath(section.id);
     const navigates = !!path && path.split('?')[0] !== pathname;
-    const navigate = () => {
+    // The column changes with the page: a person who stays on theirs keeps its column.
+    const navigate = (column?: () => void) => {
       if (!path) return;
       mayLeave(() => {
+        column?.();
         setPendingSection({ id: section.id, from: pathname });
         router.push(path);
       });
@@ -299,8 +301,8 @@ export function Sidebar() {
     if (section.id === 'home') {
       // Closing is cheap, and the reconciler keeps a Workspaces panel open on
       // Home, so an explicit Home click still closes whatever column is open.
-      showPanel(null);
-      if (navigates) navigate();
+      if (navigates) navigate(() => showPanel(null));
+      else showPanel(null);
       return;
     }
     if (section.id === 'settings') {
@@ -330,10 +332,9 @@ export function Sidebar() {
     }
     prefetchSectionPanel(section.id);
     if (navigates) {
-      navigate();
       // The column used to open only after the route committed, so the dock
       // highlight moved and the list sat still for the whole page load.
-      showPanel(section.id);
+      navigate(() => showPanel(section.id));
       return;
     }
     // Same route (column was closed): no pathname change, so open it now.

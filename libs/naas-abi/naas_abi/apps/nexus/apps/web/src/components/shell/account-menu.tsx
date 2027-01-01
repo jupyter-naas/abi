@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation';
 import { LogOut, Search, Settings, UserRound } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { isRtlElement } from '@/i18n/bidi';
+import { mayLeave } from '@/lib/leave-guard';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth';
 import { signOut } from '@/lib/sign-out';
@@ -245,7 +246,7 @@ export function AccountMenu({
             className="flex w-full items-center gap-2 px-3 py-2 text-start text-sm hover:bg-destructive/10 hover:text-destructive"
             onClick={() => {
               setOpen(false);
-              void signOut(() => router.push('/auth/login'));
+              mayLeave(() => void signOut(() => router.push('/auth/login')));
             }}
           >
             <LogOut size={14} className="shrink-0" />

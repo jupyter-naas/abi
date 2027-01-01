@@ -546,25 +546,33 @@ export function answeredRequests(items: readonly CoordinatorRequest[]): Coordina
     .sort((a, b) => (b.settled_at ?? '').localeCompare(a.settled_at ?? '') || b.id - a.id);
 }
 
+/** A character as its code: `\\u202e`, or `\\u{e0061}` past four digits. */
+const charCode = (char: string) => {
+  const hex = char.codePointAt(0)!.toString(16);
+  return hex.length > 4 ? `\\u{${hex}}` : `\\u${hex.padStart(4, '0')}`;
+};
+
+/** What a browser draws as nothing, or that turns the text: controls, direction marks, fillers, selectors, tags. */
+const UNSEEN = /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
+
 /**
- * A command or a body as it is, with no character that hides or reorders a part of it: a control or
- * direction character shows as its code (`\\u202e`).
+ * A body or a command as it is, with no character that hides or reorders a part of it: such a
+ * character shows as its code. Line breaks and tabs stay.
  */
 export function inPlainSight(text: string): string {
-  return text.replace(
-    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g,
-    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
-  );
+  return text.replace(UNSEEN, (char) => (char === '\n' || char === '\t' ? char : charCode(char)));
 }
+
+/** `inPlainSight` for what is one line: a line break, a tab or a space shows as its code too, so no part reads as a next line. */
+const inOneLine = (text: string) => inPlainSight(text).replace(/\s/g, charCode);
 
 /** An argument of a command: in quotes when it would read as more than one, or as none. */
 const argument = (arg: string) => (/^[\w@%+=:,./~^{}-]+$/.test(arg) ? arg : JSON.stringify(arg));
 
-/** What a write request of the Master does, whole: its line (`masterAction`), then the body of an API call. */
-export function masterCommand(action: Record<string, unknown>): string {
-  const { body } = action;
-  const sent = body === null || body === undefined ? '' : typeof body === 'string' ? body : JSON.stringify(body, null, 2);
-  return inPlainSight(action.kind === 'api' && sent ? `${masterAction(action)}\n\n${sent}` : masterAction(action));
+/** The body that a write request of the Master sends with its call; empty when it sends none. */
+export function masterBody({ kind, body }: Record<string, unknown>): string {
+  if (kind !== 'api' || body === null || body === undefined) return '';
+  return inPlainSight(typeof body === 'string' ? body : JSON.stringify(body, null, 2));
 }
 
 /** What a Master's write request does, in one line: `POST /api/work/...` or `git <argv>`. */
@@ -572,13 +580,13 @@ export function masterAction(action: Record<string, unknown>): string {
   if (action.kind === 'api') {
     const method = typeof action.method === 'string' ? action.method : '';
     const path = typeof action.path === 'string' ? action.path : '';
-    return `${method} ${path}`.trim();
+    return `${inOneLine(method)} ${inOneLine(path)}`.trim();
   }
   if (action.kind === 'git') {
     const argv = Array.isArray(action.argv) ? action.argv.map((arg) => argument(String(arg))) : [];
-    return ['git', ...argv].join(' ');
+    return inPlainSight(['git', ...argv].join(' '));
   }
-  return String(action.kind ?? 'action');
+  return inOneLine(String(action.kind ?? 'action'));
 }
 
 // -- Settings › Coordinators -----------------------------------------------------------------

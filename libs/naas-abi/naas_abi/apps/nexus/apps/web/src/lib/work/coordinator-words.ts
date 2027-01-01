@@ -116,9 +116,10 @@ export function requestEnd(state: string): { sign: SignState; words: string } {
 
 export const isPending = (request: Pick<MasterRequest, 'state'>): boolean => request.state === 'pending';
 
-/** How an answered write request ended: an approved one can fail when it runs. */
-export function masterEnd(request: Pick<MasterRequest, 'state' | 'status' | 'code' | 'error'>): SignState {
+/** How an answered write request ended: an approved one runs, then it is done or it failed. */
+export function masterEnd(request: Pick<MasterRequest, 'state' | 'status' | 'code' | 'error' | 'finished_at'>): SignState {
   if (request.state !== 'approved') return 'wait';
+  if (request.finished_at === null) return 'run';
   const failed = request.error !== null || (request.status !== null && request.status >= 400) || (request.code !== null && request.code !== 0);
   return failed ? 'fail' : 'done';
 }

@@ -413,6 +413,7 @@ export function CoordinatorChat({
 function ChatText({ chat, children }: { chat: ReturnType<typeof useCoordinatorChat>; children: React.ReactNode }) {
   const t = useTranslations('work.coordinators.chat');
   const log = useRef<HTMLDivElement>(null);
+  const text = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const before = useRef({ first: 0, height: 0 });
   const entries = chat.entries;
@@ -434,6 +435,21 @@ function ChatText({ chat, children }: { chat: ReturnType<typeof useCoordinatorCh
   useEffect(() => {
     if (entries === null) atEnd.current = true; // another chat
   }, [entries]);
+  useEffect(() => {
+    const box = log.current;
+    if (!box || !text.current || typeof ResizeObserver === 'undefined') return;
+    let shown = box.clientHeight;
+    const sizes = new ResizeObserver(() => {
+      // A request card, or a longer message, takes room from the text: the newest line stays in sight.
+      if (box.clientHeight !== shown && atEnd.current) box.scrollTop = box.scrollHeight;
+      shown = box.clientHeight;
+      // A line that the person opened makes the text longer: older entries are measured from there.
+      before.current.height = box.scrollHeight;
+    });
+    sizes.observe(box);
+    sizes.observe(text.current);
+    return () => sizes.disconnect();
+  }, []);
 
   return (
     <div
@@ -450,7 +466,7 @@ function ChatText({ chat, children }: { chat: ReturnType<typeof useCoordinatorCh
       }}
       data-testid="coordinator-log"
     >
-      <div className="work-coordinators-text">
+      <div ref={text} className="work-coordinators-text">
         {chat.error && <LoadError onRetry={chat.retry}>{chat.error}</LoadError>}
         {entries === null && !chat.error && (
           <SkeletonGroup label={t('loading')}>

@@ -74,6 +74,7 @@ interface World {
   requests: CoordinatorRequest[];
   threads: CoordinatorThread[];
   log: LogEntry[];
+  older: LogEntry[];
   refused: Record<string, WorkApiError>;
 }
 let world: World;
@@ -96,6 +97,7 @@ beforeEach(() => {
     requests: [request({})],
     threads: [thread(3, 'Release', { unread: 1 }), thread(4, 'Old one', { status: 'closed', summary: 'All done.' })],
     log: [entry(1, 'you', 'What waits?'), entry(2, 'action', 'Read #6'), entry(3, 'reply', 'See #6 and #61.', { task_id: 6 })],
+    older: [],
     refused: {},
   };
 });
@@ -115,7 +117,8 @@ async function open(search = '') {
     if (bare === '/masters/requests') return { items: [] };
     if (bare === '/settings/coordinators') return SETTINGS;
     if (bare.endsWith('/threads')) return { items: world.threads };
-    if (bare.endsWith('/log')) return { entries: world.log, more: false, read_up_to: 2, unread: 1 };
+    if (path.includes('before=')) return { entries: world.older, more: false, read_up_to: 2, unread: 0 };
+    if (bare.endsWith('/log')) return { entries: world.log, more: world.older.length > 0, read_up_to: 2, unread: 1 };
     throw new WorkApiError('not_found', 404, 'Not found');
   };
   const post = async (path: string, body: unknown) => {
@@ -255,6 +258,65 @@ describe('the chat', () => {
   });
 });
 
+describe('the place in the chat', () => {
+  // jsdom has no sizes: the box and its text get them here, and the observer is told.
+  let sizes: { box: number; text: number };
+  let resized: () => Promise<void>;
+  const log = () => $('[data-testid="coordinator-log"]')!;
+  beforeEach(async () => {
+    const observers = new Set<() => void>();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private readonly tell: () => void) {}
+        observe() {
+          observers.add(this.tell);
+        }
+        unobserve() {}
+        disconnect() {
+          observers.delete(this.tell);
+        }
+      },
+    );
+    sizes = { box: 475, text: 1000 };
+    resized = async () => act(async () => observers.forEach((tell) => tell()));
+    world.log = world.log.map((each) => ({ ...each, id: each.id + 10 }));
+    world.older = [entry(1, 'reply', 'Before.')];
+    await open('coordinator=project:1');
+    Object.defineProperty(log(), 'clientHeight', { get: () => sizes.box });
+    Object.defineProperty(log(), 'scrollHeight', { get: () => sizes.text });
+    await resized();
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  const scrollTo = async (top: number) =>
+    act(async () => {
+      log().scrollTop = top;
+      log().dispatchEvent(new Event('scroll', { bubbles: true }));
+    });
+
+  it('a request card that takes room from the text leaves the newest line in sight', async () => {
+    await scrollTo(525);
+    sizes.box = 140;
+    await resized();
+    expect(log().scrollTop + sizes.box).toBeGreaterThanOrEqual(sizes.text);
+    // Not for a person who reads above.
+    await scrollTo(100);
+    sizes.box = 475;
+    await resized();
+    expect(log().scrollTop).toBe(100);
+  });
+
+  it('"Load older" keeps the place, also after a line was opened', async () => {
+    await scrollTo(0);
+    sizes.text = 1628;
+    await resized();
+    sizes.text = 1928;
+    await click(named('Load older'));
+    expect(log().textContent).toContain('Before.');
+    expect(log().scrollTop).toBe(300);
+  });
+});
+
 describe('on a phone', () => {
   it('the list comes first and marks nothing as read; the chat covers it, and gives the focus back', async () => {
     nav.phone = true;
@@ -352,5 +414,30 @@ describe('the settings', () => {
     ]);
     await click(named('Requests1'));
     expect(nav.search).toBe('tab=approvals');
+  });
+
+  it('a link of the side menu to the same path, which opens another tab, asks first', async () => {
+    window.history.replaceState(null, '', '/workspace/ws/work/coordinators?tab=settings');
+    await open('tab=settings');
+    const link = (href: string) => {
+      const a = document.createElement('a');
+      a.href = href;
+      document.body.append(a);
+      return a;
+    };
+    await mounted!.type($('#settings-quiet_minutes') as HTMLInputElement, '90');
+    await click(link('/workspace/ws/work/coordinators'));
+    expect($('[role="dialog"]')!.textContent).toContain('Leave without saving?');
+    expect(nav.push).not.toHaveBeenCalled();
+    await click(named('Stay'));
+    // The same tab: nothing is lost, so nothing is asked.
+    const same = link('/workspace/ws/work/coordinators?tab=settings&coordinator=project:1');
+    same.addEventListener('click', (event) => event.preventDefault());
+    await click(same);
+    expect($('[role="dialog"]')).toBeNull();
+    await click(link('/workspace/ws/work/coordinators'));
+    await click(named('Leave'));
+    expect(nav.push).toHaveBeenCalledExactlyOnceWith('/workspace/ws/work/coordinators');
+    window.history.replaceState(null, '', '/');
   });
 });
