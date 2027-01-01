@@ -13629,22 +13629,23 @@
     "coordinators": {
       "page": {
         "tabs": {
-          "mine": "Mes coordinateurs",
-          "requests": "Demandes",
-          "master": "Master"
+          "mine": "Les miens",
+          "requests": "Demandes"
         },
         "title": "Coordinateurs",
-        "description": "Vos coordinateurs suivent vos propres tâches dans cet espace de travail Business et agissent pour vous, chacun avec son propre compte. Vous seul les voyez.",
+        "description": "Ils suivent vos propres tâches et agissent pour vous, chacun avec son propre compte. Vous seul les voyez.",
         "loading": "Chargement de vos coordinateurs…",
         "empty": "Aucun coordinateur ici",
         "emptyHint": "Un coordinateur accompagne chaque projet de cet espace de travail Business.",
         "loadingRequests": "Chargement des demandes…",
-        "myRequests": "Demandes de mes coordinateurs",
+        "myRequests": "Vos coordinateurs demandent",
         "noRequest": "Vos coordinateurs ne vous demandent rien pour l’instant.",
-        "approvals": "Mes approbations",
+        "approvals": "D’autres personnes ont besoin de votre approbation",
         "noApproval": "Aucune demande n’attend votre approbation.",
-        "requestSettled": "La demande {request} est réglée, ou ce n’est pas à vous d’y répondre.",
-        "masterSettled": "La demande Master {request} a reçu une réponse, ou ce n’est pas à vous d’y répondre."
+        "requestSettled": "La demande {request} n’est pas dans cette liste, ou ce n’est pas à vous d’y répondre.",
+        "answered": "Traitées",
+        "noAnswered": "Aucune demande traitée.",
+        "profilesFailed": "Les profils d’agents ne peuvent pas être lus : {error}"
       },
       "place": {
         "workspace": "Cet espace de travail Business",
@@ -13660,9 +13661,12 @@
       "state": {
         "live": "Actif",
         "starting": "Démarrage",
-        "refused": "Refusé",
+        "refused": "N’a pas démarré",
         "asleep": "En sommeil",
-        "stopped": "Arrêté"
+        "stopped": "Arrêté",
+        "asks": "Vous demande",
+        "works": "Travaille",
+        "ready": "Prêt"
       },
       "author": {
         "coordinator": "Coordinateur",
@@ -13672,27 +13676,26 @@
         "wholeNumber": "Un nombre entier de {min} à {max}",
         "chooseProject": "Choisissez un projet",
         "recipes": {
-          "project": "Coordinateurs de projet",
-          "workspace": "Coordinateurs d’espace de travail Business",
-          "organisation": "Coordinateurs d’organisation",
-          "master": "Masters"
+          "project": "Projet",
+          "workspace": "Espace de travail Business",
+          "organisation": "Organisation"
         },
         "numbers": {
           "wait": {
-            "label": "Délai d’attente (minutes)",
-            "hint": "Une attente qu’un coordinateur garde aussi longtemps est transmise à sa personne."
+            "label": "Attente d’une réponse, minutes",
+            "hint": "Ensuite, la question va à la personne."
           },
           "idle": {
-            "label": "Arrêt par inactivité (minutes)",
-            "hint": "Un coordinateur qui n’a rien à faire s’arrête après ce délai."
+            "label": "Arrêt si inactif, minutes",
+            "hint": "Un coordinateur qui n’a rien à faire s’arrête."
           },
           "quiet": {
-            "label": "Temps calme (minutes)",
-            "hint": "Un projet sans agent au travail pendant ce temps réveille son coordinateur. 0 : jamais."
+            "label": "Projet calme, minutes",
+            "hint": "Ensuite, le coordinateur se réveille. 0 : jamais."
           },
           "threads": {
             "label": "Fils ouverts",
-            "hint": "Le nombre maximal de fils ouverts d’un coordinateur."
+            "hint": "Pour chaque coordinateur, au plus."
           }
         },
         "loading": "Chargement des paramètres…",
@@ -13701,45 +13704,55 @@
         "description": "Ces paramètres valent pour toute l’organisation. Chaque personne active ses propres coordinateurs et choisit leur profil.",
         "stale": "Quelqu’un a enregistré ces paramètres depuis que vous les avez lus.",
         "readAgain": "Les relire",
-        "defaultProfiles": "Profils par défaut",
+        "defaultProfiles": "Agent de chaque type",
         "limits": "Limites",
         "homeProject": "Projet d’accueil",
-        "homeProjectHint": "Où s’exécutent les coordinateurs de l’organisation et les Masters.",
         "project": "Projet {id}",
-        "model": "Modèle",
         "agentDefault": "Le choix par défaut de l’agent",
-        "effort": "Effort"
+        "defaultDetail": "Une personne peut choisir un autre agent pour ses propres coordinateurs.",
+        "agentOf": "Agent : {kind}",
+        "modelOf": "Modèle : {kind}",
+        "effortOf": "Effort : {kind}",
+        "discard": "Annuler les modifications"
       },
       "chat": {
         "woken": "Coordinateur réveillé",
         "threadClosed": "Fil fermé",
         "of": "Discussion de {title}",
-        "back": "Retour à sa discussion",
-        "wake": "Réveiller",
-        "closeThread": "Fermer le fil",
+        "back": "Retour à la liste",
+        "wake": "Le réveiller",
+        "closeThread": "Fermer ce fil",
         "threads": "Fils",
         "newThread": "Nouveau fil",
-        "noThread": "Aucun fil pour l’instant.",
-        "ended": "Terminé",
         "closeTitle": "Fermer ce fil ?",
         "closeDetail": "Son agent s’arrête. Le fil reste lisible ; plus personne n’y écrit.",
         "loading": "Chargement de la discussion…",
         "older": "Charger les plus anciens",
         "empty": "Rien pour l’instant.",
-        "task": "Tâche #{id}",
         "threadEnded": "Ce fil est terminé : vous pouvez le lire, pas y écrire.",
         "message": "Message",
         "write": "Écrivez à votre coordinateur…",
-        "switchOnFirst": "Activez-le pour lui écrire",
         "send": "Envoyer",
         "newThreadDetail": "Un fil sur un seul sujet, avec son propre agent. Votre coordinateur garde sa discussion principale.",
         "openThread": "Ouvrir le fil",
         "subject": "Sujet",
         "firstMessage": "Premier message",
-        "threadOf": "Fil de {title}",
         "wrappedUp": "Conclu",
         "closed": "Fermé",
-        "oldSession": "Ouvrir l’ancienne session"
+        "oldSession": "Ouvrir l’ancienne session",
+        "main": "Discussion principale",
+        "openSession": "Ouvrir sa session",
+        "actions": "Actions pour ce coordinateur",
+        "endedCount": "Terminés, {count}",
+        "did": "{count, plural, =0 {Il s’est réveillé} one {Il a fait # chose} other {Il a fait # choses}}",
+        "from": "De {name}",
+        "to": "À {name}",
+        "offTitle": "Le coordinateur de {title} est désactivé",
+        "offDetail": "Quand il est activé, il y suit vos tâches. Il vous écrit quand une tâche a besoin de vous, et il demande avant de déplacer une tâche.",
+        "offShort": "Il est désactivé : il ne lit aucun message.",
+        "moreRequests": "{count, plural, one {# autre demande} other {# autres demandes}}",
+        "sendKeys": "Ctrl Entrée pour envoyer",
+        "messages": "Messages"
       },
       "master": {
         "loading": "Chargement de votre Master…",
@@ -13752,8 +13765,6 @@
         "start": "Démarrer",
         "stop": "Arrêter",
         "openSession": "Ouvrir sa session",
-        "itsRequests": "Ses demandes d’écriture",
-        "requests": "Demandes d’écriture",
         "loadingRequests": "Chargement de ses demandes…",
         "noRequest": "Aucune demande d’écriture.",
         "noOutput": "(aucune sortie)",
@@ -13764,15 +13775,36 @@
         "why": "Pourquoi (facultatif) : le Master le lit",
         "requestApproved": "Demande Master {id} approuvée",
         "requestDenied": "Demande Master {id} refusée",
-        "runsIn": "s’exécute dans {project}",
         "projectNumber": "projet {id}",
         "request": "Demande {id}",
         "masterOf": "Master de {person}",
         "anotherPerson": "une autre personne",
-        "needs": "requiert {what}",
-        "answered": "réponse {status}",
-        "requestState": "{state, select, pending {en attente} approved {approuvée} denied {refusée} other {{state}}}",
-        "oldSession": "Ouvrir l’ancienne session"
+        "needs": "Elle requiert : {what}",
+        "answered": "La réponse était {status}",
+        "requestState": "{state, select, pending {en attente} approved {approuvée} denied {refusée} expired {expirée} other {{state}}}",
+        "oldSession": "Ouvrir l’ancienne session",
+        "name": "Master",
+        "kind": "Masters",
+        "home": "Les coordinateurs de l’organisation et les Masters s’y exécutent.",
+        "ofItsOwn": "Démarrer un Master pour ce coordinateur",
+        "settled": "La demande Master {request} n’est pas dans cette liste, ou ce n’est pas à vous d’y répondre.",
+        "actions": "Actions pour votre Master",
+        "newConversation": "Nouvelle conversation",
+        "asks": {
+          "api": "Il demande à appeler l’API",
+          "git": "Il demande à exécuter une commande git",
+          "other": "Il demande à faire une modification"
+        },
+        "open": "Il demande",
+        "answers": "Traitées",
+        "noAnswer": "Aucune demande traitée.",
+        "runsInProject": "S’exécute dans {project}",
+        "runsOnTask": "S’exécute dans {project}, sur la tâche #{id}",
+        "expires": "Elle expire à {time}.",
+        "code": "Elle a fini avec le code {code}",
+        "project": "Projet",
+        "notForYou": "Une autre personne y répond.",
+        "showBody": "Afficher tout ce qu’elle a envoyé"
       },
       "list": {
         "consent": "Votre coordinateur agit pour vous, avec son propre compte, uniquement sur vos tâches. Il lit vos tâches et les attentes de vos agents, et il peut répondre à vos propres sessions d’agents, leur écrire, les reprendre et les redémarrer. Il vous demande avant d’en faire plus. Désactivez-le à tout moment : cela retire votre consentement et l’arrête.",
@@ -13781,12 +13813,8 @@
         "switchedOn": "Coordinateur activé",
         "switchedOff": "Coordinateur désactivé",
         "title": "Mes coordinateurs",
-        "unread": "{unread, plural, one {# non lu} other {# non lus}}, {requests, plural, one {# demande} other {# demandes}}",
-        "chat": "Discussion",
-        "openChat": "Ouvrir la discussion de {title}",
         "profileOf": "Profil de {title}",
-        "switchOff": "Désactiver",
-        "switchOn": "Activer",
+        "switchOn": "L’activer",
         "profileSaved": "Profil enregistré",
         "profileDetail": "L’agent qu’il exécute. Le choix par défaut est celui que Paramètres › Coordinateurs donne à son type.",
         "agentProfile": "Profil d’agent",
@@ -13794,7 +13822,11 @@
         "model": "Modèle",
         "agentDefault": "Le choix par défaut de l’agent",
         "effort": "Effort",
-        "switchOnTitle": "Activer le coordinateur de {title} ?"
+        "switchOnTitle": "Activer le coordinateur de {title} ?",
+        "rowSays": "{kind} · {state}",
+        "fresh": "{count, plural, one {# nouveau} other {# nouveaux}}",
+        "switch": "Coordinateur de {title}",
+        "agentTitle": "Agent, modèle et effort"
       },
       "requests": {
         "approved": "Demande {id} approuvée",
@@ -13802,16 +13834,29 @@
         "task": "Tâche #{id}",
         "steps": "Étapes",
         "needsApprover": "Requiert un approbateur",
-        "forYou": "Pour votre approbation",
         "approve": "Approuver",
         "decline": "Refuser",
         "approverSettles": "Un approbateur du projet la règle.",
         "declineTitle": "Refuser la demande {id} ?",
         "why": "Pourquoi (facultatif) : son coordinateur le lit",
-        "request": "Demande {id} : {what}",
-        "ownMaster": "un Master à lui",
         "coordinatorOf": "Coordinateur de {place}",
-        "otherWorkspace": "un autre espace de travail Business ({id})"
+        "otherWorkspace": "un autre espace de travail Business",
+        "does": {
+          "land": "Intégrer #{id}",
+          "liftHold": "Lever le blocage de #{id}",
+          "landingOn": "Laisser #{id} s’intégrer une fois terminée",
+          "landingOff": "Ne pas laisser #{id} s’intégrer une fois terminée",
+          "move": "Déplacer #{id} vers {stage}",
+          "several": "{count, plural, one {# étape} other {# étapes}} sur #{id}"
+        },
+        "ended": {
+          "approved": "approuvée",
+          "declined": "refusée",
+          "failed": "approuvée, mais elle a échoué",
+          "stale": "dépassée",
+          "replaced": "remplacée par une plus récente"
+        },
+        "noAnswer": "Une autre personne l’approuve."
       }
     },
     "schedules": {

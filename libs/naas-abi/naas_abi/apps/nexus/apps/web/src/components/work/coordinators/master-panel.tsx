@@ -1,10 +1,13 @@
 'use client';
 
 /**
- * The person's Master in this workspace's organisation: its state; Start (or pick its last
- * conversation up again), New (a new conversation), Stop; and its write requests. A Master's
- * write (an API call, a git command) waits for an answer: Approve runs it once, as the one who
- * approves it; Deny refuses it. Each answered request shows how it ended, and its output.
+ * The person's Master in this workspace's organisation: what it does now; Start (or pick its last
+ * conversation up again), Stop, a new conversation; its agent beside it; and its write requests.
+ *
+ * A write (an API call, a git command) waits for an answer. Its card shows all that it does before the
+ * buttons: the method, the path and the body, or the command and where it runs. The title is the
+ * platform's; the reason is the agent's own words, in quotes. Approve runs it once, as the one who
+ * approves it. An answered one says how it ended, and has its output.
  *
  * A "Needs you" item links here with `?master-request=<id>`: that request is shown first, marked.
  * A person with no Master here (no role in this Business workspace or at its organisation) sees why, not
@@ -12,21 +15,44 @@
  */
 import { Fragment, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Check, Play, RotateCcw, Square, X } from 'lucide-react';
-import { useTranslations } from 'next-intl';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Notice } from '@/components/ui/notice';
-import { Loading } from '@/components/ui/spinner';
+import { MoreHorizontal, RotateCcw } from 'lucide-react';
+import { useFormatter, useTranslations } from 'next-intl';
+import { dateTime } from '@/i18n/format';
+import { Button, buttonVariants } from '@/components/ui/button';
+import { Fold } from '@/components/ui/fold';
+import { Menu } from '@/components/ui/menu';
+import { LoadError, Notice } from '@/components/ui/notice';
+import { RequestCard } from '@/components/ui/request-card';
+import { Skeleton, SkeletonGroup } from '@/components/ui/skeleton';
+import { StateSign, STATE_TEXT } from '@/components/ui/state-sign';
 import { toast } from '@/components/ui/toast';
 import { useReadSessions } from '@/components/agent-session/use-read-sessions';
+import { Since } from '@/components/work/since';
 import type { AgentSessionsApi } from '@/lib/agent-sessions/api';
 import { errorMessage } from '@/lib/work/api';
-import { masterAction, masterState, type CoordinatorsApi, type MasterRequest, type MasterState } from '@/lib/work/coordinators';
+import { inPlainSight, masterAction, masterCommand, type CoordinatorsApi, type MasterRequest, type MasterState } from '@/lib/work/coordinators';
+import { isPending, masterEnd, masterNow } from '@/lib/work/coordinator-words';
 import type { RecipeOption } from '@/lib/work/types';
-import { AgentRecipe } from './agent-recipe';
-import { StateBadge } from './coordinator-list';
+import { MasterFacts } from './master-facts';
 import { ReasonDialog } from './reason-dialog';
+
+export interface MasterPanelProps {
+  workspaceId: string;
+  api: CoordinatorsApi;
+  /** Reads the Master's session: what it does, and what its agent works with. */
+  sessionsApi: AgentSessionsApi;
+  master: MasterState | 'none' | null;
+  error: string | null;
+  requests: readonly MasterRequest[] | null;
+  requestsError?: string | null;
+  focus: number | null;
+  profiles: readonly RecipeOption[];
+  providers?: Readonly<Record<string, string>>;
+  projectNames: ReadonlyMap<number, string>;
+  onMaster: (state: MasterState) => void;
+  onAnswered: () => void;
+  onRetry?: () => void;
+}
 
 export function MasterPanel({
   workspaceId,
@@ -35,44 +61,24 @@ export function MasterPanel({
   master,
   error,
   requests,
+  requestsError = null,
   focus,
   profiles,
   providers,
   projectNames,
   onMaster,
   onAnswered,
-}: {
-  workspaceId: string;
-  api: CoordinatorsApi;
-  /** Reads the Master's session, for what its agent works with. */
-  sessionsApi: AgentSessionsApi;
-  master: MasterState | 'none' | null;
-  error: string | null;
-  requests: readonly MasterRequest[] | null;
-  focus: number | null;
-  profiles: readonly RecipeOption[];
-  providers?: Readonly<Record<string, string>>;
-  projectNames: ReadonlyMap<number, string>;
-  onMaster: (state: MasterState) => void;
-  onAnswered: () => void;
-}) {
+  onRetry = () => undefined,
+}: MasterPanelProps) {
   const t = useTranslations('work.coordinators.master');
-  const tCommon = useTranslations('common');
   const [busy, setBusy] = useState<string | null>(null);
   const [denying, setDenying] = useState<MasterRequest | null>(null);
-  const [outputs, setOutputs] = useState<Record<number, string>>({});
-  const focused = useRef<HTMLLIElement>(null);
-  useEffect(() => {
-    focused.current?.scrollIntoView?.({ block: 'nearest' });
-  }, [focus, requests?.length]);
 
-  const session = master !== null && master !== 'none' && master.session_id ? [master.session_id] : [];
-  const read = useReadSessions(sessionsApi, session, master !== null && master !== 'none' && master.live ? session : []);
+  const own = master === null || master === 'none' ? null : master;
+  const ids = own?.session_id ? [own.session_id] : [];
+  const session = useReadSessions(sessionsApi, ids, own?.live ? ids : []).get(own?.session_id ?? '') ?? null;
+  const sessionHref = (id: string) => `/workspace/${encodeURIComponent(workspaceId)}/agent-sessions/${encodeURIComponent(id)}`;
 
-  if (error) return <Notice tone="error">{error}</Notice>;
-  if (master === null) return <Loading label={t('loading')} />;
-
-  const view = master === 'none' ? null : masterState(master);
   const life = async (what: 'start' | 'new' | 'stop') => {
     setBusy(what);
     try {
@@ -92,168 +98,132 @@ export function MasterPanel({
         ? await api.approveMaster(workspaceId, request.id, comment)
         : await api.denyMaster(workspaceId, request.id, comment);
       toast.success(approve ? t('requestApproved', { id: done.id }) : t('requestDenied', { id: done.id }));
-      onAnswered();
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
+      // Also after an error: most often another answer came first.
+      onAnswered();
       setBusy(null);
       setDenying(null);
     }
   };
-  const readOutput = async (request: MasterRequest) => {
-    try {
-      const found = await api.masterOutput(workspaceId, request.id);
-      setOutputs((kept) => ({ ...kept, [request.id]: found.output }));
-    } catch (err) {
-      toast.error(errorMessage(err));
-    }
-  };
-  const shown = [...(requests ?? [])].sort((a, b) => Number(b.id === focus) - Number(a.id === focus) || b.id - a.id);
+
+  const named = (list: MasterRequest[]) => list.sort((a, b) => Number(b.id === focus) - Number(a.id === focus) || b.id - a.id);
+  const open = named((requests ?? []).filter(isPending));
+  const answered = named((requests ?? []).filter((request) => !isPending(request)));
+  const now = own && masterNow(own, { asks: open.some((request) => request.yours && request.may_approve && request.master === 'Master'), session });
+  const row = { workspaceId, api, focus, projectNames };
 
   return (
-    <div className="space-y-4" data-testid="master-panel">
-      {master === 'none' || view === null ? (
-        <Notice>
-          {t('none')}
-        </Notice>
-      ) : (
-      <section className="work-coordinators-row" aria-label={t('title')}>
-        <div className="work-coordinators-row-main">
-          <div className="min-w-0 flex-1">
-            <span className="work-coordinators-title">{t('title')}</span>
-            <span className="work-coordinators-meta">
-              {master.provider ? (
-                <AgentRecipe
-                  sessionId={master.session_id}
-                  sessions={read}
-                  recipe={{ provider: master.provider, model: master.model, effort: master.effort }}
-                  profiles={profiles}
-                  providers={providers}
-                />
-              ) : (
-                t('defaultProfile')
-              )}
-              {master.project_id !== null
-                ? ` · ${t('runsIn', { project: projectNames.get(master.project_id) ?? t('projectNumber', { id: master.project_id }) })}`
-                : ''}
-            </span>
-            {view.reason && (
-              <span className="work-coordinators-reason" role="note">
-                {view.reason}
-              </span>
-            )}
-          </div>
-          <StateBadge view={view} />
-        </div>
-        {master.notice && (
-          <Notice>
-            <span data-testid="master-notice">{master.notice}</span>{' '}
-            {(master.kept_session_ids ?? []).map((id, index, all) => (
-              <Fragment key={id}>
-                <Link
-                  className="work-coordinators-link"
-                  href={`/workspace/${encodeURIComponent(workspaceId)}/agent-sessions/${encodeURIComponent(id)}`}
-                >
-                  {all.length > 1 ? `${t('oldSession')} (${index + 1})` : t('oldSession')}
-                </Link>{' '}
-              </Fragment>
-            ))}
-          </Notice>
-        )}
-        <div className="work-coordinators-row-actions">
-          {!master.live && !master.starting && (
-            <Button size="sm" onClick={() => void life('start')} disabled={busy !== null} data-testid="master-start">
-              <Play size={14} aria-hidden="true" />
-              {master.resumes ? t('startAgain') : t('start')}
-            </Button>
+    <div className="work-coordinators-duo" data-testid="master-panel">
+      <div className="work-coordinators-scroll">
+        <div className="work-coordinators-form">
+          {error && <LoadError onRetry={onRetry}>{error}</LoadError>}
+          {master === null && !error && (
+            <SkeletonGroup label={t('loading')}>
+              <Skeleton className="h-14 w-full" />
+            </SkeletonGroup>
           )}
-          <Button size="sm" variant="secondary" onClick={() => void life('new')} disabled={busy !== null} data-testid="master-new">
-            <RotateCcw size={14} aria-hidden="true" />
-            {tCommon('new')}
-          </Button>
-          {(master.live || master.starting) && (
-            <Button size="sm" variant="secondary" onClick={() => void life('stop')} disabled={busy !== null} data-testid="master-stop">
-              <Square size={14} aria-hidden="true" />
-              {t('stop')}
-            </Button>
-          )}
-          {master.session_id && (
-            <Link className="work-coordinators-link" href={`/workspace/${encodeURIComponent(workspaceId)}/agent-sessions/${encodeURIComponent(master.session_id)}`}>
-              {t('openSession')}
-            </Link>
-          )}
-        </div>
-      </section>
-      )}
-
-      <section aria-label={t('itsRequests')} className="work-coordinators-section">
-        <h3 className="work-coordinators-section-title">{t('requests')}</h3>
-        {requests === null && <Loading label={t('loadingRequests')} />}
-        {requests?.length === 0 && <p className="work-coordinators-meta">{t('noRequest')}</p>}
-        <ul className="work-coordinators-list">
-          {shown.map((request) => (
-            <li
-              key={request.id}
-              ref={request.id === focus ? focused : undefined}
-              className="work-coordinators-row"
-              data-open={request.id === focus || undefined}
-              data-testid={`master-request-${request.id}`}
-            >
-              <div className="work-coordinators-row-main">
-                <div className="min-w-0 flex-1">
-                  <code className="work-coordinators-code">{masterAction(request.action)}</code>
-                  {request.why && <p className="work-coordinators-reason-text">“{request.why}”</p>}
-                  <span className="work-coordinators-meta">
-                    {t('request', { id: request.id })}
-                    {request.master !== 'Master' ? ` · ${request.master}` : ''}
-                    {request.yours ? '' : ` · ${t('masterOf', { person: request.person_name ?? t('anotherPerson') })}`}
-                    {request.needs.length > 0 ? ` · ${t('needs', { what: request.needs.join(', ') })}` : ''}
-                    {request.status !== null ? ` · ${t('answered', { status: request.status })}` : ''}
-                    {request.error ? ` · ${request.error}` : ''}
-                    {request.comment ? ` · “${request.comment}”` : ''}
-                  </span>
-                  {outputs[request.id] !== undefined && (
-                    <pre className="work-coordinators-output" data-testid="master-output">
-                      {outputs[request.id] || t('noOutput')}
-                    </pre>
+          {master === 'none' && <Notice>{t('none')}</Notice>}
+          {own && now && (
+            <section className="work-coordinators-master" aria-label={t('title')}>
+              <div className="work-coordinators-master-name">
+                <StateSign state={now.sign} size={17} hidden />
+                <div>
+                  <h3>
+                    {t('title')} <span className={now.sign === 'need' || now.sign === 'fail' ? STATE_TEXT[now.sign] : undefined}>· {now.words}</span>
+                  </h3>
+                  {now.reason && (
+                    <p className={STATE_TEXT.fail} role="note">
+                      {now.reason}
+                    </p>
                   )}
                 </div>
-                <Badge variant={request.state === 'pending' ? 'warning' : 'outline'}>{t('requestState', { state: request.state })}</Badge>
               </div>
-              <div className="work-coordinators-row-actions">
-                {request.state === 'pending' && request.may_approve && (
-                  <Button
-                    size="sm"
-                    onClick={() => void answer(request, true)}
-                    disabled={busy !== null}
-                    data-testid="master-request-approve"
-                  >
-                    <Check size={14} aria-hidden="true" />
-                    {t('approve')}
+              <div className="work-coordinators-answers">
+                {own.session_id && (
+                  <Link className={buttonVariants({ size: 'sm', variant: 'secondary' })} href={sessionHref(own.session_id)}>
+                    {t('openSession')}
+                  </Link>
+                )}
+                {own.live || own.starting ? (
+                  <Button size="sm" variant="ghost" onClick={() => void life('stop')} disabled={busy !== null} data-testid="master-stop">
+                    {t('stop')}
+                  </Button>
+                ) : (
+                  <Button size="sm" onClick={() => void life('start')} disabled={busy !== null} data-testid="master-start">
+                    {own.resumes ? t('startAgain') : t('start')}
                   </Button>
                 )}
-                {request.state === 'pending' && request.may_decline && (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => setDenying(request)}
-                    disabled={busy !== null}
-                    data-testid="master-request-deny"
-                  >
-                    <X size={14} aria-hidden="true" />
-                    {t('deny')}
-                  </Button>
-                )}
-                {request.has_output && outputs[request.id] === undefined && (
-                  <Button size="sm" variant="ghost" onClick={() => void readOutput(request)}>
-                    {t('showOutput')}
-                  </Button>
-                )}
+                <Menu
+                  align="end"
+                  testId="master-menu"
+                  trigger={
+                    <Button size="icon" variant="ghost" aria-label={t('actions')}>
+                      <MoreHorizontal size={16} aria-hidden="true" />
+                    </Button>
+                  }
+                  items={[
+                    {
+                      id: 'new',
+                      label: t('newConversation'),
+                      icon: <RotateCcw size={14} aria-hidden="true" />,
+                      disabled: busy !== null,
+                      onSelect: () => void life('new'),
+                      testId: 'master-new',
+                    },
+                  ]}
+                />
               </div>
-            </li>
-          ))}
-        </ul>
-      </section>
+              {own.notice && (
+                <Notice className="basis-full">
+                  <span data-testid="master-notice">{own.notice}</span>{' '}
+                  {(own.kept_session_ids ?? []).map((id, index, all) => (
+                    <Fragment key={id}>
+                      <Link className="work-coordinators-link" href={sessionHref(id)}>
+                        {all.length > 1 ? `${t('oldSession')} (${index + 1})` : t('oldSession')}
+                      </Link>{' '}
+                    </Fragment>
+                  ))}
+                </Notice>
+              )}
+            </section>
+          )}
+
+          {requestsError && <LoadError onRetry={onRetry}>{requestsError}</LoadError>}
+          <section aria-label={t('open')} className="work-coordinators-section">
+            <h3>{t('open')}</h3>
+            {requests === null && !requestsError && (
+              <SkeletonGroup label={t('loadingRequests')}>
+                <Skeleton className="h-28 w-full" />
+              </SkeletonGroup>
+            )}
+            {requests !== null && open.length === 0 && <p className="work-coordinators-note">{t('noRequest')}</p>}
+            {open.map((request) => (
+              <OpenRequest
+                key={request.id}
+                {...row}
+                request={request}
+                busy={busy !== null}
+                onApprove={() => void answer(request, true)}
+                onDeny={() => setDenying(request)}
+              />
+            ))}
+          </section>
+          {requests !== null && (
+            <section aria-label={t('answers')} className="work-coordinators-section">
+              <h3>{t('answers')}</h3>
+              {answered.length === 0 && <p className="work-coordinators-note">{t('noAnswer')}</p>}
+              <ul>
+                {answered.map((request) => (
+                  <AnsweredRequest key={request.id} {...row} request={request} />
+                ))}
+              </ul>
+            </section>
+          )}
+        </div>
+      </div>
+      {own && <MasterFacts master={own} session={session} profiles={profiles} providers={providers} projectNames={projectNames} />}
       {denying && (
         <ReasonDialog
           title={t('denyTitle', { id: denying.id })}
@@ -265,5 +235,164 @@ export function MasterPanel({
         />
       )}
     </div>
+  );
+}
+
+interface RequestProps {
+  request: MasterRequest;
+  workspaceId: string;
+  api: CoordinatorsApi;
+  focus: number | null;
+  projectNames: ReadonlyMap<number, string>;
+}
+
+/** Scrolls to the request that a link names, once. */
+function useFocused<T extends HTMLElement>(named: boolean) {
+  const ref = useRef<T>(null);
+  useEffect(() => {
+    if (named) ref.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [named]);
+  return ref;
+}
+
+/** Its number, whose it is, and where a command runs. */
+function useAbout(projectNames: ReadonlyMap<number, string>) {
+  const t = useTranslations('work.coordinators.master');
+  return ({ id, master, yours, person_name: name, action }: MasterRequest): string => {
+    const projectId = action.kind === 'git' && typeof action.project_id === 'number' ? action.project_id : null;
+    const project = projectId === null ? null : projectNames.get(projectId) ?? t('projectNumber', { id: projectId });
+    return [
+      t('request', { id }),
+      master !== 'Master' && master,
+      !yours && t('masterOf', { person: name ?? t('anotherPerson') }),
+      project && (typeof action.task_id === 'number' ? t('runsOnTask', { project, id: action.task_id }) : t('runsInProject', { project })),
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  };
+}
+
+function OpenRequest({ request, focus, projectNames, busy, onApprove, onDeny }: RequestProps & { busy: boolean; onApprove: () => void; onDeny: () => void }) {
+  const t = useTranslations('work.coordinators.master');
+  const format = useFormatter();
+  const ref = useFocused<HTMLDivElement>(request.id === focus);
+  const about = useAbout(projectNames);
+  const { kind } = request.action;
+  const buttons = (request.may_approve || request.may_decline) && (
+    <>
+      {request.may_approve && (
+        <Button size="sm" onClick={onApprove} disabled={busy} data-testid="master-request-approve">
+          {t('approve')}
+        </Button>
+      )}
+      {request.may_decline && (
+        <Button size="sm" variant="ghost" onClick={onDeny} disabled={busy} data-testid="master-request-deny">
+          {t('deny')}
+        </Button>
+      )}
+    </>
+  );
+  return (
+    <div ref={ref}>
+      <RequestCard
+        tone={request.may_approve ? 'need' : 'wait'}
+        title={kind === 'api' ? t('asks.api') : kind === 'git' ? t('asks.git') : t('asks.other')}
+        reason={
+          <>
+            <span className="block">{about(request)}</span>
+            {request.why && <span className="work-coordinators-why">“{request.why}”</span>}
+          </>
+        }
+        command={masterCommand(request.action)}
+        actions={buttons || undefined}
+        className="work-coordinators-card"
+        data-marked={request.id === focus || undefined}
+        data-testid={`master-request-${request.id}`}
+      >
+        <p className="text-foreground/75">
+          {[
+            request.expires_at && t('expires', { time: dateTime(format, request.expires_at) }),
+            request.needs.length > 0 && t('needs', { what: request.needs.join(', ') }),
+            !request.may_approve && t('notForYou'),
+          ]
+            .filter(Boolean)
+            .join(' ')}
+        </p>
+      </RequestCard>
+    </div>
+  );
+}
+
+function AnsweredRequest({ request, workspaceId, api, focus, projectNames }: RequestProps) {
+  const t = useTranslations('work.coordinators.master');
+  const ref = useFocused<HTMLLIElement>(request.id === focus);
+  const about = useAbout(projectNames);
+  const [output, setOutput] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const sign = masterEnd(request);
+  const readOutput = async () => {
+    setError(null);
+    try {
+      setOutput((await api.masterOutput(workspaceId, request.id)).output);
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  };
+  const command = masterCommand(request.action);
+  const line = inPlainSight(masterAction(request.action));
+  const ended = [
+    request.status !== null && t('answered', { status: request.status }),
+    request.code !== null && t('code', { code: request.code }),
+    request.error,
+  ].filter(Boolean);
+  return (
+    <li ref={ref} className="work-coordinators-request" data-marked={request.id === focus || undefined} data-testid={`master-request-${request.id}`}>
+      <StateSign state={sign} className="mt-[3px]" />
+      <div className="work-coordinators-request-text">
+        <div className="work-coordinators-request-head">
+          <code dir="ltr">{line}</code>
+          <span>{t('requestState', { state: request.state })}</span>
+          <Since at={request.finished_at ?? request.decided_at ?? request.created_at} />
+        </div>
+        <span className="work-coordinators-from">{about(request)}</span>
+        {request.why && (
+          <p className="work-coordinators-why own-direction" dir="auto">
+            “{request.why}”
+          </p>
+        )}
+        {request.comment && (
+          <p className="work-coordinators-why own-direction" dir="auto">
+            {request.comment}
+          </p>
+        )}
+        {ended.length > 0 && <p className={sign === 'fail' ? STATE_TEXT.fail : 'work-coordinators-note'}>{ended.join(' · ')}</p>}
+        {command !== line && (
+          <Fold summary={t('showBody')}>
+            <pre className="work-coordinators-output" dir="ltr">
+              {command}
+            </pre>
+          </Fold>
+        )}
+        {request.has_output && (
+          <Fold
+            summary={t('showOutput')}
+            onOpenChange={(opened) => {
+              if (opened && output === null) void readOutput();
+            }}
+            data-testid="master-show-output"
+          >
+            {error ? (
+              <LoadError onRetry={() => void readOutput()}>{error}</LoadError>
+            ) : output === null ? (
+              <Skeleton className="h-10 w-full" />
+            ) : (
+              <pre className="work-coordinators-output" dir="ltr" data-testid="master-output">
+                {output || t('noOutput')}
+              </pre>
+            )}
+          </Fold>
+        )}
+      </div>
+    </li>
   );
 }

@@ -13629,22 +13629,23 @@
     "coordinators": {
       "page": {
         "tabs": {
-          "mine": "My coordinators",
-          "requests": "Requests",
-          "master": "Master"
+          "mine": "Mine",
+          "requests": "Requests"
         },
         "title": "Coordinators",
-        "description": "Your coordinators follow your own tasks in this Business workspace and act for you, each with its own account. Only you see them.",
+        "description": "They follow your own tasks and act for you, each with its own account. Only you see them.",
         "loading": "Loading your coordinators…",
         "empty": "No coordinator here",
         "emptyHint": "A coordinator comes with each project of this Business workspace.",
         "loadingRequests": "Loading the requests…",
-        "myRequests": "My coordinators’ requests",
+        "myRequests": "Your coordinators ask",
         "noRequest": "Your coordinators ask you nothing now.",
-        "approvals": "Approvals for me",
+        "approvals": "Other people need your approval",
         "noApproval": "No request waits for your approval.",
-        "requestSettled": "Request {request} is settled, or it is not yours to answer.",
-        "masterSettled": "Master request {request} is answered, or it is not yours to answer."
+        "requestSettled": "Request {request} is not in this list, or it is not yours to answer.",
+        "answered": "Answered",
+        "noAnswered": "No answered request.",
+        "profilesFailed": "The agent profiles cannot be read: {error}"
       },
       "place": {
         "workspace": "This Business workspace",
@@ -13660,9 +13661,12 @@
       "state": {
         "live": "Live",
         "starting": "Starting",
-        "refused": "Refused",
+        "refused": "Did not start",
         "asleep": "Asleep",
-        "stopped": "Stopped"
+        "stopped": "Stopped",
+        "asks": "Asks you",
+        "works": "Works",
+        "ready": "Ready"
       },
       "author": {
         "coordinator": "Coordinator",
@@ -13672,27 +13676,26 @@
         "wholeNumber": "A whole number from {min} to {max}",
         "chooseProject": "Choose a project",
         "recipes": {
-          "project": "Project coordinators",
-          "workspace": "Business workspace coordinators",
-          "organisation": "Organisation coordinators",
-          "master": "Masters"
+          "project": "Project",
+          "workspace": "Business workspace",
+          "organisation": "Organisation"
         },
         "numbers": {
           "wait": {
-            "label": "Wait timeout (minutes)",
-            "hint": "A wait that a coordinator holds this long goes to its person."
+            "label": "Wait for an answer, minutes",
+            "hint": "Then the question goes to the person."
           },
           "idle": {
-            "label": "Idle stop (minutes)",
-            "hint": "A coordinator with nothing to do stops after this time."
+            "label": "Stop when idle, minutes",
+            "hint": "A coordinator with nothing to do stops."
           },
           "quiet": {
-            "label": "Quiet time (minutes)",
-            "hint": "A project with no agent at work this long wakes its coordinator. 0: never."
+            "label": "Quiet project, minutes",
+            "hint": "Then the coordinator wakes. 0: never."
           },
           "threads": {
             "label": "Open threads",
-            "hint": "The open threads of one coordinator, at most."
+            "hint": "For each coordinator, at most."
           }
         },
         "loading": "Loading the settings…",
@@ -13701,45 +13704,55 @@
         "description": "These settings hold for the whole organisation. Each person switches their own coordinators on and chooses their profile.",
         "stale": "Someone saved these settings since you read them.",
         "readAgain": "Read them again",
-        "defaultProfiles": "Default profiles",
+        "defaultProfiles": "Agent for each kind",
         "limits": "Limits",
         "homeProject": "Home project",
-        "homeProjectHint": "Where the organisation’s coordinators and the Masters run.",
         "project": "Project {id}",
-        "model": "Model",
         "agentDefault": "The agent’s default",
-        "effort": "Effort"
+        "defaultDetail": "A person can choose another agent for their own coordinators.",
+        "agentOf": "Agent: {kind}",
+        "modelOf": "Model: {kind}",
+        "effortOf": "Effort: {kind}",
+        "discard": "Discard"
       },
       "chat": {
         "woken": "Coordinator woken",
         "threadClosed": "Thread closed",
         "of": "Chat of {title}",
-        "back": "Back to its chat",
-        "wake": "Wake",
-        "closeThread": "Close thread",
+        "back": "Back to the list",
+        "wake": "Wake it",
+        "closeThread": "Close this thread",
         "threads": "Threads",
         "newThread": "New thread",
-        "noThread": "No thread yet.",
-        "ended": "Ended",
         "closeTitle": "Close this thread?",
         "closeDetail": "Its agent stops. The thread stays, to read; nobody writes in it again.",
         "loading": "Loading the chat…",
         "older": "Load older",
         "empty": "Nothing yet.",
-        "task": "Task #{id}",
         "threadEnded": "This thread has ended: you can read it, not write in it.",
         "message": "Message",
         "write": "Write to your coordinator…",
-        "switchOnFirst": "Switch it on to write to it",
         "send": "Send",
         "newThreadDetail": "A thread on one subject, with an agent of its own. Your coordinator keeps its main chat.",
         "openThread": "Open thread",
         "subject": "Subject",
         "firstMessage": "First message",
-        "threadOf": "Thread of {title}",
         "wrappedUp": "Wrapped up",
         "closed": "Closed",
-        "oldSession": "Open the old session"
+        "oldSession": "Open the old session",
+        "main": "Main chat",
+        "openSession": "Open its session",
+        "actions": "Actions for this coordinator",
+        "endedCount": "Ended, {count}",
+        "did": "{count, plural, =0 {It woke up} one {It did # thing} other {It did # things}}",
+        "from": "From {name}",
+        "to": "To {name}",
+        "offTitle": "The coordinator of {title} is off",
+        "offDetail": "When it is on, it follows your tasks there. It writes to you when a task needs you, and it asks before it moves a task.",
+        "offShort": "It is off: it reads no message.",
+        "moreRequests": "{count, plural, one {# more request} other {# more requests}}",
+        "sendKeys": "Ctrl Enter sends",
+        "messages": "Messages"
       },
       "master": {
         "loading": "Loading your Master…",
@@ -13752,27 +13765,46 @@
         "start": "Start",
         "stop": "Stop",
         "openSession": "Open its session",
-        "itsRequests": "Its write requests",
-        "requests": "Write requests",
         "loadingRequests": "Loading its requests…",
         "noRequest": "No write request.",
         "noOutput": "(no output)",
         "approve": "Approve",
         "deny": "Deny",
-        "showOutput": "Show output",
+        "showOutput": "Show the output",
         "denyTitle": "Deny Master request {id}?",
         "why": "Why (optional): the Master reads it",
         "requestApproved": "Master request {id} approved",
         "requestDenied": "Master request {id} denied",
-        "runsIn": "runs in {project}",
         "projectNumber": "project {id}",
         "request": "Request {id}",
         "masterOf": "Master of {person}",
         "anotherPerson": "another person",
-        "needs": "needs {what}",
-        "answered": "answered {status}",
-        "requestState": "{state, select, pending {pending} approved {approved} denied {denied} other {{state}}}",
-        "oldSession": "Open the old session"
+        "needs": "It needs: {what}",
+        "answered": "The answer was {status}",
+        "requestState": "{state, select, pending {waits} approved {approved} denied {denied} expired {expired} other {{state}}}",
+        "oldSession": "Open the old session",
+        "name": "Master",
+        "kind": "Masters",
+        "home": "The organisation’s coordinators and the Masters run there.",
+        "ofItsOwn": "Start a Master for this coordinator",
+        "settled": "Master request {request} is not in this list, or it is not yours to answer.",
+        "actions": "Actions for your Master",
+        "newConversation": "New conversation",
+        "asks": {
+          "api": "It asks to call the API",
+          "git": "It asks to run a git command",
+          "other": "It asks to make a change"
+        },
+        "open": "It asks",
+        "answers": "Answered",
+        "noAnswer": "No answered request.",
+        "runsInProject": "Runs in {project}",
+        "runsOnTask": "Runs in {project}, on task #{id}",
+        "expires": "It expires at {time}.",
+        "code": "It ended with code {code}",
+        "project": "Project",
+        "notForYou": "Another person answers it.",
+        "showBody": "Show all that it sent"
       },
       "list": {
         "consent": "Your coordinator acts for you, with its own account, only on your tasks. It reads your tasks and your agents’ waits, and it can answer, tell, resume and restart your own agent sessions. It asks you before it does more. Switch it off at any time: that takes your consent back and stops it.",
@@ -13781,12 +13813,8 @@
         "switchedOn": "Coordinator switched on",
         "switchedOff": "Coordinator switched off",
         "title": "My coordinators",
-        "unread": "{unread, plural, one {# unread} other {# unread}}, {requests, plural, one {# request} other {# requests}}",
-        "chat": "Chat",
-        "openChat": "Open the chat of {title}",
         "profileOf": "Profile of {title}",
-        "switchOff": "Switch off",
-        "switchOn": "Switch on",
+        "switchOn": "Switch it on",
         "profileSaved": "Profile saved",
         "profileDetail": "The agent it runs. The default is the one Settings › Coordinators gives its kind.",
         "agentProfile": "Agent profile",
@@ -13794,7 +13822,11 @@
         "model": "Model",
         "agentDefault": "The agent’s default",
         "effort": "Effort",
-        "switchOnTitle": "Switch on the coordinator of {title}?"
+        "switchOnTitle": "Switch on the coordinator of {title}?",
+        "rowSays": "{kind} · {state}",
+        "fresh": "{count, plural, one {# new} other {# new}}",
+        "switch": "Coordinator of {title}",
+        "agentTitle": "Agent, model and effort"
       },
       "requests": {
         "approved": "Request {id} approved",
@@ -13802,16 +13834,29 @@
         "task": "Task #{id}",
         "steps": "Steps",
         "needsApprover": "Needs an approver",
-        "forYou": "For your approval",
         "approve": "Approve",
         "decline": "Decline",
         "approverSettles": "An approver of the project settles it.",
         "declineTitle": "Decline request {id}?",
         "why": "Why (optional): its coordinator reads it",
-        "request": "Request {id}: {what}",
-        "ownMaster": "a Master of its own",
         "coordinatorOf": "Coordinator of {place}",
-        "otherWorkspace": "another Business workspace ({id})"
+        "otherWorkspace": "another Business workspace",
+        "does": {
+          "land": "Land #{id}",
+          "liftHold": "Lift the hold of #{id}",
+          "landingOn": "Let #{id} land when it is done",
+          "landingOff": "Do not let #{id} land when it is done",
+          "move": "Move #{id} to {stage}",
+          "several": "{count, plural, one {# step} other {# steps}} on #{id}"
+        },
+        "ended": {
+          "approved": "approved",
+          "declined": "declined",
+          "failed": "approved, but it failed",
+          "stale": "out of date",
+          "replaced": "replaced by a newer one"
+        },
+        "noAnswer": "Another person approves it."
       }
     },
     "schedules": {
