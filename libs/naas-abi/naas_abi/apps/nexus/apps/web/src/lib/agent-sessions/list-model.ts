@@ -1,10 +1,11 @@
-/** The person's sessions in a workspace, as the sidebar and the rail show them. */
+/** The person's sessions in a workspace, as the sidebar, a repository and the rail show them. */
 import { formatter } from '@/i18n/format';
 import { msg, translate, type Message } from '@/i18n/message';
-import { timeAgo } from '@/lib/notifications/inbox-model';
+import type { SignState } from '@/components/ui/state-sign';
+import { formatClock } from '@/lib/agent-logins';
 import type { AgentProfile, AgentSession, SessionState } from './types';
 
-export type SessionGroupKey = 'waiting' | 'running' | 'recent';
+export type SessionGroupKey = 'need' | 'work' | 'earlier';
 
 export interface SessionGroup {
   key: SessionGroupKey;
@@ -13,23 +14,23 @@ export interface SessionGroup {
 }
 
 const GROUP_LABELS: Record<SessionGroupKey, Message> = {
-  waiting: msg('agentSessions.list.groups.waiting'),
-  running: msg('agentSessions.list.groups.running'),
-  recent: msg('agentSessions.list.groups.recent'),
+  need: msg('agentSessions.list.groups.need'),
+  work: msg('agentSessions.list.groups.work'),
+  earlier: msg('agentSessions.list.groups.earlier'),
 };
 
 export function groupOf(state: SessionState): SessionGroupKey {
-  if (state === 'waiting') return 'waiting';
-  if (state === 'starting' || state === 'running' || state === 'taken_over') return 'running';
-  return 'recent';
+  if (state === 'waiting') return 'need';
+  if (state === 'starting' || state === 'running' || state === 'taken_over') return 'work';
+  return 'earlier';
 }
 
 const byActivity = (a: AgentSession, b: AgentSession) =>
   (Date.parse(b.last_activity_at) || 0) - (Date.parse(a.last_activity_at) || 0);
 
-/** Waiting, Running (`starting`, `running`, `taken_over`), then Recent (the other states), each newest first. Empty groups go. */
+/** Needs you, At work (`starting`, `running`, `taken_over`), then Earlier (the other states), each newest first. Empty groups go. */
 export function groupSessions(sessions: readonly AgentSession[]): SessionGroup[] {
-  const groups: SessionGroup[] = (['waiting', 'running', 'recent'] as const).map((key) => ({
+  const groups: SessionGroup[] = (['need', 'work', 'earlier'] as const).map((key) => ({
     key,
     label: translate(GROUP_LABELS[key]),
     items: [],
@@ -39,39 +40,139 @@ export function groupSessions(sessions: readonly AgentSession[]): SessionGroup[]
   return groups.filter((g) => g.items.length > 0);
 }
 
-const STATE_LABELS: Record<SessionState, Message> = {
-  starting: msg('agentSessions.list.states.starting'),
-  idle: msg('agentSessions.list.states.idle'),
-  running: msg('agentSessions.list.states.running'),
-  waiting: msg('agentSessions.list.states.waiting'),
-  taken_over: msg('agentSessions.list.states.takenOver'),
-  stopped: msg('agentSessions.list.states.stopped'),
-  closed: msg('agentSessions.list.states.closed'),
-  failed: msg('agentSessions.list.states.failed'),
+/** What happens in a session, as its list, its page and its repository say it. */
+export type Happening =
+  | 'question'
+  | 'permission'
+  | 'waiting'
+  | 'starting'
+  | 'running'
+  | 'terminal'
+  | 'usageLimit'
+  | 'notStarted'
+  | 'turnFailed'
+  | 'refused'
+  | 'interrupted'
+  | 'cut'
+  | 'cancelled'
+  | 'done'
+  | 'ready'
+  | 'stopped'
+  | 'closed';
+
+/** What `happeningOf` reads of a session, or of the view of its events. */
+export type Happens = Pick<AgentSession, 'state' | 'last_stop_reason' | 'usage_wait_until'> & {
+  open_requests: readonly { kind: string }[];
 };
 
-export function stateLabel(state: SessionState | string): string {
-  const label = STATE_LABELS[state as SessionState];
-  return label ? translate(label) : state;
+/**
+ * What happens in the session. Its state alone does not say it: after a turn that failed the session is
+ * `idle` or `stopped`, as after one that worked. A session stored before the last end was recorded
+ * (`last_stop_reason` null) says "Ready" while it is idle, as before.
+ */
+export function happeningOf({ state, last_stop_reason: end, usage_wait_until: until, open_requests: open }: Happens): Happening {
+  switch (state) {
+    case 'waiting': {
+      const kind = open.find((request) => request.kind !== 'access')?.kind;
+      return kind === 'question' || kind === 'permission' ? kind : 'waiting';
+    }
+    case 'starting':
+    case 'running':
+      return state;
+    case 'taken_over':
+      return 'terminal';
+    case 'failed':
+      return 'notStarted';
+    default:
+  }
+  if (state === 'stopped' && until) return 'usageLimit';
+  switch (end) {
+    case 'error':
+      return 'turnFailed';
+    case 'refusal':
+      return 'refused';
+    case 'interrupted':
+      return 'interrupted';
+    case 'max_tokens':
+    case 'max_turn_requests':
+      return 'cut';
+    default:
+  }
+  if (state === 'closed') return 'closed';
+  if (end === 'cancelled') return 'cancelled';
+  if (state === 'stopped') return 'stopped';
+  return end ? 'done' : 'ready';
 }
 
-/** The badge variant of a state (the kit's `Badge`). */
-export function stateTone(state: SessionState | string): 'neutral' | 'primary' | 'success' | 'info' | 'destructive' | 'warning' {
-  switch (state) {
-    case 'waiting':
-      return 'warning';
-    case 'taken_over':
-      return 'primary';
-    case 'running':
-    case 'starting':
-      return 'info';
-    case 'idle':
-      return 'success';
-    case 'failed':
-      return 'destructive';
-    default:
-      return 'neutral';
-  }
+const SIGNS: Record<Happening, SignState> = {
+  question: 'need',
+  permission: 'need',
+  waiting: 'need',
+  starting: 'run',
+  running: 'run',
+  terminal: 'run',
+  usageLimit: 'wait',
+  notStarted: 'fail',
+  turnFailed: 'fail',
+  refused: 'fail',
+  interrupted: 'wait',
+  cut: 'wait',
+  cancelled: 'wait',
+  done: 'done',
+  ready: 'done',
+  stopped: 'wait',
+  closed: 'done',
+};
+
+export const signOf = (happening: Happening): SignState => SIGNS[happening];
+
+const WORDS: Record<Exclude<Happening, 'usageLimit'>, Message> = {
+  question: msg('agentSessions.list.happens.question'),
+  permission: msg('agentSessions.list.happens.permission'),
+  waiting: msg('agentSessions.list.happens.waiting'),
+  starting: msg('agentSessions.list.happens.starting'),
+  running: msg('agentSessions.list.happens.running'),
+  terminal: msg('agentSessions.list.happens.terminal'),
+  notStarted: msg('agentSessions.list.happens.notStarted'),
+  turnFailed: msg('agentSessions.list.happens.turnFailed'),
+  refused: msg('agentSessions.list.happens.refused'),
+  interrupted: msg('agentSessions.list.happens.interrupted'),
+  cut: msg('agentSessions.list.happens.cut'),
+  cancelled: msg('agentSessions.list.happens.cancelled'),
+  done: msg('common.done'),
+  ready: msg('agentSessions.list.happens.ready'),
+  stopped: msg('agentSessions.list.happens.stopped'),
+  closed: msg('agentSessions.list.happens.closed'),
+};
+
+const SENTENCES: Record<Happening, Message> = {
+  question: msg('agentSessions.header.happens.question'),
+  permission: msg('agentSessions.header.happens.question'),
+  waiting: msg('agentSessions.header.happens.question'),
+  starting: msg('agentSessions.header.happens.starting'),
+  running: msg('agentSessions.header.happens.running'),
+  terminal: msg('agentSessions.header.happens.terminal'),
+  usageLimit: msg('agentSessions.header.happens.stopped'),
+  notStarted: msg('agentSessions.header.happens.notStarted'),
+  turnFailed: msg('agentSessions.header.happens.turnFailed'),
+  refused: msg('agentSessions.header.happens.refused'),
+  interrupted: msg('agentSessions.header.happens.interrupted'),
+  cut: msg('agentSessions.header.happens.cut'),
+  cancelled: msg('agentSessions.header.happens.cancelled'),
+  done: msg('agentSessions.header.happens.ready'),
+  ready: msg('agentSessions.header.happens.ready'),
+  stopped: msg('agentSessions.header.happens.stopped'),
+  closed: msg('agentSessions.header.happens.closed'),
+};
+
+/** What happens, as a sentence for the page of the session: "The agent waits for your answer." */
+export const happensSentence = (happening: Happening): string => translate(SENTENCES[happening]);
+
+/** What happens, in two or three words: "Asks a question", "Turn failed", "Waits until Tue 15:05". */
+export function happensWords(session: Happens): string {
+  const happening = happeningOf(session);
+  if (happening === 'usageLimit') return translate(msg('agentSessions.list.happens.usageLimit', { clock: formatClock(session.usage_wait_until!) }));
+  return translate(WORDS[happening]);
 }
 
 function startTime(iso: string): string {
@@ -88,8 +189,18 @@ export function sessionLabel(session: AgentSession, profiles?: Readonly<Record<s
   return time ? `${profile} · ${time}` : profile;
 }
 
-export function lastActivity(session: AgentSession, now: number = Date.now()): string {
-  return timeAgo(session.last_activity_at, now);
+/** The title on the page of the session; its profile's name when it has none. */
+export const sessionTitle = (session: AgentSession, profile: string): string => session.title?.trim() || profile;
+
+const TITLE_WORDS = 80;
+
+/** A name for a session from the first words of its text; empty for an empty text. */
+export function firstWords(text: string): string {
+  const line = text.split('\n').find((each) => each.trim())?.trim().replace(/\s+/g, ' ') ?? '';
+  if (line.length <= TITLE_WORDS) return line;
+  const cut = line.slice(0, TITLE_WORDS);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > TITLE_WORDS / 2 ? cut.slice(0, space) : cut).replace(/[\s,;:.]+$/, '')}…`;
 }
 
 /** "3", or "50+" when the list has more pages; null when nothing waits. */

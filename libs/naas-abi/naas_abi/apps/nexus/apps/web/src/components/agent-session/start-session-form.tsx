@@ -1,13 +1,13 @@
 'use client';
 
 /**
- * Start an agent session: a profile (the ones the person may use here), where it runs
- * ("Run on": ABI, or one of the person's online enrolled machines, and there "directly as
- * you" when the organization and the machine's node allow it), an optional repository and
- * branch to clone into the session's sandbox on ABI, what the agent runs on there ("Runs on":
- * the person's order, one of their own logins by name, or the organisation key, when the
- * profile takes a login and the platform offers own logins), an optional title and the first
- * prompt. With a repository, the agent works on the branch itself or on a new one cut from it
+ * Start an agent session: what the agent must do comes first, then the choices, two in a row. The
+ * agent (the profiles the person may use here), what it runs on ("Runs on": the person's order, one of
+ * their own logins by name, or the organisation key, when the profile takes a login and the platform
+ * offers own logins), an optional repository and branch to clone into the session's sandbox, where it
+ * runs (here, or on one of the person's online enrolled machines, and there "directly as me" when the
+ * organization and the machine's node allow it), and an optional name: the first words of the text when
+ * it is empty. With a repository, the agent works on the branch itself or on a new one cut from it
  * (`work-branch.ts`). `initial` fills the form in: a page of the repository in Code gives its
  * repository, which then is fixed, and its branch; a link of the chat gives a first prompt too.
  * The person reads the form and presses Start: nothing starts by itself.
@@ -15,17 +15,18 @@
  */
 import { useEffect, useId, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Play } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Field } from '@/components/ui/field';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input, Select, Textarea } from '@/components/ui/input';
 import { Notice } from '@/components/ui/notice';
-import { Loading, Spinner } from '@/components/ui/spinner';
+import { Skeleton, SkeletonGroup } from '@/components/ui/skeleton';
+import { Spinner } from '@/components/ui/spinner';
 import { isApiError, type AgentSessionsApi } from '@/lib/agent-sessions/api';
 import { BY_ORDER, credentialChoices, credentialToSend, loginToAdd } from '@/lib/agent-sessions/credential';
 import { branchToSend, defaultBranchMode, newBranchName, proposedBranch, type BranchMode } from '@/lib/agent-sessions/work-branch';
+import { firstWords } from '@/lib/agent-sessions/list-model';
 import { listLogins, type LoginList } from '@/lib/agent-logins';
 import { useLoginsOffered } from '@/hooks/use-logins-offered';
 import { ON_ABI, directOffered, directUnavailableReason, runOnChoices } from '@/lib/agent-sessions/run-on';
@@ -34,6 +35,9 @@ import type { Machine } from '@/lib/machines';
 import './agent-session.css';
 
 const NO_REPOS: RepoItem[] = [];
+
+/** As many places to run as buttons; more of them are a menu. */
+const PLACES_AS_BUTTONS = 3;
 
 /** The fields the form shows: a 422 for another field shows above the form. */
 const FORM_FIELDS = new Set(['profile_id', 'machine_id', 'direct', 'repository', 'branch', 'cut_from', 'credential', 'title', 'prompt']);
@@ -209,7 +213,7 @@ export function StartSessionForm({
       const session = await api.start({
         workspace_id: workspaceId,
         profile_id: profileId,
-        title: title.trim() || undefined,
+        title: title.trim() || firstWords(prompt) || undefined,
         prompt: prompt.trim() || undefined,
         repository: repoId || undefined,
         ...(repoId ? branchToSend(mode, branch, newBranch) : {}),
@@ -226,9 +230,18 @@ export function StartSessionForm({
     }
   };
 
-  if (profiles === null && !profilesError) return <Loading label={t('loadingProfiles')} />;
+  if (profiles === null && !profilesError) {
+    return (
+      <SkeletonGroup label={t('loadingProfiles')} className="agent-session-start">
+        <Skeleton className="h-32" />
+        <Skeleton className="h-9" />
+        <Skeleton className="h-9 w-1/2" />
+      </SkeletonGroup>
+    );
+  }
 
   const errorOf = (field: string) => (fieldError?.field === field ? fieldError.message : undefined);
+  const placeError = errorOf('machine_id') ?? errorOf('direct');
 
   return (
     <form
@@ -242,21 +255,60 @@ export function StartSessionForm({
       {profiles !== null && usableProfiles.length === 0 && (
         <Notice tone="warning">{t('noProfile')}</Notice>
       )}
-      <Field
-        label={tCommon('profile')}
-        htmlFor={ids.profile}
-        error={errorOf('profile_id')}
-        hint={selected ? selected.description || `${selected.program} · ${selected.model}` : undefined}
-      >
-        <Select id={ids.profile} value={profileId} onChange={(e) => setProfileId(e.target.value)} required data-testid="agent-session-profile">
-          <option value="">{t('chooseProfile')}</option>
-          {usableProfiles.map((p) => (
-            <option key={p.id} value={p.id} disabled={!p.model_offered}>
-              {p.model_offered ? p.name : t('modelNotOffered', { name: p.name })}
-            </option>
-          ))}
-        </Select>
+      <Field label={t('ask')} htmlFor={ids.prompt} error={errorOf('prompt')} hint={t('askHint')}>
+        <Textarea
+          id={ids.prompt}
+          rows={5}
+          className="agent-session-start-text"
+          value={prompt}
+          onChange={(e) => setPrompt(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+              e.preventDefault();
+              void start();
+            }
+          }}
+          data-testid="agent-session-first-prompt"
+        />
       </Field>
+      <div className="agent-session-start-row">
+        <Field
+          label={t('agent')}
+          htmlFor={ids.profile}
+          error={errorOf('profile_id')}
+          hint={selected ? selected.description || `${selected.program} · ${selected.model}` : undefined}
+        >
+          <Select id={ids.profile} value={profileId} onChange={(e) => setProfileId(e.target.value)} required data-testid="agent-session-profile">
+            <option value="">{t('chooseProfile')}</option>
+            {usableProfiles.map((p) => (
+              <option key={p.id} value={p.id} disabled={!p.model_offered}>
+                {p.model_offered ? p.name : t('modelNotOffered', { name: p.name })}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        {credentials.length > 0 && (
+          <Field
+            label={t('runsOn')}
+            htmlFor={ids.credential}
+            error={errorOf('credential')}
+            hint={t('runsOnHint')}
+          >
+            <Select
+              id={ids.credential}
+              value={credentials.some((c) => c.value === credential) ? credential : BY_ORDER}
+              onChange={(e) => setCredential(e.target.value)}
+              data-testid="agent-session-credential"
+            >
+              {credentials.map((choice) => (
+                <option key={choice.value || 'order'} value={choice.value} disabled={choice.disabled}>
+                  {choice.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        )}
+      </div>
       {addLogin && (
         <Notice tone={addLogin === 'required' ? 'warning' : 'info'}>
           <span data-testid="agent-session-add-login" data-required={addLogin === 'required' ? '' : undefined}>
@@ -267,34 +319,10 @@ export function StartSessionForm({
           </span>
         </Notice>
       )}
-      {runOn.length > 1 && !initial && (
-        <Field
-          label={t('runOn')}
-          htmlFor={ids.runOn}
-          error={errorOf('machine_id') ?? errorOf('direct')}
-          hint={machine ? directReason ?? t('sandboxHint') : undefined}
-        >
-          <Select id={ids.runOn} value={machineId} onChange={(e) => pickRunOn(e.target.value)} data-testid="agent-session-run-on">
-            {runOn.map((choice) => (
-              <option key={choice.value || 'abi'} value={choice.value} disabled={choice.disabled}>
-                {choice.label}
-              </option>
-            ))}
-          </Select>
-        </Field>
-      )}
-      {canDirect && (
-        <Checkbox
-          checked={direct}
-          onCheckedChange={setDirect}
-          label={t('direct')}
-          data-testid="agent-session-direct"
-        />
-      )}
       {(repos.length > 0 || initial) && machineId === ON_ABI && (
         <div className="agent-session-start-row">
           <Field
-            label={initial ? t('fixedRepository') : t('repository')}
+            label={t('repository')}
             htmlFor={ids.repo}
             error={errorOf('repository')}
             hint={t('repositoryHint')}
@@ -383,44 +411,46 @@ export function StartSessionForm({
           )}
         </div>
       )}
-      {credentials.length > 0 && (
+      {runOn.length > 1 && !initial && runOn.length <= PLACES_AS_BUTTONS && (
+        <fieldset className="agent-session-places" data-testid="agent-session-run-on">
+          <legend>{t('runOn')}</legend>
+          <div>
+            {runOn.map((choice) => (
+              <label key={choice.value || 'abi'} data-chosen={choice.value === machineId ? '' : undefined}>
+                <input type="radio" name={ids.runOn} value={choice.value} checked={choice.value === machineId} disabled={choice.disabled} onChange={() => pickRunOn(choice.value)} />
+                {choice.label}
+              </label>
+            ))}
+          </div>
+          {placeError ? <p role="alert" className="text-xs text-destructive">{placeError}</p> : machine && <p className="text-xs text-muted-foreground">{directReason ?? t('sandboxHint')}</p>}
+        </fieldset>
+      )}
+      {runOn.length > PLACES_AS_BUTTONS && !initial && (
         <Field
-          label={t('runsOn')}
-          htmlFor={ids.credential}
-          error={errorOf('credential')}
-          hint={t('runsOnHint')}
+          label={t('runOn')}
+          htmlFor={ids.runOn}
+          error={placeError}
+          hint={machine ? directReason ?? t('sandboxHint') : undefined}
         >
-          <Select
-            id={ids.credential}
-            value={credentials.some((c) => c.value === credential) ? credential : BY_ORDER}
-            onChange={(e) => setCredential(e.target.value)}
-            data-testid="agent-session-credential"
-          >
-            {credentials.map((choice) => (
-              <option key={choice.value || 'order'} value={choice.value} disabled={choice.disabled}>
+          <Select id={ids.runOn} value={machineId} onChange={(e) => pickRunOn(e.target.value)} data-testid="agent-session-run-on">
+            {runOn.map((choice) => (
+              <option key={choice.value || 'abi'} value={choice.value} disabled={choice.disabled}>
                 {choice.label}
               </option>
             ))}
           </Select>
         </Field>
       )}
-      <Field label={t('title')} htmlFor={ids.title} error={errorOf('title')}>
-        <Input id={ids.title} value={title} maxLength={512} onChange={(e) => setTitle(e.target.value)} />
-      </Field>
-      <Field label={t('firstPrompt')} htmlFor={ids.prompt} error={errorOf('prompt')} hint={t('firstPromptHint')}>
-        <Textarea
-          id={ids.prompt}
-          rows={5}
-          value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-              e.preventDefault();
-              void start();
-            }
-          }}
-          data-testid="agent-session-first-prompt"
-        />
+      {canDirect && (
+        <div>
+          <Checkbox checked={direct} onCheckedChange={setDirect} label={t('direct')} aria-describedby={`${ids.runOn}-direct`} data-testid="agent-session-direct" />
+          <p id={`${ids.runOn}-direct`} className="mt-1 text-xs text-muted-foreground">
+            {t('directHint')}
+          </p>
+        </div>
+      )}
+      <Field label={<>{t('name')} <span className="font-normal text-muted-foreground">{t('optional')}</span></>} htmlFor={ids.title} error={errorOf('title')}>
+        <Input id={ids.title} value={title} maxLength={512} placeholder={t('namePlaceholder')} onChange={(e) => setTitle(e.target.value)} />
       </Field>
       {formError && (
         <Notice tone="error">
@@ -437,9 +467,10 @@ export function StartSessionForm({
       )}
       <div className="agent-session-start-actions">
         <Button type="submit" disabled={!ready || starting} data-testid="agent-session-start">
-          {starting ? <Spinner size={14} /> : <Play size={14} aria-hidden="true" />}
+          {starting && <Spinner size={14} />}
           {t('start')}
         </Button>
+        <span className="agent-session-start-keys">{t('keys')}</span>
       </div>
     </form>
   );

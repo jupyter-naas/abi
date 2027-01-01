@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import type { Login, LoginList } from '@/lib/agent-logins';
-import { BY_ORDER, credentialChoices, credentialToSend, runsOnText, usageWaitText } from './credential';
+import { BY_ORDER, credentialChoices, credentialToSend, loginText, usageWaitText } from './credential';
 import type { AgentProfile } from './types';
 import { registerTestCatalog } from '@/i18n/testing';
 
@@ -90,20 +90,20 @@ describe('the credential of a start', () => {
 describe('the credential of a session, on its page', () => {
   it('names the login it runs on, or the organisation key', () => {
     const logins = list([login('l-1', 'Work'), login('l-2', 'Home')]);
-    expect(runsOnText('l-2', logins)).toBe('Runs on Home');
-    expect(runsOnText('organisation', logins)).toBe('Runs on the organisation key');
+    expect(loginText('l-2', logins)).toBe('Home');
+    expect(loginText('organisation', logins)).toBe('Organisation key');
     // A list that could not be read, or a login removed since: no name.
-    expect(runsOnText('l-3', logins)).toBe('Runs on one of your logins');
-    expect(runsOnText('l-1', null)).toBe('Runs on one of your logins');
-    expect(runsOnText(null, logins)).toBeNull();
-    expect(runsOnText(undefined, logins)).toBeNull();
+    expect(loginText('l-3', logins)).toBe('One of your logins');
+    expect(loginText('l-1', null)).toBe('One of your logins');
+    expect(loginText(null, logins)).toBeNull();
+    expect(loginText(undefined, logins)).toBeNull();
   });
 
   it('says until when a session waits for a usage limit', () => {
     const now = Date.parse('2026-12-09T12:00:00Z');
     const text = usageWaitText('2026-12-09T14:30:00Z', now);
-    expect(text).toMatch(/^Usage limit until .+: it continues by itself in 2 h 30 min$/);
-    expect(usageWaitText('2026-12-09T11:00:00Z', now)).toMatch(/: it continues now$/);
+    expect(text).toMatch(/^Usage limit until .+: it continues by itself in 2 h 30 min\.$/);
+    expect(usageWaitText('2026-12-09T11:00:00Z', now)).toMatch(/: it continues now\.$/);
     expect(usageWaitText(null, now)).toBeNull();
     expect(usageWaitText(undefined, now)).toBeNull();
   });

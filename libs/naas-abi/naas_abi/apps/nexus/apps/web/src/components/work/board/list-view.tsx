@@ -75,13 +75,18 @@ export function ListView({
     setView({ top: element.scrollTop, height: element.clientHeight || 800 });
   };
 
-  // A link may open any task of the list. Only when it opens: the person scrolls and folds on from there.
+  // A link may open any task of the list. Once, when it opens: the person scrolls and folds on from
+  // there. A task that the list does not have yet (it was just made) is shown when its row comes.
+  const revealed = useRef<number | null>(null);
   useEffect(() => {
+    if (open === null) revealed.current = null;
+    if (open === null || revealed.current === open) return;
     const at = placeOf(open);
+    if (at < 0 && !columns.some((column) => column.tasks.some((task) => task.id === open))) return;
+    revealed.current = open;
     if (scroller.current && at >= 0) reveal(scroller.current, at);
-    // A task that opens, not each new read of the rows.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, rows]);
 
   // A key selected a task: bring its row in sight, then focus it.
   useEffect(() => {

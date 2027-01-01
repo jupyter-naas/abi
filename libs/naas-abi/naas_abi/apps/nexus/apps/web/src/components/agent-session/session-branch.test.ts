@@ -86,7 +86,7 @@ describe('SessionBranch', () => {
 
   it('keeps the name when the forge cannot be read, and opens nothing for a reader', async () => {
     const broken = await shown(['main', 'agent/a'], new Error('no'));
-    expect(broken.text).toBe('agent/a');
+    expect(broken.text).toBe('Branchagent/a');
     await mounted!.unmount();
     expect((await shown(['main', 'agent/a'], [], { readOnly: true })).create).toBeNull();
   });

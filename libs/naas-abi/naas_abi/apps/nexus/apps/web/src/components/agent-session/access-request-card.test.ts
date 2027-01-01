@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import type { AccessRequestView } from '@/lib/agent-sessions/reducer';
-import { AccessRequestCard } from './request-cards';
+import { AccessRequestCard, AnsweredRequest } from './request-cards';
 
 let mounted: Mounted | null = null;
 afterEach(async () => {
@@ -38,12 +38,11 @@ describe('AccessRequestCard', () => {
     mounted = await mount(AccessRequestCard, {
       request: REQUEST,
       readOnly: false,
-      currentUserId: 'u1',
       rights: null,
       onAnswer: vi.fn(),
     });
     const text = mounted.host.textContent ?? '';
-    expect(text).toContain("The agent’s sandbox asks for network access");
+    expect(text).toContain('The agent wants network access');
     expect(text).toContain('api.example.com:443');
     expect(text).toContain('/usr/bin/curl');
     expect(text).toContain('HTTP, read-write');
@@ -56,7 +55,6 @@ describe('AccessRequestCard', () => {
     mounted = await mount(AccessRequestCard, {
       request: REQUEST,
       readOnly: false,
-      currentUserId: 'u1',
       rights: OWNER,
       onAnswer,
     });
@@ -74,7 +72,6 @@ describe('AccessRequestCard', () => {
     mounted = await mount(AccessRequestCard, {
       request: REQUEST,
       readOnly: false,
-      currentUserId: 'u3',
       rights: { approve: false, allow_in_workspace: false, reject: false },
       onAnswer: vi.fn(),
     });
@@ -88,7 +85,6 @@ describe('AccessRequestCard', () => {
     mounted = await mount(AccessRequestCard, {
       request: REQUEST,
       readOnly: false,
-      currentUserId: 'u1',
       rights: APPROVER,
       onAnswer,
     });
@@ -104,7 +100,6 @@ describe('AccessRequestCard', () => {
     mounted = await mount(AccessRequestCard, {
       request: REQUEST,
       readOnly: false,
-      currentUserId: 'u1',
       rights: APPROVER,
       onAnswer,
     });
@@ -115,14 +110,10 @@ describe('AccessRequestCard', () => {
   });
 
   it('closes with no answer, and says why', async () => {
-    mounted = await mount(AccessRequestCard, {
+    mounted = await mount(AnsweredRequest, {
       request: { ...REQUEST, answer: { outcome: 'closed', scope: null, by: null, reason: 'The sandbox is gone' } },
-      readOnly: false,
       currentUserId: 'u1',
-      rights: APPROVER,
-      onAnswer: vi.fn(),
     });
-    expect(buttons(mounted)).toEqual([]);
     expect(mounted.host.querySelector('[data-answer]')?.textContent).toBe('Closed with no answer: The sandbox is gone');
   });
 
@@ -131,7 +122,6 @@ describe('AccessRequestCard', () => {
     mounted = await mount(AccessRequestCard, {
       request: REQUEST,
       readOnly: false,
-      currentUserId: 'u1',
       rights: APPROVER,
       onAnswer,
     });
@@ -142,14 +132,10 @@ describe('AccessRequestCard', () => {
   });
 
   it('closes with its answer, and shows who gave it', async () => {
-    mounted = await mount(AccessRequestCard, {
+    mounted = await mount(AnsweredRequest, {
       request: { ...REQUEST, answer: { outcome: 'approved', scope: 'sandbox', by: 'user:u2', reason: null } },
-      readOnly: false,
       currentUserId: 'u1',
-      rights: APPROVER,
-      onAnswer: vi.fn(),
     });
-    expect(buttons(mounted)).toEqual([]);
     expect(mounted.host.querySelector('[data-answer]')?.textContent).toBe('Allowed in this sandbox (by another person)');
   });
 
@@ -157,7 +143,6 @@ describe('AccessRequestCard', () => {
     mounted = await mount(AccessRequestCard, {
       request: REQUEST,
       readOnly: true,
-      currentUserId: 'u1',
       rights: APPROVER,
       onAnswer: vi.fn(),
     });

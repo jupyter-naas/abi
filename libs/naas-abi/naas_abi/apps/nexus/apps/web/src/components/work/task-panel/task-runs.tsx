@@ -22,6 +22,7 @@ import { toast } from '@/components/ui/toast';
 import { Since } from '@/components/work/since';
 import type { AgentSessionsApi } from '@/lib/agent-sessions/api';
 import type { AgentSession } from '@/lib/agent-sessions/types';
+import { shortCost, workedText } from '@/lib/agent-sessions/usage-format';
 import { placeWait } from '@/lib/work/board-model';
 import { agentLabel, columnLabel, isLiveRun, runsInOrder, runStateLabel } from '@/lib/work/task-panel';
 import { may, type Run } from '@/lib/work/types';
@@ -51,6 +52,12 @@ export function ownsRun(run: Pick<Run, 'session_id'>, sessions: SessionsRead, yo
   const session = sessions.get(run.session_id);
   if (session === undefined) return null;
   return session !== null && you !== null && you !== undefined && session.owner === you;
+}
+
+/** How long a run that ended took, and what its agent cost; for a reader who may read its session. */
+export function spentWords(run: Pick<Run, 'started_at' | 'ended_at'>, { usage }: Pick<AgentSession, 'usage'>): string {
+  const ms = run.ended_at ? Date.parse(run.ended_at) - Date.parse(run.started_at) : 0;
+  return [ms > 0 && workedText(ms), usage?.cost != null && shortCost(usage.cost, usage.currency)].filter(Boolean).join(' · ');
 }
 
 export function TaskRuns({
@@ -102,6 +109,7 @@ export function TaskRuns({
                       <span className="work-panel-run-about">
                         {session && <AgentSettingsLine settings={session.settings ?? null} />}
                         {ENDED_BADLY.has(run.status) && <span>{runStateLabel(run.status)}</span>}
+                        {session && spentWords(run, session) && <span className="work-panel-run-spent" data-testid="work-run-spent">{spentWords(run, session)}</span>}
                       </span>
                     </span>
                     <Since at={run.started_at} className="work-panel-row-meta" />

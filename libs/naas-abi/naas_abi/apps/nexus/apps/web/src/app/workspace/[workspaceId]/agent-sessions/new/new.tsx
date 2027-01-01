@@ -10,7 +10,7 @@ import { StartSessionForm } from '@/components/agent-session/start-session-form'
 import { useWorkspaceAgentSessions } from '@/components/agent-session/workspace-agent-sessions';
 import { createAgentSessionsApi } from '@/lib/agent-sessions/api';
 import { authFetch } from '@/stores/auth';
-import { agentSessionPath } from '../lib/agent-sessions-route';
+import { agentSessionPath, agentSessionsPath } from '../lib/agent-sessions-route';
 import '../agent-sessions.css';
 
 export default function NewAgentSessionRoute() {
@@ -22,10 +22,11 @@ export default function NewAgentSessionRoute() {
   useRegisterShellTitle(t('new'));
   return (
     <div className="agent-sessions-page agent-sessions-page-form">
-      <PageHeader title={t('newAgentSession')} description={t('newHint')} />
+      <PageHeader title={t('newAgentSession')} />
       <StartSessionForm
         workspaceId={workspaceId}
         api={shared?.api ?? fallbackApi}
+        listHref={agentSessionsPath(workspaceId)}
         onStarted={(session) => {
           shared?.noteSession(session);
           router.push(agentSessionPath(workspaceId, session.id));

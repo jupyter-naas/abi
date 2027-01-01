@@ -6,7 +6,7 @@
 import { msg, translate } from '@/i18n/message';
 import type { AgentSettings, AgentValue } from './types';
 
-const UNKNOWN: AgentValue = { asked: null, value: null, source: null, refused: false };
+export const UNKNOWN: AgentValue = { asked: null, value: null, source: null, refused: false };
 
 const capital = (word: string): string => word.charAt(0).toUpperCase() + word.slice(1);
 

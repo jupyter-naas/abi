@@ -102,12 +102,22 @@ export interface QuestionSchema {
   required?: string[];
 }
 
+export interface QuestionOption {
+  const: string | number;
+  title?: string;
+  description?: string;
+}
+
 export interface QuestionProperty {
   type?: 'string' | 'number' | 'integer' | 'boolean' | string;
   title?: string;
   description?: string;
   enum?: (string | number)[];
   enumNames?: string[];
+  /** Answers with a title. */
+  oneOf?: QuestionOption[];
+  /** The answers of a question that takes several (`type: 'array'`). */
+  items?: { enum?: (string | number)[]; anyOf?: QuestionOption[] };
   default?: unknown;
 }
 
@@ -220,6 +230,8 @@ export interface SessionView {
   placement: SessionPlacement | null;
   /** Its latest `starting` status: when, and whether the agent had never been up before it. */
   starting: { at: string; first: boolean } | null;
+  /** How long its turns that ended took, and since when the one that runs does. */
+  worked: { ms: number; since: string | null };
 }
 
 export function emptyView(state: SessionState | null = null): SessionView {
@@ -236,6 +248,7 @@ export function emptyView(state: SessionState | null = null): SessionView {
     openRequests: [],
     placement: null,
     starting: null,
+    worked: { ms: 0, since: null },
   };
 }
 
@@ -666,10 +679,13 @@ function apply(view: SessionView, event: SessionEvent): SessionView {
       return view.mode === null ? next : addItem(next, event.turn_id, { type: 'mode', seq: event.seq, mode });
     }
     case 'turn_start':
-      return updateTurn(view, str(data.turn_id) || event.turn_id, (turn) => turn);
+      return updateTurn({ ...view, worked: { ...view.worked, since: event.at } }, str(data.turn_id) || event.turn_id, (turn) => turn);
     case 'turn_end': {
       const turnId = str(data.turn_id) || event.turn_id;
-      const ended = updateTurn(view, turnId, (turn) => ({
+      const { ms, since } = view.worked;
+      const took = since === null ? 0 : Date.parse(event.at) - Date.parse(since);
+      const worked = { ms: took > 0 ? ms + took : ms, since: null };
+      const ended = updateTurn({ ...view, worked }, turnId, (turn) => ({
         ...turn,
         end: { seq: event.seq, stopReason: str(data.stop_reason, 'end_turn') },
       }));
@@ -741,6 +757,16 @@ export function giveBackReasonLabel(reason: string): string {
     default:
       return reason;
   }
+}
+
+/** How the last turn ended; null when none did, or when the owner worked in the terminal since. */
+export function lastEnd(view: SessionView): string | null {
+  for (let i = view.turns.length - 1; i >= 0; i -= 1) {
+    const turn = view.turns[i];
+    if (turn.end) return turn.end.stopReason;
+    if (turn.id === null && turn.items.some((item) => item.type === 'give_back' && !(item.import === 'done' && item.count === 0))) return null;
+  }
+  return null;
 }
 
 /** The requests that wait for an answer, oldest first. */

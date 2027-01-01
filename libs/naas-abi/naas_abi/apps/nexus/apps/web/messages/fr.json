@@ -12954,8 +12954,6 @@
       "effortNotReported": "effort non communiqué"
     },
     "view": {
-      "contextTitle": "Contexte : {used, number} sur {size, number} jetons ({percent} %)",
-      "contextUsed": "Contexte utilisé",
       "turnRuns": "Un tour est déjà en cours",
       "turnRunsDetail": "Attendez qu’il se termine, ou arrêtez-le.",
       "noSlot": "Tous les emplacements d’agent sont pris. Fermez une session dont vous n’avez plus besoin, ou réessayez dans quelques minutes : un agent sans travail s’arrête de lui-même.",
@@ -12990,16 +12988,14 @@
       "giveBackHint": "Arrêter le terminal et rendre la session à l’agent",
       "stop": "Arrêter",
       "newEvents": "Nouveaux événements",
-      "failedNote": "La session n’a pas pu démarrer. Elle est en lecture seule : démarrez une nouvelle session.",
+      "failedNote": "Cette session est en lecture seule.",
       "closedNote": "La session est fermée. Elle est en lecture seule : démarrez une nouvelle session.",
-      "terminalNote": "Vous travaillez dans le terminal ci-dessus. Rendez la main pour écrire à l’agent ici.",
-      "waitsForAnswer": "L’agent attend votre réponse ci-dessus ({count, plural, one {# demande} other {# demandes}}).",
+      "terminalNote": "Vous travaillez dans le terminal. Rendez la main pour écrire à l’agent ici.",
       "filesToSend": "Fichiers à envoyer",
       "message": "Message",
       "messageToAgent": "Message à l’agent",
-      "inTerminal": "La session est dans le terminal",
       "working": "L’agent travaille…",
-      "writeToAgent": "Écrivez à l’agent (Ctrl+Entrée pour envoyer)",
+      "writeToAgent": "Écrivez à l’agent",
       "addFiles": "Ajouter des fichiers",
       "addFilesHint": "Ajouter des fichiers (ou collez-les, ou déposez-les ici)",
       "send": "Envoyer",
@@ -13012,21 +13008,22 @@
       "confirmClose": {
         "title": "Fermer cette session ?",
         "detail": "L’agent s’arrête et la session passe en lecture seule. Vous ne pourrez pas la rouvrir."
-      }
+      },
+      "sendKeys": "Ctrl Entrée pour envoyer",
+      "answerFirst": "Répondez d’abord à la demande",
+      "answerQuestionFirst": "Répondez d’abord à la question",
+      "startsNow": "Vous pourrez écrire quand l’agent sera prêt",
+      "giveBackToAgent": "Rendre la main à l’agent"
     },
     "requests": {
-      "asksPermission": "L’agent demande une permission",
       "waits": "Attend une réponse",
       "cancelled": "Annulé",
       "answered": "Répondu",
       "closed": "Close sans réponse",
       "choose": "Choisir…",
-      "asksQuestion": "L’agent a une question",
-      "openLink": "Ouvrir le lien",
-      "accept": "Accepter",
-      "decline": "Décliner",
-      "answeredWith": "Répondu : {summary}",
-      "declined": "Décliné",
+      "accept": "Répondre",
+      "decline": "Ne pas répondre",
+      "declined": "Sans réponse",
       "closedReason": "Close sans réponse : {reason}",
       "allowedWorkspace": "Autorisé dans cet espace de travail",
       "allowedProject": "Autorisé dans le projet",
@@ -13034,8 +13031,6 @@
       "rejected": "Refusé",
       "sent": "Votre réponse a été envoyée.",
       "notOpen": "Cette demande n’est plus ouverte.",
-      "asksNetwork": "Le bac à sable de l’agent demande un accès réseau",
-      "host": "Hôte",
       "notNamed": "non nommé",
       "rule": "Règle",
       "allowSandbox": "Autoriser dans ce bac à sable",
@@ -13045,7 +13040,9 @@
       "adminMustApprove": "Un administrateur de l’espace de travail doit l’approuver.",
       "withBy": "{who, select, service {{answer} (par le service)} you {{answer} (par vous)} other {{answer} (par une autre personne)}}",
       "wholeNumber": "Un nombre entier",
-      "aNumber": "Un nombre"
+      "aNumber": "Un nombre",
+      "theAgent": "L’agent",
+      "noChoice": "Aucun choix"
     },
     "timeline": {
       "toolStatus": {
@@ -13059,7 +13056,6 @@
       "result": "Résultat",
       "terminal": "Terminal {terminal_id}",
       "plan": "Plan",
-      "thinking": "Réflexion…",
       "fromTerminal": "Depuis le terminal",
       "status": {
         "stopped": "L’agent s’est arrêté",
@@ -13076,29 +13072,27 @@
       "imported": "{count, plural, =0 {{why} (rien de nouveau depuis le terminal)} one {{why} (# événement depuis le terminal)} other {{why} (# événements depuis le terminal)}}",
       "importSkipped": "{why} (les tours du terminal n’ont pas pu être ajoutés ici)",
       "tokens": "{count, plural, one {# jeton} other {# jetons}}",
-      "yourLogins": "Ouvrir vos connexions (Compte › Connexions)"
+      "yourLogins": "Ouvrir vos connexions (Compte › Connexions)",
+      "brief": "L’agent a reçu ses consignes",
+      "thought": "Réflexion de l’agent"
     },
     "start": {
       "profilesFailed": "Les profils n’ont pas pu être lus",
       "notStarted": "La session n’a pas démarré",
       "loadingProfiles": "Chargement des profils…",
       "noProfile": "Aucun profil d’agent ne vous est accessible dans cet espace de travail. Demandez à un administrateur de l’espace de travail.",
-      "chooseProfile": "Choisir un profil…",
-      "runOn": "Exécuter sur",
+      "chooseProfile": "Choisir un agent…",
+      "runOn": "Lieu d’exécution",
       "sandboxHint": "Dans un bac à sable sur votre machine, sauf si vous choisissez l’exécution directe sous votre compte.",
-      "direct": "Exécuter directement sous votre compte sur cette machine, sans bac à sable : l’agent a accès à vos fichiers et à vos connexions sur cette machine.",
-      "repository": "Dépôt (facultatif)",
-      "repositoryHint": "Cloné dans le bac à sable de la session",
+      "direct": "Exécuter directement sous mon compte, sans bac à sable",
+      "repository": "Dépôt",
+      "repositoryHint": "L’agent en reçoit une copie.",
       "branch": "Branche",
       "runsOn": "Identifiants utilisés",
-      "runsOnHint": "Votre propre connexion reste hors du bac à sable de l’agent : celui-ci ne voit qu’un substitut.",
-      "title": "Titre (facultatif)",
-      "firstPrompt": "Premier message",
-      "firstPromptHint": "Facultatif : vous pouvez aussi l’écrire quand l’agent est prêt",
+      "runsOnHint": "Votre connexion reste hors du bac à sable.",
       "start": "Démarrer",
       "modelNotOffered": "{name} (modèle non proposé ici)",
       "startSession": "Démarrer une session d’agent",
-      "fixedRepository": "Dépôt",
       "workOn": "L’agent travaille sur",
       "workOnNew": "Une nouvelle branche à partir de {branch}",
       "workOnSame": "La branche {branch} elle-même",
@@ -13112,17 +13106,23 @@
       "loginMissing": "Vous n’avez pas de connexion personnelle qui fonctionne pour ce profil. Si la clé de l’organisation ne vous est pas ouverte, ajoutez-en une d’abord.",
       "addLogin": "Ajouter une connexion (Compte › Connexions)",
       "yourSessions": "Voir vos sessions",
-      "noBranch": "Ce dépôt n’a pas encore de branche : poussez un premier commit, puis démarrez une session."
+      "noBranch": "Ce dépôt n’a pas encore de branche : poussez un premier commit, puis démarrez une session.",
+      "ask": "Que doit faire l’agent ?",
+      "askHint": "Vous pouvez laisser ce champ vide et écrire quand l’agent sera prêt.",
+      "agent": "Agent",
+      "directHint": "L’agent a alors accès à vos fichiers et à vos connexions sur cette machine.",
+      "name": "Nom",
+      "optional": "facultatif",
+      "namePlaceholder": "Les premiers mots de votre texte",
+      "keys": "Ctrl Entrée"
     },
     "terminal": {
       "title": "Terminal",
-      "since": "Main prise depuis {since}",
       "connecting": "Connexion…",
       "reconnecting": "Reconnexion…",
       "reconnectingHint": "La connexion a été coupée : elle se rétablit",
-      "youType": "Vous saisissez ici",
-      "readOnly": "Lecture seule : un autre onglet a le clavier.",
-      "takeKeyboard": "Reprendre le clavier ici",
+      "readOnly": "Vous tapez dans un autre onglet. Ici, vous pouvez seulement lire.",
+      "takeKeyboard": "Prendre le clavier",
       "connectAgain": "Se reconnecter",
       "notLoaded": "Le terminal n’a pas pu se charger dans ce navigateur.",
       "end": {
@@ -13155,11 +13155,13 @@
     "pages": {
       "title": "Sessions d’agents",
       "pick": "Choisissez une session ou démarrez-en une",
-      "pickHint": "Un agent travaille dans son propre bac à sable. Il vous demande avant de faire ce que son profil n’autorise pas.",
+      "pickHint": "Vos sessions sont dans la liste. Une session est un agent qui travaille pour vous.",
       "new": "Nouvelle session",
-      "newAgentSession": "Nouvelle session d’agent",
-      "newHint": "L’agent démarre dans son propre bac à sable, avec le profil que vous choisissez.",
-      "session": "Session d’agent"
+      "newAgentSession": "Nouvelle session",
+      "session": "Session d’agent",
+      "none": "Aucune session pour l’instant",
+      "noneDetail": "Une session est un agent qui travaille pour vous. Il demande votre accord avant ce qu’il ne peut pas faire seul. Les agents de vos tâches apparaissent aussi ici.",
+      "needYou": "{count, plural, one {{shown} session vous attend} other {{shown} sessions vous attendent}}"
     },
     "errors": {
       "notFound": "Introuvable",
@@ -13183,46 +13185,53 @@
     },
     "list": {
       "groups": {
-        "waiting": "En attente",
-        "running": "En cours",
-        "recent": "Récentes"
+        "need": "Vous attend",
+        "work": "Au travail",
+        "earlier": "Plus tôt"
       },
-      "states": {
-        "starting": "Démarrage",
-        "idle": "Prête",
-        "running": "En cours",
+      "happens": {
+        "question": "Pose une question",
+        "permission": "Demande votre accord",
         "waiting": "Vous attend",
-        "takenOver": "Dans le terminal",
+        "starting": "Démarre",
+        "running": "Travaille",
+        "terminal": "Dans votre terminal",
+        "usageLimit": "Attend jusqu’à {clock}",
+        "notStarted": "N’a pas démarré",
+        "turnFailed": "Échec du tour",
+        "refused": "Refus",
+        "interrupted": "Interrompue",
+        "cut": "Arrêtée à une limite",
+        "cancelled": "Vous l’avez arrêtée",
+        "ready": "Prête",
         "stopped": "Arrêtée",
-        "closed": "Fermée",
-        "failed": "Échec"
+        "closed": "Fermée"
       }
     },
     "runOn": {
-      "abi": "ABI (un bac à sable sur la plateforme)",
+      "abi": "Ici, dans un bac à sable",
       "organizationNoDirect": "L’agent s’exécute dans un bac à sable sur la machine : votre organisation n’autorise pas le mode direct.",
       "nodeNoDirect": "L’agent s’exécute dans un bac à sable sur la machine : son nœud n’autorise pas le mode direct (abi-node up --allow-direct).",
       "refused": {
         "organisation": "votre organisation n’autorise pas le mode direct",
         "machine": "le nœud de la machine ne l’autorise pas (abi-node up --allow-direct)"
       },
-      "offline": "{name} (hors ligne)",
+      "offline": "Sur {name} (hors ligne)",
       "direct": "{named, select, yes {S’exécute directement sous votre compte sur la machine {machine}, sans bac à sable.} other {S’exécute directement sous votre compte sur une machine enrôlée, sans bac à sable.}}",
       "directRefused": "{named, select, yes {S’exécute dans un bac à sable sur la machine {machine} : le mode direct a été demandé, mais {reasons}.} other {S’exécute dans un bac à sable sur une machine enrôlée : le mode direct a été demandé, mais {reasons}.}}",
-      "sandbox": "{named, select, yes {S’exécute dans un bac à sable sur la machine {machine}.} other {S’exécute dans un bac à sable sur une machine enrôlée.}}"
+      "sandbox": "{named, select, yes {S’exécute dans un bac à sable sur la machine {machine}.} other {S’exécute dans un bac à sable sur une machine enrôlée.}}",
+      "on": "Sur {name}"
     },
     "credential": {
       "yourOrder": "Votre ordre (Compte › Connexions)",
       "organisationKey": "Clé de l’organisation",
-      "runsOnOrganisation": "Utilise la clé de l’organisation",
-      "limitNow": "Limite d’utilisation jusqu’à {clock} : la session reprend maintenant",
-      "limitIn": "Limite d’utilisation jusqu’à {clock} : la session reprend d’elle-même {in}",
-      "runsOn": "Utilise {name}",
-      "runsOnOne": "Utilise l’une de vos connexions"
+      "limitNow": "Limite d’utilisation jusqu’à {clock} : la session reprend maintenant.",
+      "limitIn": "Limite d’utilisation jusqu’à {clock} : la session reprend d’elle-même {in}.",
+      "oneOfYours": "L’une de vos connexions"
     },
     "stopNote": {
       "idle": "L’agent s’est arrêté après un moment sans travail. Un nouveau message le redémarre.",
-      "usageWait": "L’agent attend la limite d’utilisation de vos connexions et reprend de lui-même à la réinitialisation. Vous pouvez aussi le reprendre avec d’autres identifiants.",
+      "usageWait": "Vous pouvez aussi la reprendre maintenant avec une autre connexion.",
       "usageLimit": "L’agent s’est arrêté à la limite d’utilisation de vos connexions. Un nouveau message le redémarre quand l’une d’elles a de la marge.",
       "loginRemoved": "L’agent s’est arrêté parce que sa connexion a été supprimée ou a reçu un nouveau jeton. Un nouveau message le redémarre avec les premiers identifiants de votre ordre qui ont de la marge.",
       "loginNotOffered": "L’agent s’est arrêté parce que cet espace de travail ne propose plus vos propres connexions. Un nouveau message le redémarre avec des identifiants que l’espace de travail propose.",
@@ -13244,7 +13253,8 @@
       "open": "Ouvrir la branche dans Code",
       "notPushed": "Rien n’est encore poussé",
       "pull": "{state, select, open {Pull request #{number}} merged {Pull request #{number} (fusionnée)} other {Pull request #{number} (fermée)}}",
-      "newPull": "Nouvelle pull request"
+      "newPull": "Nouvelle pull request",
+      "title": "Branche"
     },
     "repository": {
       "label": "Vos sessions d’agents sur ce dépôt",
@@ -13256,6 +13266,92 @@
       "emptyHint": "Un agent travaille dans son propre bac à sable, avec un clone du dépôt. Il vous pose ses questions et pousse son travail sur une branche.",
       "listFailed": "Les sessions n’ont pas pu être lues.",
       "notOffered": "Les sessions d’agents ne vous sont pas proposées dans cet espace de travail."
+    },
+    "header": {
+      "happens": {
+        "question": "L’agent attend votre réponse.",
+        "starting": "L’agent démarre.",
+        "running": "L’agent travaille.",
+        "terminal": "Vous tapez dans son terminal.",
+        "notStarted": "La session n’a pas démarré.",
+        "turnFailed": "Le dernier tour a échoué.",
+        "refused": "L’agent a refusé de continuer.",
+        "interrupted": "Le dernier tour a été interrompu.",
+        "cut": "Le dernier tour a atteint sa limite.",
+        "cancelled": "Le dernier tour a été arrêté.",
+        "ready": "L’agent est prêt à recevoir votre message.",
+        "stopped": "L’agent est arrêté.",
+        "closed": "La session est fermée."
+      },
+      "terminalSince": "Vous tapez dans son terminal depuis {since}.",
+      "ofTask": "{agent} de la tâche #{id}",
+      "own": "Votre session",
+      "views": "Vues de la session",
+      "terminal": "Terminal",
+      "conversation": "Conversation"
+    },
+    "facts": {
+      "title": "Informations de la session",
+      "open": "Ouvrir les informations",
+      "task": "Tâche",
+      "stageOf": "Étape {at} sur {total} : {stage}",
+      "stageThen": "{stage}, puis {next}",
+      "agent": "Agent",
+      "program": "Programme",
+      "profile": "Profil",
+      "model": "Modèle",
+      "effort": "Effort",
+      "runsOn": "Connexion",
+      "machine": "Machine",
+      "repository": "Dépôt",
+      "planDone": "{done, number} sur {total, number} terminés",
+      "files": "Fichiers modifiés",
+      "noFiles": "Aucun pour l’instant",
+      "allFiles": "{count, plural, one {Afficher le fichier} other {Afficher les # fichiers}}",
+      "use": "Utilisation",
+      "context": "{used} sur {size} de contexte",
+      "contextUsed": "Contexte utilisé",
+      "lastTurn": "{count, plural, one {Dernier tour : # jeton} other {Dernier tour : # jetons}}"
+    },
+    "steps": {
+      "sentence": "{steps}.",
+      "read": "{count, plural, one {# fichier lu} other {# fichiers lus}}",
+      "changed": "{count, plural, one {# fichier modifié} other {# fichiers modifiés}}",
+      "deleted": "{count, plural, one {# fichier supprimé} other {# fichiers supprimés}}",
+      "moved": "{count, plural, one {# fichier déplacé} other {# fichiers déplacés}}",
+      "searched": "{count, plural, one {# recherche} other {# recherches}}",
+      "ran": "{count, plural, one {# commande exécutée} other {# commandes exécutées}}",
+      "opened": "{count, plural, one {# page ouverte} other {# pages ouvertes}}",
+      "used": "{count, plural, one {# outil utilisé} other {# outils utilisés}}",
+      "failed": "{count, plural, one {# échec.} other {# échecs.}}",
+      "testsPassed": "{passed, plural, one {# test réussi.} other {# tests réussis.}}",
+      "testsFailed": "{failed, plural, one {# test échoué} other {# tests échoués}}, {passed, number} réussis.",
+      "allowed": "{who, select, you {Vous l’avez autorisé.} service {Le service l’a autorisé.} other {Une autre personne l’a autorisé.}}",
+      "rejected": "{who, select, you {Vous l’avez refusé.} service {Le service l’a refusé.} other {Une autre personne l’a refusé.}}",
+      "answered": "{count, plural, one {# demande a reçu une réponse.} other {# demandes ont reçu une réponse.}}"
+    },
+    "failure": {
+      "turn": "Le tour a échoué",
+      "turnWhy": "Le tour a échoué : {why}",
+      "start": "La session n’a pas démarré",
+      "other": "Un échec s’est produit",
+      "goOn": "Les fichiers modifiés sont conservés. Envoyez un message pour reprendre ici.",
+      "output": "Sortie du programme",
+      "continue": "Continuer",
+      "newSession": "Nouvelle session",
+      "openTask": "Ouvrir la tâche #{id}",
+      "why": {
+        "program": "le programme de l’agent a renvoyé une erreur",
+        "exit": "le programme de l’agent s’est arrêté",
+        "service": "une erreur du service des agents",
+        "start": "l’agent n’a pas démarré",
+        "conversation": "la conversation est introuvable",
+        "usage": "la limite d’utilisation est atteinte",
+        "login": "aucune connexion n’est utilisable",
+        "loginRemoved": "sa connexion a été supprimée",
+        "offer": "les réglages n’ont pas été acceptés",
+        "terminal": "le terminal n’a pas démarré"
+      }
     }
   },
   "work": {
@@ -14087,7 +14183,8 @@
       },
       "number": "Numéro",
       "base": "Vers",
-      "opensAt": "S’ouvre à {column}"
+      "opensAt": "S’ouvre à {column}",
+      "after": "Attend {tasks} avant d’être intégrée"
     },
     "kept": {
       "only_copy": "Le bac à sable de cette tâche est conservé : il n’a pas de copie d’un dépôt, donc son travail n’est nulle part ailleurs. Il part quand la tâche est archivée ou supprimée.",

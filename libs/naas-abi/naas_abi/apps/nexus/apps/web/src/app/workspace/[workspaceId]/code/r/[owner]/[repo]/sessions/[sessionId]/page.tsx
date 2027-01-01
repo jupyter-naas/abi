@@ -5,7 +5,7 @@ import { useCallback, useMemo } from 'react';
 import { AgentSessionView } from '@/components/agent-session/agent-session-view';
 import { useWorkspaceAgentSessions } from '@/components/agent-session/workspace-agent-sessions';
 import { createAgentSessionsApi } from '@/lib/agent-sessions/api';
-import { repoSessionsPath } from '@/lib/code-routes';
+import { newRepoSessionPath, repoSessionsPath } from '@/lib/code-routes';
 import { authFetch } from '@/stores/auth';
 import { useRepoParams } from '../use-repo-params';
 import '../../../../../../agent-sessions/agent-sessions.css';
@@ -26,6 +26,7 @@ export default function RepoSessionPage() {
         profileName={profileName}
         hasTerminal={hasTerminal}
         listHref={repoSessionsPath(workspaceId, repoId)}
+        newSessionHref={newRepoSessionPath(workspaceId, repoId)}
         onSessionChange={shared?.noteSession}
       />
     </div>
