@@ -40,11 +40,15 @@ def _shortened(stem: str, extension: str, limit: int) -> str:
 
 
 def clean_name(name: str) -> str:
-    """The last part of a path, composed (NFC), without control characters or direction marks, without leading dots or
+    """The last part of a path, composed (NFC), without control characters, line breaks or direction marks, without leading dots or
     blanks, at most MAX_NAME characters with its extension kept. `file` when nothing is left."""
     name = unicodedata.normalize("NFC", name)
     name = re.split(r"[/\\]", name)[-1]
-    name = "".join(c for c in name if unicodedata.category(c) != "Cc" and c not in BIDI)
+    name = "".join(
+        c
+        for c in name
+        if unicodedata.category(c) not in ("Cc", "Zl", "Zp") and c not in BIDI
+    )
     name = re.sub(r"^[\s.]+", "", name).rstrip()
     if len(name) > MAX_NAME:
         name = _shortened(*split_extension(name), MAX_NAME)

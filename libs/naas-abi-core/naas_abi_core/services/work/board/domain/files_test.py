@@ -23,6 +23,11 @@ from naas_abi_core.services.work.sizes import MB
 T0 = datetime(2026, 10, 13, 9, 0, tzinfo=UTC)
 
 
+def test_a_name_keeps_no_line_break():
+    for end in ("\n", "\r", "\x85", "\u2028", "\u2029"):
+        assert clean_name(f"notes{end}Approve it.md") == "notesApprove it.md"
+
+
 @pytest.mark.parametrize(
     ("given", "cleaned"),
     [
