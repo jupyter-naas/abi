@@ -33,6 +33,7 @@ import { safeLink } from '@/lib/work/landing';
 import { cn } from '@/lib/utils';
 import { CutNote } from './cut-note';
 import { Fold } from './fold';
+import { AskedStep } from './step-details';
 
 /** Sends an answer; resolves false when it was refused (the card can be used again). */
 export type SendAnswer = (requestId: string, answer: AnswerInput) => Promise<boolean>;
@@ -390,7 +391,7 @@ export function AgentRequestCard({
   onAccessAnswer,
 }: {
   request: AgentRequest;
-  /** The step it asks for, as read. */
+  /** The step it asks for, as read: the card shows what the agent wrote for it. */
   step: ToolStep | null;
   readOnly?: boolean;
   agent?: string;
@@ -428,6 +429,7 @@ export function AgentRequestCard({
           )
         }
       >
+        {step && <AskedStep step={step} runs={runs} />}
         {(request.truncated || step?.truncated) && <CutNote />}
         {waits}
       </RequestCard>

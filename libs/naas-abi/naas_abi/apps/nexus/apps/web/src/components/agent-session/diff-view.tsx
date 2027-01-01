@@ -12,9 +12,9 @@ import { CutNote } from './cut-note';
 /** Lines shown before "Show all". */
 export const DIFF_COLLAPSED_LINES = 200;
 
-export function DiffView({ change }: { change: DiffChange }) {
+export function DiffView({ change, defaultOpen = false }: { change: DiffChange; defaultOpen?: boolean }) {
   const t = useTranslations('agentSessions.diff');
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const [all, setAll] = useState(false);
   const diff = useMemo(() => fileDiff(change.path, change.oldText, change.newText), [change]);
   let budget = all ? Number.POSITIVE_INFINITY : DIFF_COLLAPSED_LINES;

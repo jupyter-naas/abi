@@ -176,6 +176,7 @@
 }
 .agent-session-model {
   display: inline-flex;
+  min-width: 0;
   align-items: center;
   gap: 4px;
   padding: 4px 2px;
@@ -183,6 +184,9 @@
   color: var(--foreground-hex);
   text-align: end;
 }
+/* Words that find no room are cut at the end; the facts have them whole. */
+.agent-session-model-words { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-session-model > svg { flex-shrink: 0; }
 /* No room for the title, the line and the buttons in one row: the buttons go below. */
 .agent-session-view[data-narrow] .agent-session-header { flex-wrap: wrap; padding: 12px 16px; border-bottom: 1px solid var(--border-hex); }
 .agent-session-view[data-narrow] .agent-session-header-text { flex: 1 1 auto; max-width: 100%; }
@@ -299,6 +303,10 @@ html[dir='rtl'] .agent-session-chevron[data-open] { transform: rotate(90deg); }
 /* In a card, a fold has the card's own colour and no line beside it. */
 .on-tint .agent-session-fold { color: color-mix(in srgb, var(--foreground-hex) 75%, transparent); }
 .on-tint .agent-session-fold-body { margin-inline: 0; padding-inline-start: 0; border: 0; }
+.on-tint .agent-session-tool-label { margin-top: 0; margin-bottom: 4px; }
+.on-tint .agent-session-diff { border: 1px solid var(--border-hex); background: var(--card-hex); color: var(--foreground-hex); }
+.on-tint .agent-session-diff + .agent-session-diff { margin-top: var(--space-2); }
+.on-tint .agent-session-diff-body { max-height: 240px; overflow-y: auto; }
 
 .agent-session-now {
   display: flex;
@@ -540,6 +548,8 @@ button.agent-session-tool-head:not(:disabled):hover { color: var(--foreground-he
   margin: 0 auto;
   padding-bottom: 22px;
 }
+/* The message box waits behind the terminal. */
+.agent-session-footer[hidden] { display: none; }
 .agent-session-end-note {
   width: min(660px, calc(100% - 56px));
   margin: 0 auto;
@@ -755,7 +765,9 @@ button.agent-session-tool-head:not(:disabled):hover { color: var(--foreground-he
   /* Where the page has its title (in Code), it takes a row; the line and the buttons share the next one. */
   .agent-session-view[data-narrow] .agent-session-header-text { display: contents; }
   .agent-session-header-text > .agent-session-title { flex-basis: 100%; }
-  .agent-session-header-text > .agent-session-now-line { flex: 1 1 0; min-width: 0; }
+  /* The line of the state keeps its words, up to half of the row; the model has what is left of it. */
+  .agent-session-header-text > .agent-session-now-line { flex: 1 0 max-content; max-width: 50%; }
+  .agent-session-view[data-narrow] .agent-session-header-actions { flex: 0 1 0; flex-wrap: nowrap; min-width: min-content; }
   .agent-session-header-text > .agent-session-note { flex-basis: 100%; order: 1; }
   .agent-session-now-line { font-size: 13.5px; }
   .agent-session-facts { font-size: 15px; }

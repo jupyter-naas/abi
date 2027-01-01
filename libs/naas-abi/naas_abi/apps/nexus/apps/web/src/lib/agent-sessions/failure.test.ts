@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { registerTestCatalog } from '@/i18n/testing';
-import { failuresOf, failureText, failureTitle } from './failure';
+import { failuresOf, failureText, failureTitle, wayOn } from './failure';
 import { emptyView, reduceEvents } from './reducer';
 import type { SessionEvent } from './types';
 
@@ -38,6 +38,34 @@ describe('the failures of a session', () => {
 
   it('is none after a turn that worked', () => {
     expect(failuresOf(viewOf(start(), end('end_turn'), status('idle')))).toMatchObject({ last: null });
+  });
+});
+
+describe('the way on', () => {
+  const message = (over: Record<string, unknown> = {}) => ev('user_message', { content: [{ type: 'text', text: 'Correct the fees' }], ...over }, 't1');
+  const way = (...events: SessionEvent[]) => wayOn(failuresOf(viewOf(...events)).last!);
+
+  it.each(['acp_error', 'agent_exit', 'internal_error'])('is to continue, where the agent had the turn: %s', (code) => {
+    expect(way(message(), start(), error(code, 'No', 't1'), end('error'), status('idle'))).toBe('continue');
+  });
+
+  // The service writes the error, then the turn that it could not run.
+  it.each(['resume_failed', 'no_credential', 'internal_error'])('is to send the message again, where no agent had it: %s', (code) => {
+    const { last } = failuresOf(viewOf(status('starting'), error(code, 'No'), start(), message(), end('error'), status('stopped')));
+    expect(last?.lost?.text).toBe('Correct the fees');
+    expect(wayOn(last!)).toBe('again');
+  });
+
+  it('is none for a message that the page has only a part of', () => {
+    expect(way(error('resume_failed', 'No'), start(), message({ truncated: true }), end('error'), status('stopped'))).toBeNull();
+  });
+
+  it('is a new session, where the conversation is lost', () => {
+    expect(way(error('conversation_lost', 'No'), start(), message(), end('error'), status('stopped'))).toBe('new');
+  });
+
+  it.each(['resume_failed', 'takeover_failed', 'login_removed', 'agent_exit'])('is none where no turn was cut: %s', (code) => {
+    expect(way(start(), end('end_turn'), error(code, 'No'), status('stopped'))).toBeNull();
   });
 });
 

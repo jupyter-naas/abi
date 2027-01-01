@@ -46,6 +46,7 @@ export interface ToolStep {
   output: unknown;
   content: ToolContentItem[];
   locations: ToolLocation[];
+  /** The changes in its latest content. */
   diffs: DiffChange[];
   truncated: boolean;
 }
@@ -384,8 +385,12 @@ function addToolCall(view: SessionView, event: SessionEvent): SessionView {
   if (!toolCallId) return unknownRow(view, event);
   const known = view.tools[toolCallId];
   const base = known ?? newTool(toolCallId, event.seq);
+  // An update's content replaces the one before it, and its changes follow as events of their own: a
+  // program sends an edit as it plans it, then as the file has it. A step that failed keeps what it tried.
+  const replaces = has(data, 'content') && data.status !== 'failed';
   const step: ToolStep = {
     ...base,
+    diffs: replaces ? [] : base.diffs,
     title: has(data, 'title') && data.title !== null ? str(data.title, base.title) : base.title,
     kind: has(data, 'kind') && data.kind !== null ? strOrNull(data.kind) : base.kind,
     status: has(data, 'status') && data.status !== null ? str(data.status, base.status) : base.status,

@@ -13042,7 +13042,10 @@
       "wholeNumber": "Un nombre entier",
       "aNumber": "Un nombre",
       "theAgent": "L’agent",
-      "noChoice": "Aucun choix"
+      "noChoice": "Aucun choix",
+      "change": "La modification, telle que l’agent l’a écrite",
+      "written": "Ce que l’agent a écrit pour cette étape",
+      "writtenNote": "L’agent a écrit ce texte. Votre réponse porte sur la demande ci-dessus."
     },
     "timeline": {
       "toolStatus": {
@@ -13351,7 +13354,10 @@
         "loginRemoved": "sa connexion a été supprimée",
         "offer": "les réglages n’ont pas été acceptés",
         "terminal": "le terminal n’a pas démarré"
-      }
+      },
+      "sendAgain": "Renvoyer le message",
+      "notReached": "L’agent n’a pas reçu le message.",
+      "over": "Cette session ne peut pas continuer. Démarrez-en une nouvelle."
     }
   },
   "work": {

@@ -13042,7 +13042,10 @@
       "wholeNumber": "A whole number",
       "aNumber": "A number",
       "theAgent": "The agent",
-      "noChoice": "No choice"
+      "noChoice": "No choice",
+      "change": "The change, as the agent wrote it",
+      "written": "What the agent wrote for this step",
+      "writtenNote": "The agent wrote this. Your answer is for the request above."
     },
     "timeline": {
       "toolStatus": {
@@ -13351,7 +13354,10 @@
         "loginRemoved": "its login was removed",
         "offer": "the settings were not accepted",
         "terminal": "the terminal did not start"
-      }
+      },
+      "sendAgain": "Send the message again",
+      "notReached": "The agent did not get the message.",
+      "over": "This session cannot go on. Start a new one."
     }
   },
   "work": {

@@ -13,7 +13,7 @@ export type Block = { type: 'item'; item: TimelineItem } | { type: 'steps'; seq:
 
 const isOpen = (request: AgentRequest | undefined) => !!request && !request.answer && !request.closed;
 
-/** The steps that a request waits for: the request says what they are, so they do not show a second time. */
+/** The steps that a request waits for: its card shows them, so they do not show a second time. */
 export function askingSteps(view: SessionView): ReadonlySet<string> {
   return new Set(
     view.openRequests.flatMap((id) => {
@@ -73,8 +73,22 @@ export interface TestCount {
 // The colours of a terminal.
 // eslint-disable-next-line no-control-regex
 const ANSI = /\u001b\[[0-9;]*m/g;
-/** A line where a test program counts its tests, by itself: pytest, vitest, jest, cargo, node, mocha. */
-const COUNT_LINE = /^[\s=\-ℹ#]*(?:Tests?:?\s+|test result: \w+\.\s+)?\d+ (?:passed|failed|passing|failing)\b/;
+const COUNTED = String.raw`\d+ (?:(?:subtests )?passed|failed|skipped|deselected|xfailed|xpassed|errors?|warnings?|reruns?|expected fail|todo|total|ignored|measured|filtered out)`;
+/** The line in which a test program counts its tests: the whole line has this form, so a line of a log does not count. */
+const COUNT_LINES: readonly RegExp[] = [
+  // pytest: "=== 1 failed, 5 passed in 1.20s ==="
+  new RegExp(String.raw`^=* ?${COUNTED}(?:, ${COUNTED})* in [\d.]+s(?: \([\d:]+\))? ?=*$`),
+  // vitest and jest: "Tests  1 failed | 41 passed (42)", "Tests: 2 failed, 10 passed, 12 total"
+  new RegExp(String.raw`^Tests:?\s+${COUNTED}(?:(?: \| |, )${COUNTED})*(?: \(\d+\))?$`),
+  // cargo: "test result: ok. 3 passed; 0 failed; 0 ignored; finished in 0.01s"
+  new RegExp(String.raw`^test result: \w+\. ${COUNTED}(?:; ${COUNTED})*(?:; finished in [\d.]+s)?$`),
+  // mocha and playwright, a line each: "5 passing (12ms)", "1 failed"
+  /^\d+ (?:passing|failing|passed|failed)(?: \([\d.]+ ?(?:ms|s|m|h)\))?$/,
+  // node, a line each: "ℹ pass 5"
+  /^[ℹ#] (?:pass|fail) \d+$/,
+];
+const FAILED = /(\d+) (?:failed|failing|errors?)\b|^[ℹ#] fail (\d+)$/g;
+const PASSED = /(\d+) (?:passed|passing)\b|^[ℹ#] pass (\d+)$/g;
 
 /** The text that a step gave. */
 export function stepOutput(step: ToolStep): string {
@@ -88,20 +102,28 @@ export function stepOutput(step: ToolStep): string {
 
 const counts = new WeakMap<ToolStep, TestCount | null>();
 
-/** The tests that a command counted, from the last such line of its output; null when it has none. */
+/**
+ * The tests that a command counted, all its runs together: one command can run more than one test program,
+ * and some programs write a line for each part. Null when no test ran.
+ */
 export function testCount(step: ToolStep): TestCount | null {
   if (step.kind !== 'execute') return null;
   const known = counts.get(step);
   if (known !== undefined) return known;
-  const line = stepOutput(step)
+  const lines = stepOutput(step)
     .replace(ANSI, '')
     .split('\n')
-    .findLast((each) => each.length < 400 && COUNT_LINE.test(each));
-  const of = (words: string) => Number(new RegExp(`(\\d+) (?:${words})\\b`).exec(line ?? '')?.[1] ?? 0);
-  const count = line ? { failed: of('failed|failing'), passed: of('passed|passing') } : null;
-  counts.set(step, count);
-  return count;
+    .map((line) => (line.length < 400 ? line.trim() : ''))
+    .filter((line) => COUNT_LINES.some((form) => form.test(line)));
+  const sum = (words: RegExp) => lines.reduce((total, line) => [...line.matchAll(words)].reduce((of, found) => of + Number(found[1] ?? found[2]), total), 0);
+  const count = { failed: sum(FAILED), passed: sum(PASSED) };
+  const ran = count.failed + count.passed > 0 ? count : null;
+  counts.set(step, ran);
+  return ran;
 }
+
+/** The step failed, and the count of its tests does not say so. */
+export const failsUnsaid = (step: ToolStep): boolean => step.status === 'failed' && !testCount(step)?.failed;
 
 const changes = new WeakMap<DiffChange, { added: number; removed: number }>();
 
@@ -168,7 +190,7 @@ const WORDS: Record<Verb, (count: number) => Message> = {
 export interface StepsSummary {
   /** "Read 1 file, changed 1 file, ran 1 command." Empty for answers with no step of their own. */
   sentence: string;
-  /** The steps that failed, less those a person rejected and the test command counted in `tests`. */
+  /** The steps that failed, less those a person rejected and the one whose failed tests `tests` says. */
   failed: number;
   tests: TestCount | null;
   /** The answered permissions of these steps. */
@@ -210,7 +232,7 @@ export function summaryOf(items: readonly TimelineItem[], view: Pick<SessionView
   const counted = steps.findLast((step) => testCount(step) !== null);
   return {
     sentence: text && translate(msg('agentSessions.steps.sentence', { steps: text.charAt(0).toLocaleUpperCase() + text.slice(1) })),
-    failed: steps.filter((step) => step.status === 'failed' && !refused.has(step.toolCallId) && testCount(step) === null).length,
+    failed: steps.filter((step) => step.status === 'failed' && !refused.has(step.toolCallId) && (step !== counted || failsUnsaid(step))).length,
     tests: counted ? testCount(counted) : null,
     answered,
     now,

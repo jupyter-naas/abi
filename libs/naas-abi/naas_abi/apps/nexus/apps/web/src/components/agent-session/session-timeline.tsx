@@ -18,11 +18,12 @@ import { msg, translate, type Message } from '@/i18n/message';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { RequestCard } from '@/components/ui/request-card';
 import { Spinner } from '@/components/ui/spinner';
-import { failuresOf, failureText, failureTitle, type ErrorItem, type Failure } from '@/lib/agent-sessions/failure';
+import { failuresOf, failureText, failureTitle, wayOn, type Failure, type UserItem } from '@/lib/agent-sessions/failure';
 import { giveBackReasonLabel, openRequests, stopReasonLabel, type AgentRequest, type SessionView, type TimelineItem, type TurnView } from '@/lib/agent-sessions/reducer';
 import type { SessionAccessRights } from '@/lib/agent-sessions/sandbox-policy';
 import { effortLabel, modelLabel } from '@/lib/agent-sessions/settings';
 import { askingSteps, blocksOf } from '@/lib/agent-sessions/steps';
+import type { ContentBlock } from '@/lib/agent-sessions/types';
 import { CutNote } from './cut-note';
 import { FileChip } from './file-chip';
 import { Fold } from './fold';
@@ -69,8 +70,8 @@ const STATUS_LINES: Record<string, Message> = {
 
 /** What the person can do about the failure at the end of the session. */
 export interface FailureActions {
-  /** Say "Continue." to the agent; null while a message cannot be sent, or when it continues by itself. */
-  onContinue: (() => void) | null;
+  /** Sends a message; null while none can be sent, or when the session continues by itself. */
+  onSend: ((content: string | ContentBlock[]) => void) | null;
   sending: boolean;
   /** Where a new session starts. */
   newSessionHref?: string;
@@ -78,26 +79,48 @@ export interface FailureActions {
   task?: { id: number; href: string } | null;
 }
 
+// To the agent, in the language of its work.
+const CONTINUE = 'Continue.';
+
+/** A message as it was sent: its text, and the links of its files. */
+function contentOf({ text, files }: UserItem): string | ContentBlock[] {
+  const links = files.map(({ uri, name, mimeType, size }): ContentBlock => ({ type: 'resource_link', uri, name, ...(mimeType !== null && { mimeType }), ...(size !== null && { size }) }));
+  if (links.length === 0) return text;
+  return text ? [{ type: 'text', text }, ...links] : links;
+}
+
 function FailureCard({ failure, actions }: { failure: Failure; actions: FailureActions | null }) {
   const t = useTranslations('agentSessions.failure');
   const tLine = useTranslations('agentSessions.timeline');
-  const { error, start } = failure;
+  const { error, lost } = failure;
   const { reason, output } = failureText(error);
-  const goOn = !start && actions?.onContinue ? actions.onContinue : null;
+  const way = wayOn(failure);
+  const over = way === 'new';
+  const onSend = actions?.onSend ?? null;
+  const goOn = way === 'continue' && onSend ? () => onSend(CONTINUE) : null;
+  const again = way === 'again' && onSend && lost ? () => onSend(contentOf(lost)) : null;
+  const noLogin = error?.code === 'no_credential';
+  const says = [
+    reason,
+    // While the session waits for a login with room, the service sends the message itself.
+    lost && actions && (onSend || over) && t('notReached'),
+    over && !failure.start && actions && t('over'),
+    goOn && t('goOn'),
+  ].filter(Boolean);
   const buttons = (
     <>
-      {start && actions?.newSessionHref && (
+      {over && actions?.newSessionHref && (
         <Link href={actions.newSessionHref} className={buttonVariants({ size: 'sm' })} data-testid="agent-session-new-after-failure">
           {t('newSession')}
         </Link>
       )}
-      {start && actions?.task && (
+      {over && actions?.task && (
         <Link href={actions.task.href} className={buttonVariants({ size: 'sm', variant: 'secondary' })} data-testid="agent-session-open-task">
           {t('openTask', { id: String(actions.task.id) })}
         </Link>
       )}
-      {error?.code === 'no_credential' && (
-        <Link href="/account/logins" className={buttonVariants({ size: 'sm', variant: goOn || start ? 'secondary' : 'primary' })}>
+      {noLogin && (
+        <Link href="/account/logins" className={buttonVariants({ size: 'sm', variant: over ? 'secondary' : 'primary' })}>
           {tLine('yourLogins')}
         </Link>
       )}
@@ -107,9 +130,15 @@ function FailureCard({ failure, actions }: { failure: Failure; actions: FailureA
           {t('continue')}
         </Button>
       )}
+      {again && (
+        <Button size="sm" variant={noLogin ? 'secondary' : 'primary'} onClick={again} disabled={actions?.sending} data-testid="agent-session-send-again">
+          {actions?.sending && <Spinner size={12} />}
+          {t('sendAgain')}
+        </Button>
+      )}
     </>
   );
-  const any = goOn !== null || error?.code === 'no_credential' || (start && Boolean(actions?.newSessionHref || actions?.task));
+  const any = goOn !== null || again !== null || noLogin || (over && Boolean(actions?.newSessionHref || actions?.task));
   return (
     <RequestCard
       tone="fail"
@@ -117,12 +146,13 @@ function FailureCard({ failure, actions }: { failure: Failure; actions: FailureA
       data-code={error?.code}
       title={failureTitle(failure)}
       reason={
-        reason || goOn ? (
-          <>
-            {reason && <span className="block">{reason}</span>}
-            {goOn && <span className="block">{t('goOn')}</span>}
-          </>
-        ) : undefined
+        says.length > 0
+          ? says.map((line, index) => (
+              <span key={index} className="block">
+                {line}
+              </span>
+            ))
+          : undefined
       }
       actions={any ? buttons : undefined}
     >
@@ -229,7 +259,7 @@ function Item({ item, view, currentUserId, brief, live }: { item: TimelineItem; 
         </p>
       );
     case 'error':
-      return <FailureCard failure={{ turnId: null, error: item, start: false }} actions={null} />;
+      return <FailureCard failure={{ turnId: null, error: item, start: false, lost: null }} actions={null} />;
     case 'unknown':
       return (
         <p className="agent-session-status-line" data-kind={item.kind}>
@@ -252,8 +282,9 @@ interface TurnProps {
   /** Items that a failure says. */
   told: ReadonlySet<number>;
   failed: boolean;
-  error: ErrorItem | null;
+  error: Failure['error'];
   start: boolean;
+  lost: Failure['lost'];
   /** For the failure that the person can go on from. */
   actions: FailureActions | null;
 }
@@ -266,6 +297,7 @@ function sameTurn(before: TurnProps, now: TurnProps): boolean {
     before.failed !== now.failed ||
     before.error !== now.error ||
     before.start !== now.start ||
+    before.lost !== now.lost ||
     before.actions !== now.actions ||
     before.briefSeq !== now.briefSeq ||
     before.currentUserId !== now.currentUserId
@@ -279,7 +311,7 @@ function sameTurn(before: TurnProps, now: TurnProps): boolean {
   });
 }
 
-const TurnBlock = memo(function TurnBlock({ turn, view, currentUserId, briefSeq, live, told, failed, error, start, actions }: TurnProps) {
+const TurnBlock = memo(function TurnBlock({ turn, view, currentUserId, briefSeq, live, told, failed, error, start, lost, actions }: TurnProps) {
   const blocks = blocksOf(turn, view, askingSteps(view));
   const end = turn.end?.stopReason ?? null;
   // The line of the session says it already.
@@ -300,7 +332,7 @@ const TurnBlock = memo(function TurnBlock({ turn, view, currentUserId, briefSeq,
           {stopReasonLabel(end)}
         </p>
       )}
-      {failed && <FailureCard failure={{ turnId: turn.id, error, start }} actions={actions} />}
+      {failed && <FailureCard failure={{ turnId: turn.id, error, start, lost }} actions={actions} />}
     </section>
   );
 }, sameTurn);
@@ -311,20 +343,22 @@ function briefOf(view: SessionView): number | null {
   return null;
 }
 
-/** Says each request to a screen reader one time, when it comes. */
+/** Says each request to a screen reader one time, when it comes; the same words a second time are a new text. */
 function Announcer({ requests, view }: { requests: readonly AgentRequest[]; view: SessionView }) {
   const words = useRequestWords();
   const said = useRef(new Set<string>());
-  const [text, setText] = useState('');
+  const [saying, setSaying] = useState<{ text: string; count: number } | null>(null);
   useEffect(() => {
+    if (requests.length === 0) setSaying(null);
     const fresh = requests.filter((request) => !said.current.has(request.requestId));
     if (fresh.length === 0) return;
     for (const request of fresh) said.current.add(request.requestId);
-    setText(fresh.map((request) => words(request, request.toolCallId ? (view.tools[request.toolCallId] ?? null) : null)).join('. '));
+    const text = fresh.map((request) => words(request, request.toolCallId ? (view.tools[request.toolCallId] ?? null) : null)).join('. ');
+    setSaying({ text, count: said.current.size });
   }, [requests, view, words]);
   return (
     <p role="status" className="sr-only" data-testid="agent-session-announcer">
-      {text}
+      {saying && <span key={saying.count}>{saying.text}</span>}
     </p>
   );
 }
@@ -370,6 +404,7 @@ export function SessionTimeline({
             failed={failure !== null}
             error={failure?.error ?? null}
             start={failure?.start ?? false}
+            lost={failure?.lost ?? null}
             actions={failure !== null && failure === failures.last ? failureActions : null}
           />
         );

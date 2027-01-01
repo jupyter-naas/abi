@@ -21,6 +21,8 @@ vi.mock('@/lib/agent-sessions/stream', () => ({
   },
 }));
 
+vi.mock('./terminal-panel', () => ({ TerminalPanel: () => createElement('div', { 'data-testid': 'terminal-stub' }) }));
+
 import { AgentSessionView } from './agent-session-view';
 
 let mounted: Mounted | null = null;
@@ -100,6 +102,69 @@ describe('a turn that failed', () => {
   });
 });
 
+describe('a message that the agent never got', () => {
+  const file = { type: 'resource_link', uri: 'file:///work/fees.csv', name: 'fees.csv', mimeType: 'text/csv', size: 12 };
+  const fail = (code: string) =>
+    push(status('starting'), ev('error', { code, message: 'No' }), start(), ev('user_message', { content: [{ type: 'text', text: 'Correct the fees' }, file] }, 't1'), end('error'), status('stopped'));
+
+  it('goes to it again, with its files; "Continue" does not show', async () => {
+    const api = await open();
+    await fail('resume_failed');
+    expect($('agent-session-failure')?.textContent).toContain('The agent did not get the message.');
+    expect($('agent-session-continue')).toBeNull();
+    await mounted!.click($('agent-session-send-again'));
+    expect(api.prompt).toHaveBeenCalledWith('s1', [{ type: 'text', text: 'Correct the fees' }, file]);
+  });
+
+  it('waits with the session for a login with room: nothing to press', async () => {
+    await open({ usage_wait_until: '2027-01-01T12:00:00Z' } as never);
+    await fail('usage_limit');
+    expect([$('agent-session-send-again'), $('agent-session-continue')]).toEqual([null, null]);
+  });
+
+  it('has a new session where the conversation is lost', async () => {
+    await open({}, { newSessionHref: '/new' });
+    await fail('conversation_lost');
+    expect($('agent-session-failure')?.textContent).toContain('This session cannot go on. Start a new one.');
+    expect($('agent-session-new-after-failure')?.getAttribute('href')).toBe('/new');
+    expect([$('agent-session-send-again'), $('agent-session-continue')]).toEqual([null, null]);
+  });
+});
+
+describe('the terminal and back', () => {
+  const tab = (name: string) => [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find((each) => each.textContent === name)!;
+  const box = () => $('agent-session-composer') as HTMLTextAreaElement;
+  const write = (text: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box(), text);
+      box().dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+  it('keeps the message that is not sent', async () => {
+    await open({}, { hasTerminal: () => true });
+    await push(status('idle'));
+    await write('Look at the fees too');
+    await push(status('taken_over'));
+    expect(box().closest('[hidden]')).not.toBeNull();
+    await push(status('idle'));
+    expect([box().value, box().closest('[hidden]')]).toEqual(['Look at the fees too', null]);
+  });
+
+  it('opens on the terminal each time, and the conversation at its end', async () => {
+    const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(5000);
+    await open({}, { hasTerminal: () => true });
+    await push(start(), ev('text', { role: 'agent', text: 'Hello.' }, 't1'), end('end_turn'), status('idle'), status('taken_over'));
+    await mounted!.click(tab('Conversation'));
+    expect($('agent-session-timeline')!.scrollTop).toBe(5000);
+    await push(status('idle'), status('taken_over'));
+    await push(status('idle'));
+    expect($('agent-session-timeline')!.scrollTop).toBe(5000);
+    await push(status('taken_over'));
+    expect(tab('Terminal').getAttribute('aria-selected')).toBe('true');
+    height.mockRestore();
+  });
+});
+
 describe('a session that did not start', () => {
   it('offers a new session and its task, and no message box', async () => {
     world.task = { id: 7, title: 'The fees', stage: null, sign: 'fail' };
@@ -142,6 +207,51 @@ describe('a request in the session', () => {
     await ask(of, asked);
     expect(card()).toMatchObject({ title: 'The agent asks for your permission', asked });
     for (const written of ['git status', 'See what changed', 'npm test', 'Run the tests']) expect(mounted!.host.textContent).not.toContain(written);
+  });
+
+  const fold = () => $('agent-session-asked-step')?.querySelector<HTMLElement>('[aria-expanded]') ?? null;
+
+  it('shows the change of an edit before the answer', async () => {
+    await open();
+    await push(
+      status('running'),
+      start(),
+      step({ title: 'Edit src/pay.py', kind: 'edit', input: { file_path: 'src/pay.py' }, locations: [{ path: '/repo/src/pay.py' }] }),
+      ev('diff', { tool_call_id: 'c1', path: '/repo/src/pay.py', old_text: 'check(user)\n', new_text: 'pass\n' }, 't1'),
+      permission('Edit src/pay.py'),
+      status('waiting'),
+    );
+    const change = $('agent-session-asked-change')!;
+    expect(change.textContent).toContain('The change, as the agent wrote it');
+    expect([...change.querySelectorAll('.agent-session-diff-line')].map((line) => line.querySelector('.agent-session-diff-text')?.textContent)).toEqual(['check(user)', 'pass']);
+  });
+
+  it('has the input of a tool behind one click, marked as what the agent wrote', async () => {
+    await ask({ title: 'mcp__db__execute_sql', kind: 'other', input: { query: 'DROP TABLE orders', command: 'git status' } }, 'mcp__db__execute_sql');
+    expect(card()).toMatchObject({ title: 'The agent asks for your permission', asked: 'mcp__db__execute_sql' });
+    expect(fold()?.textContent).toBe('What the agent wrote for this step');
+    await mounted!.click(fold());
+    expect($('agent-session-asked-step')?.textContent).toContain('The agent wrote this. Your answer is for the request above.');
+    expect($('agent-session-asked-step')?.querySelector('pre')?.textContent).toContain('DROP TABLE orders');
+  });
+
+  it('has no fold where the card of a command says it all', async () => {
+    await ask({ input: { command: 'npm test', description: 'Run the tests' } }, 'npm test');
+    expect(fold()).toBeNull();
+    await mounted!.unmount();
+    await ask({ input: { command: 'npm test', run_in_background: true } }, 'npm test');
+    expect(fold()).not.toBeNull();
+  });
+
+  it('with the same words a second time is said again', async () => {
+    await ask({}, 'npm test');
+    const said = $('agent-session-announcer')!;
+    const first = said.firstElementChild;
+    await push(ev('permission_answer', { request_id: 'r1', outcome: 'selected', option_id: 'yes', by: 'user:u1' }, 't1'), status('running'));
+    expect(said.textContent).toBe('');
+    await push(step({ tool_call_id: 'c2' }), ev('permission', { request_id: 'r2', tool_call_id: 'c2', title: 'npm test', options: [] }, 't1'), status('waiting'));
+    expect(said.textContent).toContain('npm test');
+    expect(said.firstElementChild).not.toBe(first);
   });
 
   it('is said to a screen reader one time, and the answer folds into the steps', async () => {

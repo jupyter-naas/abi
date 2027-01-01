@@ -2,8 +2,9 @@
 
 /**
  * The task that a session was started for, as its board has it now: read when the page opens and each
- * time the agent comes to rest. Null: not read yet, or the person may not read it; then the page says
- * nothing of a task.
+ * time the agent comes to rest. Null: not read yet, or the person may not read it; then the page does not
+ * say how the task goes on. What the session itself holds (its agent, the number of the task, the title
+ * at the start) shows to each reader of the session.
  */
 import { useEffect, useMemo, useState } from 'react';
 import type { SignState } from '@/components/ui/state-sign';

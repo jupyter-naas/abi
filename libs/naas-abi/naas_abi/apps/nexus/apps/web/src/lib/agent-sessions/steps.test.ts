@@ -72,6 +72,12 @@ describe('the tests that a command counted', () => {
     ['vitest', ' Test Files  2 passed (2)\n      Tests  1 failed | 41 passed (42)\n', { failed: 1, passed: 41 }],
     ['jest', 'Tests:       2 failed, 10 passed, 12 total', { failed: 2, passed: 10 }],
     ['cargo', 'test result: ok. 3 passed; 0 failed; 0 ignored', { failed: 0, passed: 3 }],
+    ['cargo, with empty parts after it', 'test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n\n   Doc-tests shop\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s', { failed: 0, passed: 3 }],
+    ['pytest, with an error', '==== 3 passed, 1 error, 2 warnings in 75.20s (0:01:15) ====', { failed: 1, passed: 3 }],
+    ['node', 'ℹ tests 6\nℹ pass 5\nℹ fail 1\nℹ duration_ms 120.5', { failed: 1, passed: 5 }],
+    ['mocha', '  5 passing (12ms)\n  1 failing\n\n  1) the fees', { failed: 1, passed: 5 }],
+    ['playwright', '  1 failed\n    [chromium] › pay.spec.ts:3:1 › pays\n  4 passed (3.2s)', { failed: 1, passed: 4 }],
+    ['two programs in one command', '3 failed, 5 passed in 1.0s\n6 passed in 0.3s', { failed: 3, passed: 11 }],
     ['in colour', '\u001b[32m\u001b[1m6 passed\u001b[0m in 0.3s', { failed: 0, passed: 6 }],
   ])('%s', (_name, output, expected) => {
     expect(count(output)).toEqual(expected);
@@ -80,6 +86,11 @@ describe('the tests that a command counted', () => {
   it('are not read from a text that only speaks of tests', () => {
     expect(count('The build says that 6 passed last week')).toBeNull();
     expect(count('ok\nexit 0')).toBeNull();
+    expect(count('100 failed login attempts from one address')).toBeNull();
+    expect(count('3 passed the gate, 1 failed')).toBeNull();
+    expect(count('12 errors')).toBeNull();
+    // A program that ran no test counted none.
+    expect(count('test result: ok. 0 passed; 0 failed; 0 ignored')).toBeNull();
     // A file that the agent reads is no test run.
     expect(count('6 passed in 0.31s', 'read')).toBeNull();
   });
@@ -87,6 +98,18 @@ describe('the tests that a command counted', () => {
   it('a run with failed tests is said by its count, not as one more failed step', () => {
     const { failed, tests } = summary(tool('a', 'execute', { status: 'failed', output: '1 failed, 5 passed in 1.2s' }));
     expect([failed, tests]).toEqual([0, { failed: 1, passed: 5 }]);
+  });
+});
+
+describe('a command that failed', () => {
+  const run = (id: string, status: string, output: string) => tool(id, 'execute', { status, output });
+
+  it('is said where its tests passed', () => {
+    expect(summary(run('a', 'failed', '6 passed in 0.3s\n./deploy.sh: permission denied'))).toMatchObject({ failed: 1, tests: { failed: 0, passed: 6 } });
+  });
+
+  it('is said where the count is of a later run', () => {
+    expect(summary(run('a', 'failed', '3 failed, 5 passed in 1s'), run('b', 'completed', '6 passed in 1s'))).toMatchObject({ failed: 1, tests: { failed: 0, passed: 6 } });
   });
 });
 
@@ -99,5 +122,17 @@ describe('the files that the agent changed', () => {
       { path: 'src/total.py', added: 3, removed: 2 },
       { path: 'new.py', added: 1, removed: 0 },
     ]);
+  });
+
+  it('counts an edit one time: the change as it was made replaces the one that was planned', () => {
+    const diff = (old_text: string | null, new_text: string) => ev('diff', { tool_call_id: 'a', path: 'pay.py', old_text, new_text });
+    const planned = [tool('a', 'edit', { status: 'pending' }), diff('x\n', 'y\n')];
+    const made = [ev('tool_call', { tool_call_id: 'a', update: true, content: [] }), diff('before\nx\nafter\n', 'before\ny\nafter\n')];
+    const count = (...events: SessionEvent[]) => changedFiles(viewOf(...events).tools);
+    expect(count(...planned, ...made, ev('tool_call', { tool_call_id: 'a', update: true, status: 'completed' }))).toEqual([{ path: 'pay.py', added: 1, removed: 1 }]);
+    // Two places of one file are two changes of the same content.
+    expect(count(...planned, ...made, diff('p\n', 'q\n'))).toEqual([{ path: 'pay.py', added: 2, removed: 2 }]);
+    // A step that failed keeps what it tried.
+    expect(viewOf(...planned, ev('tool_call', { tool_call_id: 'a', update: true, status: 'failed', content: [{ type: 'text', text: 'Not found' }] })).tools.a.diffs).toHaveLength(1);
   });
 });

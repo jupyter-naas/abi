@@ -9,12 +9,13 @@ import { ArrowRightLeft, Brain, ChevronRight, FileText, Globe, Pencil, Search, S
 import { useTranslations } from 'next-intl';
 import { StateSign } from '@/components/ui/state-sign';
 import type { PlanEntry, SessionView, TimelineItem, ToolStep } from '@/lib/agent-sessions/reducer';
-import { changeCount, summaryOf, testCount, type TestCount } from '@/lib/agent-sessions/steps';
+import { changeCount, failsUnsaid, summaryOf, testCount, type TestCount } from '@/lib/agent-sessions/steps';
 import { CutNote } from './cut-note';
 import { DiffView } from './diff-view';
 import { Fold } from './fold';
 import { FromTerminal } from './from-terminal';
 import { answeredBy, permissionAnswer } from './request-cards';
+import { json, StepInput } from './step-details';
 
 const TOOL_ICONS: Record<string, typeof Wrench> = {
   read: FileText,
@@ -27,15 +28,6 @@ const TOOL_ICONS: Record<string, typeof Wrench> = {
   fetch: Globe,
   switch_mode: ToggleLeft,
 };
-
-function json(value: unknown): string {
-  if (typeof value === 'string') return value;
-  try {
-    return JSON.stringify(value, null, 2);
-  } catch {
-    return String(value);
-  }
-}
 
 /** "1 failed, 5 passed.", in red when one failed. */
 function Tests({ count }: { count: TestCount }) {
@@ -56,7 +48,7 @@ function StepResult({ step, answer }: { step: ToolStep; answer: string | null })
   return (
     <span className="agent-session-tool-result">
       {answer && <span>{answer}</span>}
-      {step.status === 'failed' && !tests && <span className="agent-session-bad">{t('toolStatus.failed')}</span>}
+      {failsUnsaid(step) && <span className="agent-session-bad">{t('toolStatus.failed')}</span>}
       {tests && <Tests count={tests} />}
       {lines.length > 0 && (
         <span dir="ltr">
@@ -90,22 +82,7 @@ function ToolRow({ step, answer }: { step: ToolStep; answer: string | null }) {
       {step.truncated && <CutNote />}
       {open && (
         <div className="agent-session-tool-details">
-          {step.locations.length > 0 && (
-            <ul className="agent-session-tool-locations" dir="ltr">
-              {step.locations.map((place, index) => (
-                <li key={index}>
-                  {place.path}
-                  {place.line != null ? `:${place.line}` : ''}
-                </li>
-              ))}
-            </ul>
-          )}
-          {step.input != null && (
-            <>
-              <p className="agent-session-tool-label">{t('input')}</p>
-              <pre className="agent-session-pre">{json(step.input)}</pre>
-            </>
-          )}
+          <StepInput step={step} />
           {texts.length > 0 && (
             <>
               <p className="agent-session-tool-label">{t('output')}</p>
@@ -132,8 +109,7 @@ function ToolRow({ step, answer }: { step: ToolStep; answer: string | null }) {
   );
 }
 
-/** The entries of a plan, each with its sign. */
-/** `atWork`: the agent works now; without it, the step that it began waits. */
+/** The entries of a plan, each with its sign. `atWork`: the agent works now; without it, the step that it began waits. */
 export function PlanList({ entries, atWork }: { entries: readonly PlanEntry[]; atWork: boolean }) {
   const t = useTranslations('agentSessions.timeline');
   return (

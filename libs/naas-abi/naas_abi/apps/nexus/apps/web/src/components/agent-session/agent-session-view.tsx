@@ -70,8 +70,6 @@ const FOLLOW_SLACK_PX = 48;
 const FACTS_WIDTH = 860;
 /** The person's choice to close the facts, kept in this browser. */
 const FACTS_KEY = 'agent-session-facts';
-/** What "Continue" says to the agent. */
-const CONTINUE = 'Continue.';
 
 const COMPOSER_OFF: readonly SessionState[] = ['starting', 'running', 'waiting', 'taken_over'];
 const CAN_STOP: readonly SessionState[] = ['running', 'waiting'];
@@ -198,12 +196,20 @@ export function AgentSessionView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view]);
 
-  const toBottom = () => {
+  const toBottom = useCallback(() => {
     const node = scroller.current;
     if (node) node.scrollTop = node.scrollHeight;
     setFollowing(true);
     setNewBelow(false);
-  };
+  }, []);
+  // Each time the conversation comes on the page (also beside a terminal), it opens at its end.
+  const openAtEnd = useCallback(
+    (node: HTMLDivElement | null) => {
+      scroller.current = node;
+      if (node) toBottom();
+    },
+    [toBottom],
+  );
 
   // -- actions ------------------------------------------------------------------------
   const report = useCallback(
@@ -311,9 +317,9 @@ export function AgentSessionView({
     [api, report, sessionId],
   );
   const [goingOn, setGoingOn] = useState(false);
-  const goOn = useCallback(async () => {
+  const goOn = useCallback(async (content: string | ContentBlock[]) => {
     setGoingOn(true);
-    const result = await send(CONTINUE);
+    const result = await send(content);
     if (!result.sent && result.refused) toast({ tone: 'error', title: t('messageNotSent'), detail: result.refused });
     setGoingOn(false);
   }, [send, t]);
@@ -405,6 +411,11 @@ export function AgentSessionView({
     if (state && !CAN_STOP.includes(state)) setStopping(false);
   }, [state]);
 
+  // The next takeover opens on its terminal.
+  useEffect(() => {
+    if (state !== 'taken_over') setTerminalTab('terminal');
+  }, [state]);
+
   const usageWaitUntil = session?.usage_wait_until ?? null;
   const startedFor = session?.started_for ?? null;
   const task = useSessionTask(workspaceId, startedFor?.task_id ?? null, state !== null && !['starting', 'running'].includes(state));
@@ -415,7 +426,7 @@ export function AgentSessionView({
       viewOnly
         ? null
         : {
-            onContinue: canGoOn ? () => void goOn() : null,
+            onSend: canGoOn ? (content) => void goOn(content) : null,
             sending: goingOn,
             newSessionHref,
             task: taskId !== null && workspaceId ? { id: taskId, href: workTaskPath(workspaceId, taskId) } : null,
@@ -485,6 +496,8 @@ export function AgentSessionView({
   const says = usageWait ?? (since ? tHeader('terminalSince', { since }) : happening && happensSentence(happening));
   const whose = events ? events.subtitle : startedFor ? tHeader('ofTask', { agent: startedFor.agent, id: String(startedFor.task_id) }) : viewOnly ? profile : tHeader('own');
   const model = [modelWords(settings?.model ?? UNKNOWN), effortWords(settings?.effort ?? UNKNOWN)].join(' · ');
+  // Beside the title there is no room to say two times that nothing is known.
+  const modelShort = [settings?.model, settings?.effort].some((each) => each?.value || each?.asked) ? model : modelWords(UNKNOWN);
   const factsShown = wide && factsOpen;
   // A run with no sandbox, or one that was refused: said with no click, too.
   const warned = view.placement && (view.placement.direct || view.placement.directRefused.length > 0);
@@ -529,7 +542,7 @@ export function AgentSessionView({
   );
   const conversation = (
     <div className="agent-session-middle">
-      <div className="agent-session-scroll" ref={scroller} onScroll={onScroll} data-testid="agent-session-timeline">
+      <div className="agent-session-scroll" ref={openAtEnd} onScroll={onScroll} data-testid="agent-session-timeline">
         <div className="agent-session-timeline">
           {/* With events that are not read yet, the page does not know which start it is. */}
           {view.turns.length === 0 && state === 'starting' && (view.starting !== null || session?.last_seq === 0) && (
@@ -589,7 +602,7 @@ export function AgentSessionView({
               </h1>
             )}
             <p className="agent-session-now-line" data-testid="agent-session-state" data-happens={happening ?? undefined}>
-              {happening && <StateSign state={signOf(happening)} hidden={!phone} label={says ?? undefined} />}
+              {happening && <StateSign state={signOf(happening)} hidden={!phone && !events} label={says ?? undefined} />}
               <span>
                 {/* On a phone the button that gives back takes the place. */}
                 {!(phone && takenOver) && whose}
@@ -608,7 +621,7 @@ export function AgentSessionView({
             {!wide && (
               <button type="button" className="agent-session-model touch-target" aria-haspopup="dialog" onClick={() => setFactsDialog(true)} data-testid="agent-session-facts-open">
                 <span className="sr-only">{tFacts('open')}: </span>
-                {model}
+                <span className="agent-session-model-words">{modelShort}</span>
                 <ChevronDown size={14} aria-hidden="true" />
               </button>
             )}
@@ -687,8 +700,9 @@ export function AgentSessionView({
           conversation
         )}
 
-        {!viewOnly && !takenOver && (
-          <footer className="agent-session-footer">
+        {/* It stays while the terminal shows: it holds the message that is not sent yet, and its files. */}
+        {!viewOnly && (
+          <footer className="agent-session-footer" hidden={takenOver}>
             {ended ? (
               <p className="agent-session-end-note">{state === 'failed' ? t('failedNote') : t('closedNote')}</p>
             ) : (

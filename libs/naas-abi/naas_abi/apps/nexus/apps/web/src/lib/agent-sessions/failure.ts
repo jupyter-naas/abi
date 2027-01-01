@@ -7,6 +7,7 @@ import { msg, translate, type Message } from '@/i18n/message';
 import type { SessionView, TimelineItem, TurnView } from './reducer';
 
 export type ErrorItem = Extract<TimelineItem, { type: 'error' }>;
+export type UserItem = Extract<TimelineItem, { type: 'user' }>;
 
 export interface Failure {
   /** The turn it stands after; null for an error between two turns. */
@@ -14,6 +15,8 @@ export interface Failure {
   error: ErrorItem | null;
   /** The session never started: it is read only. */
   start: boolean;
+  /** The message that the agent never got: its turn ended before the agent had it. */
+  lost: UserItem | null;
 }
 
 export interface Failures {
@@ -33,6 +36,19 @@ const lastError = (turn: TurnView | undefined): ErrorItem | null => {
 /** Nothing but the end of the failure itself. */
 const quiet = (turn: TurnView) => turn.id === null && turn.items.every((item) => item.type === 'status');
 
+/** A start that failed, and a login or a setting that was refused: no agent ran the turn. */
+const NO_AGENT: ReadonlySet<string> = new Set([
+  'resume_failed',
+  'start_failed',
+  'conversation_lost',
+  'no_credential',
+  'login_not_usable',
+  'login_not_in_person',
+  'login_not_offered',
+  'offer_refused',
+  'git_identity_not_read',
+]);
+
 export function failuresOf(view: Pick<SessionView, 'turns' | 'state'>): Failures {
   const at = new Map<number, Failure>();
   const told = new Set<number>();
@@ -43,13 +59,16 @@ export function failuresOf(view: Pick<SessionView, 'turns' | 'state'>): Failures
       // A start that failed: its error stands before the turn that it could not run.
       const error = own ?? (before?.id === null && !at.has(place - 1) ? lastError(before) : null);
       if (error) told.add(error.seq);
-      at.set(place, { turnId: turn.id, error, start: false });
+      // The agent wrote nothing, and the error says that the turn came to no agent.
+      const unheard = turn.items.every((item) => item.type === 'user' || item === error) && error !== null && (own === null || NO_AGENT.has(error.code));
+      const lost = unheard ? turn.items.find((item) => item.type === 'user') : undefined;
+      at.set(place, { turnId: turn.id, error, start: false, lost: lost?.type === 'user' ? lost : null });
     } else if (turn.id === null) {
       const next = view.turns[place + 1];
       const error = lastError(turn);
       if (error && !(next?.end?.stopReason === 'error' && lastError(next) === null)) {
         told.add(error.seq);
-        at.set(place, { turnId: null, error, start: false });
+        at.set(place, { turnId: null, error, start: false, lost: null });
       }
     }
   });
@@ -61,6 +80,19 @@ export function failuresOf(view: Pick<SessionView, 'turns' | 'state'>): Failures
     for (const turn of view.turns) for (const item of turn.items) if (item.type === 'status' && item.state === 'failed') told.add(item.seq);
   }
   return { at, told, last };
+}
+
+/** The agent had the turn, and a message lets it go on from there. */
+const GOES_ON: ReadonlySet<string> = new Set(['acp_error', 'agent_exit', 'internal_error', 'usage_limit']);
+
+/**
+ * The way on from a failure. `continue`: the agent had the turn. `again`: it never got the message, which
+ * can go to it once more. `new`: nothing starts this session again. Null: there is nothing to go on with.
+ */
+export function wayOn({ turnId, error, start, lost }: Failure): 'continue' | 'again' | 'new' | null {
+  if (start || error?.code === 'conversation_lost') return 'new';
+  if (lost) return lost.truncated ? null : 'again';
+  return turnId !== null && (!error || GOES_ON.has(error.code)) ? 'continue' : null;
 }
 
 const WHY: Record<string, Message> = {

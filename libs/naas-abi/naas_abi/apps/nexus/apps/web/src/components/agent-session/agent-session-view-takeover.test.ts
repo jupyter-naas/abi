@@ -144,8 +144,8 @@ describe('AgentSessionView: terminal takeover', () => {
     expect(mounted!.host.querySelector('[data-testid="terminal-panel-stub"]')).not.toBeNull();
     expect(panels.at(-1)).toMatchObject({ sessionId: 's1' });
     expect(q('agent-session-state')?.textContent).toMatch(/You type in its terminal since \d/);
-    // The terminal has the place of the text: no message box, as it does not work now.
-    expect(mounted!.host.querySelector('[data-testid="agent-session-composer"]')).toBeNull();
+    // The terminal has the place of the text: the message box, which does not work now, is hidden.
+    expect(mounted!.host.querySelector('[data-testid="agent-session-composer"]')?.closest('[hidden]')).not.toBeNull();
     expect(mounted!.host.querySelector('[data-testid="agent-session-timeline"]')).toBeNull();
     // The conversation is the second tab, and the terminal stays connected behind it.
     await mounted!.click([...mounted!.host.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === 'Conversation') ?? null);
