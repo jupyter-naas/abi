@@ -303,7 +303,7 @@ def _header(note: NoteInfo) -> str:
     """'--- review (from #<task>), 2026-10-14 09:40 UTC ---': where it came from, for a note another task's session added;
     '--- you (Ada), …' for one a person wrote."""
     origin = f" (from #{note.from_task_id})" if note.from_task_id is not None else ""
-    who = f"{note.author} ({note.by})" if note.by else note.author
+    who = f"{note.author} ({_one_line(note.by)})" if note.by else note.author
     return f"--- {who}{origin}, {note.created_at:%Y-%m-%d %H:%M %Z} ---"
 
 
@@ -314,8 +314,10 @@ def _comment(comment: CommentInfo) -> str:
         if comment.end_line == comment.line
         else f"{comment.line}-{comment.end_line}"
     )
-    quoted = "\n".join(f"    > {line}" for line in comment.text.split("\n"))
-    return f"{comment.path}:{lines}{' (old)' if comment.old else ''}\n{quoted}\n{_quoted(comment.body)}"
+    # A text that ends with a line break ends with an empty line of code.
+    code = f"{comment.text}$".splitlines()
+    quoted = "\n".join(f"    > {line}" for line in (*code[:-1], code[-1][:-1]))
+    return f"{_one_line(comment.path)}:{lines}{' (old)' if comment.old else ''}\n{quoted}\n{_quoted(comment.body)}"
 
 
 def _entry(note: NoteInfo) -> str:
@@ -808,10 +810,17 @@ def _context(family: str) -> str:
     return f"\n\n{family}" if family else ""
 
 
+def _one_line(text: str) -> str:
+    """A name or a path on the one line it stands on, whatever line breaks it holds."""
+    return " ".join(text.splitlines())
+
+
 def _quoted(text: str) -> str:
+    """Each line behind `>`, at every line break there is and not at `\\n` alone: none can pass for a line of the work
+    service's, or for the header of a person's note."""
     return "\n".join(
         f"> {line}" if line.strip() else ">"
-        for line in (text.strip() or "(no description)").split("\n")
+        for line in (text.strip() or "(no description)").splitlines()
     )
 
 
@@ -867,7 +876,9 @@ def _summarized_work(member: Member) -> str:
     """`_landed_work`, with what the subtask's builder says it did under it, for its final review."""
     if member.summary is None:
         return _landed_work(member)
-    quoted = "\n".join(f"  {line}" for line in _quoted(member.summary.text).split("\n"))
+    quoted = "\n".join(
+        f"  {line}" for line in _quoted(member.summary.text).splitlines()
+    )
     return (
         f"{_landed_work(member)}\n  Its summary, {_signed(member.summary)}:\n{quoted}"
     )

@@ -59,7 +59,8 @@ _PATTERNS: list[tuple[re.Pattern[str], str]] = [
     ),  # ABI
     (
         re.compile(
-            r"-----BEGIN ([A-Z ]*PRIVATE KEY)-----.*?(?:-----END \1-----|\Z)", re.DOTALL
+            r"-----BEGIN ([A-Z ]*PRIVATE KEY(?: BLOCK)?)-----.*?(?:-----END \1-----|\Z)",
+            re.DOTALL,
         ),
         REDACTED,
     ),
