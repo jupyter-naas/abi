@@ -253,26 +253,27 @@ function ScheduleRow({
           <button
             type="button"
             className="work-table-name touch-target"
+            dir="auto"
             title={schedule.title}
             aria-expanded={editing === schedule.id}
             onClick={() => onOpen(schedule, 'edit')}
             data-work-row=""
             data-testid="work-schedule-open"
           >
-            <bdi>{schedule.title}</bdi>
+            {schedule.title}
           </button>
         ) : (
-          <span className="work-table-name" title={schedule.title} tabIndex={-1} data-work-row="">
-            <bdi>{schedule.title}</bdi>
+          <span className="work-table-name" dir="auto" title={schedule.title} tabIndex={-1} data-work-row="">
+            {schedule.title}
           </span>
         )}
-        <span className="work-table-sub work-schedules-project">
-          <bdi>{projectName}</bdi>
+        <span className="work-table-sub work-schedules-project" dir="auto">
+          {projectName}
         </span>
       </div>
       {/* A narrow row says its times and its project in one line. */}
       <div role="cell" className="work-schedules-narrow work-table-sub">
-        {timesText} · <bdi>{projectName}</bdi>
+        <bdi>{timesText}</bdi> · <bdi>{projectName}</bdi>
       </div>
       <div role="cell" data-column="times" data-testid="work-schedule-times">
         <span>{timesText}</span>
@@ -295,8 +296,8 @@ function ScheduleRow({
         {last ?? <span className="work-table-quiet">{t('notYet')}</span>}
       </div>
       <div role="cell" data-column="owner">
-        <span className="block truncate" title={ownerWords(schedule)}>
-          <bdi>{ownerWords(schedule)}</bdi>
+        <span className="own-direction block truncate" dir="auto" title={ownerWords(schedule)}>
+          {ownerWords(schedule)}
         </span>
       </div>
       <div role="cell" data-column="on">

@@ -51,6 +51,8 @@ button.work-projects-workflow:focus-visible {
 
 .work-projects-repository-name {
   display: block;
+  width: fit-content;
+  max-width: 100%;
   overflow: hidden;
   font-family: var(--font-mono), monospace;
   font-size: 13px;

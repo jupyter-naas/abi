@@ -20,7 +20,8 @@
 }
 
 .work-table-main .work-page-body {
-  padding: 0 22px var(--space-6);
+  /* The last row goes clear of the page's chat button. */
+  padding: 0 22px 76px;
 }
 
 .work-table {
@@ -72,6 +73,12 @@
   text-decoration: none;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A name in its own direction, lined up with its column: clipped, it shows its start. */
+:is(.work-table-name, .work-table-sub)[dir='auto'] {
+  text-align: match-parent;
+  text-align: -webkit-match-parent;
 }
 
 a.work-table-name:hover,

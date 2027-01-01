@@ -27,6 +27,7 @@ import { Ltr } from '@/components/ui/ltr';
 import { Notice } from '@/components/ui/notice';
 import { SideSheet } from '@/components/ui/side-sheet';
 import { toast } from '@/components/ui/toast';
+import { useChatLauncherShown } from '@/components/shell/chat-launcher';
 import type { WorkspaceWork } from '@/components/work/workspace-work';
 import { errorMessage, isWorkError } from '@/lib/work/api';
 import {
@@ -144,6 +145,8 @@ export function ScheduleForm({
     effort: useId(),
   };
   const creating = schedule === null;
+  /** The page's chat button stands in the corner of the sheet: Save stays beside it. */
+  const launcher = useChatLauncherShown();
   const [base, setBase] = useState<Schedule | null>(schedule);
   const [first] = useState<ScheduleDraft>(() =>
     schedule ? draftOf(schedule) : emptyDraft(projectId ?? (projects.length === 1 ? projects[0].id : null)),
@@ -362,7 +365,7 @@ export function ScheduleForm({
       className="work-schedule-sheet"
       onKeyDown={onKeyDown}
       footer={
-        <footer className="work-schedule-footer">
+        <footer className="work-schedule-footer" data-launcher={launcher ? '' : undefined}>
           {problem && problem.field === null && (
             <Notice tone="error">
               <span data-testid="work-schedule-problem">{problem.text}</span>

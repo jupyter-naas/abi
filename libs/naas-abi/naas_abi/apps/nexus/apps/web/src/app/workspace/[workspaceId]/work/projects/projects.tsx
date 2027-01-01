@@ -266,15 +266,15 @@ export function ProjectRow({
       }}
     >
       <div role="cell" data-column="name">
-        <Link href={settings} className="work-table-name" title={project.name} data-work-row="" data-testid="work-project-settings">
-          <bdi>{project.name}</bdi>
+        <Link href={settings} className="work-table-name" dir="auto" title={project.name} data-work-row="" data-testid="work-project-settings">
+          {project.name}
         </Link>
       </div>
       {/* A narrow row says the workflow and the open tasks in one line. */}
       <div role="cell" className="work-projects-narrow work-table-sub">
         {workflow && <bdi>{workflow.name}</bdi>}
         {workflow && numbers.state === 'known' && ' · '}
-        {numbers.state === 'known' && t('openTasks', { count: numbers.value.open })}
+        {numbers.state === 'known' && <bdi>{t('openTasks', { count: numbers.value.open })}</bdi>}
       </div>
       <div role="cell" data-column="workflow">
         <Cell of={named} className="w-20">

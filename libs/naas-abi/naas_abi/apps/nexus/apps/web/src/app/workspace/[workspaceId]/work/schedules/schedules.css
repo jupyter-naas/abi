@@ -52,6 +52,16 @@
   }
 }
 
+.work-schedules-narrow.work-table-sub {
+  white-space: normal;
+}
+
+@media (max-width: 767px) {
+  .work-schedules-row.work-table-row {
+    padding-inline: 0;
+  }
+}
+
 .work-schedules-cron,
 .work-schedule-branch {
   font-family: var(--font-mono), monospace;
@@ -176,6 +186,10 @@
     width: auto;
     margin: 0;
     border-width: 0;
+  }
+
+  .work-schedule-sheet .work-schedule-footer[data-launcher] {
+    padding-inline-end: 68px;
   }
 }
 
@@ -326,6 +340,11 @@
   border-top: 1px solid var(--border-hex);
 }
 
+/* Beside the chat button, which stands in this corner of the page. */
+.work-schedule-footer[data-launcher] {
+  padding-inline-end: 56px;
+}
+
 .work-schedule-buttons {
   display: flex;
   justify-content: flex-end;
@@ -366,6 +385,14 @@
 
 @media (pointer: coarse) {
   .work-schedule-choices > button {
+    min-height: 40px;
+  }
+
+  .work-schedule-line > label {
+    min-height: 40px;
+  }
+
+  button.work-schedule-file-name {
     min-height: 40px;
   }
 }
