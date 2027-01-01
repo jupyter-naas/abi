@@ -514,7 +514,7 @@ def _nothing_lent(setup: Setup, env: str) -> None:
             git=_git(name="lent"),
             repositories=(SHOP,),
         )
-    assert setup.state.attached[tuple(env.split("."))] == []
+    assert setup.state.attached[setup.adapter.parse_environment(env)] == []
     assert "lent" not in [
         p.metadata.annotations.get("abi.git-token")
         for p in setup.state.providers.values()
