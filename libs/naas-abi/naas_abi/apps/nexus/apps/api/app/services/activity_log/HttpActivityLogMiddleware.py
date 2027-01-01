@@ -117,6 +117,21 @@ def is_sensitive(name: str) -> bool:
     return any(part in lowered for part in SENSITIVE_KEY_PARTS)
 
 
+def storable(value: Any) -> Any:
+    """``value`` with each character that the store refuses shown as its escape: a
+    NUL (``%00`` in a query) or half of a surrogate pair. The store refuses the whole
+    batch for one, and a caller would take their request off the record with it."""
+    if isinstance(value, str):
+        return "".join(
+            f"\\u{ord(c):04x}" if c == "\x00" or "\ud800" <= c <= "\udfff" else c for c in value
+        )
+    if isinstance(value, dict):
+        return {storable(k): storable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [storable(v) for v in value]
+    return value
+
+
 def _redact(value: Any) -> Any:
     if isinstance(value, dict):
         return {k: (REDACTED if is_sensitive(k) else _redact(v)) for k, v in value.items()}
@@ -367,6 +382,7 @@ class HttpActivityLogMiddleware:
                     if exc is not None:
                         attrs["error"] = type(exc).__name__
                     attrs.update(_trace_attributes())
+                    attrs = storable(attrs)
                     # Queued, never sent here: the flusher records it with
                     # others, off the request path (ActivityLogBatcher).
                     batcher_of(scope["app"]).add(self._event(headers, attrs, viewer))

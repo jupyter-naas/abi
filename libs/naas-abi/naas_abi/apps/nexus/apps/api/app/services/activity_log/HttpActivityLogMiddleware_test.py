@@ -490,3 +490,34 @@ def test_a_remote_app_grant_never_reaches_the_log(app_with_middleware):
     (event,) = service.query("api")
     assert event.attributes["path"] == "/app-remote/[grant]/acme.research/console/index.html"
     assert "GRANT-SECRET" not in str(event.attributes)
+
+
+@pytest.mark.parametrize(
+    "path", ["/hello?x=%00", "/hello?%00=1", "/hel%00lo", "/hello?x=%ED%A0%80"]
+)
+def test_a_character_the_store_refuses_does_not_take_a_request_off_the_record(
+    app_with_middleware, path
+):
+    """The document store refuses a NUL, and a refused batch was dropped whole."""
+    app, service = app_with_middleware
+    client = TestClient(app)
+    client.get("/hello?before=1")
+    client.get(path)
+    client.get("/hello?after=1")
+
+    events = service.query("api")
+
+    assert len(events) == 3
+    assert "\x00" not in str([event.attributes for event in events])
+
+
+def test_the_document_store_takes_what_is_recorded():
+    from naas_abi.apps.nexus.apps.api.app.services.activity_log.HttpActivityLogMiddleware import (
+        storable,
+    )
+    from naas_abi_core.services.document.DocumentPort import validate_data
+
+    kept = storable({"a\x00": ["b\x00", {"c": "\ud800"}], "n": 1, "t": None})
+
+    validate_data(kept)
+    assert kept == {"a\\u0000": ["b\\u0000", {"c": "\\ud800"}], "n": 1, "t": None}
