@@ -2620,7 +2620,7 @@
         "partTitle": "{title}, {index}"
       },
       "create": {
-        "creating": "Creating workspace…",
+        "creating": "{kind, select, document {Creating document…} other {Creating presentation…}}",
         "opening": "{kind, select, document {Opening document…} other {Opening presentation…}}",
         "failed": "{kind, select, document {Could not create the document.} other {Could not create the deck.}}"
       },

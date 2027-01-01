@@ -27,7 +27,7 @@
 - `WorkspaceModel` (`workspaces`)
   - Workspace identity, theming, drive feature flags, and relations to members/conversations/graph/secrets/servers.
 - `CodingEnvironmentModel` (`coding_environments`)
-  - Records binding between a Coder workspace and repo/label plus optional sidecar connection fields.
+  - Records the repository of an environment that an older version made, and whose it is. Nothing writes a row any more.
 - `InferenceServerModel` (`inference_servers`)
   - Generic inference server configuration per workspace (type, endpoint, optional paths).
 - `WorkspaceMemberModel` (`workspace_members`)

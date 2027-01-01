@@ -2620,7 +2620,7 @@
         "partTitle": "{title}, {index}"
       },
       "create": {
-        "creating": "Création de l’espace de travail…",
+        "creating": "{kind, select, document {Création du document…} other {Création de la présentation…}}",
         "opening": "{kind, select, document {Ouverture du document…} other {Ouverture de la présentation…}}",
         "failed": "{kind, select, document {Le document n’a pas pu être créé.} other {La présentation n’a pas pu être créée.}}"
       },
