@@ -9,7 +9,7 @@ import { useParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useRegisterShellTitle } from '@/components/shell/shell-title';
 import { AgentSessionView } from '@/components/agent-session/agent-session-view';
-import { useWorkspaceAgentSessions } from '@/components/agent-session/workspace-agent-sessions';
+import { useAgentSessionsList } from '@/components/agent-session/workspace-agent-sessions';
 import { createAgentSessionsApi } from '@/lib/agent-sessions/api';
 import { authFetch } from '@/stores/auth';
 import type { AgentSession } from '@/lib/agent-sessions/types';
@@ -20,7 +20,8 @@ import '../agent-sessions.css';
 export default function AgentSessionRoute() {
   const t = useTranslations('agentSessions.pages');
   const { workspaceId, sessionId } = useParams<{ workspaceId: string; sessionId: string }>();
-  const shared = useWorkspaceAgentSessions();
+  // With the list, which says who the reader is: on a phone no panel reads it beside this page.
+  const shared = useAgentSessionsList();
   const fallbackApi = useMemo(() => createAgentSessionsApi(authFetch), []);
   const profiles = shared?.profiles;
   const noteSession = shared?.noteSession;
@@ -49,6 +50,7 @@ export default function AgentSessionRoute() {
         listHref={agentSessionsPath(workspaceId)}
         newSessionHref={newAgentSessionPath(workspaceId)}
         titleInShell
+        me={shared?.me}
         onSessionChange={seen}
       />
     </div>

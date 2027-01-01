@@ -29,6 +29,11 @@ export interface WorkspaceAgentSessions {
   /** "3" or "50+" sessions that wait for the person, or null. */
   waiting: string | null;
   sessions: AgentSession[] | null;
+  /**
+   * The person's id as the sessions name their owner; null until one of their sessions is read.
+   * The list of the API holds only the person's own sessions, so any of them says it.
+   */
+  me: string | null;
   /** More pages after the list. */
   hasMore: boolean;
   /**
@@ -43,7 +48,10 @@ export interface WorkspaceAgentSessions {
   loadMore: () => void;
   /** Read the count and the first page again now. */
   reload: () => void;
-  /** A session the page read or started: its row changes now, then everything is read again. */
+  /**
+   * A session the page read or started: its row changes now, then everything is read again. The
+   * session of another person (an administrator may open it) does not come in the person's list.
+   */
   noteSession: (session: AgentSession) => void;
   /** Say the list is shown (polled meanwhile); returns the release. */
   watch: () => () => void;
@@ -69,6 +77,7 @@ export function WorkspaceAgentSessionsProvider({
   const on = enabled && Boolean(workspaceId);
   const [waiting, setWaiting] = useState<string | null>(null);
   const [sessions, setSessions] = useState<AgentSession[] | null>(null);
+  const [me, setMe] = useState<string | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -78,11 +87,16 @@ export function WorkspaceAgentSessionsProvider({
   /** The cursor whose page failed to load: no read of it with no click. */
   const [failedCursor, setFailedCursor] = useState<string | null>(null);
   const cursorRef = useRef<string | null>(null);
+  const meRef = useRef<string | null>(null);
   const moreRead = useRef<AbortController | null>(null);
 
   useEffect(() => {
     cursorRef.current = cursor;
   }, [cursor]);
+
+  useEffect(() => {
+    meRef.current = me;
+  }, [me]);
 
   // Another workspace: nothing of the last one stays, and a page read for it stops.
   useEffect(() => {
@@ -91,6 +105,7 @@ export function WorkspaceAgentSessionsProvider({
     cursorRef.current = null;
     setWaiting(null);
     setSessions(null);
+    setMe(null);
     setCursor(null);
     setLoadingMore(false);
     setFailedCursor(null);
@@ -125,6 +140,7 @@ export function WorkspaceAgentSessionsProvider({
         (page) => {
           if (signal.aborted) return;
           setError(null);
+          if (page.items[0]) setMe(page.items[0].owner);
           setSessions((current) => {
             if (current === null) {
               setCursor(page.cursor);
@@ -187,7 +203,7 @@ export function WorkspaceAgentSessionsProvider({
   const noteSession = useCallback(
     (session: AgentSession) => {
       if (session.workspace_id !== workspaceId) return;
-      setSessions((current) => (current === null ? current : upsertSession(current, session)));
+      if (session.owner === meRef.current) setSessions((current) => (current === null ? current : upsertSession(current, session)));
       reload();
     },
     [reload, workspaceId],
@@ -201,6 +217,7 @@ export function WorkspaceAgentSessionsProvider({
             api,
             waiting,
             sessions,
+            me,
             hasMore: Boolean(cursor),
             autoLoadKey: cursor && cursor !== failedCursor ? cursor : null,
             loadingMore,
@@ -212,7 +229,7 @@ export function WorkspaceAgentSessionsProvider({
             watch,
           }
         : null,
-    [on, workspaceId, api, waiting, sessions, cursor, failedCursor, loadingMore, error, profiles, loadMore, reload, noteSession, watch],
+    [on, workspaceId, api, waiting, sessions, me, cursor, failedCursor, loadingMore, error, profiles, loadMore, reload, noteSession, watch],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

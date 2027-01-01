@@ -110,6 +110,7 @@ export function AgentSessionView({
   listHref,
   newSessionHref,
   titleInShell = false,
+  me,
   onSessionChange,
   events,
 }: {
@@ -127,6 +128,11 @@ export function AgentSessionView({
   newSessionHref?: string;
   /** On a phone the shell's top bar has the title: the page does not say it again. */
   titleInShell?: boolean;
+  /**
+   * The reader's id, as the session names its owner. The page says "your" only to the owner: an
+   * administrator may open the session of another person. Not known: it says it to nobody.
+   */
+  me?: string | null;
   /** The session as read, after each change of its state. */
   onSessionChange?: (session: AgentSession) => void;
   /** Another stream of its events (a work run's): read only, and the session is not read. */
@@ -138,6 +144,7 @@ export function AgentSessionView({
   const tCommon = useTranslations('common');
   const { session, view, error, follow, refresh } = useAgentSession(sessionId, api, onSessionChange, events);
   const viewOnly = readOnly || events !== undefined;
+  const mine = session !== null && session.owner === me;
   const currentUserId = useAuthStore((s) => s.user?.id ?? null);
   const codeOffered = useFeature('code');
   const phone = useIsMobile();
@@ -473,7 +480,7 @@ export function AgentSessionView({
   const profile = session ? profileName?.(session.profile_id) || session.profile_id : '';
   const title = session ? sessionTitle(session, profile) : (events?.title ?? '');
   // "One of your logins" is not true for another person.
-  const runsOn = session && !(viewOnly && onLogin) ? loginText(session.credential, logins) : null;
+  const runsOn = session && !((viewOnly || !mine) && onLogin) ? loginText(session.credential, logins) : null;
   const requests = openRequests(view);
   const composerOff = state !== null && COMPOSER_OFF.includes(state);
   const canStop = !viewOnly && state !== null && CAN_STOP.includes(state);
@@ -495,10 +502,10 @@ export function AgentSessionView({
     usage_wait_until: usageWaitUntil,
   };
   const happening = happens && happeningOf(happens);
-  const since = takenOver && session?.lease ? clock(session.lease.since) : null;
+  const since = takenOver && mine && session?.lease ? clock(session.lease.since) : null;
   const usageWait = happening === 'usageLimit' ? usageWaitText(usageWaitUntil) : null;
-  const says = usageWait ?? (since ? tHeader('terminalSince', { since }) : happening && happensSentence(happening));
-  const whose = events ? events.subtitle : startedFor ? tHeader('ofTask', { agent: startedFor.agent, id: String(startedFor.task_id) }) : viewOnly ? profile : tHeader('own');
+  const says = usageWait ?? (since ? tHeader('terminalSince', { since }) : happening && happensSentence(happening, mine || events !== undefined));
+  const whose = events ? events.subtitle : startedFor ? tHeader('ofTask', { agent: startedFor.agent, id: String(startedFor.task_id) }) : mine && !viewOnly ? tHeader('own') : profile;
   const model = [modelWords(settings?.model ?? UNKNOWN), effortWords(settings?.effort ?? UNKNOWN)].join(' · ');
   // Beside the title there is no room to say two times that nothing is known.
   const modelShort = [settings?.model, settings?.effort].some((each) => each?.value || each?.asked) ? model : modelWords(UNKNOWN);

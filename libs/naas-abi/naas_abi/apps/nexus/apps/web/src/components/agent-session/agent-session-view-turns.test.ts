@@ -55,7 +55,7 @@ const permission = (title: string) =>
 
 async function open(session: Partial<AgentSession> = {}, props: Record<string, unknown> = {}) {
   const api = { get: vi.fn(async () => ({ ...SESSION, ...session })), prompt: vi.fn(async () => undefined), answer: vi.fn(async () => undefined), cancel: vi.fn(async () => undefined) };
-  mounted = await mount(AgentSessionView, { sessionId: 's1', api: api as unknown as AgentSessionsApi, ...props });
+  mounted = await mount(AgentSessionView, { sessionId: 's1', api: api as unknown as AgentSessionsApi, me: 'u1', ...props });
   await mounted.flush();
   return api;
 }
@@ -387,6 +387,17 @@ describe('the text', () => {
     await open();
     await push(message('Hello.'), start());
     expect(mounted!.host.querySelector('.agent-session-user')?.textContent).toBe('Hello.');
+  });
+
+  it('says "your" only to the owner of the session', async () => {
+    const line = () => $('agent-session-state')?.textContent;
+    await open();
+    expect(line()).toBe('Your session. The agent is ready for your message.');
+    await mounted!.unmount();
+    await open({}, { me: 'u2' });
+    expect(line()).toBe('p1. The agent is ready for a message.');
+    await push(start(), ev('question', { request_id: 'q1', message: 'Which?' }, 't1'), ev('status', { state: 'waiting' }));
+    expect(line()).toBe('p1. The agent waits for an answer.');
   });
 
   it('a session from before opens: no end, no use, no task', async () => {

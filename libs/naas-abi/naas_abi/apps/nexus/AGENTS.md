@@ -1312,6 +1312,8 @@ src/hooks/use-sandbox-policy-offered.ts                   # Whether an organizat
 - The first page of the list is read every minute only while something shows it (`useAgentSessionsList`). Its new read keeps each session of the list that it does not have. Later pages come with `loadMore` (the cursor): one read at a time, aborted when the workspace changes. The section reads the next page when "Show more" comes into view; after a failed read, only a click reads it again.
 - The profiles are read once for each workspace: a session with no title shows its profile's name.
 - A page that sees a session change calls `noteSession`: its row changes at once, then the count and the list are read again.
+- The list of the API holds only the person's own sessions, so `me` (the person's id as a session names its owner) comes from it. `noteSession` adds only a session of `me`, and the session page gets `me`: it says "your" only to the owner. An administrator who opens the session of another person reads sentences that do not speak to the owner (`happensSentence(happening, mine)`).
+- On a phone the header is one row: the line of the state, the model and the buttons. At each narrow width only the words of the model become shorter. A new button there is checked at 320 and 768 px during a takeover with a long model name, in the longest language.
 
 ### Stream and resume
 

@@ -13194,7 +13194,7 @@
         "refused": "Refused",
         "interrupted": "Interrupted",
         "cut": "Stopped at a limit",
-        "cancelled": "You stopped it",
+        "cancelled": "Turn stopped",
         "ready": "Ready",
         "stopped": "Stopped",
         "closed": "Closed"
@@ -13274,6 +13274,11 @@
         "ready": "The agent is ready for your message.",
         "stopped": "The agent is stopped.",
         "closed": "The session is closed."
+      },
+      "happensElse": {
+        "question": "The agent waits for an answer.",
+        "terminal": "The owner of the session types in its terminal.",
+        "ready": "The agent is ready for a message."
       },
       "terminalSince": "You type in its terminal since {since}.",
       "ofTask": "{agent} of #{id}",

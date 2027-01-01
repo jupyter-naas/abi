@@ -165,8 +165,19 @@ const SENTENCES: Record<Happening, Message> = {
   closed: msg('agentSessions.header.happens.closed'),
 };
 
+/** The sentences that speak to the owner, for a reader who is another person. */
+const FOR_ANOTHER: Partial<Record<Happening, Message>> = {
+  question: msg('agentSessions.header.happensElse.question'),
+  permission: msg('agentSessions.header.happensElse.question'),
+  waiting: msg('agentSessions.header.happensElse.question'),
+  terminal: msg('agentSessions.header.happensElse.terminal'),
+  done: msg('agentSessions.header.happensElse.ready'),
+  ready: msg('agentSessions.header.happensElse.ready'),
+};
+
 /** What happens, as a sentence for the page of the session: "The agent waits for your answer." */
-export const happensSentence = (happening: Happening): string => translate(SENTENCES[happening]);
+export const happensSentence = (happening: Happening, mine: boolean): string =>
+  translate((mine ? undefined : FOR_ANOTHER[happening]) ?? SENTENCES[happening]);
 
 /** What happens, in two or three words: "Asks a question", "Turn failed", "Waits until Tue 15:05". */
 export function happensWords(session: Happens): string {

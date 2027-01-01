@@ -13194,7 +13194,7 @@
         "refused": "Refus",
         "interrupted": "Interrompue",
         "cut": "Arrêtée à une limite",
-        "cancelled": "Vous l’avez arrêtée",
+        "cancelled": "Tour arrêté",
         "ready": "Prête",
         "stopped": "Arrêtée",
         "closed": "Fermée"
@@ -13274,6 +13274,11 @@
         "ready": "L’agent est prêt à recevoir votre message.",
         "stopped": "L’agent est arrêté.",
         "closed": "La session est fermée."
+      },
+      "happensElse": {
+        "question": "L’agent attend une réponse.",
+        "terminal": "Le propriétaire de la session tape dans son terminal.",
+        "ready": "L’agent est prêt à recevoir un message."
       },
       "terminalSince": "Vous tapez dans son terminal depuis {since}.",
       "ofTask": "{agent} de la tâche #{id}",

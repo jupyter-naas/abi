@@ -131,7 +131,7 @@ describe('AgentSessionView: access requests', () => {
 
   it('does not count the access requests as answers the agent waits for', async () => {
     seq = 0;
-    mounted = await mount(AgentSessionView, { sessionId: 's1', api: fakeApi() });
+    mounted = await mount(AgentSessionView, { sessionId: 's1', api: fakeApi(), me: 'u1' });
     await mounted.flush();
     await push(mounted, accessRequest('ar_1'));
     expect(mounted.host.textContent).not.toContain('The agent waits for your answer');

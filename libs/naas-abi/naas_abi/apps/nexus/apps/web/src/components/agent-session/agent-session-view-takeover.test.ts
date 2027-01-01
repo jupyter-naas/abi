@@ -79,12 +79,13 @@ const q = (testId: string) => mounted!.host.querySelector<HTMLButtonElement>(`[d
 const dialogButton = (label: string) =>
   Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find((b) => b.textContent?.includes(label)) ?? null;
 
-async function open(state: SessionState, options: { terminal?: boolean; readOnly?: boolean; lease?: AgentSession['lease'] } = {}) {
+async function open(state: SessionState, options: { terminal?: boolean; readOnly?: boolean; me?: string | null; lease?: AgentSession['lease'] } = {}) {
   session = sessionIn(state, options.lease ?? null);
   mounted = await mount(AgentSessionView, {
     sessionId: 's1',
     api,
     readOnly: options.readOnly,
+    me: options.me === undefined ? 'u1' : options.me,
     hasTerminal: (id: string) => (id === 'tui' ? (options.terminal ?? true) : false),
   });
   await mounted.flush();
@@ -159,6 +160,11 @@ describe('AgentSessionView: terminal takeover', () => {
     // Before a retry, the panel reads the session.
     const still = panels.at(-1)!.stillTakenOver as () => Promise<boolean>;
     await expect(still()).resolves.toBe(true);
+  });
+
+  it.each([['another person', 'u2'], ['a reader who is not known yet', null]])('does not say "you" to %s', async (_, me) => {
+    await open('taken_over', { me, lease: { holder: 'u1', since: '2026-12-09T10:05:00+00:00' } });
+    expect(q('agent-session-state')?.textContent).toBe('tui. The owner of the session types in its terminal.');
   });
 
   it('shows no terminal on a read-only page', async () => {
