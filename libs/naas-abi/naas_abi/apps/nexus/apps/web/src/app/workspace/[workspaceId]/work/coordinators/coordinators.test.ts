@@ -262,6 +262,9 @@ describe('the place in the chat', () => {
   // jsdom has no sizes: the box and its text get them here, and the observer is told.
   let sizes: { box: number; text: number };
   let resized: () => Promise<void>;
+  let frames: FrameRequestCallback[];
+  const frame = () => frames.splice(0).forEach((run) => run(0));
+  const fold = () => [...log().querySelectorAll<HTMLElement>('button[aria-expanded]')][0];
   const log = () => $('[data-testid="coordinator-log"]')!;
   beforeEach(async () => {
     const observers = new Set<() => void>();
@@ -278,6 +281,8 @@ describe('the place in the chat', () => {
         }
       },
     );
+    frames = [];
+    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => frames.push(run));
     sizes = { box: 475, text: 1000 };
     resized = async () => act(async () => observers.forEach((tell) => tell()));
     world.log = world.log.map((each) => ({ ...each, id: each.id + 10 }));
@@ -309,6 +314,25 @@ describe('the place in the chat', () => {
     expect(log().scrollTop).toBe(100);
   });
 
+  it('a click in the text, or a line that changes no size, leaves the newest line in sight when a card comes', async () => {
+    const atItsEnd = () => expect(log().scrollTop + sizes.box).toBe(sizes.text);
+    await scrollTo(525);
+    await click(log().querySelector<HTMLElement>('.work-coordinators-text')!);
+    sizes.box = 140;
+    await resized();
+    atItsEnd();
+    await click(fold());
+    frame();
+    frame();
+    sizes.box = 100;
+    await resized();
+    atItsEnd();
+    // And the next answer comes into sight.
+    sizes.text = 1300;
+    await resized();
+    atItsEnd();
+  });
+
   it('text that grows after a scroll stays at its end; a line that the person opens there does not move it', async () => {
     // The browser tells of the scroll to the end when the text is longer already.
     sizes.text = 1702;
@@ -317,7 +341,8 @@ describe('the place in the chat', () => {
     expect(log().scrollTop + sizes.box).toBeGreaterThanOrEqual(sizes.text);
     const top = 1702 - 475;
     await scrollTo(top);
-    await click(log());
+    await click(fold());
+    frame();
     sizes.text = 2300;
     await resized();
     expect(log().scrollTop).toBe(top);
@@ -326,7 +351,7 @@ describe('the place in the chat', () => {
   it('"Load older" keeps the place, also after a line was opened', async () => {
     await scrollTo(525);
     await scrollTo(0);
-    await click(log());
+    await click(fold());
     sizes.text = 1628;
     await resized();
     sizes.text = 1928;

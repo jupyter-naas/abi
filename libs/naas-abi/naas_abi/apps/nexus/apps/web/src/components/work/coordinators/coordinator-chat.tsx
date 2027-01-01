@@ -416,7 +416,8 @@ function ChatText({ chat, children }: { chat: ReturnType<typeof useCoordinatorCh
   const text = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const top = useRef(0);
-  const pressed = useRef(false);
+  // The person just pressed a line that opens or closes: the change of size in this frame is theirs.
+  const toggled = useRef(false);
   const before = useRef({ first: 0, height: 0 });
   const entries = chat.entries;
   const first = entries?.[0]?.id ?? 0;
@@ -450,10 +451,10 @@ function ChatText({ chat, children }: { chat: ReturnType<typeof useCoordinatorCh
     if (!box || !text.current || typeof ResizeObserver === 'undefined') return;
     const sizes = new ResizeObserver(() => {
       // A line that the person opened makes the text longer: what they read stays where it is.
-      if (pressed.current) atEnd.current = isNearEnd(box);
+      if (toggled.current) atEnd.current = isNearEnd(box);
       // A request card takes room from the text, or the text grows: the newest line stays in sight.
       else if (atEnd.current) toEnd(box);
-      pressed.current = false;
+      toggled.current = false;
       // Older entries are measured from here.
       before.current.height = box.scrollHeight;
     });
@@ -478,8 +479,11 @@ function ChatText({ chat, children }: { chat: ReturnType<typeof useCoordinatorCh
         else if (box.scrollTop < top.current) atEnd.current = false;
         top.current = box.scrollTop;
       }}
-      onClick={() => {
-        pressed.current = true;
+      onClick={(event) => {
+        if (!(event.target as Element).closest('[aria-expanded]')) return;
+        toggled.current = true;
+        // The sizes are told at the end of the next frame. One that changed nothing leaves no mark for a later change.
+        requestAnimationFrame(() => requestAnimationFrame(() => (toggled.current = false)));
       }}
       data-testid="coordinator-log"
     >
