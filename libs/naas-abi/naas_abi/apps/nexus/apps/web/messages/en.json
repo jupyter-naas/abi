@@ -13482,7 +13482,22 @@
       "added": "Added",
       "notAdded": "Not added",
       "setup": "Setup command",
+      "setupHint": "The agent runs this command first, in each run that has a repository.",
+      "noSecrets": "Everyone who reads this project reads these texts: put no secret in them.",
+      "count": "{count, number} / {limit, number}",
+      "tooLong": "The limit is {limit, number} characters.",
       "nothing": "None",
+      "delete": {
+        "title": "Delete the project",
+        "hint": "Only a project with no task and no schedule can be deleted.",
+        "confirmTitle": "Delete the project {name}?",
+        "detail": "Its settings are deleted too. Its repository stays. You can’t undo this.",
+        "look": "See what it still has:",
+        "tasks": "Its tasks",
+        "archived": "Its archived tasks",
+        "schedules": "The schedules",
+        "done": "Project deleted"
+      },
       "ready": {
         "title": "Ready to land",
         "again": "Check again",

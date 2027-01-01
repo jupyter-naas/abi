@@ -1435,39 +1435,46 @@ class Coordinators:
         """Closes every agent session of a coordinator whose person has no role left (its main session and its threads'),
         live or not: their agents and sandboxes stop, and they never resume. Each closed is then saved not live and
         without its session, so a later start is a fresh one, and a later check has nothing to close. Whether it closed
-        one still open. Raises StartRefused when the service doesn't answer or refuses: the session stays named, and the
-        next check asks again; the sessions closed by then stay closed."""
-        closed = False
-        for chat in (ChatKey(key), *self._thread_chats(key)):
-            runtime = self._runtime(chat)
-            async with runtime.lock:
-                current = await self._sessions.get(chat.coordinator, chat.thread)
-                if current is None:
-                    continue
-                # What a halt for its person's right cut starts again, fresh, if they come back.
-                owed = current.owed and self.lifts(key)
-                if not current.session_id:
-                    if current.owed != owed:  # its fresh start, after a loss: no more
-                        await self._save(replace(current, owed=owed, cut=False))
-                    continue
-                # Its launcher reads whose session it is (to close it as that account): closed before it is forgotten.
-                closed = (
-                    await self._launcher.close_session(current.session_id) or closed
-                )
-                runtime.resuming, runtime.service_stopped = None, False
-                runtime.sent_at, runtime.brief_pending = None, False
-                await self._save(
-                    replace(
-                        current,
-                        live=False,
-                        session_id=None,
-                        resume=False,
-                        owed=owed,
-                        cut=owed and current.cut,
-                    )
-                )
+        one still open. They close at the same time: each waits for its sandbox to go. Raises StartRefused when the
+        service doesn't answer or refuses: the session stays named, and the next check asks again; the others close."""
+        chats = (ChatKey(key), *self._thread_chats(key))
+        ended = await asyncio.gather(
+            *(self._end(chat) for chat in chats), return_exceptions=True
+        )
         self._changed()
-        return closed
+        for one in ended:
+            if isinstance(one, BaseException):
+                raise one
+        return any(ended)
+
+    async def _end(self, chat: ChatKey) -> bool:
+        """`end`, for one of its sessions."""
+        runtime = self._runtime(chat)
+        async with runtime.lock:
+            current = await self._sessions.get(chat.coordinator, chat.thread)
+            if current is None:
+                return False
+            # What a halt for its person's right cut starts again, fresh, if they come back.
+            owed = current.owed and self.lifts(chat.coordinator)
+            if not current.session_id:
+                if current.owed != owed:  # its fresh start, after a loss: no more
+                    await self._save(replace(current, owed=owed, cut=False))
+                return False
+            # Its launcher reads whose session it is (to close it as that account): closed before it is forgotten.
+            closed = await self._launcher.close_session(current.session_id)
+            runtime.resuming, runtime.service_stopped = None, False
+            runtime.sent_at, runtime.brief_pending = None, False
+            await self._save(
+                replace(
+                    current,
+                    live=False,
+                    session_id=None,
+                    resume=False,
+                    owed=owed,
+                    cut=owed and current.cut,
+                )
+            )
+            return closed
 
     async def _unstart(self, chat: ChatKey) -> None:
         """A start a restart cut whose coordinator is halted: no longer starting."""

@@ -147,7 +147,7 @@ class AgentSessionAgents(AgentSessionRuns):
                     workspace_id=workspace_id,
                     profile_id=profile,
                     title=spec.label,
-                    prompt=_first_prompt(spec),
+                    prompt=spec.brief,
                     effort=spec.preset.effort or None,
                     **clone,
                 )
@@ -283,10 +283,6 @@ class AgentSessionAgents(AgentSessionRuns):
             raise SessionUnavailable(
                 f"Why agent session {session_id} ended was not read: {failed}"
             ) from failed
-
-
-def _first_prompt(spec: SessionStart) -> str:
-    return f"{spec.instructions}\n\n{spec.brief}" if spec.instructions else spec.brief
 
 
 class AgentSessionRequests:

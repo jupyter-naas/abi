@@ -201,6 +201,31 @@ def test_every_brief_ends_with_every_level_of_instructions():
         assert brief.endswith(f"{ENDINGS[kind]}\n\n{instructions_text(LAYERS)}"), kind
 
 
+def test_every_brief_has_each_level_of_instructions_one_time():
+    """A brief is the whole first prompt: what starts the session adds no instructions to it."""
+    task = dataclasses.replace(TASK, instructions=LAYERS)
+    briefs = {
+        **_every_brief(task),
+        **{f"{kind}, prompted": b for kind, b in _prompted("Be quick.", task).items()},
+        "pull request landing": landing_brief(
+            task,
+            dataclasses.replace(REFUSED, pull_request=41),
+            LANDING,
+            [],
+            prompt="",
+        ),
+        "master": master_brief(4, "web", "Acme", LAYERS),
+    }
+    for kind, brief in briefs.items():
+        for said in (
+            "# For every project",
+            "Python with uv.",
+            "Never push to main.",
+            "Run `just test` before committing.",
+        ):
+            assert brief.count(said) == 1, (kind, said)
+
+
 def test_a_brief_without_instructions_ends_where_it_always_did():
     for kind, brief in _every_brief(BARE).items():
         assert brief.endswith(ENDINGS[kind]), kind

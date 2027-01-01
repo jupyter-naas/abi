@@ -79,6 +79,7 @@ from naas_abi_core.services.work.coordinators.domain.masters import Masters
 from naas_abi_core.services.work.coordinators.domain.models import (
     CoordinatorConfig,
     CoordinatorKey,
+    CoordinatorSession,
     Kind,
     PersonsRightLost,
     Recipe,
@@ -284,6 +285,10 @@ class OrganisationBinding:
     # has none are stopped; a wait on a person with none where it is goes to the approvers. Raises on a read error.
     # None: never asked.
     members: Callable[[OrganisationContext], Member | None] = lambda ctx: None
+    # Whether a project is deleted (raises on a read error), and the removal of its IAM container, in a worker thread,
+    # once no agent of its coordinators is left. None: never asked.
+    project_gone: Callable[[int], Awaitable[bool]] | None = None
+    forget_project: Callable[[int], None] | None = None
 
 
 @dataclass
@@ -322,6 +327,11 @@ class OrganisationWork:
     person_rights: Rights | None = None
     # The rights checks in a row that could not read a person's role, by person.
     _role_unread: dict[str, int] = field(default_factory=dict)
+    # `OrganisationBinding.project_gone` and `forget_project`: for the coordinators of a project deleted.
+    project_gone: Callable[[int], Awaitable[bool]] | None = None
+    forget_project: Callable[[int], None] | None = None
+    # The deleted projects with nothing left of their coordinators: not looked at again.
+    _projects_ended: set[int] = field(default_factory=set)
     # The Masters ended once their person had no role left, by key and session: not read or closed again.
     _masters_ended: set[tuple[Any, str | None]] = field(default_factory=set)
     _open: list[Wait] = field(default_factory=list)
@@ -724,6 +734,63 @@ class OrganisationWork:
                     "work host: %s ends, its sessions closed: %s", key, NOT_A_MEMBER
                 )
 
+    async def project_deleted(self, project_id: int) -> bool:
+        """A project was just deleted: each person's coordinator of it has its agent sessions closed, its main
+        session's and its threads' (`Coordinators.end`), so that their agents and sandboxes stop. Called with the
+        project gone, so that none starts again, and before its IAM container goes: after that no account may read or
+        stop a session placed in it. They end at the same time. Whether none is left: `check_projects_gone` ends what
+        is, a session stopped before that keeps its sandbox too."""
+
+        def theirs() -> list[CoordinatorSession]:
+            return [
+                s
+                for s in self.coordinators.saved()
+                if s.key.kind is Kind.PROJECT and s.key.project_id == project_id
+            ]
+
+        async def end(key: CoordinatorKey) -> None:
+            try:
+                if await self.coordinators.end(key):
+                    log.info(
+                        "work host: %s ends, its sessions closed: project %s is deleted",
+                        key,
+                        project_id,
+                    )
+            except Exception:
+                log.warning("work host: %s did not end", key, exc_info=True)
+
+        await asyncio.gather(*(end(key) for key in {s.key for s in theirs()}))
+        return not any(s.session_id or s.live or s.launching for s in theirs())
+
+    async def check_projects_gone(self) -> None:
+        """The coordinators whose project is deleted and that the delete did not end (`project_deleted`: the service did
+        not answer, one was starting, the process stopped): their agent sessions close, live or stopped, then the
+        project's IAM container goes (`forget_project`). A project done is remembered, so later checks leave it. One
+        that is not done, or a project that can't be read, is asked again at the next check."""
+        gone = self.project_gone
+        if gone is None:
+            return
+        named = {
+            s.key.project_id
+            for s in self.coordinators.saved()
+            if s.key.kind is Kind.PROJECT
+        }
+        for project_id in sorted(named - self._projects_ended):
+            try:
+                if not await gone(project_id) or not await self.project_deleted(
+                    project_id
+                ):
+                    continue
+                if self.forget_project is not None:
+                    await asyncio.to_thread(self.forget_project, project_id)
+            except Exception:
+                log.exception(
+                    "work host: what is left of deleted project %s did not go",
+                    project_id,
+                )
+                continue
+            self._projects_ended.add(project_id)
+
     async def _close_requests_of_people_gone(
         self, checked: set[CoordinatorKey]
     ) -> None:
@@ -794,13 +861,17 @@ class OrganisationWork:
                 self._not_suspended.discard(name)
 
     async def _check_people_every(self) -> None:
-        """Checked at the start, then each `rights_every`: next to the check of the rights, which a sandbox that does
-        not answer must not hold up."""
+        """The people of the runs, and the deleted projects. Checked at the start, then each `rights_every`: next to
+        the check of the rights, which a sandbox that does not answer must not hold up."""
         while True:
             try:
                 await self.check_people_of_runs()
             except Exception:
                 log.exception("work host: the people of the runs were not checked")
+            try:
+                await self.check_projects_gone()
+            except Exception:
+                log.exception("work host: the deleted projects were not checked")
             await asyncio.sleep(self.timings.rights_every)
 
     async def _check_rights_every(self) -> None:
@@ -1137,6 +1208,8 @@ def compose_organisation(
         rights,
         timings,
         member=member,
+        project_gone=binding.project_gone,
+        forget_project=binding.forget_project,
         person_rights=person_rights,
     )
     waits_cell.append(work.open_waits)

@@ -13482,7 +13482,22 @@
       "added": "Ajoutées",
       "notAdded": "Non ajoutées",
       "setup": "Commande de préparation",
+      "setupHint": "L’agent exécute cette commande en premier, à chaque exécution qui a un dépôt.",
+      "noSecrets": "Toute personne qui lit ce projet lit ces textes : n’y mettez aucun secret.",
+      "count": "{count, number} / {limit, number}",
+      "tooLong": "La limite est de {limit, number} caractères.",
       "nothing": "Aucune",
+      "delete": {
+        "title": "Supprimer le projet",
+        "hint": "Seul un projet sans tâche ni planification peut être supprimé.",
+        "confirmTitle": "Supprimer le projet {name} ?",
+        "detail": "Ses paramètres sont supprimés aussi. Son dépôt reste. Cette action est irréversible.",
+        "look": "Voir ce qu’il contient encore :",
+        "tasks": "Ses tâches",
+        "archived": "Ses tâches archivées",
+        "schedules": "Les planifications",
+        "done": "Projet supprimé"
+      },
       "ready": {
         "title": "Prêt à intégrer",
         "again": "Vérifier de nouveau",

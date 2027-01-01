@@ -255,6 +255,27 @@ def test_each_refusal_goes_on_the_wire_with_its_code(nats_url):
         remote.stop()
 
 
+def test_the_delete_of_a_project_waits_longer_than_another_call(nats_url):
+    """The sandboxes of its agents go in the call: longer than a client waits for an answer by default."""
+
+    class Slow:
+        def delete_project(self, project_id: int) -> None:
+            time.sleep(1.5)
+
+        def delete_task(self, task_id: int) -> None:
+            time.sleep(1.5)
+
+    remote = Served(Slow(), nats_url)
+    try:
+        client = remote.client("api", timeout_seconds=1, unavailable_seconds=0.2)
+        with as_service_account("api"):
+            client.delete_project(1)
+            with pytest.raises(WorkUnknown):
+                client.delete_task(1)
+    finally:
+        remote.stop()
+
+
 def test_a_call_naming_a_workspace_and_no_container_is_invalid(nats_url):
     """An SDK 0.2 envelope: refused as the request's fault, not the service's (never "result unknown")."""
     stub = Refusing({})

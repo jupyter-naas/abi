@@ -129,6 +129,38 @@ class WorkContract:
         with pytest.raises(WorkNotFound):
             work.get_project(web.id)
 
+    def test_a_project_s_instructions_and_setup_are_changed_then_cleared(
+        self, work: Work, project: Project
+    ):
+        setup = "uv sync\nmake install"
+        changed = work.update_project(
+            project.id, ProjectChanges(instructions="Use pytest.\n", setup=f"{setup}\n")
+        )
+        assert (changed.instructions, changed.setup) == ("Use pytest.\n", setup)
+        renamed = work.update_project(project.id, ProjectChanges(name="site"))
+        assert (renamed.instructions, renamed.setup) == ("Use pytest.\n", setup)
+
+        cleared = work.update_project(
+            project.id, ProjectChanges(instructions="", setup="")
+        )
+        assert (cleared.instructions, cleared.setup) == ("", "")
+        assert work.get_project(project.id) == cleared
+
+    def test_a_project_s_instructions_and_setup_have_a_limit_in_characters(
+        self, work: Work, project: Project
+    ):
+        full = work.update_project(
+            project.id, ProjectChanges(instructions="🙂" * 20_000, setup="🙂" * 4_000)
+        )
+        assert (len(full.instructions), len(full.setup)) == (20_000, 4_000)
+        for changes in (
+            ProjectChanges(instructions="🙂" * 20_001),
+            ProjectChanges(setup="🙂" * 4_001),
+        ):
+            with pytest.raises(WorkInvalid, match="limited to"):
+                work.update_project(project.id, changes)
+        assert work.get_project(project.id) == full
+
     def test_a_project_with_tasks_is_not_deleted(self, work: Work, project: Project):
         work.create_task(project.id, NewTask("Fix the login"))
         with pytest.raises(WorkInvalid, match="has tasks"):

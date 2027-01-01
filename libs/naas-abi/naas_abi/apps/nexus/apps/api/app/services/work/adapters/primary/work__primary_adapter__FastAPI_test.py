@@ -138,8 +138,19 @@ def test_projects_through_the_routes(world):
     renamed = ada.patch(f"/projects/{pid}", json={"name": "site"})
     assert renamed.status_code == 200, renamed.text
     assert (renamed.json()["name"], renamed.json()["instructions"]) == ("site", "Use pytest.")
+    # The texts of its agents: changed, past their limit, and cleared.
+    texts = {"instructions": "Use ruff.\n", "setup": "uv sync\nmake"}
+    changed = ada.patch(f"/projects/{pid}", json=texts).json()
+    assert {name: changed[name] for name in texts} == texts
+    for name, limit in (("instructions", 20_000), ("setup", 4_000)):
+        refused = ada.patch(f"/projects/{pid}", json={name: "x" * (limit + 1)})
+        assert refused.status_code == 422 and str(limit) in refused.json()["detail"]["message"]
+    cleared = ada.patch(f"/projects/{pid}", json={"instructions": "", "setup": ""}).json()
+    assert (cleared["instructions"], cleared["setup"]) == ("", "")
     # A Member manages no project.
     assert max_.patch(f"/projects/{pid}", json={"name": "api"}).status_code == 403
+    assert max_.patch(f"/projects/{pid}", json=texts).status_code == 403
+    assert max_.delete(f"/projects/{pid}").status_code == 403
     assert max_.post("/workspaces/ws-1/projects", json={"name": "api"}).status_code == 403
 
     # A project with tasks is not deleted; once it has none, it is.

@@ -167,6 +167,50 @@ async def test_a_thread_s_agent_gets_the_thread_s_brief():
     )
 
 
+@pytest.mark.parametrize("kind", ["project", "workspace", "organisation", "thread"])
+async def test_a_coordinator_s_brief_has_the_instructions_one_time(kind):
+    """Its brief is its whole first prompt: nothing else gives it the instructions."""
+    runs = InMemoryRuns()
+    web = ScopeProject(4, "web", "acme", "w1")
+    keys = {
+        "project": project_key(4, "ann"),
+        "organisation": organisation_key("o1", "ann"),
+    }
+    place = Place(
+        keys.get(kind, workspace_key("w1", "ann")),
+        None if kind == "organisation" else "w1",
+        "acme",
+        "web" if kind == "project" else None,
+        (web,),
+        instructions="# For every project\n\nRun the suites.",
+    )
+    thread = CoordinatorThread(
+        7,
+        place.key,
+        "Fix the CI",
+        "It is red.",
+        Opener("Ada"),
+        (4,),
+        (44,),
+        ThreadStatus.OPEN,
+        datetime(2026, 1, 1),
+        datetime(2026, 1, 1),
+    )
+
+    await RunsCoordinatorLauncher(runs).launch(
+        CoordinatorLaunch(
+            "r1",
+            place,
+            "claude",
+            thread=ThreadLaunch(thread, (web,)) if kind == "thread" else None,
+        )
+    )
+
+    [spec] = runs.started
+    assert spec.brief.endswith("# For every project\n\nRun the suites.")
+    assert spec.brief.count("Run the suites.") == 1
+
+
 async def test_a_prompt_to_a_session_waiting_at_a_request_takes_nothing():
     runs = InMemoryRuns()
     launcher = RunsCoordinatorLauncher(runs)

@@ -53,7 +53,6 @@ from naas_abi_core.services.work.runs.domain.briefs import (
     ending_rule,
     final_again,
     final_review_brief,
-    instructions_text,
     landing_brief,
     landing_note,
     links_context,
@@ -1004,7 +1003,6 @@ class RunService:
             stage_label=task.workflow.label(run.column),
             agent_label=agent.label if agent else run.agent,
             brief=brief,
-            instructions=instructions_text(project.instructions),
             branch=branch,
             base=base,
             cut_from=tuple(
