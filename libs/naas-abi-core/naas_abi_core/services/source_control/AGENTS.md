@@ -588,11 +588,19 @@ not, is a failure of each pass. Turn proposals on until the next sweep. Forgejo 
 the fork of a public repository public and answers 200 to the change: the take ends,
 with a warning in the log, and everybody can still read what it has.
 
-**A take that fails** leaves the person the owner until the next pass. The proposals
-that bring commits from another repository are closed there meanwhile, also after a
-timeout. The person can open one again, and it receives commits until the next pass
-(after 10 s, then after longer waits, at most 5 minutes). When the forge refuses or
-times out each time, look at that repository on the forge.
+**A take that fails** is finished by the next pass (after 10 s, then after longer
+waits, at most 5 minutes). Until then:
+
+- *before the transfer*, the person is still the owner. They can open a closed proposal
+  again, and it receives commits until the next pass;
+- *after the transfer*, the forge's own account is the owner, and the name ends with
+  `-<number>-taking`. The person has no access as its owner any more; a collaborator, a
+  key or a webhook can still be there.
+
+In both cases the proposals that bring commits from another repository are closed at
+once. One error or one timeout in that does not leave another one open; when the forge
+does not answer at all, they stay open until the next pass, and the log says so. When a
+take fails each time, look at that repository on the forge.
 
 **A transfer that waits** (Forgejo permits no other one meanwhile) is refused first, as
 its recipient. The recipient gets `read` for that, which ends with the close. An account

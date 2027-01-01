@@ -172,7 +172,9 @@ def test_get_file_decodes_base64() -> None:
 
 def test_a_folder_is_refused_as_a_file() -> None:
     answer = [{"name": "app.py", "path": "src/app.py", "type": "file", "size": 2}]
-    session = FakeSession([("GET", "/repos/abi/monorepo/contents/src", FakeResponse(200, answer))])
+    session = FakeSession(
+        [("GET", "/repos/abi/monorepo/contents/src", FakeResponse(200, answer))]
+    )
     with pytest.raises(ValidationError, match="src is a directory"):
         _adapter(session).get_file(repo_id="abi/monorepo", path="src")
 
@@ -1340,7 +1342,8 @@ class FakeOwnedForge:
         self.kind = {"empty": False, "mirror": False}
         self.archived, self.private = False, False
         self.stays_public = False  # the fork of a public repository
-        self.elsewhere = {1, 2}  # proposals whose commits come from another repository
+        # Where the commits of a proposal come from, when it is another repository.
+        self.sources = {1: 6, 2: 6}
         self.own_names: set[str] = set()  # other repositories of root
         # The account a transfer waits for: a person, or an organization by its members.
         self.bob: dict[str, Any] = {
@@ -1415,6 +1418,8 @@ class FakeOwnedForge:
             self.blocks_root = "unblock" not in route
             return ok
         if route == "/user/list_blocked":
+            if (headers or {})["Sudo"] not in self.IDS:
+                return FakeResponse(404, {"message": "no user"}, "no user")
             alice = (headers or {})["Sudo"] == "alice"
             held = [(5, alice and self.blocked), (1, alice and self.blocks_root)]
             found = [{"block_id": n} for n, there in held if there and first]
@@ -1476,7 +1481,7 @@ class FakeOwnedForge:
             found = [
                 {
                     "number": n,
-                    "head": {"repo_id": 6 if n in self.elsewhere else 7},
+                    "head": {"repo_id": self.sources.get(n, 7)},
                     "user": {"login": self.author},
                 }
                 for n, state in self.proposals.items()
@@ -1818,7 +1823,7 @@ def test_a_server_without_proposals_hides_the_open_ones(opened: bool) -> None:
 
 
 def test_the_second_lost_connection_ends_the_close() -> None:
-    """Each one can take the whole time limit of a call. One more is for the proposals:
+    """Each one can take the whole time limit of a call. Two more are for the proposals:
     ``take_repo`` closes them when anything failed."""
     forge = FakeOwnedForge()
     lost = []
@@ -1831,7 +1836,7 @@ def test_the_second_lost_connection_ends_the_close() -> None:
     adapter = _adapter(forge)  # type: ignore[arg-type]
     with pytest.raises(requests.ConnectionError):
         adapter.take_repo(repo=_OWNED)
-    assert len([call for call in lost if "/repos/root/" in call]) == 3
+    assert len([call for call in lost if "/repos/root/" in call]) == 4
 
 
 RECIPIENTS: dict[str, Callable[[FakeOwnedForge], Any]] = {
@@ -1903,15 +1908,74 @@ def test_a_proposal_of_an_author_who_blocks_the_forges_own_account_is_closed() -
     assert forge.closed and forge.blocks_root and forge.reviews
 
 
-def test_an_owner_who_blocks_the_forges_own_account_keeps_no_proposal_open() -> None:
-    """The take fails, so she is still the owner, and another person is the author."""
+@pytest.mark.parametrize("author", ["alice", "bob", "Ghost"])
+def test_an_owner_who_blocks_the_forges_own_account_keeps_no_proposal_open(
+    author: str,
+) -> None:
+    """The take fails, so she is still the owner. The author can be another person, or
+    gone: Forgejo has no list of blocks for that one."""
     forge = FakeOwnedForge()
-    forge.blocks_root, forge.author = True, "bob"
+    forge.blocks_root, forge.author = True, author
     forge.fails = ["/transfer"]
     with pytest.raises(SourceControlError):
         _adapter(forge).take_repo(repo=_OWNED)  # type: ignore[arg-type]
     assert forge.owner == "alice" and forge.proposals[1] == "closed"
     assert forge.blocks_root and len(forge.reviews) == 2
+
+
+@pytest.mark.parametrize("error", ["refused", "no answer"])
+@pytest.mark.parametrize("nth", [1, 2, 3])
+def test_one_error_leaves_no_other_proposal_open(nth: int, error: str) -> None:
+    """The take fails, and then one of the calls that close the proposals."""
+    forge = FakeOwnedForge()
+    forge.proposals = dict.fromkeys((1, 2, 3), "open")
+    forge.sources = dict.fromkeys(forge.proposals, 6)
+    forge.fails = ["/transfer"]
+    closes: list[str] = []
+
+    def fails(call: str, sent: Any = None) -> bool:
+        if "PATCH" not in call or "/pulls/" not in call:
+            return False
+        closes.append(call)
+        return len(closes) == nth
+
+    if error == "refused":
+        forge.refuses = fails
+    else:
+        forge.breaks = fails
+    with pytest.raises(SourceControlError):
+        _adapter(forge).take_repo(repo=_OWNED)  # type: ignore[arg-type]
+    assert forge.owner == "alice" and len(closes) == 4
+    assert set(forge.proposals.values()) == {"closed"} and len(forge.reviews) == 2
+
+
+@pytest.mark.parametrize("call", ["PATCH /repos/alice/app-7-taking", "/pulls"])
+def test_one_lost_step_before_the_proposals_leaves_none_open(call: str) -> None:
+    """The setting that shows the proposals, and their list."""
+    forge = FakeOwnedForge()
+    forge.fails = ["/transfer"]
+    lost: list[str] = []
+
+    def breaks(now: str) -> bool:
+        if lost or not now.endswith(call) or "/transfer" in forge.fails:
+            return False
+        lost.append(now)
+        return True
+
+    forge.breaks = breaks
+    with pytest.raises(SourceControlError):
+        _adapter(forge).take_repo(repo=_OWNED)  # type: ignore[arg-type]
+    assert lost and forge.owner == "alice" and forge.proposals[1] == "closed"
+
+
+def test_a_proposal_whose_source_is_gone_is_not_deleted() -> None:
+    """Nobody can end the transfer. Only what can bring commits again is deleted."""
+    forge = FakeOwnedForge()
+    forge.waits_for, forge.deleted = "bob", True
+    forge.sources = {1: 6, 2: -1}
+    with pytest.raises(SourceControlError):
+        _adapter(forge).take_repo(repo=_OWNED)  # type: ignore[arg-type]
+    assert forge.proposals == {2: "closed", 3: "open"}
 
 
 def _ends(call: str) -> str:
@@ -2037,7 +2101,7 @@ def test_a_change_of_a_moment_without_its_answer_is_put_back(
 @pytest.mark.parametrize(
     "kind, back, says",
     [
-        ("inactive", "PATCH /admin/users/bob", "account bob was not active"),
+        ("inactive", "PATCH /admin/users/bob", "account bob (number 5) was not active"),
         ("organization", "DELETE /teams/3/members/root", "an owner of bob"),
         ("blocked", "PUT /user/block/bob", "alice blocked bob"),
     ],
@@ -2069,6 +2133,38 @@ def test_what_is_not_put_back_is_in_the_log(
     with pytest.raises(SourceControlError):
         adapter.take_repo(repo=_OWNED)
     assert len(said) == 1 and says in said[0]
+
+
+@pytest.mark.parametrize(
+    "kind, back, says",
+    [
+        ("inactive", "PATCH /admin/users/bob", "account bob (number 5)"),
+        ("blocked", "PUT /user/block/bob", "alice blocked bob"),
+        ("organization", "DELETE /teams/3/members/root", ""),
+    ],
+)
+def test_an_account_with_another_name_meanwhile_is_in_the_log(
+    monkeypatch: pytest.MonkeyPatch, kind: str, back: str, says: str
+) -> None:
+    """An administrator gave it on the forge: 404, and nothing was put back. Who is not
+    in the team any more is out of it, and that is right."""
+    said: list[str] = []
+    monkeypatch.setattr(forgejo_module.logger, "warning", said.append)
+    forge = FakeOwnedForge()
+    forge.waits_for, forge.collaborators = "bob", []
+    RECIPIENTS[kind](forge)
+    real = forge._request
+
+    def request(method: str, url: str, headers: Any, json: Any) -> Any:
+        if f"{method} {url}".endswith(back.partition(" ")[2]) and (
+            method == back.partition(" ")[0] and (json or {}).get("active") is not True
+        ):
+            return FakeResponse(404, {"message": "no user"}, "no user")
+        return real(method, url, headers, json)
+
+    forge._request = request  # type: ignore[method-assign]
+    assert _adapter(forge).take_repo(repo=_OWNED) == "root/app-7"  # type: ignore[arg-type]
+    assert [says in text for text in said] == ([True] if says else [])
 
 
 def test_a_refusal_for_another_reason_makes_no_block() -> None:

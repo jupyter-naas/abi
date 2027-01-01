@@ -45,6 +45,9 @@ from naas_abi_core.engine.nats_test_server import (
 from naas_abi_core.services.iam.IAMPorts import KeyRefusedError
 from naas_abi_core.services.iam.names import PLATFORM, encode_segment
 from naas_abi_core.services.iam.tests.iam_harness import IAMHarness, statement
+from naas_abi_core.services.source_control.adapters.secondary.ForgejoAdapter import (
+    ForgejoAdapter,
+)
 from naas_abi_core.services.source_control.adapters.secondary.SourceControlSecondaryAdapterNATSClient import (
     SourceControlSecondaryAdapterNATSClient,
 )
@@ -776,6 +779,52 @@ def test_a_take_that_fails_once_shuts_the_way_in_and_deletes_nothing(
     assert report.complete, report.failures
     fork.assert_closed()
     assert live.api("GET", f"/repos/{fork.name}/pulls/1").ok
+
+
+def test_a_take_that_fails_closes_the_proposal_of_an_author_who_is_gone(
+    live: Live, fork: Fork, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The owner blocked the forge's own account: Forgejo 11 closes no proposal for it
+    then. One has an author who was deleted, and one call gets no answer."""
+    friend, adapter = f"friend-{live.run}", fork.access.adapter
+    assert isinstance(adapter, ForgejoAdapter)
+    own = live.api("GET", "/user").json()["login"]
+    as_friend = {"headers": {"Sudo": friend}}
+    reads = f"/repos/{live.app}/collaborators/{friend}"
+    assert live.api("PUT", reads, json={"permission": "read"}).ok
+    branch = {"new_branch_name": "second", "old_branch_name": "main"}
+    assert fork.owner("POST", "/branches", json=branch).ok
+    proposal = {"title": "2", "head": f"{live.org}:main", "base": "second"}
+    path = f"/repos/{fork.first}/pulls"
+    assert live.api("POST", path, json=proposal, **as_friend).status_code == 201
+    assert live.api("DELETE", reads).ok
+    assert live.api("DELETE", f"/admin/users/{friend}").status_code == 204
+    as_alice = {"headers": {"Sudo": fork.alice.username}}
+    assert live.api("PUT", f"/user/block/{own}", **as_alice).ok
+    real = adapter._request
+    lost: list[str] = []
+
+    def request(method: str, path: str, **sent: Any) -> Any:
+        if method == "POST" and path.endswith("/transfer"):
+            raise SourceControlError("error", status=500)
+        if method == "PATCH" and "/pulls/" in path and not lost:
+            lost.append(path)
+            raise requests.ReadTimeout("no answer in time")
+        return real(method, path, **sent)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(adapter, "_request", request)
+        assert not fork.access.sweep().complete
+
+    assert lost and fork.name.partition("/")[0] == fork.alice.username
+    for number in (1, 2):
+        found = live.api("GET", f"/repos/{fork.name}/pulls/{number}").json()
+        assert found["state"] == "closed"
+    assert live.api("GET", "/user/list_blocked", **as_alice).json()
+    assert not fork.follows()
+    report = fork.access.sweep()
+    assert report.complete, report.failures
+    fork.assert_closed()
 
 
 def test_an_empty_repository_and_a_mirror_are_taken(live: Live) -> None:

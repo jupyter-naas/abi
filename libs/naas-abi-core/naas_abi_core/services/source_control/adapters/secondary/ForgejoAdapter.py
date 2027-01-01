@@ -145,6 +145,28 @@ class _TransferStuck(SourceControlError):
     """That transfer waits for nobody, and Forgejo has no call that ends it."""
 
 
+class _GoingOn:
+    """Steps that do not wait for each other: what the forge refuses in one does not
+    keep the others from being done. One lost connection neither; at the second one the
+    forge does not answer, and that ends them."""
+
+    def __init__(self) -> None:
+        self.failed: list[Exception] = []
+        self._lost = 0
+
+    @contextlib.contextmanager
+    def __call__(self) -> Iterator[None]:
+        try:
+            yield
+        except SourceControlError as exc:
+            self.failed.append(exc)
+        except OSError as exc:  # the connection, or no answer in time
+            self._lost += 1
+            if self._lost > 1:
+                raise
+            self.failed.append(exc)
+
+
 class _ReadBudgetSpent(Exception):
     """The read budget of the current thread is spent."""
 
@@ -762,22 +784,27 @@ class ForgejoAdapter(ISourceControlAdapter):
         if owner_id != repo.owner_id and not _same(owner, self._own_login()):
             return  # another person's now, by a transfer that they accepted
         repo_id = f"{owner}/{name}"
-        self._request("PATCH", self._repo(repo_id), json={"has_pull_requests": True})
-        refused: SourceControlError | None = None
-        for proposal in self._proposals(repo_id, "all" if stuck else "open"):
-            source = (proposal.get("head") or {}).get("repo_id")
-            if proposal.get("merged") or source == number:
-                continue
-            try:
-                if stuck:
-                    path = self._repo(repo_id, f"/issues/{proposal['number']}")
-                    self._unless_gone("DELETE", path)
-                else:
-                    self._close_proposal(repo_id, proposal)
-            except SourceControlError as exc:  # the others all the same
-                refused = exc
-        if refused:
-            raise refused
+        going_on = _GoingOn()
+        for _ in range(2):  # again for what one error left open
+            going_on.failed.clear()
+            with going_on():
+                units = {"has_pull_requests": True}
+                self._request("PATCH", self._repo(repo_id), json=units)
+            with going_on():
+                for proposal in self._proposals(repo_id, "all" if stuck else "open"):
+                    source = (proposal.get("head") or {}).get("repo_id")
+                    # -1: the repository that it came from was deleted.
+                    if proposal.get("merged") or source in (number, -1):
+                        continue
+                    with going_on():
+                        if stuck:
+                            path = self._repo(repo_id, f"/issues/{proposal['number']}")
+                            self._unless_gone("DELETE", path)
+                        else:
+                            self._close_proposal(repo_id, proposal)
+            if not going_on.failed:
+                return
+        raise going_on.failed[0]
 
     def find_repo(self, *, repo: Repo) -> Repo | None:
         try:
@@ -897,12 +924,15 @@ class ForgejoAdapter(ISourceControlAdapter):
 
     def _put_back(self, left: str, *calls: tuple[str, str, dict[str, Any]]) -> None:
         """Undo a change of a moment, each call two times when the first one fails. The
-        change itself can be there without its answer, so this runs also then.
+        change itself can be there without its answer, so this runs also then. A 404 is
+        right for what is taken away. For the rest it says that nothing was put back: an
+        administrator gave the account another name meanwhile.
         ``left``: what an administrator must look at when it fails."""
         for method, path, sent in calls:
+            put = self._unless_gone if method == "DELETE" else self._request
             for last in (False, True):
                 try:
-                    self._unless_gone(method, path, **sent)
+                    put(method, path, **sent)
                     break
                 except (SourceControlError, OSError):
                     if last:
@@ -928,7 +958,8 @@ class ForgejoAdapter(ISourceControlAdapter):
             yield
         finally:
             self._put_back(
-                f"The Forgejo account {username} was not active, and is not as it was: "
+                f"The Forgejo account {username} (number {user.get('id')}) was not "
+                "active, and is not as it was: "
                 "look at 'active' and 'prohibit_login'",
                 ("PATCH", path, {"json": {**bound, "active": False}}),
                 ("PATCH", path, {"json": {**bound, "prohibit_login": before}}),
@@ -1001,23 +1032,8 @@ class ForgejoAdapter(ISourceControlAdapter):
         and the next pass goes on. So the accesses come first: what arrives in a private
         repository that nobody may read reaches nobody. Whether there was something to
         end."""
-        refused: list[Exception] = []
         found = False
-        lost = 0
-
-        @contextlib.contextmanager
-        def going_on() -> Iterator[None]:
-            nonlocal lost
-            try:
-                yield
-            except SourceControlError as exc:
-                refused.append(exc)
-            except OSError as exc:  # the connection, or no answer in time
-                lost += 1
-                if lost > 1:
-                    raise
-                refused.append(exc)
-
+        going_on = _GoingOn()
         repo: dict[str, Any] = {}
         path = self._repo(repo_id)
         with going_on():  # who may read a public one is everybody, its last owner too
@@ -1054,8 +1070,8 @@ class ForgejoAdapter(ISourceControlAdapter):
                 found = True
                 with going_on():
                     self._close_proposal(repo_id, proposal)
-        if refused:
-            raise refused[0]
+        if going_on.failed:
+            raise going_on.failed[0]
         return found
 
     def _close_proposal(self, repo_id: str, proposal: dict) -> None:
@@ -1063,11 +1079,16 @@ class ForgejoAdapter(ISourceControlAdapter):
         try:
             self._unless_gone("PATCH", path, json={"state": "closed"})
         except SourceControlError:
-            # Forgejo 11 closes it for nobody whom its author or the owner blocked.
+            # Forgejo 11 closes it for nobody whom its owner or its author blocked. Who
+            # cannot be asked can be gone, and blocks nobody then: the other one counts.
             own = self._own_login()
-            author = str((proposal.get("user") or {}).get("login") or own)
-            people = {author, repo_id.partition("/")[0]}
-            blocking = [w for w in people if not _same(w, own) and self._blocks(w, own)]
+            owner = repo_id.partition("/")[0]
+            author = str((proposal.get("user") or {}).get("login") or owner)
+            blocking = []
+            for who in dict.fromkeys((owner, author)):
+                with contextlib.suppress(SourceControlError):
+                    if not _same(who, own) and self._blocks(who, own):
+                        blocking.append(who)
             if not blocking:
                 raise
             with contextlib.ExitStack() as blocks:
