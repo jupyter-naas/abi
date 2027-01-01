@@ -213,11 +213,14 @@ export const config = {
   matcher: [
     /*
      * Match all request paths except:
+     * - app-html/ (the bundled apps: when the proxy runs for a request, Next keeps only the
+     *   first 10 MB of its body, and an upload arrives cut with no error. Nothing here is for
+     *   them: the API checks their credential itself)
      * - _next/static (static files)
      * - _next/image (image optimization files)
      * - favicon.ico (favicon file)
      * - public files (public folder)
      */
-    '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
+    '/((?!app-html/|_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
   ],
 };

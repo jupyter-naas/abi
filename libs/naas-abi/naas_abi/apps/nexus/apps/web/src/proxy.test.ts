@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { NextRequest } from 'next/server';
 
-import { proxy } from './proxy';
+import { config, proxy } from './proxy';
 import { LEGACY_WORKSPACE_SETTINGS_SLUGS } from './app/settings/lib/tables';
 import { PLATFORM_SETTINGS_SECTIONS } from './app/settings/lib/redirects';
 
@@ -279,5 +279,39 @@ describe('proxy: a bare /graph opens its page as an HTTP redirect (#2231)', () =
   it('redirects /graph and leaves the graph pages alone', () => {
     expect(location('/workspace/ws-1/graph?view=create-graph')).toBe('https://nexus.example.com/workspace/ws-1/graph/create-graph');
     expect(location('/workspace/ws-1/graph/explorer?view=instances')).toBeNull();
+  });
+});
+
+describe('proxy matcher: /app-html/ requests keep their whole body', () => {
+  // Next compiles a matcher to an anchored expression; this one is a single group.
+  const matched = (pathname: string) =>
+    config.matcher.some((matcher) => new RegExp(`^${matcher}$`).test(pathname));
+
+  // Next copies the body of a request the proxy runs for, and keeps only the first 10 MB of it.
+  it('leaves out the files and the API of the bundled apps', () => {
+    for (const path of ['/app-html/m/a/api/x', '/app-html/m/a/index.html', '/app-html/remote/m/a/index.html']) {
+      expect(matched(path), path).toBe(false);
+    }
+  });
+
+  it('still runs for the pages and for the routes that need a sign-in', () => {
+    for (const path of [
+      '/',
+      '/app-html',
+      '/app-htmlx/a',
+      '/apps',
+      '/workspace/w/apps',
+      '/workspace/w/app-html/x',
+      '/org/o/workspace/w/home',
+      '/api/maps/x',
+    ]) {
+      expect(matched(path), path).toBe(true);
+    }
+  });
+
+  it('still leaves out the static files', () => {
+    for (const path of ['/_next/static/chunks/a.js', '/_next/image', '/favicon.ico', '/logo.svg']) {
+      expect(matched(path), path).toBe(false);
+    }
   });
 });
