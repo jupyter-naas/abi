@@ -7,6 +7,9 @@ from naas_abi_core.engine.nats_auth import InvalidServiceTokenError, JWKSVerifie
 from naas_abi_core.services.iam.adapters.secondary.IAMSecretsMemory import (
     IAMSecretsMemory,
 )
+from naas_abi_core.services.iam.adapters.secondary.IAMSecretsSecretService import (
+    IAMSecretsSecretService,
+)
 from naas_abi_core.services.iam.adapters.secondary.IAMStoreMemory import (
     IAMStoreMemory,
 )
@@ -16,6 +19,10 @@ from naas_abi_core.services.iam.tokens import (
     VERIFY_RETIRED_FOR,
     TokenIssuer,
 )
+from naas_abi_core.services.secret.adaptors.secondary.dotenv_secret_secondaryadaptor import (
+    DotenvSecretSecondaryAdaptor,
+)
+from naas_abi_core.services.secret.Secret import Secret
 
 START = datetime(2026, 10, 15, 12, tzinfo=UTC)
 
@@ -207,3 +214,31 @@ def test_a_clock_step_back_does_not_move_the_rotation(issuer, clock):
     # Either key verifies: the first is not retired yet. No third key.
     assert kid(issuer.issue("s", kind="user", audience="a").token) in {first, nxt}
     assert len(issuer.jwks()["keys"]) == 2
+
+
+def test_two_processes_with_one_secrets_file_share_each_new_key(tmp_path, clock):
+    env = tmp_path / ".env"
+    env.write_text("")
+    store = IAMStoreMemory()
+
+    def process() -> TokenIssuer:
+        secrets = Secret([DotenvSecretSecondaryAdaptor(str(env))])
+        return TokenIssuer(store, IAMSecretsSecretService(secrets), clock=clock)
+
+    def signs(issuer: TokenIssuer) -> str:
+        return kid(
+            issuer.issue("sa_x", kind="service_account", audience="abi:nats").token
+        )
+
+    first, second = process(), process()
+    assert signs(first) == signs(second)
+
+    for _ in range(2):
+        old = signs(first)
+        clock.now += timedelta(days=30) - PUBLISH_AHEAD
+        assert signs(first) == signs(second) == old
+        clock.now += PUBLISH_AHEAD
+        assert signs(second) == signs(first) != old
+        clock.now += RETIRE_AFTER
+        assert signs(first) == signs(second) != old
+    assert len(store.list_signing_keys()) == 3

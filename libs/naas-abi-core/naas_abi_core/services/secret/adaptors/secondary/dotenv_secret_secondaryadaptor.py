@@ -12,6 +12,11 @@ from dotenv.parser import parse_stream
 from naas_abi_core.services.secret.SecretPorts import ISecretAdapter, checked_key
 from naas_abi_core.utils.Logger import logger
 
+try:
+    import fcntl
+except ImportError:  # Windows has no flock: writes there are locked per process
+    fcntl = None  # type: ignore[assignment]
+
 # The names docker compose reads from a dotenv file, for interpolation and
 # env_file alike (checked against compose v5.6, any character first). Any other
 # name, such as ``iam/signing-keys/<id>``, makes compose refuse the whole file
@@ -30,6 +35,23 @@ def sidecar_path_of(path: str) -> str:
     return f"{path}{SIDECAR_SUFFIX}"
 
 
+@contextmanager
+def _write_lock(path: str) -> Iterator[None]:
+    """One writer at a time, across processes, for the dotenv file ``path`` and
+    its sidecar: a write reads the file, changes it and replaces it, so two at
+    once would lose one. The lock is on their directory, because the files
+    themselves are replaced, and it leaves no lock file behind."""
+    if fcntl is None:
+        yield
+        return
+    descriptor = os.open(os.path.dirname(os.path.abspath(path)), os.O_RDONLY)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(descriptor)  # releases the lock
+
+
 def move_keys_to_sidecar(path: str) -> list[str]:
     """Move the keys of the dotenv file ``path`` that compose cannot read to
     its sidecar, and return their names.
@@ -38,9 +60,14 @@ def move_keys_to_sidecar(path: str) -> list[str]:
     compose then refused. Each file is rewritten once, the sidecar first, and
     the lines move as they are. Values are never logged.
     """
-    sidecar = sidecar_path_of(path)
     if not os.path.exists(path):
         return []
+    with _write_lock(path):
+        return _move_keys_to_sidecar(path)
+
+
+def _move_keys_to_sidecar(path: str) -> list[str]:
+    sidecar = sidecar_path_of(path)
     with open(path, encoding="utf-8") as source:
         bindings = list(parse_stream(source))
     moved = [
@@ -167,6 +194,10 @@ class DotenvSecretSecondaryAdaptor(ISecretAdapter):
     (``iam/signing-keys/<id>``, ``idp/code-key``), go to the sidecar
     ``<path>.sidecar``, readable by its owner only. Reads cover both files.
 
+    Processes that share the file share the sidecar's keys: each one reads the
+    sidecar again when it changed, and writes take a lock across processes.
+    ``path`` itself is read once, when the adapter opens.
+
     Opening the adapter never writes. ``move_keys_to_sidecar`` repairs a file
     an earlier version wrote such keys into; the secret service's
     configuration runs it before opening a writable adapter.
@@ -203,12 +234,36 @@ class DotenvSecretSecondaryAdaptor(ISecretAdapter):
         logger.debug(f"dotenv is using the file: {self.path}")
         logger.debug(f"dotenv discoverable file is: {find_dotenv()}")
 
-        self.secrets = dotenv_values(self.path)
-        if os.path.exists(self.sidecar_path):
-            self.secrets.update(dotenv_values(self.sidecar_path, interpolate=False))
+        self._file_secrets = dotenv_values(self.path)
+        self.secrets = dict(self._file_secrets)
+        self._sidecar_keys: set[str] = set()
+        self._sidecar_version: tuple[int, int, int] | None = None
+        self._read_sidecar()
+
+    def _read_sidecar(self) -> None:
+        """Take the sidecar's keys as they are now, if it changed since the
+        last read: another process may have written or removed one."""
+        version: tuple[int, int, int] | None
+        try:
+            found = os.stat(self.sidecar_path)
+            version = (found.st_ino, found.st_mtime_ns, found.st_size)
+        except FileNotFoundError:
+            version = None
+        if version == self._sidecar_version:
+            return
+        values = dotenv_values(self.sidecar_path, interpolate=False) if version else {}
+        for key in self._sidecar_keys - values.keys():
+            if key in self._file_secrets:
+                self.secrets[key] = self._file_secrets[key]
+            else:
+                self.secrets.pop(key, None)
+        self.secrets.update(values)
+        self._sidecar_keys = set(values)
+        self._sidecar_version = version
 
     def get(self, key: str, default: Any = None) -> str | Any | None:
         with self._lock:
+            self._read_sidecar()
             env_value = os.environ.get(key)
             if self.environment_first and env_value is not None:
                 return env_value
@@ -227,7 +282,7 @@ class DotenvSecretSecondaryAdaptor(ISecretAdapter):
         if self.read_only:
             self._skip_write("set", key)
             return
-        with self._lock:
+        with self._lock, _write_lock(self.path):
             if is_compose_name(key):
                 os.environ[key] = value
                 with _keep_owner(self.path):
@@ -237,6 +292,7 @@ class DotenvSecretSecondaryAdaptor(ISecretAdapter):
                 # set_key creates a missing sidecar in one rename, mode 0600.
                 with _keep_owner(self.sidecar_path, owner_of=self.path):
                     set_key(self.sidecar_path, key, value)
+                self._read_sidecar()
             self.secrets[key] = value
 
     def remove(self, key: str):
@@ -244,13 +300,14 @@ class DotenvSecretSecondaryAdaptor(ISecretAdapter):
         if self.read_only:
             self._skip_write("remove", key)
             return
-        with self._lock:
+        with self._lock, _write_lock(self.path):
             if is_compose_name(key):
                 with _keep_owner(self.path):
                     unset_key(self.path, key)
             elif os.path.exists(self.sidecar_path):
                 with _keep_owner(self.sidecar_path):
                     unset_key(self.sidecar_path, key)
+                self._read_sidecar()
             self.secrets.pop(key, None)
             os.environ.pop(key, None)
 
@@ -265,6 +322,7 @@ class DotenvSecretSecondaryAdaptor(ISecretAdapter):
 
     def list(self) -> dict[str, str | None]:
         with self._lock:
+            self._read_sidecar()
             secrets: dict[str, str | None] = {}
             for key in self.secrets:
                 value = self.secrets.get(key)
