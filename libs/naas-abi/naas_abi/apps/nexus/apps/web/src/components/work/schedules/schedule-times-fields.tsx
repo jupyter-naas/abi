@@ -258,7 +258,12 @@ export function TimesFields({
             </Field>
           </>
         )}
-        <Field label={t('timezone')} htmlFor={ids.timezone} error={errorOf('timezone')}>
+        <Field
+          label={t('timezone')}
+          htmlFor={ids.timezone}
+          error={errorOf('timezone')}
+          className={form.choice === 'cron' ? 'work-schedule-whole' : undefined}
+        >
           <Input
             id={ids.timezone}
             dir="ltr"
