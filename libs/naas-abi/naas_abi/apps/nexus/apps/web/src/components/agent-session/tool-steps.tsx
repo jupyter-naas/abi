@@ -12,7 +12,7 @@ import type { PlanEntry, SessionView, TimelineItem, ToolStep } from '@/lib/agent
 import { changeCount, failsUnsaid, summaryOf, testCount, type TestCount } from '@/lib/agent-sessions/steps';
 import { CutNote } from './cut-note';
 import { DiffView } from './diff-view';
-import { Fold } from './fold';
+import { Fold } from '@/components/ui/fold';
 import { FromTerminal } from './from-terminal';
 import { answeredBy, permissionAnswer } from './request-cards';
 import { json, StepInput } from './step-details';

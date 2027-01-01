@@ -9,9 +9,6 @@
  * one turn.
  */
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import ReactMarkdown, { type Components } from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import { linkedImages, MarkdownImage } from '@/components/markdown/markdown-image';
 import Link from 'next/link';
 import { SquareTerminal } from 'lucide-react';
 import { useTranslations } from 'next-intl';
@@ -27,29 +24,11 @@ import { askingSteps, blocksOf } from '@/lib/agent-sessions/steps';
 import type { ContentBlock } from '@/lib/agent-sessions/types';
 import { CutNote } from './cut-note';
 import { FileChip } from './file-chip';
-import { Fold } from './fold';
+import { Fold } from '@/components/ui/fold';
 import { FromTerminal } from './from-terminal';
+import { Markdown } from './markdown';
 import { AgentRequestCard, AnsweredRequest, useRequestWords, type SendAccessAnswer, type SendAnswer } from './request-cards';
 import { PlanFold, StepsFold, ThoughtFold } from './tool-steps';
-
-const markdownComponents: Components = {
-  a: ({ href, children }) => (
-    <a href={href} target="_blank" rel="noopener noreferrer">
-      {children}
-    </a>
-  ),
-  img: MarkdownImage,
-};
-
-const Markdown = memo(function Markdown({ text }: { text: string }) {
-  return (
-    <div className="agent-session-markdown">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[linkedImages]} components={markdownComponents}>
-        {text}
-      </ReactMarkdown>
-    </div>
-  );
-});
 
 function giveBackLine(item: Extract<TimelineItem, { type: 'give_back' }>): string {
   const why = translate(

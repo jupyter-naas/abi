@@ -130,6 +130,34 @@ class CoordinatorRequestsContract:
         assert await store.open() == [kept]
         assert await store.open_counts([API]) == {API: 1}
 
+    async def test_the_settled_ones_come_last_settled_first_of_those_coordinators(
+        self, store
+    ):
+        first = await store.add(draft(1), T0)
+        second = await store.add(draft(2), T0)
+        other = await store.add(draft(3, key=GLOBEX), T0)
+        await store.add(draft(4), T0)  # open: never one of them
+        # Asked first, settled last.
+        for minutes, request, state in (
+            (1, second, RequestState.STALE),
+            (2, other, RequestState.APPROVED),
+            (3, first, RequestState.DECLINED),
+        ):
+            await store.settle(
+                request.id, state, T0 + timedelta(minutes=minutes), "So.", 0
+            )
+
+        async def ids(keys, limit) -> list[int]:
+            return [r.id for r in await store.settled(keys, limit)]
+
+        assert await ids([API], 10) == [first.id, second.id]
+        assert await ids([API, GLOBEX], 10) == [first.id, other.id, second.id]
+        assert await ids([API, GLOBEX], 2) == [first.id, other.id]
+        assert await ids([GLOBEX, GLOBEX], 10) == [other.id]
+        assert await ids([API], 0) == await ids([], 10) == []
+        assert await ids([project_key(9, "ann")], 10) == []
+        assert (await store.settled([API], 1))[0] == await store.get(first.id)
+
     async def test_a_request_is_settled_once(self, store):
         kept = await store.add(draft(), T0)
         first = await store.settle(kept.id, RequestState.DECLINED, T0, "Not now.", 0)

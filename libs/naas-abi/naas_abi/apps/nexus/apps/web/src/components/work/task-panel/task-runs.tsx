@@ -113,7 +113,7 @@ export function TaskRuns({
                       </span>
                     </span>
                     <Since at={run.started_at} className="work-panel-row-meta" />
-                    {run.session_id !== null && <ChevronRight size={14} aria-hidden="true" className="work-panel-row-go rtl:-scale-x-100" />}
+                    {run.session_id !== null && <ChevronRight size={14} aria-hidden="true" className="work-panel-row-go" />}
                   </button>
                   <StopRun panel={panel} run={run} />
                 </div>
@@ -227,7 +227,7 @@ export function RunSession({
     <div className="work-panel-session" data-testid="work-run-session">
       <div className="work-panel-session-bar">
         <Button ref={back} size="sm" variant="ghost" onClick={onBack} data-testid="work-run-back">
-          <ArrowLeft size={14} aria-hidden="true" className="rtl:-scale-x-100" />
+          <ArrowLeft size={14} aria-hidden="true" />
           {t('backToTask')}
         </Button>
         <span className="work-panel-spacer" />

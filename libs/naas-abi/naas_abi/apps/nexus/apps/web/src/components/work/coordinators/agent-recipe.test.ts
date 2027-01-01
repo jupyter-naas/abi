@@ -3,15 +3,16 @@ import { createElement, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, type Mounted } from '@/lib/testing/mount';
 import type { AgentSessionsApi } from '@/lib/agent-sessions/api';
-import type { AgentSettings } from '@/lib/agent-sessions/types';
+import type { AgentSession, AgentSettings } from '@/lib/agent-sessions/types';
 import type { Coordinator, CoordinatorsApi, MasterState } from '@/lib/work/coordinators';
 
 vi.mock('@/lib/config', () => ({ getApiUrl: () => 'https://api.example.test' }));
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('next/link', () => ({
   default: ({ children, ...props }: Record<string, unknown> & { children?: ReactNode }) => createElement('a', props, children),
 }));
 
-import { CoordinatorList } from './coordinator-list';
+import { CoordinatorChat } from './coordinator-chat';
 import { MasterPanel } from './master-panel';
 
 let mounted: Mounted | null = null;
@@ -32,7 +33,7 @@ const sessionsApi = () =>
   ({
     get: vi.fn(async (id: string) => {
       if (id !== 'session-mine') throw new Error('not found');
-      return { id, owner: 'me', settings: SETTINGS };
+      return { id, owner: 'me', state: 'idle', open_requests: [], settings: SETTINGS };
     }),
   }) as unknown as AgentSessionsApi;
 
@@ -61,29 +62,35 @@ const coordinator = (key: string, more: Partial<Coordinator>): Coordinator => ({
 
 describe('what a coordinator and a Master work with', () => {
   it("shows a coordinator's session's values, else what its recipe asks for", async () => {
-    mounted = await mount(CoordinatorList, {
-      workspaceId: 'ws',
-      api: {} as CoordinatorsApi,
-      sessionsApi: sessionsApi(),
-      coordinators: [
-        coordinator('project:1', { session_id: 'session-mine', live: true, inherits: true }),
-        coordinator('project:2', { session_id: 'session-other' }),
-        coordinator('project:3', {}),
-      ],
-      profiles,
-      providers: { claude: 'coordinator' },
-      projectNames: new Map<number, string>(),
-      openKey: null,
-      onOpen: vi.fn(),
-      onChanged: vi.fn(),
-    });
-    await mounted.flush();
-    const meta = (key: string) =>
-      mounted!.host.querySelector(`[data-testid="coordinator-${key}"] .work-coordinators-meta`)?.textContent;
-    expect(meta('project:1')).toBe(`Project · ${REAL}`);
-    expect(meta('project:2')).toBe('Project · Coordinator · asked for Sonnet 5 · asked for Max');
+    const mine = { id: 'session-mine', state: 'idle', open_requests: [], settings: SETTINGS } as unknown as AgentSession;
+    const line = async (one: Coordinator) => {
+      await mounted?.unmount();
+      mounted = await mount(CoordinatorChat, {
+        workspaceId: 'ws',
+        api: { threads: async () => ({ items: [] }), log: async () => ({ entries: [], more: false, read_up_to: 0, unread: 0 }) } as unknown as CoordinatorsApi,
+        sessionsApi: sessionsApi(),
+        coordinator: one,
+        requests: [],
+        sessions: new Map([['session-mine', mine], ['session-other', null]]),
+        profiles,
+        providers: { claude: 'coordinator' },
+        projectNames: new Map<number, string>(),
+        threadId: null,
+        turn: 0,
+        requestsHref: '',
+        power: { busy: null, turn: vi.fn(), dialog: null },
+        onBack: vi.fn(),
+        onThread: vi.fn(),
+        onChanged: vi.fn(),
+        onSettled: vi.fn(),
+      });
+      await mounted.flush();
+      return mounted.host.querySelector('.work-coordinators-agent')?.textContent;
+    };
+    expect(await line(coordinator('project:1', { session_id: 'session-mine', live: true, inherits: true }))).toBe(REAL);
+    expect(await line(coordinator('project:2', { session_id: 'session-other' }))).toBe('Coordinator · asked for Sonnet 5 · asked for Max');
     // No session yet: the recipe that its first start uses.
-    expect(meta('project:3')).toBe('Project · Coordinator · anthropic/claude-sonnet-5 · max');
+    expect(await line(coordinator('project:3', {}))).toBe('Coordinator · anthropic/claude-sonnet-5 · max');
   });
 
   it("shows the Master's session's values", async () => {
@@ -112,6 +119,7 @@ describe('what a coordinator and a Master work with', () => {
       onAnswered: vi.fn(),
     });
     await mounted.flush();
-    expect(mounted.host.querySelector('[data-testid="agent-settings-line"]')?.textContent).toBe(REAL);
+    const facts = [...mounted.host.querySelectorAll('[data-testid="master-facts"] dd')].map((each) => each.textContent);
+    expect(facts).toEqual(['Claude Code', 'Sonnet 5.5 (asked for Sonnet 5)', 'High (Max was refused)']);
   });
 });

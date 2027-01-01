@@ -1,26 +1,51 @@
 'use client';
 
 /**
- * The open requests of coordinators: each says what it asks (its steps in words, or a Master
- * of its own), why (its coordinator's reason), on which task, from which coordinator and
- * Business workspace, and which steps need an approver. Approve runs each step as the one
- * who approves it; Decline takes a reason.
+ * Requests of coordinators, one under the other: what it asks (in the platform's words), who asks, on
+ * which task, when, why (its coordinator's words, in quotes) and each step when there are more. An open
+ * one has Approve, which runs each step as the one who approves it, and Decline, with a reason. An
+ * answered one says how it ended. Amber is only for what this person may answer.
  *
- * "My coordinators' requests" are the person's own; "Approvals for me" are the requests of
- * other people that name the person as an approver (a step their person may not do). A
- * "Needs you" item links here with `?request=<id>`: that request is shown first, marked.
+ * A "Needs you" item links here with `?request=<id>`: that request is shown first, marked.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import Link from 'next/link';
-import { Check, X } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { toast } from '@/components/ui/toast';
-import { errorMessage } from '@/lib/work/api';
-import { requestPlace, type CoordinatorRequest, type CoordinatorsApi } from '@/lib/work/coordinators';
+import { StateSign, STATE_TEXT } from '@/components/ui/state-sign';
+import { Since } from '@/components/work/since';
+import { requestOpen, requestPlace, type CoordinatorRequest, type CoordinatorsApi } from '@/lib/work/coordinators';
+import { requestEnd, requestTitle } from '@/lib/work/coordinator-words';
 import { workTaskPath } from '@/app/workspace/[workspaceId]/work/lib/work-route';
-import { ReasonDialog } from './reason-dialog';
+import { RequestDetail, useRequestAnswers } from './request-actions';
+
+/** Who asks, and the task it is about. */
+export function RequestFrom({
+  request,
+  workspaceId,
+  projectNames,
+}: {
+  request: CoordinatorRequest;
+  workspaceId: string;
+  projectNames: ReadonlyMap<number, string>;
+}) {
+  const t = useTranslations('work.coordinators.requests');
+  const parts: ReactNode[] = [t('coordinatorOf', { place: requestPlace(request, workspaceId, projectNames) })];
+  if (request.workspace_id && request.workspace_id !== workspaceId) parts.push(t('otherWorkspace'));
+  if (request.task_id !== null) {
+    const task = t('task', { id: request.task_id });
+    parts.push(request.workspace_id ? <Link href={workTaskPath(request.workspace_id, request.task_id)}>{task}</Link> : task);
+  }
+  return (
+    <span className="work-coordinators-from">
+      {parts.map((part, index) => (
+        <span key={index}>
+          {index > 0 && ' · '}
+          {part}
+        </span>
+      ))}
+    </span>
+  );
+}
 
 export function RequestList({
   workspaceId,
@@ -34,6 +59,7 @@ export function RequestList({
 }: {
   workspaceId: string;
   api: CoordinatorsApi;
+  /** In the order to show them. */
   requests: readonly CoordinatorRequest[];
   label: string;
   empty: string;
@@ -42,130 +68,52 @@ export function RequestList({
   projectNames: ReadonlyMap<number, string>;
   onSettled: () => void;
 }) {
-  const t = useTranslations('work.coordinators.requests');
-  const [busy, setBusy] = useState<number | null>(null);
-  const [declining, setDeclining] = useState<CoordinatorRequest | null>(null);
+  const answers = useRequestAnswers(api, workspaceId, onSettled);
   const focused = useRef<HTMLLIElement>(null);
-  const shown = [...requests].sort((a, b) => Number(b.id === focus) - Number(a.id === focus) || b.id - a.id);
+  const shown = [...requests].sort((a, b) => Number(b.id === focus) - Number(a.id === focus));
+  const named = shown[0]?.id === focus;
   useEffect(() => {
-    focused.current?.scrollIntoView?.({ block: 'nearest' });
-  }, [focus, requests.length]);
-
-  const approve = async (request: CoordinatorRequest) => {
-    setBusy(request.id);
-    try {
-      await api.approve(workspaceId, request.id);
-      toast.success(t('approved', { id: request.id }), request.says);
-      onSettled();
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setBusy(null);
-    }
-  };
-  const decline = async (request: CoordinatorRequest, reason: string) => {
-    setBusy(request.id);
-    try {
-      await api.decline(workspaceId, request.id, reason.trim() || undefined);
-      toast.success(t('declined', { id: request.id }), request.says);
-      onSettled();
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setBusy(null);
-      setDeclining(null);
-    }
-  };
+    if (named) focused.current?.scrollIntoView?.({ block: 'center' });
+  }, [focus, named]);
 
   return (
     <section aria-label={label} className="work-coordinators-section">
-      <h3 className="work-coordinators-section-title">{label}</h3>
-      {shown.length === 0 && <p className="work-coordinators-meta">{empty}</p>}
-      <ul className="work-coordinators-list">
-        {shown.map((request) => (
-          <li
-            key={request.id}
-            ref={request.id === focus ? focused : undefined}
-            className="work-coordinators-row"
-            data-open={request.id === focus || undefined}
-            data-testid={`request-${request.id}`}
-          >
-            <div className="work-coordinators-row-main">
-              <div className="min-w-0 flex-1">
-                <span className="work-coordinators-title">
-                  {t('request', { id: request.id, what: request.kind === 'master' ? t('ownMaster') : request.says })}
-                </span>
-                <span className="work-coordinators-meta">
-                  {t('coordinatorOf', { place: requestPlace(request, workspaceId, projectNames) })}
-                  {request.workspace_id && request.workspace_id !== workspaceId ? ` · ${t('otherWorkspace', { id: request.workspace_id })}` : ''}
-                  {request.task_id !== null && request.workspace_id ? (
-                    <>
-                      {' · '}
-                      <Link href={workTaskPath(request.workspace_id, request.task_id)}>{t('task', { id: request.task_id })}</Link>
-                    </>
-                  ) : request.task_id !== null ? (
-                    ` · ${t('task', { id: request.task_id })}`
-                  ) : null}
-                </span>
-                {request.steps.length > 0 && (
-                  <ol className="work-coordinators-steps" aria-label={t('steps')}>
-                    {request.steps.map((step, index) => (
-                      <li key={`${index}-${step}`}>
-                        {step}
-                        {request.needs.includes(step) && (
-                          <Badge variant="warning" className="ms-2">
-                            {t('needsApprover')}
-                          </Badge>
-                        )}
-                      </li>
-                    ))}
-                  </ol>
+      <h3>{label}</h3>
+      {shown.length === 0 && <p className="work-coordinators-note">{empty}</p>}
+      <ul>
+        {shown.map((request) => {
+          const open = requestOpen(request);
+          const end = requestEnd(request.state);
+          const buttons = open ? answers.buttons(request) : null;
+          const marked = request.id === focus;
+          return (
+            <li key={request.id} ref={marked ? focused : undefined} className="work-coordinators-request" data-marked={marked || undefined} data-testid={`request-${request.id}`}>
+              <StateSign state={open ? (request.may_approve ? 'need' : 'wait') : end.sign} label={open ? undefined : end.words} className="mt-[3px]" />
+              <div className="work-coordinators-request-text">
+                <div className="work-coordinators-request-head">
+                  <b>{requestTitle(request)}</b>
+                  {!open && <span className={end.sign === 'fail' ? STATE_TEXT.fail : undefined}>{end.words}</span>}
+                  <Since at={open ? request.at : request.settled_at} />
+                </div>
+                <RequestFrom request={request} workspaceId={workspaceId} projectNames={projectNames} />
+                {request.reason && (
+                  <p className="work-coordinators-why own-direction" dir="auto">
+                    “{request.reason}”
+                  </p>
                 )}
-                {request.reason && <p className="work-coordinators-reason-text">“{request.reason}”</p>}
+                <RequestDetail request={request} />
+                {!open && request.outcome && (
+                  <p className="work-coordinators-why own-direction" dir="auto">
+                    {request.outcome}
+                  </p>
+                )}
+                {buttons && <div className="work-coordinators-answers">{buttons}</div>}
               </div>
-              {!request.yours && <Badge variant="info">{t('forYou')}</Badge>}
-            </div>
-            <div className="work-coordinators-row-actions">
-              {request.may_approve && (
-                <Button
-                  size="sm"
-                  onClick={() => void approve(request)}
-                  disabled={busy === request.id}
-                  data-testid="request-approve"
-                >
-                  <Check size={14} aria-hidden="true" />
-                  {t('approve')}
-                </Button>
-              )}
-              {request.may_decline && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => setDeclining(request)}
-                  disabled={busy === request.id}
-                  data-testid="request-decline"
-                >
-                  <X size={14} aria-hidden="true" />
-                  {t('decline')}
-                </Button>
-              )}
-              {!request.may_approve && request.yours && request.needs.length > 0 && (
-                <span className="work-coordinators-meta">{t('approverSettles')}</span>
-              )}
-            </div>
-          </li>
-        ))}
+            </li>
+          );
+        })}
       </ul>
-      {declining && (
-        <ReasonDialog
-          title={t('declineTitle', { id: declining.id })}
-          label={t('why')}
-          confirmLabel={t('decline')}
-          busy={busy === declining.id}
-          onConfirm={(reason) => void decline(declining, reason)}
-          onCancel={() => setDeclining(null)}
-        />
-      )}
+      {answers.dialog}
     </section>
   );
 }

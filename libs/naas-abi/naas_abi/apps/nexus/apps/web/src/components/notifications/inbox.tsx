@@ -29,6 +29,7 @@ import {
   type InboxState,
 } from '@/lib/notifications/inbox-model';
 import { cn } from '@/lib/utils';
+import { mayLeave } from '@/lib/leave-guard';
 import { useNotificationsStore } from '@/stores/notifications';
 
 const CATEGORY_ICONS: Record<NotificationCategory, LucideIcon> = {
@@ -111,6 +112,13 @@ export function Inbox({ onOpen, className }: { onOpen?: () => void; className?: 
     }
   };
 
+  /** To another page, and the panel closes; a page with changes that are not saved asks first. */
+  const leaveTo = (path: string) =>
+    mayLeave(() => {
+      router.push(path);
+      onOpen?.();
+    });
+
   const open = async (item: NotificationItem) => {
     if (item.unread) {
       setInbox((state) => applyRead(state, { ids: [item.id] }));
@@ -123,8 +131,7 @@ export function Inbox({ onOpen, className }: { onOpen?: () => void; className?: 
     }
     const path = itemPath(item.link);
     if (!path) return;
-    router.push(path);
-    onOpen?.();
+    leaveTo(path);
   };
 
   const close = async (item: NotificationItem) => {
@@ -171,10 +178,7 @@ export function Inbox({ onOpen, className }: { onOpen?: () => void; className?: 
         <Button
           size="sm"
           variant="ghost"
-          onClick={() => {
-            router.push('/account/notifications');
-            onOpen?.();
-          }}
+          onClick={() => leaveTo('/account/notifications')}
         >
           <Settings size={14} />
           {tCommon('settings')}

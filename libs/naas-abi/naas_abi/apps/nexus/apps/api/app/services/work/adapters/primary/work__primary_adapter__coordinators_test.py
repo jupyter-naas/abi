@@ -355,6 +355,25 @@ def test_an_approver_who_is_not_the_person_settles_only_a_request_that_names_the
                 f"/coordinators/requests/{moving}/decline", params=params, json={"reason": "No."}
             )
             assert declined.json()["state"] == "declined"
+
+            # The answered ones: only when asked for, and to their person alone.
+            def read(name: str, **more) -> list[tuple[int, str]]:
+                answer = as_(name).get("/coordinators/requests", params={**params, **more})
+                assert answer.status_code == 200, answer.text
+                return [(r["id"], r["state"]) for r in answer.json()["items"]]
+
+            assert read("mia") == read("mia", answered=0) == []
+            assert read("mia", answered=20) == [
+                (moving, "declined"),
+                (landing, settled.json()["state"]),
+            ]
+            assert read("mia", answered=1) == [(moving, "declined")]
+            assert read("ada", answered=20) == read("max", answered=20) == []
+            for wrong in (-1, 51, "x"):
+                refused = as_("mia").get(
+                    "/coordinators/requests", params={**params, "answered": wrong}
+                )
+                assert refused.status_code == 422, refused.text
             # Both changes are on Mia's coordinator, whoever settled the request: hers to read.
             changed = (WS, "updated", WORK_COORDINATOR, f"{mia_id}/{key}")
             assert [c[:4] for c in calls] == [changed, changed]

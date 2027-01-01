@@ -324,7 +324,7 @@ function ProjectSettings({
             <Link href={workProjectsPath(shared.workspaceId)} className="work-project-crumb">
               {t('title')}
             </Link>
-            <ChevronRight size={16} aria-hidden="true" className="work-project-crumb-sign rtl:-scale-x-100" />
+            <ChevronRight size={16} aria-hidden="true" className="work-project-crumb-sign" />
             <bdi>{project.name}</bdi>
           </>
         }

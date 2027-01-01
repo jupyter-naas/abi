@@ -356,6 +356,12 @@
     },
     "stageProgress": {
       "passed": "Passée"
+    },
+    "leaveGuard": {
+      "title": "Quitter sans enregistrer ?",
+      "detail": "Vos modifications ne sont pas enregistrées. Si vous quittez, elles sont perdues.",
+      "leave": "Quitter",
+      "stay": "Rester"
     }
   },
   "shell": {
@@ -10696,6 +10702,10 @@
             "label": "Case à cocher",
             "use": "Un choix oui/non dans un formulaire ou une ligne de tableau ; indéterminée dans un en-tête « tout sélectionner »."
           },
+          "switch": {
+            "label": "Interrupteur",
+            "use": "Activé ou désactivé, aussitôt, sans Enregistrer. Son nom dit ce qu’il active. Indisponible, il reste dans l’ordre du clavier et dit pourquoi."
+          },
           "field": {
             "label": "Champ",
             "use": "Libellé, contrôle, aide ou erreur. Remplace SettingsField, .org-settings-field, .account-profile-field."
@@ -10799,6 +10809,10 @@
           "side-sheet": {
             "label": "Volet latéral",
             "use": "Un détail à côté de la page : il prend sa propre largeur et ne couvre rien ; sur un téléphone, il prend l’écran. Ce n’est pas une fenêtre modale : la page reste utilisable."
+          },
+          "fold": {
+            "label": "Ligne dépliable",
+            "use": "Une ligne qui s’ouvre : ce qui s’est passé, ou ce qui est réglé, en une phrase ; le reste au clic. Fermée, elle dit encore sa valeur."
           }
         },
         "demo": {
@@ -10958,6 +10972,14 @@
           "sheet": {
             "page": "La page reste utilisable.",
             "title": "Un détail à côté de la page"
+          },
+          "fold": {
+            "summary": "Branche : le travail est intégré à la branche par défaut du projet.",
+            "detail": "Les champs de la branche."
+          },
+          "switch": {
+            "label": "Résumé hebdomadaire",
+            "reason": "Seul un administrateur le modifie."
           }
         }
       },
@@ -13576,7 +13598,7 @@
       "duplicate": "Dupliquer",
       "makeDefault": "Définir par défaut",
       "isDefault": "{name} est le workflow par défaut",
-      "description": "Un workflow, ce sont les colonnes qu’une tâche traverse, les agents de chacune, et qui la fait avancer.",
+      "description": "Un workflow, ce sont les étapes d’une tâche, les agents de chaque étape, et qui fait avancer la tâche.",
       "loading": "Chargement des workflows…",
       "none": "Aucun workflow pour l’instant",
       "default": "Par défaut",
@@ -13585,39 +13607,45 @@
       "deleteUnnamed": "Supprimer le workflow ?",
       "deleteDetail": "Le workflow est supprimé pour tout l’espace de travail. Un workflow utilisé par des projets, d’autres workflows ou des tâches ne peut pas être supprimé.",
       "unused": "Aucun projet ne l’utilise",
-      "usedByMore": "Utilisé par {names} et {more, plural, one {# autre} other {# autres}}",
-      "usedBy": "Utilisé par {names}"
+      "usedByMore": "{names} et {more, plural, one {# autre} other {# autres}}",
+      "new": "Nouveau workflow",
+      "startFrom": "Partir de",
+      "name": "Workflow",
+      "stages": "Étapes",
+      "uses": "Utilisé par",
+      "subtasksOf": "Sous-tâches de {names}",
+      "anotherDefault": "Définissez un autre workflow par défaut.",
+      "saveFirst": "Enregistrez ou abandonnez d’abord vos modifications."
     },
     "workflow": {
-      "all": "Tous les workflows",
       "workflow": "Workflow",
       "notHere": "Ce workflow n’est pas ici",
       "notHereDetail": "Il a été supprimé, ou vous ne pouvez pas le voir.",
       "default": "Par défaut",
       "readOnly": "Vous pouvez lire ce workflow. Seuls les administrateurs de l’espace de travail le modifient.",
-      "phone": "Sur un téléphone, l’éditeur est en lecture seule : ouvrez ce workflow sur un écran plus grand pour le modifier.",
       "optionsFailed": "Les options de l’éditeur ne peuvent pas être lues pour l’instant, il est donc en lecture seule : {error}",
       "loading": "Chargement du workflow…"
     },
     "coordinators": {
       "page": {
         "tabs": {
-          "mine": "Mes coordinateurs",
-          "requests": "Demandes",
-          "master": "Master"
+          "mine": "Les miens",
+          "requests": "Demandes"
         },
         "title": "Coordinateurs",
-        "description": "Vos coordinateurs suivent vos propres tâches dans cet espace de travail Business et agissent pour vous, chacun avec son propre compte. Vous seul les voyez.",
+        "description": "Ils suivent vos propres tâches et agissent pour vous, chacun avec son propre compte. Vous seul les voyez.",
         "loading": "Chargement de vos coordinateurs…",
         "empty": "Aucun coordinateur ici",
         "emptyHint": "Un coordinateur accompagne chaque projet de cet espace de travail Business.",
         "loadingRequests": "Chargement des demandes…",
-        "myRequests": "Demandes de mes coordinateurs",
+        "myRequests": "Vos coordinateurs demandent",
         "noRequest": "Vos coordinateurs ne vous demandent rien pour l’instant.",
-        "approvals": "Mes approbations",
+        "approvals": "D’autres personnes ont besoin de votre approbation",
         "noApproval": "Aucune demande n’attend votre approbation.",
-        "requestSettled": "La demande {request} est réglée, ou ce n’est pas à vous d’y répondre.",
-        "masterSettled": "La demande Master {request} a reçu une réponse, ou ce n’est pas à vous d’y répondre."
+        "requestSettled": "La demande {request} n’est pas dans cette liste, ou ce n’est pas à vous d’y répondre.",
+        "answered": "Traitées",
+        "noAnswered": "Aucune demande traitée.",
+        "profilesFailed": "Les profils d’agents ne peuvent pas être lus : {error}"
       },
       "place": {
         "workspace": "Cet espace de travail Business",
@@ -13633,9 +13661,12 @@
       "state": {
         "live": "Actif",
         "starting": "Démarrage",
-        "refused": "Refusé",
+        "refused": "N’a pas démarré",
         "asleep": "En sommeil",
-        "stopped": "Arrêté"
+        "stopped": "Arrêté",
+        "asks": "Vous demande",
+        "works": "Travaille",
+        "ready": "Prêt"
       },
       "author": {
         "coordinator": "Coordinateur",
@@ -13645,27 +13676,26 @@
         "wholeNumber": "Un nombre entier de {min} à {max}",
         "chooseProject": "Choisissez un projet",
         "recipes": {
-          "project": "Coordinateurs de projet",
-          "workspace": "Coordinateurs d’espace de travail Business",
-          "organisation": "Coordinateurs d’organisation",
-          "master": "Masters"
+          "project": "Projet",
+          "workspace": "Espace de travail Business",
+          "organisation": "Organisation"
         },
         "numbers": {
           "wait": {
-            "label": "Délai d’attente (minutes)",
-            "hint": "Une attente qu’un coordinateur garde aussi longtemps est transmise à sa personne."
+            "label": "Attente d’une réponse, minutes",
+            "hint": "Ensuite, la question va à la personne."
           },
           "idle": {
-            "label": "Arrêt par inactivité (minutes)",
-            "hint": "Un coordinateur qui n’a rien à faire s’arrête après ce délai."
+            "label": "Arrêt si inactif, minutes",
+            "hint": "Un coordinateur qui n’a rien à faire s’arrête."
           },
           "quiet": {
-            "label": "Temps calme (minutes)",
-            "hint": "Un projet sans agent au travail pendant ce temps réveille son coordinateur. 0 : jamais."
+            "label": "Projet calme, minutes",
+            "hint": "Ensuite, le coordinateur se réveille. 0 : jamais."
           },
           "threads": {
             "label": "Fils ouverts",
-            "hint": "Le nombre maximal de fils ouverts d’un coordinateur."
+            "hint": "Pour chaque coordinateur, au plus."
           }
         },
         "loading": "Chargement des paramètres…",
@@ -13674,45 +13704,55 @@
         "description": "Ces paramètres valent pour toute l’organisation. Chaque personne active ses propres coordinateurs et choisit leur profil.",
         "stale": "Quelqu’un a enregistré ces paramètres depuis que vous les avez lus.",
         "readAgain": "Les relire",
-        "defaultProfiles": "Profils par défaut",
+        "defaultProfiles": "Agent de chaque type",
         "limits": "Limites",
         "homeProject": "Projet d’accueil",
-        "homeProjectHint": "Où s’exécutent les coordinateurs de l’organisation et les Masters.",
         "project": "Projet {id}",
-        "model": "Modèle",
         "agentDefault": "Le choix par défaut de l’agent",
-        "effort": "Effort"
+        "defaultDetail": "Une personne peut choisir un autre agent pour ses propres coordinateurs.",
+        "agentOf": "Agent : {kind}",
+        "modelOf": "Modèle : {kind}",
+        "effortOf": "Effort : {kind}",
+        "discard": "Annuler les modifications"
       },
       "chat": {
         "woken": "Coordinateur réveillé",
         "threadClosed": "Fil fermé",
         "of": "Discussion de {title}",
-        "back": "Retour à sa discussion",
-        "wake": "Réveiller",
-        "closeThread": "Fermer le fil",
+        "back": "Retour à la liste",
+        "wake": "Le réveiller",
+        "closeThread": "Fermer ce fil",
         "threads": "Fils",
         "newThread": "Nouveau fil",
-        "noThread": "Aucun fil pour l’instant.",
-        "ended": "Terminé",
         "closeTitle": "Fermer ce fil ?",
         "closeDetail": "Son agent s’arrête. Le fil reste lisible ; plus personne n’y écrit.",
         "loading": "Chargement de la discussion…",
         "older": "Charger les plus anciens",
         "empty": "Rien pour l’instant.",
-        "task": "Tâche #{id}",
         "threadEnded": "Ce fil est terminé : vous pouvez le lire, pas y écrire.",
         "message": "Message",
         "write": "Écrivez à votre coordinateur…",
-        "switchOnFirst": "Activez-le pour lui écrire",
         "send": "Envoyer",
         "newThreadDetail": "Un fil sur un seul sujet, avec son propre agent. Votre coordinateur garde sa discussion principale.",
         "openThread": "Ouvrir le fil",
         "subject": "Sujet",
         "firstMessage": "Premier message",
-        "threadOf": "Fil de {title}",
         "wrappedUp": "Conclu",
         "closed": "Fermé",
-        "oldSession": "Ouvrir l’ancienne session"
+        "oldSession": "Ouvrir l’ancienne session",
+        "main": "Discussion principale",
+        "openSession": "Ouvrir sa session",
+        "actions": "Actions pour ce coordinateur",
+        "endedCount": "Terminés, {count}",
+        "did": "{count, plural, =0 {Il s’est réveillé} one {Il a fait # chose} other {Il a fait # choses}}",
+        "from": "De {name}",
+        "to": "À {name}",
+        "offTitle": "Le coordinateur de {title} est désactivé",
+        "offDetail": "Quand il est activé, il y suit vos tâches. Il vous écrit quand une tâche a besoin de vous, et il demande avant de déplacer une tâche.",
+        "offShort": "Il est désactivé : il ne lit aucun message.",
+        "moreRequests": "{count, plural, one {# autre demande} other {# autres demandes}}",
+        "sendKeys": "Ctrl Entrée pour envoyer",
+        "messages": "Messages"
       },
       "master": {
         "loading": "Chargement de votre Master…",
@@ -13725,8 +13765,6 @@
         "start": "Démarrer",
         "stop": "Arrêter",
         "openSession": "Ouvrir sa session",
-        "itsRequests": "Ses demandes d’écriture",
-        "requests": "Demandes d’écriture",
         "loadingRequests": "Chargement de ses demandes…",
         "noRequest": "Aucune demande d’écriture.",
         "noOutput": "(aucune sortie)",
@@ -13737,15 +13775,37 @@
         "why": "Pourquoi (facultatif) : le Master le lit",
         "requestApproved": "Demande Master {id} approuvée",
         "requestDenied": "Demande Master {id} refusée",
-        "runsIn": "s’exécute dans {project}",
         "projectNumber": "projet {id}",
         "request": "Demande {id}",
         "masterOf": "Master de {person}",
         "anotherPerson": "une autre personne",
-        "needs": "requiert {what}",
-        "answered": "réponse {status}",
-        "requestState": "{state, select, pending {en attente} approved {approuvée} denied {refusée} other {{state}}}",
-        "oldSession": "Ouvrir l’ancienne session"
+        "needs": "Elle requiert : {what}",
+        "answered": "La réponse était {status}",
+        "requestState": "{state, select, pending {en attente} approved {approuvée} running {en cours} denied {refusée} expired {expirée} other {{state}}}",
+        "oldSession": "Ouvrir l’ancienne session",
+        "name": "Master",
+        "kind": "Masters",
+        "home": "Les coordinateurs de l’organisation et les Masters s’y exécutent.",
+        "ofItsOwn": "Démarrer un Master pour ce coordinateur",
+        "settled": "La demande Master {request} n’est pas dans cette liste, ou ce n’est pas à vous d’y répondre.",
+        "actions": "Actions pour votre Master",
+        "newConversation": "Nouvelle conversation",
+        "asks": {
+          "api": "Il demande à appeler l’API",
+          "git": "Il demande à exécuter une commande git",
+          "other": "Il demande à faire une modification"
+        },
+        "open": "Il demande",
+        "answers": "Traitées",
+        "noAnswer": "Aucune demande traitée.",
+        "runsInProject": "S’exécute dans {project}",
+        "runsOnTask": "S’exécute dans {project}, sur la tâche #{id}",
+        "expires": "Elle expire à {time}.",
+        "code": "Elle a fini avec le code {code}",
+        "project": "Projet",
+        "notForYou": "Une autre personne y répond.",
+        "body": "Corps",
+        "showBody": "Afficher tout ce qu’elle a envoyé"
       },
       "list": {
         "consent": "Votre coordinateur agit pour vous, avec son propre compte, uniquement sur vos tâches. Il lit vos tâches et les attentes de vos agents, et il peut répondre à vos propres sessions d’agents, leur écrire, les reprendre et les redémarrer. Il vous demande avant d’en faire plus. Désactivez-le à tout moment : cela retire votre consentement et l’arrête.",
@@ -13754,12 +13814,8 @@
         "switchedOn": "Coordinateur activé",
         "switchedOff": "Coordinateur désactivé",
         "title": "Mes coordinateurs",
-        "unread": "{unread, plural, one {# non lu} other {# non lus}}, {requests, plural, one {# demande} other {# demandes}}",
-        "chat": "Discussion",
-        "openChat": "Ouvrir la discussion de {title}",
         "profileOf": "Profil de {title}",
-        "switchOff": "Désactiver",
-        "switchOn": "Activer",
+        "switchOn": "L’activer",
         "profileSaved": "Profil enregistré",
         "profileDetail": "L’agent qu’il exécute. Le choix par défaut est celui que Paramètres › Coordinateurs donne à son type.",
         "agentProfile": "Profil d’agent",
@@ -13767,7 +13823,11 @@
         "model": "Modèle",
         "agentDefault": "Le choix par défaut de l’agent",
         "effort": "Effort",
-        "switchOnTitle": "Activer le coordinateur de {title} ?"
+        "switchOnTitle": "Activer le coordinateur de {title} ?",
+        "rowSays": "{kind} · {state}",
+        "fresh": "{count, plural, one {# nouveau} other {# nouveaux}}",
+        "switch": "Coordinateur de {title}",
+        "agentTitle": "Agent, modèle et effort"
       },
       "requests": {
         "approved": "Demande {id} approuvée",
@@ -13775,16 +13835,29 @@
         "task": "Tâche #{id}",
         "steps": "Étapes",
         "needsApprover": "Requiert un approbateur",
-        "forYou": "Pour votre approbation",
         "approve": "Approuver",
         "decline": "Refuser",
         "approverSettles": "Un approbateur du projet la règle.",
         "declineTitle": "Refuser la demande {id} ?",
         "why": "Pourquoi (facultatif) : son coordinateur le lit",
-        "request": "Demande {id} : {what}",
-        "ownMaster": "un Master à lui",
         "coordinatorOf": "Coordinateur de {place}",
-        "otherWorkspace": "un autre espace de travail Business ({id})"
+        "otherWorkspace": "un autre espace de travail Business",
+        "does": {
+          "land": "Intégrer #{id}",
+          "liftHold": "Lever le blocage de #{id}",
+          "landingOn": "Laisser #{id} s’intégrer une fois terminée",
+          "landingOff": "Ne pas laisser #{id} s’intégrer une fois terminée",
+          "move": "Déplacer #{id} vers {stage}",
+          "several": "{count, plural, one {# étape} other {# étapes}} sur #{id}"
+        },
+        "ended": {
+          "approved": "approuvée",
+          "declined": "refusée",
+          "failed": "approuvée, mais elle a échoué",
+          "stale": "dépassée",
+          "replaced": "remplacée par une plus récente"
+        },
+        "noAnswer": "Une autre personne l’approuve."
       }
     },
     "schedules": {
@@ -13954,136 +14027,133 @@
       "mayNot": "{title} : vous n’en avez pas le droit. {detail}"
     },
     "panel": {
-      "kinds": {
-        "workflow": "Workflow",
-        "column": "Colonne",
-        "agent": "Agent",
-        "edge": "Lien"
-      },
       "backTo": "Retour à {label}",
       "close": "Fermer le panneau",
       "closeKey": "Fermer (Échap)",
-      "sendBackLimit": "Limite de renvois",
-      "sendBackHint": "Nombre total de retours en arrière, de 1 à {max}, avant qu’une tâche soit mise en attente pour vous.",
-      "columnsOf": "Colonnes · {count} sur {max}",
-      "addColumn": "Ajouter une colonne",
+      "sendBackHint": "Le nombre total de retours d’une tâche, de 1 à {max}. Ensuite, la tâche vous attend.",
       "defaultHint": "Les nouveaux projets reçoivent ce workflow.",
-      "subtasks": "Sous-tâches",
-      "subtaskWorkflow": "Workflow des sous-tâches",
-      "subtaskWorkflowHint": "Le workflow que suivent les sous-tâches d’une tâche découpée. Sans lui, les tâches ne peuvent pas être découpées ici.",
-      "go": "Go",
-      "goHint": "Quand une tâche parente entre dans cette colonne, ses sous-tâches démarrent.",
-      "finalReview": "Revue finale",
-      "finalReviewHint": "Où va une tâche parente quand toutes ses sous-tâches sont intégrées.",
-      "start": "Départ",
-      "startHint": "Comme workflow de sous-tâches : les sous-tâches qui démarrent passent dans cette colonne.",
-      "id": "Identifiant",
-      "idTaken": "Une autre colonne a l’identifiant {id}.",
-      "idFixed": "Figé une fois enregistré : les tâches et les agents désignent la colonne par lui.",
-      "idHint": "Figé une fois enregistré : a-z, 0-9 et _, en commençant par une lettre.",
-      "moveLeft": "Déplacer à gauche",
-      "moveRight": "Déplacer à droite",
-      "whatItDoes": "Ce qu’elle fait",
-      "incoming": "Entrantes",
-      "incomingHint": "Les tâches venues des sources arrivent ici et vous attendent. La première colonne seulement, sans agent ni autre option activée.",
-      "lands": "Intègre",
-      "landsHint": "Quand une tâche y entre, sa branche est intégrée. Une colonne au plus.",
-      "refusalLimit": "Limite de refus d’intégration",
-      "refusalHint": "Nombre de fois où git peut refuser l’intégration, de 1 à {max}, avant que la tâche soit mise en attente pour vous.",
-      "pullRequest": "Pull request",
-      "pullRequestHint": "Quand une tâche y entre, sa branche est poussée et sa pull request ouverte ou mise à jour. Une colonne au plus, avant celle qui intègre.",
-      "final": "Finale",
-      "finalHint": "Les tâches ici peuvent être archivées.",
-      "splits": "Découpe",
-      "splitsHint": "Une tâche ici peut être découpée en sous-tâches. Il faut un workflow de sous-tâches.",
-      "agentsOf": "Agents · {count} sur {max}",
+      "subtaskWorkflowHint": "Le workflow des sous-tâches d’une tâche découpée. Sans lui, une tâche ne peut pas être découpée ici.",
+      "goHint": "Quand une tâche découpée entre dans cette étape, ses sous-tâches démarrent.",
+      "finalReviewHint": "L’étape où va une tâche découpée quand toutes ses sous-tâches sont intégrées.",
+      "startHint": "Quand un autre workflow utilise celui-ci pour ses sous-tâches : une sous-tâche qui démarre va dans cette étape.",
+      "idTaken": "Une autre étape a le nom {id}.",
+      "idFixed": "Il reste après un enregistrement : les tâches et les agents désignent l’étape par lui.",
+      "refusalHint": "Le nombre de fois où git peut refuser l’intégration, de 1 à {max}. Ensuite, la tâche vous attend.",
       "addAgent": "Ajouter un agent",
       "editAgent": "Modifier l’agent {name}",
-      "noAgent": "Aucun agent : les tâches ici vous attendent.",
-      "edges": "Liens",
+      "noAgent": "Aucun agent : les tâches ici vous attendent.",
       "goesTo": "Va vers",
       "comesFrom": "Vient de",
       "connectTo": "Relier à",
-      "connectHint": "Ou glissez depuis la poignée de la colonne vers une autre colonne (c).",
-      "chooseColumn": "Choisir une colonne",
-      "allConnected": "Toutes les colonnes sont reliées",
+      "connectHint": "Ou glissez depuis cette étape vers une autre dans le graphe.",
       "connect": "Relier",
-      "removeNamed": "{named, select, yes {Supprimer {name}} other {Supprimer la colonne}}",
-      "editEdge": "Modifier le lien {name}",
-      "agentIdHint": "Il signe ses notes avec : a-z, 0-9 et _, en commençant par une lettre, unique dans le workflow.",
-      "starts": "Démarre",
-      "recipe": "Recette",
-      "removeAgent": "{named, select, yes {Supprimer {name}} other {Supprimer l’agent}}",
+      "removeAgent": "Supprimer l’agent",
       "profile": "Profil d’agent",
       "profileNotYours": "Vous ne pouvez pas choisir ce profil pour l’instant : choisissez l’un des vôtres, ou gardez-le tel qu’enregistré.",
       "model": "Modèle",
       "modelNotOffered": "Cet espace de travail ne propose pas le modèle de ce profil : demandez à ses administrateurs de le proposer, ou choisissez un autre profil.",
       "profileModel": "Le modèle du profil",
       "effort": "Effort",
-      "default": "Par défaut",
-      "prompt": "Instructions",
-      "promptHint": "Markdown, ajouté au brief de l’agent.",
-      "fromTo": "De {from} à {to}",
-      "backward": "Retour",
-      "forward": "Avant",
-      "whoMoves": "Qui y fait passer une tâche",
-      "agentsHint": "Les agents y font passer des tâches.",
-      "onlyYou": "Vous seul",
-      "onlyYouHint": "Une validation qui vous attend : les agents ne peuvent pas l’emprunter.",
-      "youAlways": "Vous pouvez toujours déplacer vous-même une tâche vers n’importe quelle colonne.",
-      "needsNote": "Exige une note",
-      "needsNoteHint": "L’agent doit écrire une note après l’entrée de la tâche dans la colonne.",
-      "approves": "Approuve",
-      "approvesForwardOnly": "Seuls les liens vers l’avant approuvent.",
-      "approvesHint": "L’emprunter enregistre une approbation.",
-      "limit": "Limite",
-      "limitHint": "La tâche est mise en attente pour vous après autant de passages par ce lien.",
-      "times": "Passages",
-      "limitOff": "{hint} Pour retirer la limite, désactivez Limite.",
-      "removeEdge": "Supprimer le lien"
+      "onlyYou": "Vous seul pouvez le faire",
+      "needsNoteHint": "L’agent écrit une note avant de déplacer la tâche.",
+      "approvesHint": "Le déplacement enregistre une approbation.",
+      "limitHint": "Nombre de fois. Ensuite, la tâche vous attend.",
+      "settings": "Paramètres du workflow",
+      "stageOf": "Étape {at} sur {total}",
+      "agentOf": "Agent de {stage}",
+      "linkOf": "Lien depuis {stage}",
+      "sendBackLimit": "Renvois, au plus",
+      "isDefault": "Par défaut",
+      "subtaskWorkflow": "Les sous-tâches suivent",
+      "go": "Les sous-tâches démarrent à",
+      "finalReview": "Une tâche découpée revient à",
+      "start": "Comme sous-tâches, les tâches commencent à",
+      "internalName": "Nom interne",
+      "internalNameIs": "Nom interne : {id}",
+      "idHint": "Il reste après le premier enregistrement. Utilisez a-z, 0-9 et _, une lettre d’abord.",
+      "agentIdHint": "L’agent signe ses notes avec. Utilisez a-z, 0-9 et _, une lettre d’abord. Chaque agent du workflow a le sien.",
+      "earlier": "Plus tôt",
+      "later": "Plus tard",
+      "remove": "Supprimer",
+      "removeStage": "Supprimer l’étape {name}",
+      "inThisStage": "Dans cette étape",
+      "incoming": "Les nouvelles tâches arrivent",
+      "incomingHint": "Les tâches venues des sources arrivent ici et vous attendent. Seulement la première étape, sans agent ni autre option.",
+      "split": "Une tâche peut être découpée",
+      "splitHint": "En sous-tâches. Le workflow doit avoir un workflow pour ses sous-tâches.",
+      "goHere": "Les sous-tâches démarrent",
+      "pullRequest": "La pull request s’ouvre",
+      "pullRequestHint": "La branche de la tâche est poussée, et sa pull request s’ouvre ou est mise à jour. Une étape au plus, avant celle où le travail est intégré.",
+      "lands": "Le travail est intégré",
+      "landsHint": "La branche de la tâche est intégrée. Une étape au plus.",
+      "refusalLimit": "Refus, au plus",
+      "final": "Les tâches peuvent être archivées",
+      "finalHint": "La dernière étape d’une tâche.",
+      "agents": "Agents",
+      "agentsFull": "Une étape a au plus {max} agents.",
+      "chooseStage": "Choisir une étape",
+      "allConnected": "Toutes les étapes sont reliées",
+      "noLinkOn": "Aucun lien ne part d’ici.",
+      "editLink": "Modifier le lien : {link}",
+      "whatItDoes": "Ce qu’il fait",
+      "starts": "Il démarre",
+      "profileDefault": "Par défaut",
+      "instructions": "Instructions",
+      "instructionsHint": "Markdown. L’agent les reçoit avec sa tâche.",
+      "from": "De",
+      "to": "Vers",
+      "onlyYouHint": "Un agent ne peut pas déplacer la tâche ici. Vous pouvez toujours déplacer vous-même une tâche vers n’importe quelle étape.",
+      "needsNote": "Il faut une note",
+      "approves": "Il approuve le travail",
+      "approvesForwardOnly": "Seul un lien vers l’avant approuve le travail.",
+      "approvesLost": "Ce lien va maintenant en arrière : il n’approuve pas le travail.",
+      "limit": "Au plus",
+      "limitNone": "Aucune limite",
+      "removeLink": "Supprimer le lien"
     },
     "editor": {
       "saved": "{name} est enregistré",
-      "title": "Éditeur de workflow",
       "notSaved": "Non enregistré",
-      "addColumn": "Ajouter une colonne",
       "discard": "Abandonner",
       "saveKey": "Enregistrer (⌘S / Ctrl+S)",
       "showIt": "Montrer",
       "keys": {
         "group": "Éditeur de workflow",
-        "columnBefore": "Colonne précédente",
-        "columnAfter": "Colonne suivante",
-        "nextEdge": "Lien suivant de la colonne",
-        "edgeBefore": "Lien précédent, puis la colonne",
         "edit": "Modifier la sélection",
-        "moveLeft": "Déplacer la colonne à gauche",
-        "moveRight": "Déplacer la colonne à droite",
-        "connect": "Relier la colonne",
+        "connect": "Relier l’étape",
         "remove": "Supprimer la sélection",
-        "close": "Fermer le panneau"
+        "close": "Fermer le panneau",
+        "stageBefore": "Étape précédente",
+        "stageAfter": "Étape suivante",
+        "nextLink": "Lien suivant de l’étape",
+        "linkBefore": "Lien précédent, puis l’étape",
+        "moveEarlier": "Avancer l’étape",
+        "moveLater": "Reculer l’étape"
       },
-      "conflict": "Quelqu’un d’autre a enregistré ce workflow après que vous l’avez ouvert. Il est relu : refaites vos modifications, puis enregistrez."
+      "conflict": "Quelqu’un d’autre a enregistré ce workflow après que vous l’avez ouvert. Il est relu : refaites vos modifications, puis enregistrez.",
+      "views": {
+        "label": "Comment voir le workflow",
+        "stages": "Étapes",
+        "graph": "Graphe"
+      },
+      "addStage": "Ajouter une étape",
+      "actions": "Actions pour le workflow"
     },
     "canvas": {
-      "starts": {
-        "on_entry": "à l’entrée",
-        "by_hand": "à la main",
-        "on_landing_refusal": "au refus"
-      },
       "connectTo": "Relier à {label}",
       "waitsForYou": "Vous attend",
       "connectFrom": "Relier depuis {label}",
-      "column": "Colonne {label}, {agents}",
-      "edge": "{backward, select, true {Lien {name}, retour{flags}} other {Lien {name}, avant{flags}}}",
       "graph": "Graphe du workflow",
-      "help": "{editable, select, true {Les flèches sélectionnent une colonne ou un lien. Entrée le modifie. Alt avec une flèche déplace une colonne, c la relie, Suppr retire la sélection.} other {Les flèches sélectionnent une colonne ou un lien. Entrée le modifie.}}",
-      "agentCount": "{count, plural, =0 {aucun agent} one {# agent} other {# agents}}"
+      "help": "{editable, select, true {Les flèches sélectionnent une étape ou un lien. Entrée le modifie. Alt avec une flèche déplace une étape, c la relie, Suppr retire la sélection.} other {Les flèches sélectionnent une étape ou un lien. Entrée le montre.}}",
+      "agentCount": "{count, plural, =0 {aucun agent} one {# agent} other {# agents}}",
+      "stage": "Étape {label}, {agents}",
+      "link": "Lien {name}{flags}",
+      "hint": "Glissez d’une étape à une autre pour les relier. Les flèches sélectionnent, Entrée modifie."
     },
     "graph": {
       "roles": {
         "plans": {
-          "label": "Planifie",
+          "label": "Planifie le travail",
           "detail": "Travaille dans le dossier du projet."
         },
         "builds": {
@@ -14095,55 +14165,55 @@
           "detail": "Lit la branche de la tâche et ne fait jamais de commit."
         },
         "helps": {
-          "label": "Aide",
-          "detail": "Travaille avec vous : ne modifie aucun code et vous attend."
+          "label": "Travaille avec vous",
+          "detail": "Ne modifie aucun code et vous attend."
         },
         "lands": {
-          "label": "Intègre",
-          "detail": "Lève les obstacles et relance l’intégration. Seulement dans la colonne qui intègre."
+          "label": "Intègre le travail",
+          "detail": "Lève les obstacles et relance l’intégration. Seulement dans l’étape où le travail est intégré."
         }
       },
       "starts": {
         "on_entry": {
-          "label": "À l’entrée",
-          "detail": "Quand une tâche entre dans la colonne, sauf si la tâche est en attente."
+          "label": "Quand une tâche arrive",
+          "detail": "Sauf si la tâche est en attente."
         },
         "by_hand": {
           "label": "À la main",
           "detail": "Seulement quand vous le démarrez."
         },
         "on_landing_refusal": {
-          "label": "Au refus d’intégration",
-          "detail": "Quand git refuse l’intégration. Seulement pour les agents qui intègrent."
+          "label": "Quand l’intégration échoue",
+          "detail": "Seulement pour un agent qui intègre le travail."
         }
       },
       "limitHint": "Saisissez un nombre entier de 1 à {max}.",
       "sendBackNotNumber": "La limite de renvois n’est pas un nombre. {hint}",
       "refusalNotNumber": "La limite de refus d’intégration de {name} n’est pas un nombre. {hint}",
-      "edgeNotNumber": "La limite de {name} n’est pas un nombre. {hint} Pour retirer la limite, désactivez Limite.",
+      "edgeNotNumber": "La limite de {name} n’est pas un nombre. {hint} Videz le champ pour n’avoir aucune limite.",
       "flags": {
         "byYou": "par vous",
         "approves": "approuve",
         "note": "note",
-        "limit": "limite {limit}"
+        "limit": "au plus {limit}"
       },
       "marks": {
-        "incoming": "Entrantes",
-        "lands": "Intègre",
+        "incoming": "Nouvelles tâches",
+        "lands": "Le travail est intégré",
         "pullRequest": "Pull request",
-        "final": "Finale",
-        "splits": "Découpe",
-        "go": "Go",
-        "finalReview": "Revue finale",
-        "start": "Départ"
+        "final": "Peut être archivée",
+        "splits": "Peut être découpée",
+        "go": "Les sous-tâches démarrent",
+        "finalReview": "Les tâches découpées reviennent",
+        "start": "Les sous-tâches commencent"
       },
-      "tooManyColumns": "{count, plural, one {Un workflow a au plus # colonne.} other {Un workflow a au plus # colonnes.}}",
-      "newColumn": "Nouvelle colonne",
-      "oneColumn": "Un workflow a besoin d’au moins une colonne.",
-      "edgeJoins": "Un lien relie deux colonnes du workflow.",
-      "edgeSelf": "Un lien ne peut pas aller de {name} vers la même colonne.",
-      "tooManyAgents": "{count, plural, one {Une colonne a au plus # agent.} other {Une colonne a au plus # agents.}}",
-      "selectToRemove": "Sélectionnez une colonne, un agent ou un lien pour le supprimer.",
+      "tooManyColumns": "{count, plural, one {Un workflow a au plus # étape.} other {Un workflow a au plus # étapes.}}",
+      "newColumn": "Nouvelle étape",
+      "oneColumn": "Un workflow a besoin d’au moins une étape.",
+      "edgeJoins": "Un lien relie deux étapes du workflow.",
+      "edgeSelf": "Un lien ne peut pas aller de {name} vers la même étape.",
+      "tooManyAgents": "{count, plural, one {Une étape a au plus # agent.} other {Une étape a au plus # agents.}}",
+      "selectToRemove": "Sélectionnez une étape, un agent ou un lien pour le supprimer.",
       "edgeThere": "{name} existe déjà : sélectionnez-le pour le modifier."
     },
     "shortcuts": {
@@ -14623,6 +14693,28 @@
       "title": "Détails",
       "workflow": "Workflow",
       "subtaskOf": "Sous-tâche de"
+    },
+    "words": {
+      "incoming": "Les nouvelles tâches vous attendent ici.",
+      "waits": "La tâche vous attend.",
+      "plans": "L’agent {name} planifie la tâche.",
+      "builds": "L’agent {name} travaille sur la branche.",
+      "reviews": "L’agent {name} lit les modifications.",
+      "helps": "L’agent {name} travaille avec vous.",
+      "landsAgain": "L’agent {name} lève les obstacles et relance l’intégration.",
+      "byHand": "Vous démarrez l’agent {name}.",
+      "onRefusal": "Quand l’intégration échoue, l’agent {name} réessaie.",
+      "many": "{count, plural, one {# agent travaille ici : {names}.} other {# agents travaillent ici : {names}.}}",
+      "oneAgent": "Agent {name}",
+      "pullRequest": "La pull request s’ouvre.",
+      "lands": "Le travail est intégré.",
+      "split": "La tâche peut être découpée.",
+      "go": "Les sous-tâches démarrent.",
+      "finalReview": "Une tâche découpée arrive ici quand toutes ses sous-tâches sont intégrées.",
+      "start": "Les sous-tâches commencent ici.",
+      "final": "La tâche peut être archivée.",
+      "link": "{backward, select, true {Retour à {name}} other {Vers {name}}}{you, select, true {, par vous} other {}}{approves, select, true {, approuve} other {}}{note, select, true {, avec une note} other {}}{limit, plural, =0 {} one {, au plus # fois} other {, au plus # fois}}",
+      "arrival": "De {name}{you, select, true {, par vous} other {}}{approves, select, true {, approuve} other {}}{note, select, true {, avec une note} other {}}{limit, plural, =0 {} one {, au plus # fois} other {, au plus # fois}}"
     }
   }
 }

@@ -1473,10 +1473,13 @@ message ListCoordinatorProposalsResponse {
 }
 
 // The open requests the caller settles: their own coordinators', and those
-// that name them as a request approver.
+// that name them as a request approver. Then the answered ones asked for.
 message ListCoordinatorRequestsRequest {
   abi.common.v1.CallContext context = 1;
   string workspace_id = 2;
+  // How many answered requests of their own coordinators to add, the last
+  // answered first. 0 (and an engine before this field): none. 50 at most.
+  int64 answered = 3;
 }
 
 message ListCoordinatorRequestsResponse {

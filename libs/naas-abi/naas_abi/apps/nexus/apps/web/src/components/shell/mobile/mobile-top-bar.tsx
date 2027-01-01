@@ -5,6 +5,7 @@ import { ArrowLeft } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useRouter, usePathname } from 'next/navigation';
 import { Dialog } from '@/components/ui/dialog';
+import { mayLeave } from '@/lib/leave-guard';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { isMobileChatThreadOpen, parseChatRoute } from '@/app/workspace/[workspaceId]/chat/lib/chat-route';
 import { getWorkspacePath } from '../sidebar/utils';
@@ -94,7 +95,8 @@ export function MobileTopBar({
         {variant === 'detail' ? (
           <button
             type="button"
-            onClick={handleBack}
+            // The page can have changes that are not saved.
+            onClick={() => mayLeave(handleBack)}
             className="flex h-9 w-9 flex-shrink-0 items-center justify-center text-foreground hover:bg-muted"
             aria-label={detailBackLabel ?? t('backToChats')}
           >

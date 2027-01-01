@@ -15,7 +15,9 @@ export type TabItem<T extends string = string> = {
 
 /**
  * Tabs over one pane. `underline` sits on a pane's top edge; `segmented` is a compact
- * switch inside a toolbar. Arrow keys, Home and End move between tabs (roving focus).
+ * switch inside a toolbar. Arrow keys, Home and End move between tabs (roving focus) and open each
+ * one; with `manual` they only move, and Enter opens: for panes where to open one has an effect, as
+ * to mark it as read.
  */
 export function Tabs<T extends string>({
   items,
@@ -24,6 +26,7 @@ export function Tabs<T extends string>({
   variant = 'underline',
   label,
   fill = false,
+  manual = false,
   className,
 }: {
   items: TabItem<T>[];
@@ -34,6 +37,8 @@ export function Tabs<T extends string>({
   label: string;
   /** The tabs share the strip's full width (a scope switch in a side panel). */
   fill?: boolean;
+  /** The arrow keys open nothing: Enter, Space or a click does. */
+  manual?: boolean;
   className?: string;
 }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -48,7 +53,7 @@ export function Tabs<T extends string>({
       step === 'first' ? enabled[0] : step === 'last' ? enabled[enabled.length - 1] : enabled[(at + step + enabled.length) % enabled.length];
     const next = items[nextIndex];
     if (!next) return;
-    onChange(next.id);
+    if (!manual) onChange(next.id);
     refs.current[nextIndex]?.focus();
   };
   return (

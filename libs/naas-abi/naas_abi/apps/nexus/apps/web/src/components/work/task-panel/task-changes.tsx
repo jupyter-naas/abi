@@ -512,7 +512,7 @@ function RoundRow({ round, from }: { round: Round; from: string }) {
   const holds = Boolean(round.note?.body) || comments.length > 0;
   const line = (
     <>
-      <CornerUpLeft size={14} aria-hidden="true" className="rtl:-scale-x-100" />
+      <CornerUpLeft size={14} aria-hidden="true" />
       <span className="work-panel-run-words">
         <span className="work-panel-run-agent">{t('roundNumber', { number: round.number })}</span>
         <span className="work-panel-run-about">

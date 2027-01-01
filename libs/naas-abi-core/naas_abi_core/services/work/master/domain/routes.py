@@ -28,8 +28,9 @@ def check_route(method: str, path: str) -> tuple[str, str]:
         raise InvalidRequest(f"`master_api` takes {', '.join(METHODS)}, not {method}.")
     route, _, _ = path.partition("?")
     decoded = unquote(route)
-    if any(not char.isprintable() for char in decoded):
+    if any(not char.isprintable() for char in path + decoded):
         # `move%0A` would be read as another route by the gate that asks the person, and as `move` by a looser match.
+        # A line break in the query would read as the start of a body to the person who approves the call.
         raise InvalidRequest(
             "A path of the work service's API holds no control character."
         )

@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useWebSocket } from '@/contexts/websocket-context';
 import type { NotificationEvent } from '@/lib/notifications/api';
+import { mayLeave } from '@/lib/leave-guard';
 import { itemPath } from '@/lib/notifications/inbox-model';
 import { useAuthStore } from '@/stores/auth';
 import { useNotificationsStore } from '@/stores/notifications';
@@ -46,7 +47,7 @@ export function NotificationsLive() {
       }
       if (url.origin !== window.location.origin) return;
       const path = itemPath(`${url.pathname}${url.search}${url.hash}`);
-      if (path) router.push(path);
+      if (path) mayLeave(() => router.push(path));
     };
     navigator.serviceWorker.addEventListener('message', onMessage);
     return () => navigator.serviceWorker.removeEventListener('message', onMessage);

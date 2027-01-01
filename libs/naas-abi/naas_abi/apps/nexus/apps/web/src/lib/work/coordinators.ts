@@ -54,7 +54,7 @@ export interface Coordinator {
 
 export interface LogEntry {
   id: number;
-  /** `you`, `coordinator`, or what happened (waits, proposals, requests, its Master, threads). */
+  /** `you`, `reply` (what the coordinator said), or what happened (waits, proposals, requests, threads). */
   kind: string;
   text: string;
   at: string;
@@ -188,6 +188,9 @@ export interface NewThreadInput {
   task_ids?: number[];
 }
 
+/** The last answered requests that the panel shows. */
+export const ANSWERED_REQUESTS = 20;
+
 // -- calls -------------------------------------------------------------------------------
 
 const seg = (value: string | number) => encodeURIComponent(String(value));
@@ -239,8 +242,12 @@ export function createCoordinatorsApi(c: WorkClient) {
       c.post<CoordinatorThread>(`${one(key)}/threads${placeQuery(key, workspaceId)}`, input),
     closeThread: (workspaceId: string, key: string, threadId: number) =>
       c.post<CoordinatorThread>(`${one(key)}/threads/${seg(threadId)}/close${placeQuery(key, workspaceId)}`),
+    /** The open ones, then the last answered ones of the caller's own coordinators. */
     requests: (workspaceId: string, signal?: AbortSignal) =>
-      c.get<{ items: CoordinatorRequest[] }>(`/coordinators/requests${ws(workspaceId)}`, signal),
+      c.get<{ items: CoordinatorRequest[] }>(
+        `/coordinators/requests${query({ workspace_id: workspaceId, answered: ANSWERED_REQUESTS })}`,
+        signal,
+      ),
     approve: (workspaceId: string, requestId: number) =>
       c.post<CoordinatorRequest>(`/coordinators/requests/${seg(requestId)}/approve${ws(workspaceId)}`),
     decline: (workspaceId: string, requestId: number, reason?: string) =>
@@ -399,7 +406,7 @@ export function keptSession(entry: LogEntry): string | null {
 /** Who wrote an entry, as the chat shows it. */
 export function entryAuthor(entry: LogEntry): string {
   if (entry.kind === 'you') return translate(msg('work.author.you'));
-  if (entry.kind === 'coordinator') return translate(msg('work.coordinators.author.coordinator'));
+  if (entry.kind === 'reply') return translate(msg('work.coordinators.author.coordinator'));
   if (entry.kind === 'lost') return translate(msg('work.coordinators.author.lost'));
   return entry.kind.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
 }
@@ -522,12 +529,50 @@ export function panelQueryString(q: Partial<PanelQuery>): string {
 
 /** The requests where the caller is an approver, not the person: "Approvals for me". */
 export function approvalsForMe(items: readonly CoordinatorRequest[]): CoordinatorRequest[] {
-  return items.filter((r) => !r.yours && (r.may_approve || r.may_decline));
+  return items.filter((r) => !r.yours && requestOpen(r) && (r.may_approve || r.may_decline));
 }
 
-/** The caller's own coordinators' requests. */
+/** The open requests of the caller's own coordinators. */
 export function myRequests(items: readonly CoordinatorRequest[]): CoordinatorRequest[] {
-  return items.filter((r) => r.yours);
+  return items.filter((r) => r.yours && requestOpen(r));
+}
+
+export const requestOpen = (request: Pick<CoordinatorRequest, 'state'>): boolean => request.state === 'open';
+
+/** The requests of the caller's own coordinators that have an answer, the last one first. */
+export function answeredRequests(items: readonly CoordinatorRequest[]): CoordinatorRequest[] {
+  return items
+    .filter((r) => r.yours && !requestOpen(r))
+    .sort((a, b) => (b.settled_at ?? '').localeCompare(a.settled_at ?? '') || b.id - a.id);
+}
+
+/** A character as its code: `\\u202e`, or `\\u{e0061}` past four digits. */
+const charCode = (char: string) => {
+  const hex = char.codePointAt(0)!.toString(16);
+  return hex.length > 4 ? `\\u{${hex}}` : `\\u${hex.padStart(4, '0')}`;
+};
+
+/** What a browser draws as nothing, or that turns the text: controls, direction marks, fillers, selectors, tags. */
+const UNSEEN = /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
+
+/**
+ * A body or a command as it is, with no character that hides or reorders a part of it: such a
+ * character shows as its code. Line breaks and tabs stay.
+ */
+export function inPlainSight(text: string): string {
+  return text.replace(UNSEEN, (char) => (char === '\n' || char === '\t' ? char : charCode(char)));
+}
+
+/** `inPlainSight` for what is one line: a line break, a tab or a space shows as its code too, so no part reads as a next line. */
+const inOneLine = (text: string) => inPlainSight(text).replace(/\s/g, charCode);
+
+/** An argument of a command: in quotes when it would read as more than one, or as none. */
+const argument = (arg: string) => (/^[\w@%+=:,./~^{}-]+$/.test(arg) ? arg : JSON.stringify(arg));
+
+/** The body that a write request of the Master sends with its call; empty when it sends none. */
+export function masterBody({ kind, body }: Record<string, unknown>): string {
+  if (kind !== 'api' || body === null || body === undefined) return '';
+  return inPlainSight(typeof body === 'string' ? body : JSON.stringify(body, null, 2));
 }
 
 /** What a Master's write request does, in one line: `POST /api/work/...` or `git <argv>`. */
@@ -535,13 +580,13 @@ export function masterAction(action: Record<string, unknown>): string {
   if (action.kind === 'api') {
     const method = typeof action.method === 'string' ? action.method : '';
     const path = typeof action.path === 'string' ? action.path : '';
-    return `${method} ${path}`.trim();
+    return `${inOneLine(method)} ${inOneLine(path)}`.trim();
   }
   if (action.kind === 'git') {
-    const argv = Array.isArray(action.argv) ? action.argv.map(String) : [];
-    return ['git', ...argv].join(' ');
+    const argv = Array.isArray(action.argv) ? action.argv.map((arg) => argument(String(arg))) : [];
+    return inPlainSight(['git', ...argv].join(' '));
   }
-  return String(action.kind ?? 'action');
+  return inOneLine(String(action.kind ?? 'action'));
 }
 
 // -- Settings › Coordinators -----------------------------------------------------------------

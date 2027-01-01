@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { WorkClient } from './api';
 import {
+  answeredRequests,
   approvalsForMe,
   OFF_IDLE,
   coordinatorState,
@@ -12,6 +13,7 @@ import {
   firstUnread,
   keptSession,
   kindLabel,
+  inPlainSight,
   masterAction,
   masterState,
   mergeEntries,
@@ -68,7 +70,7 @@ const coordinator = (over: Partial<Coordinator>): Coordinator =>
 const entry = (id: number, kind = 'coordinator'): LogEntry => ({ id, kind, text: `t${id}`, at: '2026-12-15T10:00:00Z', task_id: null }) as LogEntry;
 
 const request = (over: Partial<CoordinatorRequest>): CoordinatorRequest =>
-  ({ id: 1, yours: true, may_approve: false, may_decline: true, steps: [], needs: [], ...over }) as CoordinatorRequest;
+  ({ id: 1, yours: true, state: 'open', may_approve: false, may_decline: true, steps: [], needs: [], ...over }) as CoordinatorRequest;
 
 const change = (documents: BoardChange['documents'], over: Partial<BoardChange> = {}): BoardChange => ({
   workspace: 'ws',
@@ -135,6 +137,7 @@ describe('createCoordinatorsApi', () => {
     await api.masterOutput('ws1', 8);
     await api.startMaster('ws1');
     await api.newMaster('ws1');
+    await api.requests('ws1');
     await api.stopMaster('ws1');
     expect(calls.map((c) => `${c.method} ${c.path} ${JSON.stringify(c.body ?? null)}`)).toEqual([
       'post /coordinators/requests/7/approve?workspace_id=ws1 null',
@@ -145,6 +148,7 @@ describe('createCoordinatorsApi', () => {
       'get /masters/requests/8/output?workspace_id=ws1 null',
       'post /masters/start?workspace_id=ws1 null',
       'post /masters/new?workspace_id=ws1 null',
+      'get /coordinators/requests?workspace_id=ws1&answered=20 null',
       'post /masters/stop?workspace_id=ws1 null',
     ]);
   });
@@ -204,7 +208,7 @@ describe('coordinators and their states', () => {
     expect(coordinatorState(coordinator({ enabled: true, starting: true })).state).toBe('starting');
     expect(coordinatorState(coordinator({ enabled: true, error: 'No login for its profile' }))).toEqual({
       state: 'refused',
-      label: 'Refused',
+      label: 'Did not start',
       reason: 'No login for its profile',
     });
     expect(coordinatorState(coordinator({ enabled: true })).state).toBe('asleep');
@@ -244,7 +248,7 @@ describe('the chat', () => {
 
   it('names who wrote', () => {
     expect(entryAuthor(entry(1, 'you'))).toBe('You');
-    expect(entryAuthor(entry(1, 'coordinator'))).toBe('Coordinator');
+    expect(entryAuthor(entry(1, 'reply'))).toBe('Coordinator');
     expect(entryAuthor(entry(1, 'agent_wait'))).toBe('Agent wait');
     expect(entryAuthor(entry(1, 'lost'))).toBe('Conversation lost');
   });
@@ -312,12 +316,26 @@ describe('requests', () => {
     ];
     expect(myRequests(items).map((r) => r.id)).toEqual([1]);
     expect(approvalsForMe(items).map((r) => r.id)).toEqual([2]);
+    const settled = [request({ id: 4, state: 'approved', settled_at: '2026-12-15T10:00:00Z' }), request({ id: 5, state: 'stale', settled_at: '2026-12-16T10:00:00Z' })];
+    expect(myRequests([...items, ...settled]).map((r) => r.id)).toEqual([1]);
+    expect(answeredRequests([...items, ...settled]).map((r) => r.id)).toEqual([5, 4]);
   });
 
   it('says a Master action in words', () => {
     expect(masterAction({ kind: 'api', method: 'POST', path: '/work/tasks' })).toBe('POST /work/tasks');
     expect(masterAction({ kind: 'git', argv: ['push', 'origin', 'main'] })).toBe('git push origin main');
     expect(masterAction({ kind: 'other' })).toBe('other');
+    // One argument reads as one.
+    expect(masterAction({ kind: 'git', argv: ['commit', '-m', 'a b', ''] })).toBe('git commit -m "a b" ""');
+  });
+
+  it('shows each character that hides or turns the text as its code', () => {
+    const unseen = [0x0, 0xd, 0x7f, 0xad, 0x34f, 0x61c, 0x115f, 0x1160, 0x180e, 0x200b, 0x202e, 0x2028, 0x2066, 0x3164, 0xfe00, 0xfe0f, 0xfeff, 0xffa0];
+    for (const code of unseen) expect(inPlainSight(`a${String.fromCodePoint(code)}b`)).toBe(`a\\u${code.toString(16).padStart(4, '0')}b`);
+    expect(inPlainSight('a\u{e0061}\u{e007f}\u{e0100}b')).toBe('a\\u{e0061}\\u{e007f}\\u{e0100}b');
+    // What a person reads stays as it is, with its lines.
+    const text = 'Déjà vu: “ok”\n\tمرحبا 日本語 🚀';
+    expect(inPlainSight(text)).toBe(text);
   });
 });
 

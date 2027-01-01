@@ -256,6 +256,8 @@ class WorkCoordinatorsContract:
     def test_a_person_settles_their_own_coordinator_s_requests(
         self, work: WorkCoordinators, service: WorkService, project: Project
     ):
+        with as_person(MIA):
+            work.configure_coordinator(f"project:{project.id}", True)
         approved = self._ask(service, MIA, project, self._task(service, project, MIA))
         declined = self._ask(service, MIA, project, self._task(service, project, MIA))
         with as_person(MAX):
@@ -286,10 +288,21 @@ class WorkCoordinatorsContract:
             no = work.decline_coordinator_request(WS, declined, "Not yet.")
             assert no.state == "declined"
             assert work.list_coordinator_requests(WS) == []
+            answered = work.list_coordinator_requests(WS, 20)
+            assert [(r.id, r.state) for r in answered] == [
+                (declined, "declined"),
+                (approved, "approved"),
+            ]
+            assert answered == service.list_coordinator_requests(WS, 20)
+            assert [r.id for r in work.list_coordinator_requests(WS, 1)] == [declined]
+            with pytest.raises(WorkInvalid):
+                work.list_coordinator_requests(WS, 51)
             with pytest.raises(WorkInvalid):
                 work.approve_coordinator_request(WS, approved)
             with pytest.raises(WorkNotFound):
                 work.approve_coordinator_request(WS, 999)
+        with as_person(MAX):
+            assert work.list_coordinator_requests(WS, 20) == []
 
     # Masters
 

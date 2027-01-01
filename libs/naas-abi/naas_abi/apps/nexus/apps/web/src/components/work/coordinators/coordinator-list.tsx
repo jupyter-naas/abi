@@ -1,323 +1,87 @@
 'use client';
 
 /**
- * "My coordinators": the signed-in person's coordinator of the organisation, of this
- * Business workspace and of each of its projects. Each row says its state (off, live,
- * starting, asleep, refused with the reason), what its agent works with, and what waits in its chat; it
- * switches on (after the person's consent), off, and opens its chat.
- *
- * A switch-on is the person's consent that the coordinator acts for them, with its own
- * account, on their own tasks alone. A switch-off takes the consent back and stops it.
+ * The signed-in person's coordinators: of the organisation, of this Business workspace and of each of its
+ * projects. A row says what its coordinator does now and how many messages are new; it opens the chat.
+ * The switch beside it is a control of its own (`useCoordinatorSwitch`).
  */
-import { useState } from 'react';
-import { Bot, MessageSquare, Power, PowerOff, SlidersHorizontal } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { msg, translate } from '@/i18n/message';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { ConfirmDialog } from '@/components/ui/dialogs';
-import { Dialog } from '@/components/ui/dialog';
-import { Field } from '@/components/ui/field';
-import { Select } from '@/components/ui/input';
-import { toast } from '@/components/ui/toast';
-import { useReadSessions } from '@/components/agent-session/use-read-sessions';
-import type { AgentSessionsApi } from '@/lib/agent-sessions/api';
-import { errorMessage } from '@/lib/work/api';
-import {
-  coordinatorState,
-  coordinatorTitle,
-  kindLabel,
-  type Coordinator,
-  type CoordinatorRecipe,
-  type CoordinatorsApi,
-  type CoordinatorStateView,
-} from '@/lib/work/coordinators';
-import type { RecipeOption } from '@/lib/work/types';
-import { AgentRecipe } from './agent-recipe';
+import { StateSign, STATE_TEXT } from '@/components/ui/state-sign';
+import { Switch } from '@/components/ui/switch';
+import type { AgentSession } from '@/lib/agent-sessions/types';
+import { coordinatorTitle, kindLabel, type Coordinator, type CoordinatorRequest } from '@/lib/work/coordinators';
+import { coordinatorNow, requestsOf } from '@/lib/work/coordinator-words';
+import { cn } from '@/lib/utils';
+import type { CoordinatorSwitch } from './use-coordinator-switch';
 
-export const CONSENT_TEXT =
-  msg('work.coordinators.list.consent');
-
-const STATE_BADGE: Record<CoordinatorStateView['state'], 'success' | 'info' | 'neutral' | 'destructive' | 'outline'> = {
-  live: 'success',
-  starting: 'info',
-  asleep: 'neutral',
-  refused: 'destructive',
-  off: 'outline',
-};
-
-export function StateBadge({ view }: { view: CoordinatorStateView }) {
-  return (
-    <Badge variant={STATE_BADGE[view.state]} data-state={view.state}>
-      {view.label}
-    </Badge>
-  );
-}
+export const coordinatorRow = (key: string): HTMLElement | null =>
+  document.querySelector(`[data-coordinator-row="${CSS.escape(key)}"]`);
 
 export function CoordinatorList({
-  workspaceId,
-  api,
-  sessionsApi,
   coordinators,
-  profiles,
-  providers,
+  requests,
+  sessions,
   projectNames,
   openKey,
+  power,
   onOpen,
-  onChanged,
 }: {
-  workspaceId: string;
-  api: CoordinatorsApi;
-  /** Reads each coordinator's session, for what its agent works with. */
-  sessionsApi: AgentSessionsApi;
   coordinators: readonly Coordinator[];
-  profiles: readonly RecipeOption[];
-  /** The profile each agent provider names (`workflow-options`). */
-  providers?: Readonly<Record<string, string>>;
+  requests: readonly CoordinatorRequest[];
+  /** The sessions read as the person (`useReadSessions`). */
+  sessions: ReadonlyMap<string, AgentSession | null>;
   projectNames: ReadonlyMap<number, string>;
+  /** The one whose chat is beside the list. */
   openKey: string | null;
+  power: CoordinatorSwitch;
   onOpen: (key: string) => void;
-  onChanged: (coordinator: Coordinator) => void;
 }) {
   const t = useTranslations('work.coordinators.list');
-  const tCommon = useTranslations('common');
-  const [consent, setConsent] = useState<Coordinator | null>(null);
-  const [profile, setProfile] = useState<Coordinator | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-
-  const idsOf = (list: readonly Coordinator[]) => list.flatMap((c) => (c.session_id ? [c.session_id] : []));
-  const read = useReadSessions(sessionsApi, idsOf(coordinators), idsOf(coordinators.filter((c) => c.live)));
-
-  const configure = async (coordinator: Coordinator, enabled: boolean) => {
-    setBusy(coordinator.key);
-    try {
-      // The recipe it has stays: an inherited one stays the default of its kind.
-      const recipe = coordinator.inherits ? null : coordinator.recipe;
-      onChanged(await api.configure(workspaceId, coordinator.key, enabled, recipe));
-      toast.success(enabled ? t('switchedOn') : t('switchedOff'), coordinatorTitle(coordinator, projectNames));
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setBusy(null);
-      setConsent(null);
-    }
-  };
-
   return (
-    <>
-      <ul className="work-coordinators-list" aria-label={t('title')} data-testid="my-coordinators">
-        {coordinators.map((coordinator) => {
-          const view = coordinatorState(coordinator);
-          const title = coordinatorTitle(coordinator, projectNames);
-          const waiting = coordinator.unread + coordinator.requests + coordinator.escalations;
-          return (
-            <li
-              key={coordinator.key}
-              className="work-coordinators-row"
-              data-open={coordinator.key === openKey || undefined}
-              data-testid={`coordinator-${coordinator.key}`}
+    <ul className="work-coordinators-list" aria-label={t('title')} data-testid="my-coordinators">
+      {coordinators.map((coordinator) => {
+        const title = coordinatorTitle(coordinator, projectNames);
+        const now = coordinatorNow(coordinator, {
+          asks: requestsOf(coordinator, requests).some((request) => request.may_approve),
+          session: coordinator.session_id ? sessions.get(coordinator.session_id) : null,
+        });
+        const open = coordinator.key === openKey;
+        return (
+          <li key={coordinator.key} data-testid={`coordinator-${coordinator.key}`} data-open={open || undefined}>
+            <button
+              type="button"
+              className="work-coordinators-open"
+              aria-current={open ? 'true' : undefined}
+              data-coordinator-row={coordinator.key}
+              onClick={() => onOpen(coordinator.key)}
             >
-              <div className="work-coordinators-row-main">
-                <Bot size={16} aria-hidden="true" className="work-coordinators-icon" />
-                <div className="min-w-0">
-                  <span className="work-coordinators-title">{title}</span>
-                  <span className="work-coordinators-meta">
-                    {kindLabel(coordinator.kind)} ·{' '}
-                    <AgentRecipe
-                      sessionId={coordinator.session_id}
-                      sessions={read}
-                      recipe={coordinator.recipe}
-                      inherits={coordinator.inherits}
-                      profiles={profiles}
-                      providers={providers}
-                    />
-                  </span>
-                  {view.reason && (
-                    <span className="work-coordinators-reason" role="note">
-                      {view.reason}
-                    </span>
-                  )}
-                </div>
-                <StateBadge view={view} />
-                {waiting > 0 && (
-                  <Badge variant="primary" aria-label={t('unread', { unread: coordinator.unread, requests: coordinator.requests })}>
-                    {waiting}
-                  </Badge>
+              <StateSign state={now.sign} hidden />
+              <span className="work-coordinators-open-text">
+                <span className="work-coordinators-name own-direction" dir="auto">
+                  {title}
+                </span>
+                <small>
+                  {kindLabel(coordinator.kind)} ·{' '}
+                  <span className={cn(now.sign !== 'wait' && now.sign !== 'run' && STATE_TEXT[now.sign])}>{now.words}</span>
+                </small>
+                {now.reason && (
+                  <small className={cn('own-direction', now.sign === 'fail' && STATE_TEXT.fail)} dir="auto">
+                    {now.reason}
+                  </small>
                 )}
-              </div>
-              <div className="work-coordinators-row-actions">
-                <Button
-                  size="sm"
-                  variant={coordinator.key === openKey ? 'primary' : 'secondary'}
-                  onClick={() => onOpen(coordinator.key)}
-                  aria-label={t('openChat', { title })}
-                >
-                  <MessageSquare size={14} aria-hidden="true" />
-                  {t('chat')}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setProfile(coordinator)}
-                  aria-label={t('profileOf', { title })}
-                >
-                  <SlidersHorizontal size={14} aria-hidden="true" />
-                  {tCommon('profile')}
-                </Button>
-                {coordinator.enabled ? (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={busy === coordinator.key}
-                    onClick={() => void configure(coordinator, false)}
-                    data-testid="coordinator-switch-off"
-                  >
-                    <PowerOff size={14} aria-hidden="true" />
-                    {t('switchOff')}
-                  </Button>
-                ) : (
-                  <Button
-                    size="sm"
-                    disabled={busy === coordinator.key}
-                    onClick={() => setConsent(coordinator)}
-                    data-testid="coordinator-switch-on"
-                  >
-                    <Power size={14} aria-hidden="true" />
-                    {t('switchOn')}
-                  </Button>
-                )}
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-      <ConfirmDialog
-        open={consent !== null}
-        title={consent ? t('switchOnTitle', { title: coordinatorTitle(consent, projectNames) }) : t('switchOn')}
-        description={translate(CONSENT_TEXT)}
-        confirmLabel={t('switchOn')}
-        destructive={false}
-        busy={busy !== null}
-        onConfirm={() => consent && void configure(consent, true)}
-        onCancel={() => setConsent(null)}
-      />
-      {profile && (
-        <ProfileDialog
-          coordinator={profile}
-          title={coordinatorTitle(profile, projectNames)}
-          profiles={profiles}
-          onClose={() => setProfile(null)}
-          onSave={async (recipe) => {
-            onChanged(await api.configure(workspaceId, profile.key, profile.enabled, recipe));
-            toast.success(t('profileSaved'), coordinatorTitle(profile, projectNames));
-            setProfile(null);
-          }}
-        />
-      )}
-    </>
-  );
-}
-
-/** Its profile: the default of its kind (Settings › Coordinators), or an agent profile, model and effort. */
-function ProfileDialog({
-  coordinator,
-  title,
-  profiles,
-  onClose,
-  onSave,
-}: {
-  coordinator: Coordinator;
-  title: string;
-  profiles: readonly RecipeOption[];
-  onClose: () => void;
-  onSave: (recipe: CoordinatorRecipe | null) => Promise<void>;
-}) {
-  const t = useTranslations('work.coordinators.list');
-  const tCommon = useTranslations('common');
-  const [provider, setProvider] = useState(coordinator.inherits ? '' : coordinator.recipe.provider);
-  const [model, setModel] = useState(coordinator.inherits ? '' : coordinator.recipe.model ?? '');
-  const [effort, setEffort] = useState(coordinator.inherits ? '' : coordinator.recipe.effort ?? '');
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const chosen = profiles.find((p) => p.id === provider) ?? null;
-  const save = async () => {
-    setSaving(true);
-    setError(null);
-    try {
-      await onSave(provider ? { provider, model: model || null, effort: effort || null } : null);
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setSaving(false);
-    }
-  };
-  return (
-    <Dialog
-      title={t('profileOf', { title })}
-      description={t('profileDetail')}
-      onClose={onClose}
-      onSubmit={() => void save()}
-      dismissible={!saving}
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose} disabled={saving}>
-            {tCommon('cancel')}
-          </Button>
-          <Button onClick={() => void save()} disabled={saving}>
-            {tCommon('save')}
-          </Button>
-        </>
-      }
-    >
-      <div className="space-y-3">
-        <Field label={t('agentProfile')} htmlFor="coordinator-profile">
-          <Select
-            id="coordinator-profile"
-            value={provider}
-            onChange={(e) => {
-              setProvider(e.target.value);
-              setModel('');
-              setEffort('');
-            }}
-          >
-            <option value="">{t('kindDefault')}</option>
-            {profiles.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        {chosen && chosen.models.length > 0 && (
-          <Field label={t('model')} htmlFor="coordinator-model">
-            <Select id="coordinator-model" value={model} onChange={(e) => setModel(e.target.value)}>
-              <option value="">{t('agentDefault')}</option>
-              {chosen.models.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        )}
-        {chosen && chosen.efforts.length > 0 && (
-          <Field label={t('effort')} htmlFor="coordinator-effort">
-            <Select id="coordinator-effort" value={effort} onChange={(e) => setEffort(e.target.value)}>
-              <option value="">{t('agentDefault')}</option>
-              {chosen.efforts.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        )}
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
-      </div>
-    </Dialog>
+              </span>
+              {coordinator.unread > 0 && <span className="work-coordinators-new">{t('fresh', { count: coordinator.unread })}</span>}
+            </button>
+            <Switch
+              label={t('switch', { title })}
+              checked={coordinator.enabled}
+              disabled={power.busy === coordinator.key}
+              onChange={(on) => power.turn(coordinator, on)}
+              testId="coordinator-switch"
+            />
+          </li>
+        );
+      })}
+    </ul>
   );
 }

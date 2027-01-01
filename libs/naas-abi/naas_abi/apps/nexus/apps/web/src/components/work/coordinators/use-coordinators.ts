@@ -46,6 +46,7 @@ export interface CoordinatorsState {
   master: MasterState | 'none' | null;
   masterError: string | null;
   masterRequests: MasterRequest[] | null;
+  masterRequestsError: string | null;
   /** Settings › Coordinators may be read (the caller is an admin of the organisation). */
   canEditSettings: boolean;
   /** Goes up at each change of a coordinator's chat or threads: the open chat reads again. */
@@ -70,6 +71,7 @@ export function useCoordinators(shared: WorkspaceWork | null): CoordinatorsState
   const [master, setMaster] = useState<MasterState | 'none' | null>(null);
   const [masterError, setMasterError] = useState<string | null>(null);
   const [masterRequests, setMasterRequests] = useState<MasterRequest[] | null>(null);
+  const [masterRequestsError, setMasterRequestsError] = useState<string | null>(null);
   const [canEditSettings, setCanEditSettings] = useState(false);
   const [chatTurn, setChatTurn] = useState(0);
   const pending = useRef<PanelReads>({ coordinators: false, chat: false, requests: false, master: false, masterRequests: false });
@@ -96,6 +98,7 @@ export function useCoordinators(shared: WorkspaceWork | null): CoordinatorsState
     setCoordinatorsError(null);
     setRequestsError(null);
     setMasterError(null);
+    setMasterRequestsError(null);
   }, [workspaceId]);
 
   const read = useCallback(
@@ -149,13 +152,17 @@ export function useCoordinators(shared: WorkspaceWork | null): CoordinatorsState
         const mine = ++turn.masterRequests;
         api.masterRequests(workspaceId).then(
           (list) => {
-            if (alive.current && mine === turns.current.masterRequests) setMasterRequests(list.items);
+            if (!alive.current || mine !== turns.current.masterRequests) return;
+            setMasterRequests(list.items);
+            setMasterRequestsError(null);
           },
           (err: unknown) => {
+            if (!alive.current || mine !== turns.current.masterRequests) return;
             // No Master here: no requests either.
-            if (alive.current && mine === turns.current.masterRequests && isWorkError(err, 'not_found')) {
+            if (isWorkError(err, 'not_found')) {
               setMasterRequests([]);
-            }
+              setMasterRequestsError(null);
+            } else setMasterRequestsError(errorMessage(err));
           },
         );
       }
@@ -223,6 +230,7 @@ export function useCoordinators(shared: WorkspaceWork | null): CoordinatorsState
     master,
     masterError,
     masterRequests,
+    masterRequestsError,
     canEditSettings,
     chatTurn,
     noteCoordinator,

@@ -8,6 +8,17 @@ const TONES = {
   wait: 'bg-muted',
 } as const;
 
+/** A command or a text that a request is about, as it is. It shows whole, unless `className` limits its height. */
+export function CommandText({ className, ...rest }: HTMLAttributes<HTMLPreElement>) {
+  return (
+    <pre
+      dir="ltr"
+      {...rest}
+      className={cn('whitespace-pre-wrap border border-border bg-card px-3 py-2 font-mono text-xs [overflow-wrap:anywhere]', className)}
+    />
+  );
+}
+
 /**
  * What waits for a person, in one box: what is asked (`title`), why (`reason`), the exact command or
  * text it is about (`command`), then the answers (`actions`, the main one first). `tone="fail"`: work
@@ -46,9 +57,7 @@ export function RequestCard({
         </div>
       </div>
       {command ? (
-        <pre dir="ltr" className="max-h-48 overflow-auto whitespace-pre-wrap break-words border border-border bg-card px-3 py-2 font-mono text-xs">
-          {command}
-        </pre>
+        <CommandText className="max-h-48 overflow-auto">{command}</CommandText>
       ) : null}
       {children}
       {actions ? <div className="flex flex-wrap items-center gap-2 phone:[&>:is(a,button)]:min-h-11 phone:[&>:is(a,button)]:flex-1">{actions}</div> : null}

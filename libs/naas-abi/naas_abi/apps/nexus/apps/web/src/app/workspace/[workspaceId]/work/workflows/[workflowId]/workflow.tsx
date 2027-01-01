@@ -4,26 +4,28 @@
  * /workspace/<id>/work/workflows/<workflow>: the workflow editor. It reads the workflow with
  * what the caller may do on it (`allowed`), and what the editor offers (`workflow-options`:
  * the limits, the agent profiles for the recipes). It reads the workflow again when a change
- * names the workflows: the draft follows while it has no change of its own.
+ * names the workflows: the draft follows while it has no change of its own. The view is in the
+ * address (`?view=graph`; the stages without it).
  *
- * Read only without `UpdateWorkflow`, and on a phone (with a notice).
+ * Read only without `UpdateWorkflow`, and while the editor's options cannot be read (with a notice).
  */
 import { useCallback, useEffect, useState } from 'react';
-import Link from 'next/link';
-import { useParams } from 'next/navigation';
-import { ArrowLeft, FileQuestion } from 'lucide-react';
+import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { FileQuestion } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { Header } from '@/components/shell/header';
-import { PageHeader } from '@/components/ui/page-header';
 import { EmptyState } from '@/components/ui/empty-state';
-import { Notice } from '@/components/ui/notice';
-import { Loading } from '@/components/ui/spinner';
+import { LoadError, Notice } from '@/components/ui/notice';
+import { Skeleton, SkeletonGroup } from '@/components/ui/skeleton';
+import { useWorkflowActions } from '@/components/work/use-workflow-actions';
 import { WorkflowEditor } from '@/components/work/workflow-editor';
 import { useWorkEvents, useWorkspaceWork } from '@/components/work/workspace-work';
 import { useIsMobile } from '@/hooks/use-is-mobile';
+import { replaceQuery } from '@/lib/router-navigation';
 import { errorMessage, isWorkError } from '@/lib/work/api';
 import { readsOf } from '@/lib/work/changes';
 import { may, type Workflow, type WorkflowOptions } from '@/lib/work/types';
+import type { EditorView } from '@/lib/work/workflow-keys';
 import { workWorkflowsPath } from '../../lib/work-route';
 import '../../work.css';
 import './workflow.css';
@@ -35,12 +37,20 @@ export default function WorkWorkflowRoute() {
   const workflowId = /^[1-9][0-9]{0,15}$/.test(raw ?? '') ? Number(raw) : null;
   const shared = useWorkspaceWork();
   const phone = useIsMobile();
+  const router = useRouter();
+  const pathname = usePathname();
+  const view: EditorView = useSearchParams()?.get('view') === 'graph' ? 'graph' : 'stages';
   const [workflow, setWorkflow] = useState<Workflow | null>(null);
   const [error, setError] = useState<{ text: string; gone: boolean } | null>(null);
   const [options, setOptions] = useState<WorkflowOptions | null>(null);
   const [optionsError, setOptionsError] = useState<string | null>(null);
+  const [optionReads, setOptionReads] = useState(0);
   const [reads, setReads] = useState(0);
   const reload = useCallback(() => setReads((n) => n + 1), []);
+  const actions = useWorkflowActions(shared, {
+    onDefault: reload,
+    onDeleted: () => shared && router.push(workWorkflowsPath(shared.workspaceId)),
+  });
   const api = shared?.api ?? null;
   const workspaceId = shared?.workspaceId ?? null;
 
@@ -81,7 +91,7 @@ export default function WorkWorkflowRoute() {
       },
     );
     return () => controller.abort();
-  }, [api, workspaceId]);
+  }, [api, workspaceId, optionReads]);
 
   useWorkEvents((event) => {
     if (event.type === 'sync' || readsOf(event.change).workflows) reload();
@@ -90,11 +100,6 @@ export default function WorkWorkflowRoute() {
   if (!shared) return null;
   const allowed = workflow ? may(workflow.allowed, 'UpdateWorkflow') : false;
   const others = (shared.workflows ?? []).filter((other) => other.id !== workflowId);
-  const back = (
-    <Link href={workWorkflowsPath(shared.workspaceId)} className="work-workflow-back" aria-label={t('all')}>
-      <ArrowLeft size={16} aria-hidden="true" />
-    </Link>
-  );
 
   return (
     <div className="work-page" data-testid="work-workflow">
@@ -106,42 +111,44 @@ export default function WorkWorkflowRoute() {
           title={t('notHere')}
           description={t('notHereDetail')}
         />
+      ) : !workflow ? (
+        <div className="work-workflow-read">
+          {error ? (
+            <LoadError onRetry={reload}>{error.text}</LoadError>
+          ) : (
+            <SkeletonGroup label={t('loading')}>
+              {[0, 1, 2, 3, 4].map((row) => (
+                <Skeleton key={row} className="h-14 w-full" />
+              ))}
+            </SkeletonGroup>
+          )}
+        </div>
       ) : (
-        <>
-          <PageHeader
-            className="work-page-header"
-            leading={back}
-            title={workflow?.name ?? t('workflow')}
-            badge={workflow?.default ? t('default') : undefined}
-          />
-          <div className="work-workflow-body">
-            {error && <Notice tone="error">{error.text}</Notice>}
-            {workflow && !allowed && (
-              <Notice>{t('readOnly')}</Notice>
-            )}
-            {workflow && allowed && phone && (
-              <Notice>{t('phone')}</Notice>
-            )}
-            {workflow && allowed && optionsError && (
-              <Notice tone="error">{t('optionsFailed', { error: optionsError })}</Notice>
-            )}
-            {!workflow && !error && <Loading label={t('loading')} />}
-            {workflow && (
-              <WorkflowEditor
-                key={workflow.id}
-                api={shared.api}
-                workspaceId={shared.workspaceId}
-                workflow={workflow}
-                options={options}
-                others={others}
-                editable={allowed && !phone && !optionsError}
-                onSaved={(stored) => setWorkflow(stored)}
-                onReload={reload}
-              />
-            )}
-          </div>
-        </>
+        <WorkflowEditor
+          key={workflow.id}
+          api={shared.api}
+          workspaceId={shared.workspaceId}
+          workflow={workflow}
+          options={options}
+          others={others}
+          editable={allowed && !optionsError}
+          phone={phone}
+          view={view}
+          onView={(next) => replaceQuery(router, next === 'graph' ? `${pathname}?view=graph` : pathname)}
+          listHref={workWorkflowsPath(shared.workspaceId)}
+          menu={(dirty) => actions.itemsOf(workflow, dirty)}
+          onSaved={(stored) => setWorkflow(stored)}
+          onReload={reload}
+        >
+          {error && <LoadError onRetry={reload}>{error.text}</LoadError>}
+          {actions.problem && <Notice tone="error">{actions.problem}</Notice>}
+          {!allowed && <Notice>{t('readOnly')}</Notice>}
+          {allowed && optionsError && (
+            <LoadError onRetry={() => setOptionReads((n) => n + 1)}>{t('optionsFailed', { error: optionsError })}</LoadError>
+          )}
+        </WorkflowEditor>
       )}
+      {actions.dialog}
     </div>
   );
 }

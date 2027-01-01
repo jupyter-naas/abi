@@ -23,6 +23,7 @@ import {
   removeColumn,
   removeEdge,
   removeSelected,
+  retarget,
   sameGraph,
   selectionExists,
   selectionOfElement,
@@ -124,12 +125,12 @@ describe('graphOf and definitionOf', () => {
 describe('columns', () => {
   it('add a column after the one selected, or before the first final one, up to the limit', () => {
     const after = ok(addColumn(GRAPH, LIMITS, 'build'));
-    expect(after.id).toBe('new_column');
-    expect(ids(after.graph)).toEqual(['todo', 'build', 'new_column', 'review', 'done']);
+    expect(after.id).toBe('new_stage');
+    expect(ids(after.graph)).toEqual(['todo', 'build', 'new_stage', 'review', 'done']);
     const again = ok(addColumn(after.graph, LIMITS));
-    expect(again.id).toBe('new_column_2');
-    expect(again.graph.columns[4].label).toBe('New column 2');
-    expect(addColumn(again.graph, LIMITS)).toBe('A workflow has at most 6 columns.');
+    expect(again.id).toBe('new_stage_2');
+    expect(again.graph.columns[4].label).toBe('New stage 2');
+    expect(addColumn(again.graph, LIMITS)).toBe('A workflow has at most 6 stages.');
   });
 
   it('move a column left or right, within the ends, and the edges change direction with it', () => {
@@ -148,7 +149,7 @@ describe('columns', () => {
     expect(graph.go).toBeNull();
     expect(graph.final_review).toBe('review');
     expect(removeColumn({ ...GRAPH, columns: [GRAPH.columns[0]], edges: [] }, 'todo')).toBe(
-      'A workflow needs at least one column.',
+      'A workflow needs at least one stage.',
     );
   });
 
@@ -176,8 +177,8 @@ describe('columns', () => {
   });
 
   it('show their marks', () => {
-    expect(columnMarks(GRAPH, GRAPH.columns[1])).toEqual(['Go']);
-    expect(columnMarks(GRAPH, GRAPH.columns[3])).toEqual(['Lands', 'Final']);
+    expect(columnMarks(GRAPH, GRAPH.columns[1])).toEqual(['Subtasks start']);
+    expect(columnMarks(GRAPH, GRAPH.columns[3])).toEqual(['The work lands', 'Can be archived']);
   });
 });
 
@@ -185,17 +186,41 @@ describe('edges', () => {
   it('connect two columns once, never a column to itself', () => {
     const graph = ok(connect(GRAPH, 'done', 'todo'));
     expect(graph.edges.at(-1)).toEqual({ from: 'done', to: 'todo', by: 'agents', note: false, approves: false, limit: null });
-    expect(connect(GRAPH, 'build', 'build')).toBe('An edge cannot go from Build to the same column.');
+    expect(connect(GRAPH, 'build', 'build')).toBe('A link cannot go from Build to the same stage.');
     expect(connect(GRAPH, 'build', 'review')).toBe('Build → Review is already there: select it to change it.');
-    expect(connect(GRAPH, 'build', 'gone')).toBe('An edge joins two columns of the workflow.');
+    expect(connect(GRAPH, 'build', 'gone')).toBe('A link joins two stages of the workflow.');
     expect(edgeTargets(GRAPH, 'review').map((c) => c.id)).toEqual(['todo']);
   });
 
   it('change and remove an edge', () => {
     const changed = updateEdge(GRAPH, 'build', 'review', { by: 'you', limit: 2, note: false });
-    expect(edgeFlags(changed.edges[1])).toEqual(['by you', 'limit 2']);
+    expect(edgeFlags(changed.edges[1])).toEqual(['by you', 'at most 2']);
     expect(edgeFlags(GRAPH.edges[3])).toEqual(['by you', 'approves']);
     expect(removeEdge(GRAPH, 'build', 'review').edges).toHaveLength(3);
+  });
+});
+
+describe('another target for a link', () => {
+  it('keeps its conditions and its place in the list', () => {
+    const { graph, lost } = ok(retarget(GRAPH, 'review', 'build', 'todo'));
+    expect(lost).toBe(false);
+    expect(graph.edges[2]).toEqual({ ...GRAPH.edges[2], to: 'todo' });
+    expect(graph.edges.filter((_, n) => n !== 2)).toEqual(GRAPH.edges.filter((_, n) => n !== 2));
+  });
+
+  it('loses its approval when it goes back now, and says so', () => {
+    const free = removeEdge(GRAPH, 'review', 'build');
+    const { graph, lost } = ok(retarget(free, 'review', 'done', 'build'));
+    expect(lost).toBe(true);
+    expect(graph.edges.at(-1)).toMatchObject({ from: 'review', to: 'build', by: 'you', approves: false });
+    // One that still goes on keeps it.
+    expect(ok(retarget(updateEdge(GRAPH, 'build', 'review', { approves: true }), 'build', 'review', 'done'))).toMatchObject({ lost: false });
+  });
+
+  it('never goes where a link is, or to its own stage', () => {
+    expect(retarget(GRAPH, 'review', 'done', 'build')).toBe('Review → Build is already there: select it to change it.');
+    expect(retarget(GRAPH, 'review', 'done', 'review')).toBe('A link cannot go from Review to the same stage.');
+    expect(ok(retarget(GRAPH, 'review', 'done', 'done')).graph).toBe(GRAPH);
   });
 });
 
@@ -209,7 +234,7 @@ describe('agents', () => {
       start: 'on_entry',
       recipe: RECIPE,
     });
-    expect(addAgent(graph, 'review', LIMITS, RECIPE)).toBe('A column has at most 2 agents.');
+    expect(addAgent(graph, 'review', LIMITS, RECIPE)).toBe('A stage has at most 2 agents.');
     expect(addAgent(GRAPH, 'done', LIMITS, RECIPE)).toMatchObject({
       columns: expect.arrayContaining([expect.objectContaining({ id: 'done', agents: [expect.objectContaining({ role: 'lands', start: 'on_landing_refusal' })] })]),
     });
@@ -239,7 +264,7 @@ describe('numberProblem', () => {
     const cleared = updateEdge(GRAPH, 'review', 'build', { limit: Number.NaN });
     expect(numberProblem(cleared)).toEqual({
       at: { kind: 'edge', from: 'review', to: 'build' },
-      message: 'The limit of Review → Build is not a number. Type a whole number from 1 to 20. To remove the limit, turn Limit off.',
+      message: 'The limit of Review → Build is not a number. Type a whole number from 1 to 20. Empty the field for no limit.',
     });
     // JSON sends NaN as null: no limit. The draft must not go as it is.
     expect(JSON.parse(JSON.stringify(definitionOf(cleared, 4))).edges[2].limit).toBeNull();
@@ -283,7 +308,7 @@ describe('Delete', () => {
     expect(last.selection).toEqual({ kind: 'column', id: 'review' });
     const agent = ok(removeSelected(GRAPH, { kind: 'agent', column: 'build', index: 0 }));
     expect(agent.graph.columns[1].agents).toEqual([]);
-    expect(removeSelected(GRAPH, { kind: 'workflow' })).toBe('Select a column, an agent or an edge to remove it.');
+    expect(removeSelected(GRAPH, { kind: 'workflow' })).toBe('Select a stage, an agent or a link to remove it.');
   });
 });
 

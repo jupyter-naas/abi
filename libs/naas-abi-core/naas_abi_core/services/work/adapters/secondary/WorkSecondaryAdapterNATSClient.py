@@ -1025,11 +1025,13 @@ class WorkSecondaryAdapterNATSClient(Work, WorkSchedules, WorkCoordinators):
         return [from_pb(p) for p in response.proposals]
 
     def list_coordinator_requests(
-        self, workspace_id: str
+        self, workspace_id: str, answered: int = 0
     ) -> builtins.list[CoordinatorRequest]:
         response = self._call(
             "list_coordinator_requests",
-            pb.ListCoordinatorRequestsRequest(workspace_id=workspace_id),
+            pb.ListCoordinatorRequestsRequest(
+                workspace_id=workspace_id, answered=answered
+            ),
             pb.ListCoordinatorRequestsResponse,
         )
         return [from_pb(r) for r in response.requests]

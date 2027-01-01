@@ -22,7 +22,7 @@ function Mark({ line }: { line: TimelineLine }) {
   if (line.kind === 'made') return <Plus {...props} />;
   if (line.event.kind === 'edited') return <Pencil {...props} />;
   if (LANDING.has(line.event.kind)) return <GitMerge {...props} />;
-  return <ArrowRight {...props} className="rtl:-scale-x-100" />;
+  return <ArrowRight {...props} />;
 }
 
 export function TaskHistory({ panel }: { panel: PanelState }) {

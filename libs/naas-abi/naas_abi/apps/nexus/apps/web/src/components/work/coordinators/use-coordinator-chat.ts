@@ -24,6 +24,8 @@ export interface CoordinatorChat {
   error: string | null;
   loadingOlder: boolean;
   loadOlder: () => void;
+  /** Reads the newest page again, after an error. */
+  retry: () => void;
   /** An entry a write gave back (a message sent): it shows at once. */
   note: (entry: LogEntry) => void;
 }
@@ -40,6 +42,8 @@ export function useCoordinatorChat(
   const [markAt, setMarkAt] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
+  const [tries, setTries] = useState(0);
+  const retry = useCallback(() => setTries((n) => n + 1), []);
   const held = useRef<LogEntry[]>([]);
   const stored = useRef(0); // the read mark the service holds, as last heard
   const place = `${workspaceId ?? ''}|${key ?? ''}|${threadId ?? ''}`;
@@ -91,7 +95,7 @@ export function useCoordinatorChat(
       },
     );
     return () => controller.abort();
-  }, [api, workspaceId, key, threadId, turn, place, markRead]);
+  }, [api, workspaceId, key, threadId, turn, tries, place, markRead]);
 
   const loadOlder = useCallback(() => {
     if (!api || !workspaceId || !key || held.current.length === 0) return;
@@ -120,5 +124,5 @@ export function useCoordinatorChat(
     [markRead],
   );
 
-  return { entries, more, markAt, error, loadingOlder, loadOlder, note };
+  return { entries, more, markAt, error, loadingOlder, loadOlder, retry, note };
 }

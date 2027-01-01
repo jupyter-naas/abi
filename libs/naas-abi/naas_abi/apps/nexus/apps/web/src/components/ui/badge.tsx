@@ -7,7 +7,7 @@ export const badgeVariants = cva(
   {
     variants: {
       variant: {
-        neutral: 'bg-muted text-muted-foreground',
+        neutral: 'on-tint bg-muted text-muted-foreground',
         primary: 'bg-primary/10 text-primary',
         success: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
         info: 'bg-sky-500/10 text-sky-700 dark:text-sky-400',

@@ -6,6 +6,7 @@ import { Bell } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { CountBadge } from '@/components/ui/badge';
 import { Dialog } from '@/components/ui/dialog';
+import { mayLeave } from '@/lib/leave-guard';
 import { bellView } from '@/lib/notifications/inbox-model';
 import { cn } from '@/lib/utils';
 import { selectNotificationsOn, useNotificationsStore } from '@/stores/notifications';
@@ -33,7 +34,7 @@ export function NotificationBell({ placement }: { placement: 'desktop' | 'phone'
     <>
       <button
         type="button"
-        onClick={() => (phone ? router.push(INBOX_PATH) : setOpen(true))}
+        onClick={() => (phone ? mayLeave(() => router.push(INBOX_PATH)) : setOpen(true))}
         className={cn(
           'relative flex shrink-0 items-center justify-center transition-all hover:bg-muted hover:text-foreground',
           phone ? 'h-9 w-9 text-foreground' : 'h-7 w-7 rounded-md',

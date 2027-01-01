@@ -21,7 +21,7 @@ import type { SessionTask } from './use-session-task';
 /** The files shown before "Show all". */
 const FILES_SHOWN = 8;
 
-function Part({ title, about, children, testId }: { title: string; about?: ReactNode; children: ReactNode; testId?: string }) {
+export function Part({ title, about, children, testId }: { title: string; about?: ReactNode; children: ReactNode; testId?: string }) {
   return (
     <section className="agent-session-fact" data-testid={testId}>
       <h2>
@@ -63,6 +63,28 @@ export function usageOf(view: SessionView, stored: SessionUsage | null | undefin
   return { context, cost };
 }
 
+/** What the session used: its context, its work time and its cost; nothing when nothing is known. */
+export function UsePart({ context, cost, worked = 0, lastTurn = 0 }: SessionView['usage'] & { worked?: number; lastTurn?: number }) {
+  const t = useTranslations('agentSessions.facts');
+  const percent = context && context.size > 0 ? Math.min(100, Math.round((context.used / context.size) * 100)) : 0;
+  const spent = [worked > 0 && workedText(worked), cost && shortCost(cost.amount, cost.currency)].filter(Boolean).join(' · ');
+  if (!context && !spent && lastTurn <= 0) return null;
+  return (
+    <Part title={t('use')} testId="agent-session-use">
+      <p className="agent-session-use">
+        {context && <span>{t('context', { used: compactCount(context.used), size: compactCount(context.size) })}</span>}
+        {spent && <span className="agent-session-spent">{spent}</span>}
+      </p>
+      {context && (
+        <span className="agent-session-meter" role="meter" aria-label={t('contextUsed')} aria-valuemin={0} aria-valuemax={context.size} aria-valuenow={context.used}>
+          <span style={{ width: `${percent}%` }} />
+        </span>
+      )}
+      {lastTurn > 0 && <p className="agent-session-note">{t('lastTurn', { count: lastTurn })}</p>}
+    </Part>
+  );
+}
+
 export function SessionFacts({
   workspaceId,
   task,
@@ -102,9 +124,6 @@ export function SessionFacts({
   const worked = useWorked(view.worked);
   const tokens = view.turns.findLast((turn) => turn.tokens !== null)?.tokens ?? null;
   const total = tokens ? (tokens.total ?? (tokens.input ?? 0) + (tokens.output ?? 0)) : 0;
-  const percent = context && context.size > 0 ? Math.min(100, Math.round((context.used / context.size) * 100)) : 0;
-  const time = worked > 0 ? workedText(worked) : null;
-  const spent = [time, cost && shortCost(cost.amount, cost.currency)].filter(Boolean).join(' · ');
 
   return (
     <div className="agent-session-facts" data-testid="agent-session-facts">
@@ -190,20 +209,7 @@ export function SessionFacts({
           </button>
         )}
       </Part>
-      {(context || spent || total > 0) && (
-        <Part title={t('use')} testId="agent-session-use">
-          <p className="agent-session-use">
-            {context && <span>{t('context', { used: compactCount(context.used), size: compactCount(context.size) })}</span>}
-            {spent && <span className="agent-session-spent">{spent}</span>}
-          </p>
-          {context && (
-            <span className="agent-session-meter" role="meter" aria-label={t('contextUsed')} aria-valuemin={0} aria-valuemax={context.size} aria-valuenow={context.used}>
-              <span style={{ width: `${percent}%` }} />
-            </span>
-          )}
-          {total > 0 && <p className="agent-session-note">{t('lastTurn', { count: total })}</p>}
-        </Part>
-      )}
+      <UsePart context={context} cost={cost} worked={worked} lastTurn={total} />
     </div>
   );
 }

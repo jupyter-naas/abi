@@ -1029,6 +1029,10 @@ class CoordinatorProposal:
     reason: str | None = None
 
 
+# The most answered requests one `list_coordinator_requests` adds.
+MAX_ANSWERED_REQUESTS = 50
+
+
 @dataclass(frozen=True)
 class CoordinatorRequest:
     """What a coordinator (`coordinator`, its place: `project:3`) asked its person (`person`) to approve: steps on a
@@ -1204,9 +1208,13 @@ class WorkCoordinators(Protocol):
         ...
 
     # Requests
-    def list_coordinator_requests(self, workspace_id: str) -> list[CoordinatorRequest]:
+    def list_coordinator_requests(
+        self, workspace_id: str, answered: int = 0
+    ) -> list[CoordinatorRequest]:
         """The open requests of the organisation's coordinators that the caller settles: their own coordinators', and
-        those that need a right their person does not hold, where the caller is a request approver."""
+        those that need a right their person does not hold, where the caller is a request approver. Then the
+        `answered` settled last (0 to `MAX_ANSWERED_REQUESTS`) of the caller's own coordinators that they may read, the
+        last settled first: never another person's."""
         ...
 
     def approve_coordinator_request(
