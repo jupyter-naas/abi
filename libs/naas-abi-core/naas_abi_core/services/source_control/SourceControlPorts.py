@@ -313,6 +313,11 @@ class ProposalTargetChangedError(SourceControlError):
     (``merge(target_branch=...)``): who can write can change the target."""
 
 
+class ProposalMergedElsewhereError(ProposalTargetChangedError):
+    """The proposal merged, but into another branch than the caller named: its
+    target changed during the merge. Its code is on that branch now."""
+
+
 def check_target(repo_id: str, number: int, target: str, expected: str | None) -> None:
     """``ProposalTargetChangedError`` when ``expected`` is given and the proposal
     goes into another branch."""

@@ -787,7 +787,8 @@ message MergeRequest {
   // PROPOSAL_HEAD_CHANGED, and nothing merges.
   optional string head_sha = 5;
   // Merge only while the proposal goes into this branch; else the error
-  // PROPOSAL_TARGET_CHANGED.
+  // PROPOSAL_TARGET_CHANGED, or PROPOSAL_MERGED_ELSEWHERE when it merged into
+  // another branch.
   optional string target_branch = 6;
 }
 message MergeResponse {

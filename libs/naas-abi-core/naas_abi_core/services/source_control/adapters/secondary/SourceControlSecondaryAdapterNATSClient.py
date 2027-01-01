@@ -56,6 +56,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     MergeResult,
     Proposal,
     ProposalHeadChangedError,
+    ProposalMergedElsewhereError,
     ProposalMergedError,
     ProposalNotFoundError,
     ProposalTargetChangedError,
@@ -251,6 +252,8 @@ def _raise_for_error(error: common_pb2.CallError) -> None:
         raise MergeConflictError(error.message, status=status)
     if error.code == "PROPOSAL_HEAD_CHANGED":
         raise ProposalHeadChangedError(error.message, status=status)
+    if error.code == "PROPOSAL_MERGED_ELSEWHERE":
+        raise ProposalMergedElsewhereError(error.message, status=status)
     if error.code == "PROPOSAL_TARGET_CHANGED":
         raise ProposalTargetChangedError(error.message, status=status)
     if error.code == "PROPOSAL_MERGED":

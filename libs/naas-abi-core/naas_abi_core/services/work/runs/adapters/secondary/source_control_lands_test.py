@@ -448,3 +448,48 @@ async def test_a_landing_that_iam_refuses_to_read_says_so(monkeypatch):
             LandSpec(12, WEB, BRANCH, "main", repository="acme/web")
         )
     assert "did not answer" not in str(failed.value)
+
+
+@pytest.mark.parametrize("step", ["land", "push"])
+async def test_a_merge_into_another_branch_is_told_as_a_merge_and_says_where_the_code_is(
+    monkeypatch, step
+):
+    """The target of its pull request changed between the last look at it and the merge: no forge pins it. `push` brings
+    the task's branch onto the new branch it made."""
+    world = OneRepository(SourceControlWorld(), "acme/web")
+    world.make_branch("release")
+    world.make_branch("other")
+    world.push(BRANCH, {"app.py": "fixed"})
+    double, _ = world.world.double("acme/web")
+    merge = double.merge
+
+    def moved(**values: Any) -> Any:
+        values.pop("target_branch")
+        world.world.change_base_by_hand("acme/web", values["number"], "other")
+        return merge(**values)
+
+    monkeypatch.setattr(double, "merge", moved)
+    lands = SourceControlLands(world.world.source_control, _scan())
+    with pytest.raises(LandingFailed) as failed:
+        if step == "land":
+            await lands.land(
+                LandSpec(12, WEB, BRANCH, "release", repository="acme/web")
+            )
+        else:
+            await lands.push(
+                PushSpec(
+                    12,
+                    WEB,
+                    BRANCH,
+                    "main",
+                    head="release",
+                    repository="acme/web",
+                    lease=world.head("release"),
+                )
+            )
+
+    assert "merged, but not into release" in str(failed.value)
+    assert "merged into other" in str(failed.value)
+    assert "refused to merge" not in str(failed.value)
+    assert world.file("other", "app.py") == "fixed"
+    assert world.file("release", "app.py") is None

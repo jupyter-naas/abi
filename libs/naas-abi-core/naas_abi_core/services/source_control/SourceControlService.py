@@ -88,6 +88,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     MergeResult,
     Proposal,
     ProposalHeadChangedError,
+    ProposalMergedElsewhereError,
     ProposalNotFoundError,
     ProposalTargetChangedError,
     Repo,
@@ -1544,7 +1545,9 @@ class SourceControlService(ServiceBase):
 
         With ``target_branch``, only while the proposal goes into that branch:
         else ``ProposalTargetChangedError``. Who can write to the repository can
-        change the target, also between the approval and the merge.
+        change the target, also between the approval and the merge. One that
+        merged into another branch all the same (the target changed during the
+        merge) gives ``ProposalMergedElsewhereError``: its code is there.
 
         It merges as the forge user of the call's person where the forge can,
         else as the forge's own account (``_as_person``). When the forge refuses
@@ -1586,8 +1589,6 @@ class SourceControlService(ServiceBase):
 
         try:
             result = self._as_person(adapter, repo_id, as_person, merged)
-            if target_branch is not None and result.merged:
-                self._check_merged_into(adapter, local, repo_id, number, target_branch)
         except (
             MergeBlockedError,
             ProposalHeadChangedError,
@@ -1601,6 +1602,8 @@ class SourceControlService(ServiceBase):
             self.__publish_event(
                 ProposalMerged(repo_id=repo_id, number=number, sha=result.sha)
             )
+            if target_branch is not None:
+                self._check_merged_into(adapter, local, repo_id, number, target_branch)
         return result
 
     @staticmethod
@@ -1626,7 +1629,7 @@ class SourceControlService(ServiceBase):
                 f"source_control: {repo_id}#{number} merged into {into}, not "
                 f"{target_branch}: its target changed during the merge"
             )
-            raise ProposalTargetChangedError(
+            raise ProposalMergedElsewhereError(
                 f"{repo_id}#{number} merged into {into}, not {target_branch}: its "
                 f"target changed during the merge. Look at {into} now"
             )
