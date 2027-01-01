@@ -46,7 +46,7 @@ import {
 } from '@/components/documents/documents-outline';
 import { DocumentsStatusBar } from '@/components/office/office-status-bar';
 import { OfficeReadFooter, OfficeReadPage } from '@/components/office/office-read';
-import { isMobileViewport, useIsMobile } from '@/hooks/use-is-mobile';
+import { useIsMobile } from '@/hooks/use-is-mobile';
 import {
   openDocumentsAgentPane,
   documentsApiErrorMessage,
@@ -77,124 +77,8 @@ function isGitWriteRaceDetail(detail: string): boolean {
     lowered.includes('pushrejected') ||
     lowered.includes('cannot lock ref') ||
     lowered.includes('but expected') ||
-    lowered.includes('git write raced') ||
-    lowered.includes('document sync raced') ||
-    lowered.includes('document branch sync raced')
+    lowered.includes('git write raced')
   );
-}
-
-function friendlyRuntimeDetail(detail: string | null | undefined): Text | null {
-  if (!detail) return null;
-  const trimmed = detail.trim();
-  if (!trimmed) return null;
-  if (isGitWriteRaceDetail(trimmed)) {
-    return msg('documents.office.page.branchRaced', { noun: 'document' });
-  }
-  if (trimmed.startsWith('{') || trimmed.includes('"validations"')) {
-    return msg('documents.office.page.reconnecting');
-  }
-  if (trimmed.toLowerCase().includes('already exists')) {
-    return msg('documents.office.page.reconnecting');
-  }
-  return trimmed;
-}
-
-async function ensureDocumentsRuntime(
-  workspaceId: string,
-  slug: string,
-  attempts = 6,
-): Promise<{
-  ensured: boolean;
-  sidecar_ready?: boolean;
-  detail?: Text | null;
-  phase?: string | null;
-  coder_workspace?: string | null;
-  branch?: string | null;
-  coder_ui_url?: string | null;
-  environment_id?: string | null;
-}> {
-  let lastDetail: Text | null = null;
-  let lastEnsured: {
-    ensured: boolean;
-    sidecar_ready?: boolean;
-    detail?: Text | null;
-    phase?: string | null;
-    coder_workspace?: string | null;
-    branch?: string | null;
-    coder_ui_url?: string | null;
-    environment_id?: string | null;
-  } | null = null;
-  let lastMeta: {
-    coder_workspace?: string | null;
-    branch?: string | null;
-    coder_ui_url?: string | null;
-    environment_id?: string | null;
-  } = {};
-  for (let i = 0; i < attempts; i++) {
-    try {
-      const res = await authFetch(
-        `/api/documents/projects/${encodeURIComponent(slug)}/runtime?workspace_id=${encodeURIComponent(workspaceId)}`,
-        { method: 'POST' },
-      );
-      const body = (await res.json().catch(() => ({}))) as {
-        ensured?: boolean;
-        sidecar_ready?: boolean;
-        detail?: string;
-        phase?: string;
-        coder_workspace?: string;
-        branch?: string;
-        coder_ui_url?: string;
-        environment_id?: string;
-      };
-      lastMeta = {
-        coder_workspace: body.coder_workspace ?? lastMeta.coder_workspace,
-        branch: body.branch ?? lastMeta.branch,
-        coder_ui_url: body.coder_ui_url ?? lastMeta.coder_ui_url,
-        environment_id: body.environment_id ?? lastMeta.environment_id,
-      };
-      if (res.ok && body.ensured) {
-        const result = {
-          ensured: true,
-          sidecar_ready: Boolean(body.sidecar_ready),
-          detail: friendlyRuntimeDetail(body.detail) ?? null,
-          phase: body.phase ?? null,
-          coder_workspace: body.coder_workspace ?? lastMeta.coder_workspace,
-          branch: body.branch ?? lastMeta.branch,
-          coder_ui_url: body.coder_ui_url ?? lastMeta.coder_ui_url,
-          environment_id: body.environment_id ?? lastMeta.environment_id,
-        };
-        // Settle only when sidecar is healthy. Returning on the first
-        // ensured=true stuck the degraded banner while :8378 was still starting.
-        if (result.sidecar_ready) {
-          return result;
-        }
-        lastEnsured = result;
-        if (i < attempts - 1) {
-          await new Promise((r) => setTimeout(r, 1500 * Math.min(i + 1, 4)));
-          continue;
-        }
-        return result;
-      }
-      lastDetail =
-        friendlyRuntimeDetail(body.detail) || msg('documents.office.page.ensureFailed', { status: res.status });
-    } catch (err) {
-      lastDetail = friendlyRuntimeDetail((err as Error)?.message) || msg('documents.office.page.ensureUnavailable');
-    }
-    if (i < attempts - 1) {
-      await new Promise((r) => setTimeout(r, 1200 * (i + 1)));
-    }
-  }
-  if (lastEnsured) {
-    return lastEnsured;
-  }
-  return {
-    ensured: false,
-    detail: lastDetail,
-    coder_workspace: lastMeta.coder_workspace ?? null,
-    branch: lastMeta.branch ?? null,
-    coder_ui_url: lastMeta.coder_ui_url ?? null,
-    environment_id: lastMeta.environment_id ?? null,
-  };
 }
 
 export default function SectionsEditorPage() {
@@ -216,15 +100,10 @@ export default function SectionsEditorPage() {
   const setOutline = useDocumentsStore((s) => s.setOutline);
   const setReorderOpenDocument = useDocumentsStore((s) => s.setReorderOpenDocument);
   const setEditorMode = useDocumentsStore((s) => s.setEditorMode);
-  const setRuntimeStatus = useDocumentsStore((s) => s.setRuntimeStatus);
-  const setRuntimeMeta = useDocumentsStore((s) => s.setRuntimeMeta);
   const setDocumentDirty = useDocumentsStore((s) => s.setDocumentDirty);
-  const setDocumentSource = useDocumentsStore((s) => s.setDocumentSource);
-  const runtimeStatus = useDocumentsStore((s) => s.runtimeStatus);
-  const runtimeDetail = useDocumentsStore((s) => s.runtimeDetail);
   const refreshToken = useDocumentsStore((s) => s.refreshToken);
   const agentWriting = useDocumentsStore((s) => s.agentWriting);
-  // A phone reads the document; editing, and so the agent pane and the runtime, are a computer's (D1).
+  // A phone reads the document; editing, and so the agent pane, is a computer's (D1).
   const isPhone = useIsMobile();
 
   const [title, setTitle] = useState(slug);
@@ -256,8 +135,6 @@ export default function SectionsEditorPage() {
   const saveRef = useRef<() => Promise<void>>(async () => {});
   const saveQueueRef = useRef<OfficeSaveQueue<{ commit_sha?: string }> | null>(null);
   const refreshRef = useRef<() => Promise<void>>(async () => {});
-  // A phone reads without the runtime; a window widened past a phone's width starts it then.
-  const runtimeSkippedRef = useRef(false);
 
   useEffect(() => {
     if (!slug || isPhone) return;
@@ -284,48 +161,18 @@ export default function SectionsEditorPage() {
   useEffect(() => {
     return () => {
       useDocumentsStore.getState().setDocumentDirty(false);
-      useDocumentsStore.getState().setDocumentSource(null);
     };
   }, []);
 
-  const applyRuntime = useCallback(
-    (runtime: Awaited<ReturnType<typeof ensureDocumentsRuntime>>) => {
-      setRuntimeMeta({
-        forgejoBranch: runtime.branch ?? (slug ? `documents/${slug}` : null),
-        coderWorkspace: runtime.coder_workspace ?? (slug ? `sections-${slug}` : null),
-        coderPhase: runtime.phase ?? null,
-        coderUiUrl: runtime.coder_ui_url ?? null,
-      });
-      if (runtime.ensured && runtime.sidecar_ready) {
-        setRuntimeStatus('ready', runtime.phase ? text(msg('documents.office.page.runtimePhase', { phase: runtime.phase })) : null);
-      } else if (runtime.ensured) {
-        setRuntimeStatus(
-          'degraded',
-          text(runtime.detail || msg('documents.office.page.sidecarNotReady')),
-        );
-      } else {
-        setRuntimeStatus(
-          'error',
-          text(runtime.detail || msg('documents.office.page.coderFallback')),
-        );
-      }
-    },
-    [setRuntimeMeta, setRuntimeStatus, slug, text],
-  );
-
   const loadDocument = useCallback(
-    async (opts?: { quiet?: boolean; ensureRuntime?: boolean; keepEdits?: boolean }): Promise<boolean> => {
+    async (opts?: { quiet?: boolean; keepEdits?: boolean }): Promise<boolean> => {
       if (!workspaceId || !slug) return false;
       const quiet = Boolean(opts?.quiet);
-      const wantsRuntime = opts?.ensureRuntime !== false;
-      const ensureRuntime = wantsRuntime && !isMobileViewport();
-      if (wantsRuntime && !ensureRuntime) runtimeSkippedRef.current = true;
       const gen = ++loadGenRef.current;
       if (quiet) {
         setRefreshing(true);
       } else {
         setLoading(true);
-        if (ensureRuntime) setRuntimeStatus('ensuring');
       }
       setError(null);
       try {
@@ -346,14 +193,10 @@ export default function SectionsEditorPage() {
             .catch(() => ({}))) as { detail?: unknown };
           throw officeApiError(documentsApiErrorMessage(body.detail, ''), msg('documents.office.page.loadFailed', { noun: 'document' }));
         }
-        const proj = (await projRes.json()) as {
-          title: string;
-          branch?: string;
-        };
+        const proj = (await projRes.json()) as { title: string };
         const document = (await documentRes.json()) as {
           html: string;
           commit_sha?: string;
-          source?: string;
         };
         if (gen !== loadGenRef.current) return false;
         if (opts?.keepEdits && dirtyRef.current) {
@@ -374,40 +217,13 @@ export default function SectionsEditorPage() {
         );
         saveQueueRef.current?.load(document.html);
         setDirty(false);
-        setDocumentSource(
-          document.source === 'sidecar' || document.source === 'forgejo' ? document.source : null,
-        );
         setSelectedSlug(slug);
         setSelectedTitle(proj.title);
-        setRuntimeMeta({
-          forgejoBranch: proj.branch || `documents/${slug}`,
-          coderWorkspace: `sections-${slug}`,
-        });
-        if (quiet) {
-          const src =
-            document.source === 'sidecar'
-              ? 'workspace'
-              : document.source === 'forgejo'
-                ? 'forgejo'
-                : null;
-          setStatus(msg('documents.office.page.refreshed', { noun: 'document', source: src ?? 'none' }));
-        }
+        if (quiet) setStatus(msg('documents.office.page.refreshed', { noun: 'document' }));
         setLoading(false);
         setRefreshing(false);
         // A quiet refresh of the page File → New left must not end that create.
         if (!quiet) clearOfficeCreate();
-        if (ensureRuntime) {
-          // Sidecar can take >15s. Overlay and editor wait only on HTML.
-          void ensureDocumentsRuntime(workspaceId, slug, quiet ? 2 : 6)
-            .then((runtime) => {
-              if (gen !== loadGenRef.current) return;
-              applyRuntime(runtime);
-            })
-            .catch(() => {
-              if (gen !== loadGenRef.current) return;
-              applyRuntime({ ensured: false, detail: null });
-            });
-        }
         return true;
       } catch (e) {
         if (gen !== loadGenRef.current) return false;
@@ -415,18 +231,11 @@ export default function SectionsEditorPage() {
         if (!quiet) clearOfficeCreate();
         const message = (e as Error).message;
         const shown = officeErrorText(e);
-        // Document load Forgejo races are not a Coder outage; keep banners separate.
         setError(
           isGitWriteRaceDetail(message)
             ? msg('documents.office.page.syncRaced', { noun: 'document' })
             : shown,
         );
-        if (!quiet && !isGitWriteRaceDetail(message)) {
-          setRuntimeStatus('error', text(shown));
-        } else if (!quiet) {
-          const friendly = friendlyRuntimeDetail(message);
-          setRuntimeStatus('degraded', friendly ? text(friendly) : null);
-        }
         return false;
       } finally {
         if (gen === loadGenRef.current) {
@@ -440,13 +249,8 @@ export default function SectionsEditorPage() {
       slug,
       setSelectedSlug,
       setSelectedTitle,
-      setRuntimeStatus,
-      setRuntimeMeta,
-      setDocumentSource,
       setSelectedIndex,
-      applyRuntime,
       revision,
-      text,
     ],
   );
 
@@ -454,23 +258,17 @@ export default function SectionsEditorPage() {
     if (dirtyRef.current) {
       const ok = await confirm({
         title: t('discardTitle'),
-        description: t('discardDescription'),
+        description: t('discardForSaved'),
         confirmLabel: tc('refresh'),
       });
       if (!ok) return;
     }
-    await loadDocument({ quiet: true, ensureRuntime: true });
+    await loadDocument({ quiet: true });
   }, [loadDocument, confirm, t, tc]);
 
   useEffect(() => {
-    void loadDocument({ quiet: false, ensureRuntime: true });
+    void loadDocument({ quiet: false });
   }, [loadDocument]);
-
-  useEffect(() => {
-    if (isPhone || !runtimeSkippedRef.current) return;
-    runtimeSkippedRef.current = false;
-    void loadDocument({ quiet: true, ensureRuntime: true });
-  }, [isPhone, loadDocument]);
 
   // Auto-refresh when Abi (or store) bumps refreshToken after a sections write tool.
   useEffect(() => {
@@ -483,7 +281,7 @@ export default function SectionsEditorPage() {
       setStatus(msg('documents.office.page.updatedOnServer', { noun: 'document' }));
       return;
     }
-    void loadDocument({ quiet: true, ensureRuntime: false, keepEdits: true });
+    void loadDocument({ quiet: true, keepEdits: true });
   }, [refreshToken, loadDocument]);
 
   useEffect(() => {
@@ -712,7 +510,7 @@ export default function SectionsEditorPage() {
           setError(officeErrorText(e));
         } else if (dirtyRef.current) {
           revision.refused(e);
-        } else if (await loadDocument({ quiet: true, ensureRuntime: false, keepEdits: true })) {
+        } else if (await loadDocument({ quiet: true, keepEdits: true })) {
           // Nothing unsaved to lose: the latest version, as Slides does.
           setStatus(msg('documents.office.conflict.reloaded', { noun: 'document' }));
         }
@@ -983,7 +781,7 @@ export default function SectionsEditorPage() {
         <OfficeConflictNotice
           noun="document"
           busy={saving || refreshing}
-          onLoadLatest={() => void loadDocument({ quiet: true, ensureRuntime: false })}
+          onLoadLatest={() => void loadDocument({ quiet: true })}
           onKeepMine={() => {
             revision.keepMine();
             void save();
@@ -994,29 +792,6 @@ export default function SectionsEditorPage() {
       {agentWriting && (
         <div className="border-b border-workspace-accent/20 bg-workspace-accent-10 px-4 py-2 text-xs text-foreground">
           {tk('agentWriting')}
-        </div>
-      )}
-
-      {runtimeStatus === 'ensuring' && (
-        <div className="border-b border-border/60 bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
-          {t('reconnecting')}
-        </div>
-      )}
-
-      {(runtimeStatus === 'error' || runtimeStatus === 'degraded') && (
-        <div
-          className={cn(
-            'border-b px-4 py-2 text-xs',
-            runtimeStatus === 'error'
-              ? 'border-amber-500/20 bg-amber-500/10 text-amber-800 dark:text-amber-200'
-              : 'border-border/60 bg-muted/40 text-muted-foreground',
-          )}
-        >
-          {runtimeStatus === 'error'
-            ? runtimeDetail && isGitWriteRaceDetail(runtimeDetail)
-              ? runtimeDetail
-              : t('coderUnavailable', { detail: runtimeDetail || t('coderUnavailableDefault') })
-            : t('degraded', { noun: 'document', detail: runtimeDetail || t('sidecarNotReadyDefault') })}
         </div>
       )}
 

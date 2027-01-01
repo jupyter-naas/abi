@@ -1,4 +1,4 @@
-"""Forgejo + Coder sidecar persistence for Nexus Sheets workbooks.
+"""Git persistence for Nexus Sheets workbooks.
 
 Workbooks live at ``sheets/<workspace>/<slug>/workbook.html`` on branch
 ``sheets/<workspace>/<slug>`` (legacy ``sheets/<slug>`` when project.json matches).
@@ -17,12 +17,10 @@ from naas_abi_core.services.agent.context import (
     agent_user_email,
     agent_user_id,
     agent_user_name,
-    coder_workspace_base,
     sheets_active_slug,
     sheets_active_title,
     sheets_brief,
 )
-from naas_abi_core.services.agent.tools.workspace_tools import _call as _sidecar_call
 from naas_abi_core.services.source_control.SourceControlPorts import (
     BranchNameConflictError,
     SourceControlError,
@@ -444,31 +442,6 @@ def resolve_slug(slug: str | None) -> str | dict[str, Any]:
     return candidate
 
 
-def _sidecar_available() -> bool:
-    return bool(coder_workspace_base.get())
-
-
-def _write_workbook_via_sidecar(slug: str, html: str) -> dict[str, Any]:
-    paths = resolve_paths(slug)
-    if paths.get("error"):
-        return {"error": paths["error"], "source": "sidecar"}
-    result = _sidecar_call(
-        "write_file", {"path": paths["workbook_path"], "content": html}
-    )
-    if result.get("error") or result.get("ok") is False:
-        return {
-            "error": result.get("error") or "sidecar write failed",
-            "source": "sidecar",
-        }
-    return {
-        "ok": True,
-        "slug": slug,
-        "path": paths["workbook_path"],
-        "source": "sidecar",
-        "bytes": result.get("bytes"),
-    }
-
-
 def _load_workbook_via_forgejo(slug: str) -> tuple[str | dict[str, Any], str | None]:
     """The workbook and its revision; the seed and None when there is none yet."""
     paths = resolve_paths(slug)
@@ -542,27 +515,17 @@ def persist_workbook(
     default_type: str = "chore",
 ) -> dict[str, Any]:
     """Save on ``base``, the revision ``load_workbook_text`` gave; a workbook that
-    changed since is left as it is (``conflict``), the sidecar's copy too."""
+    changed since is left as it is (``conflict``)."""
     denied = require_agent_access(write=True)
     if denied:
         return denied
     try:
-        result = commit_workbook(
+        return commit_workbook(
             slug,
             html,
             message,
             base=base,
             default_type=default_type,
         )
-        if result.get("error"):
-            return result
-        result["sources"] = ["forgejo"]
-        if _sidecar_available():
-            mirror = _write_workbook_via_sidecar(slug, html)
-            if mirror.get("ok"):
-                result["sources"].append("sidecar")
-            else:
-                result["sidecar_error"] = mirror.get("error")
-        return result
     except Exception as exc:  # noqa: BLE001
         return {"error": friendly_sc_error(exc)}

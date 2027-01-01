@@ -27,6 +27,6 @@ export function officeCreateStatus(
   kind: OfficeCreateKind,
   phase: OfficeCreatePhase,
 ): Message {
-  if (phase === 'creating') return msg('documents.office.create.creating');
+  if (phase === 'creating') return msg('documents.office.create.creating', { kind });
   return msg('documents.office.create.opening', { kind });
 }

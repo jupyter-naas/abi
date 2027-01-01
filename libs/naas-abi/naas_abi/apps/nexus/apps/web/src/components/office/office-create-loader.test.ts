@@ -5,14 +5,14 @@ import { describe, expect, it } from 'vitest';
 import { OfficeCreateLoader } from './office-create-loader';
 
 describe('OfficeCreateLoader', () => {
-  it('shows a letter page while a document workspace starts', () => {
+  it('shows a letter page while a document is created', () => {
     const html = renderToStaticMarkup(
       createElement(OfficeCreateLoader, { kind: 'document', phase: 'creating' }),
     );
     expect(html).toContain('data-testid="office-create-loader"');
     expect(html).toContain('data-kind="document"');
     expect(html).toContain('data-phase="creating"');
-    expect(html).toContain('Creating workspace…');
+    expect(html).toContain('Creating document…');
     expect(html).toContain('aspect-[8.5/11]');
     expect(html).not.toContain('Opening document…');
   });
@@ -45,7 +45,7 @@ describe('OfficeCreateLoader', () => {
     );
     expect(html).toContain('data-phase="error"');
     expect(html).toContain('Could not create the document.');
-    expect(html).not.toContain('Creating workspace…');
+    expect(html).not.toContain('Creating document…');
     expect(html).not.toContain('animate-spin');
   });
 });

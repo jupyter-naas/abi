@@ -57,3 +57,12 @@ describe('bounded agent edits', () => {
     expect(isSheetsWriteTool('update_sheets_cells')).toBe(true);
   });
 });
+
+describe('the open workbook, without a Coder runtime (#2351)', () => {
+  it('keeps no runtime state', () => {
+    const state = useSheetsStore.getState();
+    for (const gone of ['runtimeStatus', 'runtimeDetail', 'coderWorkspace', 'coderPhase', 'coderUiUrl', 'workbookSource', 'forgejoBranch']) {
+      expect(state).not.toHaveProperty(gone);
+    }
+  });
+});

@@ -39,8 +39,8 @@ function useOfficeCreateRouteSync(pathname: string | null) {
       seenNew.current = true;
       return;
     }
-    // Hold the letter overlay until the editor fetches HTML. Sidecar can
-    // still be starting; the page clears this flag after the GET succeeds.
+    // Hold the letter overlay until the editor fetches HTML: the page clears
+    // this flag after the GET succeeds.
     if (seenNew.current && isOfficeCreateProjectPath(pathname)) {
       return;
     }

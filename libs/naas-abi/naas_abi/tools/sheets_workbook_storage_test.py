@@ -40,7 +40,7 @@ def test_viewer_agent_cannot_persist(monkeypatch):
 
 @pytest.fixture
 def shared_workbook(monkeypatch):
-    """A workbook in git open in the agent, and what was copied to the sidecar."""
+    """A workbook in git open in the agent."""
     from naas_abi_core.services.agent.context import agent_container, agent_user_id
     from naas_abi_core.services.source_control.adapters.secondary.InMemoryAdapter import (
         InMemoryAdapter,
@@ -54,17 +54,10 @@ def shared_workbook(monkeypatch):
 
     sc = SourceControlService(InMemoryAdapter())
     sc.ensure_repo(owner="abi", name="monorepo")
-    mirrored: list[str] = []
     monkeypatch.setattr(store, "get_source_control", lambda: sc)
     monkeypatch.setattr(store, "repo_id", lambda: "abi/monorepo")
     monkeypatch.setattr(store, "require_agent_access", lambda **_kwargs: None)
     monkeypatch.setattr(store, "resolve_slug", lambda slug: slug or "shared")
-    monkeypatch.setattr(store, "_sidecar_available", lambda: True)
-    monkeypatch.setattr(
-        store,
-        "_write_workbook_via_sidecar",
-        lambda _slug, html: mirrored.append(html) or {"ok": True},
-    )
     user = agent_user_id.set("user-1")
     workspace = agent_container.set(workspace_container(None, "ws-test"))
     try:
@@ -73,7 +66,7 @@ def shared_workbook(monkeypatch):
             "shared", store.load_seed_workbook_html(), "seed", base=None
         )
         assert "error" not in seeded, seeded
-        yield store, mirrored
+        yield store
     finally:
         agent_user_id.reset(user)
         agent_container.reset(workspace)
@@ -97,7 +90,7 @@ def _someone_saves(store) -> None:
 
 
 def test_write_from_a_stale_read_is_refused(shared_workbook) -> None:
-    store, mirrored = shared_workbook
+    store = shared_workbook
     read = _sheets_tool("read_sheets_workbook").invoke({})
     model = {"title": "Mine", "sheets": [{"name": "Mine", "rows": [["1"]]}]}
     _someone_saves(store)
@@ -109,7 +102,6 @@ def test_write_from_a_stale_read_is_refused(shared_workbook) -> None:
 
     assert refused["conflict"] is True
     assert "<!-- theirs -->" in store.load_workbook_text("shared")[0]
-    assert mirrored == []
 
     again = _sheets_tool("read_sheets_workbook").invoke({})
     saved = write.invoke(
@@ -117,12 +109,11 @@ def test_write_from_a_stale_read_is_refused(shared_workbook) -> None:
     )
     assert "error" not in saved, saved
     assert "Mine" in store.load_workbook_text("shared")[0]
-    assert len(mirrored) == 1
 
 
 @pytest.mark.parametrize("revision", ["", "sheets/ws-test/shared", "latest"])
 def test_a_revision_that_is_not_a_commit_is_refused(shared_workbook, revision) -> None:
-    store, _mirrored = shared_workbook
+    store = shared_workbook
     before = store.load_workbook_text("shared")
     result = _sheets_tool("write_sheets_workbook").invoke(
         {
@@ -137,7 +128,7 @@ def test_a_revision_that_is_not_a_commit_is_refused(shared_workbook, revision) -
 def test_a_save_between_a_tools_read_and_its_write_is_kept(
     shared_workbook, monkeypatch
 ) -> None:
-    store, mirrored = shared_workbook
+    store = shared_workbook
     load = store.load_workbook_text
     raced: list[bool] = []
 
@@ -156,4 +147,3 @@ def test_a_save_between_a_tools_read_and_its_write_is_kept(
 
     assert result["conflict"] is True, result
     assert "<!-- theirs -->" in load("shared")[0]
-    assert mirrored == []
