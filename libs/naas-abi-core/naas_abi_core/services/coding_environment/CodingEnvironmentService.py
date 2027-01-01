@@ -234,6 +234,8 @@ class CodingEnvironmentService(ServiceBase):
         # sandbox run one at a time.
         self._uses: dict[str, _Use] = {}
         self._uses_lock = threading.Lock()
+        # The name that the forge gives a repository now (``use_repository_names``).
+        self._present_name: Callable[[str], str] | None = None
 
     def set_services(self, services: IEngine.Services) -> None:
         super().set_services(services)
@@ -522,6 +524,10 @@ class CodingEnvironmentService(ServiceBase):
             if repository is not None
             else None
         )
+        if repository is not None:
+            request = replace(
+                request, git_repositories=self._names_of(repository) or (repository,)
+            )
         try:
             status = adapter.provision_sandbox(replace(request, git=git))
         except WorkspaceNameConflictError:
@@ -581,13 +587,45 @@ class CodingEnvironmentService(ServiceBase):
                 f"({type(exc).__name__})"
             )
 
+    def use_repository_names(self, present_name: Callable[[str], str]) -> None:
+        """Where the present name of a repository is read: the forge renames one,
+        and sends git from its old name to the new one. ``present_name`` takes and
+        gives a ``source_control`` id, and raises when the forge does not answer. The
+        engine that serves ``source_control`` sets it. In process only."""
+        self._present_name = present_name
+
+    def _names_of(self, repository: str) -> tuple[str, ...] | None:
+        """``repository``, and the name that the forge gives it now when that is
+        another one: what the git of its sandbox opens. None when the forge did not
+        say, which changes nothing of a sandbox."""
+        if self._present_name is None:
+            return None
+        try:
+            now = self._present_name(repository)
+        except NotImplementedError:
+            return (repository,)  # a forge with no answer to this, at any time
+        except Exception as exc:  # noqa: BLE001 - a failed read decides nothing
+            logger.warning(
+                f"coding_environment: the present name of {repository} was not read "
+                f"({type(exc).__name__})"
+            )
+            return None
+        if now == repository or not repository_ok(now):
+            return (repository,)
+        return (repository, now)
+
     def _sandbox_started(self, workspace_id: str) -> None:
         """A sandbox starts or is taken again: the backend writes its sandbox
-        policy again (never raises)."""
+        policy again, for the repository of its clone under the name that it has now
+        (never raises)."""
         if not isinstance(self._adapter, ISandboxAdapter):
             return
         try:
-            self._adapter.sandbox_started(workspace_id=workspace_id)
+            cloned = self._adapter.cloned_repository(workspace_id=workspace_id)
+            self._adapter.sandbox_started(
+                workspace_id=workspace_id,
+                repositories=self._names_of(cloned) if cloned else None,
+            )
         except Exception as exc:  # noqa: BLE001 - the start goes on
             logger.warning(
                 f"coding_environment: the policy of {workspace_id} was not "
@@ -1464,7 +1502,10 @@ class CodingEnvironmentService(ServiceBase):
             git = self._mint_git_credential(adapter, repository)
         try:
             loan = adapter.attach_git_credential(
-                workspace_id=workspace_id, repository=repository, git=git
+                workspace_id=workspace_id,
+                repository=repository,
+                git=git,
+                repositories=self._names_of(repository) or (),
             )
         except BaseException:
             with use_call_context(lender):

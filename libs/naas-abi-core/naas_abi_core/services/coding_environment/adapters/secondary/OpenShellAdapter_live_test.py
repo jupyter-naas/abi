@@ -244,7 +244,8 @@ def test_live_sandbox_clone_grant_egress_processes_and_delete() -> None:
     with use_call_context(as_alice):
         source_control.ensure_user(email=f"{username}@example.com", username=username)
     forge.ensure_repo(owner=username, name="proj", private=True, auto_init=True)
-    _say(f"forge user {username} and private repository {username}/proj made")
+    forge.ensure_repo(owner=username, name="other", private=True, auto_init=True)
+    _say(f"forge user {username} and private repositories proj and other made")
 
     env_id = None
     try:
@@ -278,6 +279,28 @@ def test_live_sandbox_clone_grant_egress_processes_and_delete() -> None:
             )
         assert code == 0 and b"README" in out, out
         _say(f"clone: {out.decode().splitlines()[0]} ... README present")
+
+        # -- git opens that repository, and no other of the same person ------------
+        def git(*argv: str) -> tuple[bytes, int | None]:
+            with use_call_context(as_alice):
+                return asyncio.run(
+                    _run(ce, env_id, ["git", "-C", "/sandbox/proj", *argv])
+                )
+
+        place = f"{env['OPENSHELL_LIVE_FORGE_SANDBOX_URL'].rstrip('/')}/{username}"
+        assert git("fetch", "origin")[1] == 0
+        assert git("push", "origin", "HEAD:refs/heads/from-the-sandbox")[1] == 0
+        for address in ("proj.git", "proj"):
+            assert git("ls-remote", f"{place}/{address}")[1] == 0, address
+        for address in ("other.git", "other", "proj.git/../other.git"):
+            assert git("ls-remote", f"{place}/{address}")[1] != 0, address
+        assert git("push", f"{place}/other.git", "HEAD:refs/heads/x")[1] != 0
+        names = [b.name for b in forge.list_branches(repo_id=f"{username}/other")]
+        assert names == ["main"]
+        assert "from-the-sandbox" in [
+            b.name for b in forge.list_branches(repo_id=f"{username}/proj")
+        ]
+        _say("git: fetch and push of proj work; other is refused, by each address")
         with use_call_context(as_alice):
             out, _ = asyncio.run(
                 _run(

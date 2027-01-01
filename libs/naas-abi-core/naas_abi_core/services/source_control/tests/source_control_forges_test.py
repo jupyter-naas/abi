@@ -494,6 +494,30 @@ def test_lists_on_two_forges_keep_what_the_caller_may_list():
         ]
 
 
+# -- the present name of a repository ----------------------------------------------
+
+
+def test_the_present_name_is_a_full_id_of_the_same_forge(monkeypatch):
+    sc, default, named = _two_forges()
+    monkeypatch.setattr(default, "present_name", lambda *, repo_id: "Acme/App")
+    monkeypatch.setattr(named, "present_name", lambda *, repo_id: "acme/now")
+    # A forge has no case in its names: this is no other name.
+    assert sc.present_name(repo_id="acme/app") == "acme/app"
+    assert sc.present_name(repo_id=f"{NAMED}:acme/app") == f"{NAMED}:acme/now"
+    with pytest.raises(RepoNotFoundError):
+        sc.present_name(repo_id="unknown:acme/app")
+
+
+def test_only_the_engine_that_serves_the_forges_says_a_present_name():
+    facade = SourceControlService(
+        SourceControlSecondaryAdapterNATSClient(
+            "nats://127.0.0.1:1", TEST_TOKENS.source("engine")
+        )
+    )
+    with pytest.raises(NotImplementedError):
+        facade.present_name(repo_id="acme/app")
+
+
 # -- over NATS -------------------------------------------------------------------
 
 

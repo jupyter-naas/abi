@@ -648,6 +648,21 @@ class SourceControlService(ServiceBase):
         _check_username(username)
         return self._adapter.list_git_tokens(user_id=username, external_id=principal)
 
+    def present_name(self, *, repo_id: str) -> str:
+        """The full id of the repository under the name that its forge gives it now:
+        ``repo_id`` itself, unless it was renamed or moved on the forge. For the
+        network policy of a sandbox that has a clone of it: the engine's own read, so
+        IAM is not asked, and the name goes to no caller. In process only, on the
+        engine that serves the forges: no operation of the wire contract reaches
+        it."""
+        if self._forwarding:
+            raise NotImplementedError("Only the engine that serves the forges knows")
+        adapter, local = self._route(repo_id)
+        now = adapter.present_name(repo_id=local)
+        forge = repo_id.removesuffix(local)  # ``<forge>:``, or nothing
+        # A forge has no case in its names: this is no other name.
+        return repo_id if now.lower() == local.lower() else f"{forge}{now}"
+
     def end_git_token(
         self, *, user: ForgeUser, person: str, name: str, reason: str, repo_id: str = ""
     ) -> bool:

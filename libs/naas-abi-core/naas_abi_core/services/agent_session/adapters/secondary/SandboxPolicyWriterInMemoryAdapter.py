@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import itertools
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import replace
 
 from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts import (
@@ -70,6 +70,7 @@ class SandboxPolicyWriterInMemoryAdapter(SandboxPolicyWriter):
         owner: str = "",
         policy_hash: str = "",
         backend_id: str = "",
+        repositories: tuple[str, ...] = (),
     ) -> LiveSandbox:
         sandbox = LiveSandbox(
             id=sandbox_id,
@@ -78,6 +79,7 @@ class SandboxPolicyWriterInMemoryAdapter(SandboxPolicyWriter):
             policy_hash=policy_hash,
             resource_version=1,
             backend_id=backend_id,
+            repositories=repositories,
         )
         with self._lock:
             self.sandboxes[sandbox_id] = sandbox
@@ -159,8 +161,17 @@ class SandboxPolicyWriterInMemoryAdapter(SandboxPolicyWriter):
                 return chunk
         raise DraftNotPending(f"No chunk {chunk_id} in {sandbox_id}")
 
-    def base(self) -> PolicyBase:
-        return self._base
+    def base(self, repositories: Sequence[str] = ()) -> PolicyBase:
+        """The base given, its git rules with ``repositories``."""
+        return replace(
+            self._base,
+            rules=tuple(
+                replace(rule, repositories=tuple(repositories))
+                if rule.access == "git"
+                else rule
+                for rule in self._base.rules
+            ),
+        )
 
     def live_sandboxes(self, container: str | None) -> list[LiveSandbox]:
         with self._lock:
@@ -193,6 +204,7 @@ class SandboxPolicyWriterInMemoryAdapter(SandboxPolicyWriter):
             written = replace(
                 current,
                 policy_hash=policy.hash,
+                repositories=sandbox.repositories,
                 resource_version=current.resource_version + 1,
             )
             self.sandboxes[sandbox.id] = written

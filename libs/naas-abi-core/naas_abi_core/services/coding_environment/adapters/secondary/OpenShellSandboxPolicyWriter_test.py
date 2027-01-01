@@ -17,6 +17,7 @@ from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyPorts impo
     PUBLIC_ADDRESSES,
     AllowedHost,
     HostPattern,
+    Placement,
     SandboxPolicyDocument,
 )
 from naas_abi_core.services.agent_session.sandbox_policy.SandboxPolicyService import (
@@ -33,6 +34,7 @@ from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellAdapt
     _request,
 )
 from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
+    GitCredential,
     ProvisionFailedError,
 )
 from naas_abi_core.services.iam.guard import ServiceGuard
@@ -99,7 +101,7 @@ def test_with_no_document_a_sandbox_gets_the_policy_it_had_before(setup):
     env = setup.provision("dev")
     sandbox = setup.sandbox(env)
     assert sandbox.spec.policy == setup.adapter.policy()
-    assert set(setup.rules(env)) == {"abi_egress_0", "abi_git"}
+    assert set(setup.rules(env)) == {"abi_egress_0"}
     assert sandbox.metadata.annotations[ANNOTATION_POLICY_HASH] == (
         setup.policies.effective(WS_1).policy.hash
     )
@@ -159,9 +161,13 @@ def test_a_store_error_at_create_is_a_provision_error(setup):
 
 
 def test_a_save_reaches_the_live_sandboxes_of_its_container(setup):
-    ws_1 = setup.provision("a")
-    project = setup.provision("b", project="p-1")
-    ws_2 = setup.provision("c", workspace="ws-2")
+    clone: dict[str, Any] = {
+        "repository": "abi/shop",
+        "git": GitCredential(name="t", username="alice", token="v"),
+    }
+    ws_1 = setup.provision("a", **clone)
+    project = setup.provision("b", project="p-1", **clone)
+    ws_2 = setup.provision("c", workspace="ws-2", **clone)
     elsewhere = setup.provision("d", organization="org-2", workspace="ws-9")
     saved = setup.save(WS_1, allowed=(AllowedHost("new.example.org"),))
     assert (saved.updated, saved.failed) == (2, 0)
@@ -171,7 +177,8 @@ def test_a_save_reaches_the_live_sandboxes_of_its_container(setup):
     updated = {name for _ws, name in setup.state.policy_updates}
     assert updated == {setup.adapter.parse_environment(e)[1] for e in (ws_1, project)}
     hash_1 = setup.sandbox(ws_1).metadata.annotations[ANNOTATION_POLICY_HASH]
-    assert hash_1 == setup.policies.effective(WS_1).policy.hash
+    placement = Placement("org-1", "ws-1")
+    assert hash_1 == setup.policies.policy_for(placement, ("abi/shop",)).hash
     # The organisation's floor reaches each of its workspaces, no other.
     saved = setup.save(ORG, blocked=(HostPattern("example.com"),))
     assert (saved.updated, saved.failed) == (3, 0)

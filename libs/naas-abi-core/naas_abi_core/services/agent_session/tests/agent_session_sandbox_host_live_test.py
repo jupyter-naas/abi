@@ -7,9 +7,9 @@ setting (``OPENSHELL_LIVE_IMAGE``) as ``agent_session_sandbox_policy_live_test``
 whose gateway it uses (its own one, made and removed by the fixture). With
 the Docker driver the supervisors use the host's network, so
 ``host.openshell.internal`` is the host's own 127.0.0.1. The sandbox
-resolves that name only when a rule of its policy names it: here ABI's own
-forge rule does (``git_url`` on it, for ``/usr/bin/git`` only, as on a
-development host), as it did where the gap was found.
+resolves that name only when a rule of its policy names it: here a rule of the
+configured ``egress`` does (for ``/usr/bin/git`` only, on another port), as the
+forge's rule on a development host did where the gap was found.
 
 What it checks:
 
@@ -201,7 +201,9 @@ def test_live_no_sandbox_reaches_its_host_and_a_late_approval_closes_the_request
         client_key_secret="OPENSHELL_CLIENT_KEY",
         server_name="127.0.0.1",
         templates=[{"id": "agents", "image": os.environ["OPENSHELL_LIVE_IMAGE"]}],
-        git_url=f"http://{HOST}:{forge_port}",
+        egress=[
+            {"host": HOST, "port": forge_port, "binaries": ["/usr/bin/git"]},
+        ],
     )
     ce = wire(CodingEnvironmentService(adapter), iam, secret=secret)
     inbox = AccessRequestInboxRecordingAdapter()
@@ -376,7 +378,7 @@ def test_live_no_sandbox_reaches_its_host_and_a_late_approval_closes_the_request
         live = writer.sandbox(env_id)
         assert live is not None
         composed = service.policy_ops.compose_for(live.placement)
-        # ABI's own forge rule names the host too (git only, its port).
+        # The configured rule names the host too (git only, its port).
         assert all((r.host, r.port) != (HOST, listener.port) for r in composed.rules)
         assert [(i.rule.host, i.reason) for i in composed.inactive] == [(HOST, "host")]
         settle(env_id, "the stored entry")

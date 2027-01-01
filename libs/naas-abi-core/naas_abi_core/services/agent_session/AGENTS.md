@@ -1017,8 +1017,9 @@ policy = base (the platform's rules and ABI's own)
 each rule of an allowed entry or a grant: public_only (public addresses only)
 ```
 
-- **A block wins**, except over ABI's own rules (`SOURCE_ABI`): the forge for
-  `/usr/bin/git` (`abi_git`) and ABI's MCP endpoint (`abi_mcp`). The
+- **A block wins**, except over ABI's own rules (`SOURCE_ABI`): the sandbox's own
+  repository for `/usr/bin/git` (`abi_git`; `coding_environment`'s `AGENTS.md`,
+  "What git opens") and ABI's MCP endpoint (`abi_mcp`). The
   configured `egress` list is the platform's (`SOURCE_PLATFORM`,
   `abi_egress_<i>`): a block removes it.
 - **Names.** A document's rule is `abi_org_`, `abi_ws_`, `abi_project_` or
@@ -1027,8 +1028,11 @@ each rule of an allowed entry or a grant: public_only (public addresses only)
   access from two levels is one rule.
 - **Deterministic.** The rules are sorted by name; `hash` is the sha256 of
   what the sandbox enforces (names, hosts, ports, binaries, protocols,
-  access, `public_only`; format `abi-sandbox-policy/2`: a sandbox written
-  before the limit gets a new hash, and the reconcile writes it again). The same inputs give the same rules and the same hash.
+  access, `public_only`, git's repositories; format `abi-sandbox-policy/3`: a
+  sandbox written by an earlier version gets a new hash, and the reconcile writes
+  it again). The same inputs give the same rules and the same hash. Two sandboxes
+  with clones of two repositories have two hashes, and the effective policy of a
+  container shows git's rule with no repository.
 - **Case.** A host name has no case: the composer matches each rule's host
   in lower case, so a block or a boundary also matches a configured egress
   host such as `API.Example.com`. The written rule keeps the host as

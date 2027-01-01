@@ -404,6 +404,13 @@ def test_a_redirect_on_the_same_origin_is_followed() -> None:
     repo = _adapter(session).ensure_repo(owner="o", name="old")
     assert repo.name == "new"
     assert session.calls[1]["headers"]["Authorization"] == f"Bearer {TOKEN}"
+    assert _adapter(session).present_name(repo_id="o/old") == "o/new"
+
+
+def test_a_repository_that_github_does_not_name_has_no_present_name() -> None:
+    session = FakeSession().on("GET", "/repos/o/r", FakeResponse(200, {"id": 9}))
+    with pytest.raises(SourceControlError, match="did not name"):
+        _adapter(session).present_name(repo_id="o/r")
 
 
 # -- errors ------------------------------------------------------------------

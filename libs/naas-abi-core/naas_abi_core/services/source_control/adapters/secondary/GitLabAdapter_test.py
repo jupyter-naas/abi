@@ -2744,3 +2744,46 @@ def test_a_subgroup_project_through_the_service_as_a_named_forge() -> None:
     project_calls = [c["url"] for c in session.calls if "/projects/" in c["url"]]
     assert project_calls
     assert all(f"{API}{SUB_PROJECT}/" in url for url in project_calls)
+
+
+# -- a project that was renamed ------------------------------------------------
+
+
+def _moved(location: str) -> FakeResponse:
+    return FakeResponse(301, {"message": "301 Moved"}, {"Location": location})
+
+
+def test_the_present_name_follows_the_projects_number_and_not_the_address() -> None:
+    now = {**_PROJECT_JSON, "path_with_namespace": "grp/sub/now"}
+    session = FakeSession(
+        [
+            ("GET", "/projects/grp%2Fold", _moved("https://evil.test/projects/42")),
+            ("GET", "/projects/42", FakeResponse(200, now)),
+            ("GET", "/projects/grp%2Fproj", FakeResponse(200, _PROJECT_JSON)),
+        ]
+    )
+    adapter = _adapter(session)
+    assert adapter.present_name(repo_id="grp/old") == "grp/sub/now"
+    # ``FakeSession`` refuses a request that leaves the API.
+    assert [c["url"] for c in session.calls] == [
+        f"{API}/projects/grp%2Fold",
+        f"{API}/projects/42",
+    ]
+    assert adapter.present_name(repo_id="grp/proj") == "grp/proj"
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        _moved("https://gitlab.example.com/users/sign_in"),
+        _moved(""),
+        FakeResponse(200, {"id": 42}),
+        FakeResponse(200, {"path_with_namespace": "grp/**"}),
+        FakeResponse(404, {"message": "404 Project Not Found"}),
+        FakeResponse(403, {"message": "403 Forbidden"}),
+    ],
+)
+def test_an_answer_with_no_project_gives_no_name(response: FakeResponse) -> None:
+    adapter = _adapter(FakeSession([("GET", "/projects/grp%2Fold", response)]))
+    with pytest.raises(SourceControlError):
+        adapter.present_name(repo_id="grp/old")

@@ -214,28 +214,64 @@ coding_environment_adapter:
   binaries too) in its `package-lock.json`, which `npm ci` checks.
 - **Policy.** The adapter writes the whole policy at create: files read-write
   on `/sandbox` and `/tmp` only (not `/var/tmp`), the network denied except the
-  `egress` hosts (by host, port and binary), the forge for `/usr/bin/git`
-  (**git's own routes alone**, `GIT_ROUTES`: `info/refs`, `git-upload-pack`,
-  `git-receive-pack` and `info/lfs`; the forge's API is refused, because the
-  token is a person's or the bot's, and a program that git starts, an alias or
-  a hook, passes for git. The sandbox's rule `abi_git` and the git profiles
-  hold the same routes: a sandbox may do what one of them allows), and
+  `egress` hosts (by host, port and binary), the sandbox's own repository for
+  `/usr/bin/git` (see "What git opens"), and
   the endpoints of the attached providers (for their binaries). The network
   part is the **composed sandbox policy** of the sandbox's organisation,
   workspace and project (`agent_session`'s `AGENTS.md`, "Sandbox policy"):
-  `policy_base()` gives the base (the `egress` list as the platform's rules
-  `abi_egress_<i>`, which a block removes; the forge `abi_git` and the MCP
+  `policy_base(repositories)` gives the base (the `egress` list as the platform's
+  rules `abi_egress_<i>`, which a block removes; git's rule `abi_git` and the MCP
   endpoint `abi_mcp` as ABI's own, which no block removes; the `blocked`
   list as the platform's blocks, checked at start as a `blocked` entry of a
   sandbox policy; a `public_only` rule, of an entry or a grant, is written
   with `allowed_ips` = `PUBLIC_ADDRESSES`, so its host never reaches a private
   address), and
-  `composed_policy(placement)` asks the bound `SandboxPolicySource`
+  `composed_policy(placement, repositories)` asks the bound `SandboxPolicySource`
   (`use_sandbox_policy`). With no source, or no document, the policy is the
   one of earlier versions. The fixed part (filesystem, Landlock, process) is
   the same in each sandbox: the gateway refuses to change it on a live one.
   A denied connection becomes a pending chunk of the sandbox's draft policy:
   `agent_session`'s access requests (see "Drafts" below).
+- **What git opens.** The repository of the sandbox's clone, and no other
+  repository of its person. The token is a person's or the bot's, for each
+  repository that they can write, so the network rule holds the limit.
+  - The rule `abi_git` (`abi_git_<forge>` for a named forge) has **git's own
+    routes** (`GIT_ROUTES`: `info/refs`, `git-upload-pack`, `git-receive-pack`,
+    `info/lfs`) under `/<owner>/<name>.git/` and `/<owner>/<name>/`, with the
+    whole path for groups in groups (`git_routes`). The forge's API is refused: a
+    program that git starts, an alias or a hook, passes for git. A sandbox with no
+    clone has no git rule.
+  - A sandbox may do what its own rule **or** the profile of an attached provider
+    allows, and all sandboxes of a workspace share the git profiles. So these
+    profiles allow one path that no forge has (`GIT_CLOSED`). They must name the
+    host and one rule: OpenShell 0.1.10 withholds the credential of a profile with
+    no endpoint, and refuses an endpoint with no rule. With it, the token goes into
+    the requests that the sandbox's own rule lets through (checked on a real gateway).
+  - **The repositories** are in `abi.git-repositories` when they are not only the
+    one of `abi.repository`. The policy and this annotation go in one write.
+  - **A renamed repository** opens under its old and its present name.
+    `use_repository_names` (set by the engine that serves) reads the present name at
+    provision, at each start or adoption, and at a loan. A read that fails changes
+    nothing. Git itself does not follow Forgejo's redirect for a **private**
+    repository (it gets 401 first, then sends its POST to the old address): use
+    `git remote set-url` with the present name.
+  - **A loan** (`lend_git_credential`: a push for a person who left, a take-over)
+    opens the repository of the loan alone, before the lender's token comes in. Each
+    loan puts the forge's profile and the policy of the sandbox right first, also for
+    the repository of the clone: the sandbox can be one of an earlier version. A
+    profile or a policy that cannot be written gives no token.
+  - **Sandboxes that run already** get the rule from the reconcile of the sandbox
+    policies (each 5 minutes), which closes the profiles first. On a named forge, a
+    sandbox made by an earlier version has no git between these two writes.
+  - **LFS does not work in ABI's agent image**: it has no `git-lfs`, and git gives
+    the pointer files. The rule has the routes of Forgejo and GitHub (`info/lfs`) for
+    an image that has it. GitLab also serves the objects under
+    `/<project>.git/gitlab-lfs/objects/`, which the rule does not open.
+  - **A second repository** (a submodule, for example) is refused with 403, and no
+    access request comes: OpenShell proposes nothing for a refused path of a host
+    that is allowed. Do that work in a session of the other repository. An
+    administrator can allow the forge's host for `/usr/bin/git` in the sandbox
+    policy, but this opens **each** repository of the person, and the forge's API.
 - **Project label.** A sandbox provisioned for a work project
   (`SandboxRequest.project`, set by the service from a `work:project` step of
   the call's container) has the label and annotation `abi.project`, besides
@@ -540,21 +576,22 @@ agent session's: the engine on behalf of the session's owner):
 | Named, which mints repository tokens (GitHub `auth: app`, GitLab `repo_tokens: true`) | `repo`: a token for that one repository (`mint_repo_token`, write, `MintRepoToken` on the repository) | The forge's: GitHub one hour, GitLab the next day. Renewed 15 minutes before its end | At `delete`, by its value (`revoke_repo_token`), whoever deletes; a renewal revokes the token it replaces |
 | Named, which mints none (`NotImplementedError`: GitHub `auth: token`, GitLab `repo_tokens: false`) | `bot`: the forge's bot token, from the secret service by the key `forges.<name>.token_secret` names (`secret.use`: the caller needs `secret:Use` on it, as a secret grant) | The bot's | Never: it is the forge's own token. `delete` removes only the sandbox's provider |
 
-- **Risk of a bot token.** A push with the bot token can reach each
-  repository that the bot can reach, not only the sandbox's. Only the
-  sandbox's processes use it (they see a placeholder), and only `/usr/bin/git`
-  to the forge's host, but an agent can push any branch of any repository of
-  the bot. Give such a forge a bot that holds only the repositories of its
+- **Risk of a bot token.** The bot can push to each repository that it can
+  reach. Only the sandbox's processes use its token (they see a placeholder), and
+  only `/usr/bin/git`, whose rule opens the sandbox's repository alone ("What git
+  opens"). The network rule is then the one limit: an agent can push any branch of
+  that repository, and a rule that opens more opens more of the bot. Give such a forge a bot that holds only the repositories of its
   projects, or use repository tokens (GitHub `auth: app`, GitLab
   `repo_tokens: true`).
 - **The forge's host.** `forges.<name>.git_url` is the forge's git root as a
   sandbox reaches it (`https://github.com`); the adapter imports one provider
   profile for each named forge, `abi-git-<name>` (`FORGE_GIT_PROFILE_PREFIX`),
-  whose endpoint is that host and port, for `/usr/bin/git`, with a **stable
+  whose endpoint is that host and port, for `/usr/bin/git`, with one path of no
+  use (`GIT_CLOSED`) and a **stable
   placeholder** (a renewed token reaches a running git under the same
   placeholder). The credential goes in a provider of that profile, attached
-  to this one sandbox: its endpoint puts the forge's host on that sandbox's
-  allow-list, for git only. Another sandbox does not reach the forge. A
+  to this one sandbox, whose own rule `abi_git_<name>` opens its repository there,
+  for git only. Another sandbox does not reach the forge. A
   repository of a forge that the adapter does not name is refused before
   anything is minted or made.
 - **The provider** has the label `abi.kind=git` and the annotation

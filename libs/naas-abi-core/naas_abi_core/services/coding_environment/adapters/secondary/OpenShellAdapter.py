@@ -29,7 +29,7 @@ import base64
 import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
@@ -90,7 +90,10 @@ from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
 )
 from naas_abi_core.services.secret.SecretPorts import SECRET_KEY_PATTERN
 from naas_abi_sdk.openshell.client import (
-    GIT_ROUTES,
+    GIT_ACCESS,
+    GIT_BINARY,
+    GIT_CLOSED,
+    GIT_RULE,
     INVALID_CODES,
     PROCESS_MARKER_ENV,
     PROFILES_DIR,
@@ -168,6 +171,10 @@ ANNOTATION_WORKSPACE = "abi.workspace"
 ANNOTATION_ENVIRONMENT = "abi.environment"
 ANNOTATION_TEMPLATE = "abi.template"
 ANNOTATION_REPOSITORY = "abi.repository"
+# The repositories that the sandbox's git opens, with commas between them, when
+# they are not only the one of its clone: also the name that the forge gives it
+# now, or the one of a credential that was lent.
+ANNOTATION_GIT_REPOSITORIES = "abi.git-repositories"
 ANNOTATION_GIT_TOKEN = "abi.git-token"
 # The principal whose forge user that token is of (``GitCredential.principal``).
 ANNOTATION_GIT_PRINCIPAL = "abi.git-principal"
@@ -452,14 +459,22 @@ def _forge_git_profile(name: str, forge: _Forge) -> dict[str, Any]:
                 "port": forge.port,
                 "protocol": "rest",
                 "enforcement": "enforce",
-                "rules": [
-                    {"allow": {"method": method, "path": path}}
-                    for method, path in GIT_ROUTES
-                ],
+                # Nothing of use: see ``GIT_CLOSED``. The sandbox's own rule opens
+                # its repository.
+                "rules": [{"allow": {"method": GIT_CLOSED[0], "path": GIT_CLOSED[1]}}],
             }
         ],
         "binaries": ["/usr/bin/git"],
     }
+
+
+def opened_repositories(annotations: Mapping[str, str]) -> tuple[str, ...]:
+    """The repositories that a sandbox's git opens, from its annotations: none
+    without a clone."""
+    opened = annotations.get(ANNOTATION_GIT_REPOSITORIES) or annotations.get(
+        ANNOTATION_REPOSITORY, ""
+    )
+    return tuple(repository for repository in opened.split(",") if repository)
 
 
 def _git_annotations(git: GitCredential) -> dict[str, str]:
@@ -711,12 +726,47 @@ class OpenShellAdapter(ISandboxAdapter):
 
     # -- the sandbox policy ------------------------------------------------------------
 
-    def policy_base(self) -> PolicyBase:
-        """What every sandbox gets before the sandbox policy documents: the
+    def _git_rules(self, repositories: Sequence[str]) -> list[PolicyRule]:
+        """What ``/usr/bin/git`` opens: ``repositories`` alone, each at its own
+        forge (``abi_git`` for the default one, ``abi_git_<forge>`` for a named
+        one). A forge that this adapter does not know opens nothing. With no
+        repository, the default forge's rule is there for people to read, and
+        opens nothing."""
+        opened: dict[str, list[str]] = {}
+        for repository in repositories:
+            forge, local = split_repository(repository) or ("", "")
+            if local and local not in opened.setdefault(forge, []):
+                opened[forge].append(local)
+        rules = []
+        for forge, paths in (opened or {"": []}).items():
+            if forge:
+                named = self._forges.get(forge)
+                place = (named.host, named.port) if named is not None else None
+            else:
+                place = self._git[:2] if self._git is not None else None
+            if place is None:
+                continue
+            rules.append(
+                PolicyRule(
+                    name=f"{GIT_RULE}_{forge}" if forge else GIT_RULE,
+                    host=place[0],
+                    port=place[1],
+                    binaries=(GIT_BINARY,),
+                    access=GIT_ACCESS,
+                    source=SOURCE_ABI,
+                    note="" if paths else "Only the repository of each sandbox",
+                    repositories=tuple(paths),
+                )
+            )
+        return rules
+
+    def policy_base(self, repositories: Sequence[str] = ()) -> PolicyBase:
+        """What a sandbox gets before the sandbox policy documents: the
         configured ``egress`` (the platform's, which a ``blocked`` entry
-        removes), ABI's MCP endpoint for the agent binaries and the forge for
-        ``/usr/bin/git`` (ABI's own, which no entry removes), and the
-        configured ``blocked`` patterns (the platform's blocks)."""
+        removes), ABI's MCP endpoint for the agent binaries and, for
+        ``/usr/bin/git``, ``repositories`` at their forges (ABI's own, which no
+        entry removes), and the configured ``blocked`` patterns (the platform's
+        blocks)."""
         mcp = (
             [
                 EgressRule(
@@ -729,22 +779,24 @@ class OpenShellAdapter(ISandboxAdapter):
             if self._mcp is not None
             else []
         )
-        rules = named_rules(
-            [*self._egress, *mcp], git=self._git[:2] if self._git else None
-        )
+        rules = named_rules([*self._egress, *mcp])
         platform = len(self._egress)
         return PolicyBase(
-            rules=tuple(
-                PolicyRule(
-                    name=rule.name,
-                    host=rule.host,
-                    port=rule.port,
-                    binaries=rule.binaries,
-                    protocol=rule.protocol,
-                    access=rule.access,
-                    source=SOURCE_PLATFORM if index < platform else SOURCE_ABI,
-                )
-                for index, rule in enumerate(rules)
+            rules=(
+                *(
+                    PolicyRule(
+                        name=rule.name,
+                        host=rule.host,
+                        port=rule.port,
+                        binaries=rule.binaries,
+                        protocol=rule.protocol,
+                        access=rule.access,
+                        source=SOURCE_PLATFORM if index < platform else SOURCE_ABI,
+                        repositories=rule.repositories,
+                    )
+                    for index, rule in enumerate(rules)
+                ),
+                *self._git_rules(repositories),
             ),
             blocked=self._blocked,
         )
@@ -767,22 +819,26 @@ class OpenShellAdapter(ISandboxAdapter):
                     access=rule.access,
                     name=rule.name,
                     allowed_ips=PUBLIC_ADDRESSES if rule.public_only else (),
+                    repositories=rule.repositories,
                 )
                 for rule in policy.rules
             ]
         )
 
-    def composed_policy(self, placement: Placement) -> ComposedSandboxPolicy:
-        """The policy of a new sandbox at ``placement``: the sandbox policy
-        service's (``use_sandbox_policy``), else the base alone."""
+    def composed_policy(
+        self, placement: Placement, repositories: Sequence[str] = ()
+    ) -> ComposedSandboxPolicy:
+        """The policy of a new sandbox at ``placement`` whose git opens
+        ``repositories``: the sandbox policy service's (``use_sandbox_policy``),
+        else the base alone."""
         if self._policy_source is not None:
-            return self._policy_source.policy_for(placement)
-        return compose(self.policy_base())
+            return self._policy_source.policy_for(placement, repositories)
+        return compose(self.policy_base(repositories))
 
     def policy(self) -> Any:
         """The whole policy of a new sandbox with no sandbox policy document:
-        files read-write on /sandbox and /tmp, no network but the allow-list,
-        ABI's MCP endpoint and the forge for git."""
+        files read-write on /sandbox and /tmp, no network but the allow-list and
+        ABI's MCP endpoint."""
         return self.policy_message(compose(self.policy_base()))
 
     def use_sandbox_policy(self, source: SandboxPolicySource) -> None:
@@ -797,10 +853,33 @@ class OpenShellAdapter(ISandboxAdapter):
             self._policy_writer = OpenShellSandboxPolicyWriter(self)
         return self._policy_writer
 
-    def sandbox_started(self, *, workspace_id: str) -> None:
+    def sandbox_started(
+        self, *, workspace_id: str, repositories: Sequence[str] | None = None
+    ) -> bool:
         source = self._policy_source
         if source is not None:
-            source.sandbox_started(workspace_id)
+            return source.sandbox_started(workspace_id, repositories)
+        if repositories is None:
+            return True  # nobody else changes the policy of a sandbox
+        try:
+            return self._write_policy(workspace_id, repositories)
+        except Exception as exc:  # noqa: BLE001 - the start goes on
+            logger.warning(
+                f"coding_environment: the policy of {workspace_id} was not written "
+                f"({type(exc).__name__})"
+            )
+            return False
+
+    def _write_policy(self, workspace_id: str, repositories: Sequence[str]) -> bool:
+        """With no policy service: the base alone, for ``repositories``."""
+        writer = self.sandbox_policy_writer()
+        live = writer.sandbox(workspace_id)
+        if live is None:
+            return False
+        composed = compose(self.policy_base(repositories))
+        if live.policy_hash != composed.hash:
+            writer.write(replace(live, repositories=tuple(repositories)), composed)
+        return True
 
     # -- the port: users and templates ------------------------------------------------
 
@@ -890,6 +969,11 @@ class OpenShellAdapter(ISandboxAdapter):
         if request.purpose:
             labels[LABEL_PURPOSE] = label_value(request.purpose)
         project = self._project(request)
+        opened = (
+            (request.git_repositories or (request.repository,))
+            if request.repository is not None
+            else ()
+        )
         if project:
             labels[LABEL_PROJECT] = label_value(project)
         try:
@@ -898,7 +982,8 @@ class OpenShellAdapter(ISandboxAdapter):
                     organization=request.organization,
                     workspace=request.workspace,
                     project=project,
-                )
+                ),
+                opened,
             )
         except CodingEnvironmentError:
             raise
@@ -919,6 +1004,8 @@ class OpenShellAdapter(ISandboxAdapter):
             annotations[ANNOTATION_PROJECT] = project
         if request.repository:
             annotations[ANNOTATION_REPOSITORY] = request.repository
+        if opened and opened != (request.repository,):
+            annotations[ANNOTATION_GIT_REPOSITORIES] = ",".join(opened)
         made: list[str] = []  # the providers this call made
         created = False
         try:
@@ -1478,11 +1565,17 @@ class OpenShellAdapter(ISandboxAdapter):
         logger.info(f"coding_environment: the git token of {workspace_id} is renewed")
 
     def attach_git_credential(
-        self, *, workspace_id: str, repository: str, git: GitCredential
+        self,
+        *,
+        workspace_id: str,
+        repository: str,
+        git: GitCredential,
+        repositories: Sequence[str] = (),
     ) -> GitLoan:
         workspace, sandbox = self._parse(workspace_id)
         base, profile, local = self._git_place(repository)
-        if self._sandbox(workspace, sandbox) is None:
+        found = self._sandbox(workspace, sandbox)
+        if found is None:
             raise WorkspaceNotFoundError(f"Workspace {workspace_id} not found")
         if (
             not _GIT_USER.fullmatch(git.username)
@@ -1491,6 +1584,13 @@ class OpenShellAdapter(ISandboxAdapter):
             raise InvalidRequestError("Bad git user name")
         # One provider a variable: an earlier one leaves the sandbox first.
         self.detach_git_credential(workspace_id=workspace_id)
+        self._provider_profile(workspace, profile)
+        self._open_for_loan(
+            workspace_id,
+            opened_repositories(found.metadata.annotations),
+            repository,
+            tuple(repositories),
+        )
         provider = random_name("g")
         with _ported():
             self._client.create_provider(
@@ -1523,6 +1623,27 @@ class OpenShellAdapter(ISandboxAdapter):
             username=git.username,
             env_var=GIT_TOKEN_ENV,
         )
+
+    def _open_for_loan(
+        self,
+        workspace_id: str,
+        opened: tuple[str, ...],
+        repository: str,
+        names: tuple[str, ...],
+    ) -> None:
+        """Before a credential for ``repository`` comes in: the sandbox's git opens
+        the names of that repository, and no other. With no ``names`` (the forge did
+        not say), what it opens stays when ``repository`` is in it. Always asked,
+        also when ``opened`` is what is wanted: a sandbox of an earlier version names
+        its repository and its rule opens the whole forge, and a start goes on when
+        its policy was not written. Nothing is written when the sandbox holds the
+        policy. The wait for the credential's provider is also the wait for this
+        policy: the sandbox loads the two together."""
+        wanted = names or (opened if repository in opened else (repository,))
+        if not self.sandbox_started(workspace_id=workspace_id, repositories=wanted):
+            raise CodingEnvironmentError(
+                f"The network policy of {workspace_id} was not written for {repository}"
+            )
 
     def detach_git_credential(self, *, workspace_id: str) -> bool:
         try:

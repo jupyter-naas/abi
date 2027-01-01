@@ -8,7 +8,8 @@ removes all that the test makes. Run one live test at a time: two gateways
 that start in the same second use one container name, and one of them stops.
 
 1. ABI with a forge at ``example.com`` makes a sandbox with a git credential.
-   ``git`` in it reaches ``example.com`` and is denied ``example.org``.
+   ``git`` in it reaches ``example.com`` and is denied ``example.org`` (on the
+   path that the profile allows: a repository opens by the sandbox's own rule).
 2. ABI starts again with its forge at ``example.org``. Its reconcile run
    writes the profile, while another writer changes the same profile between
    ABI's read and its update: the gateway answers ``ABORTED``, ABI reads again.
@@ -67,6 +68,7 @@ def test_live_a_running_sandbox_uses_the_new_host_of_a_profile(
     gateway: tuple[Gateway, str],  # noqa: F811 - the fixture
 ):
     from naas_abi_core.services.coding_environment.adapters.secondary.OpenShellAdapter import (
+        GIT_CLOSED,
         GIT_PROFILE,
     )
     from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
@@ -105,19 +107,20 @@ def test_live_a_running_sandbox_uses_the_new_host_of_a_profile(
         )
 
         def reached(host: str) -> bool:
-            """``git`` asks for a repository that is not there: the host says
-            so itself. In a sandbox that may not go there, ``git`` gets no
-            connection."""
-            _code, _out, err = before.client.exec(
+            """A program that ``git`` starts asks for the one path of the
+            profile (``GIT_CLOSED``): the host says itself that it is not there.
+            In a sandbox that may not go there, it gets no connection, or the
+            proxy's 403."""
+            ask = f"!curl -s -o /dev/null -w %{{http_code}} -m 20 https://{host}"
+            _code, out, err = before.client.exec(
                 workspace,
                 name,
-                ["git", "ls-remote", f"https://{host}/nobody/nothing.git"],
-                env={"GIT_TERMINAL_PROMPT": "0"},
+                ["git", "-c", f"alias.ask={ask}{GIT_CLOSED[1]}", "ask"],
+                env={},
                 timeout=30,
             )
-            answered, refused = b"not found" in err, b"unable to access" in err
-            assert answered != refused, err
-            return answered
+            assert out in (b"404", b"403", b"000"), (out, err)
+            return out == b"404"
 
         _wait(lambda: reached(OLD), f"{OLD} reached")
         assert not reached(NEW)

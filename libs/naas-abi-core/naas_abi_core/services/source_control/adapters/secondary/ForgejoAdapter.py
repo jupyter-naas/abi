@@ -813,6 +813,17 @@ class ForgejoAdapter(ISourceControlAdapter):
         except RepoNotFoundError:
             return None
 
+    def present_name(self, *, repo_id: str) -> str:
+        # The old name of a repository gives a redirect to the new one, which the
+        # session follows.
+        return self._present(self._to_repo(self._request("GET", self._repo(repo_id))))
+
+    @staticmethod
+    def _present(repo: Repo) -> str:
+        if not repo.owner or not repo.name:
+            raise SourceControlError("Forgejo did not name the repository")
+        return f"{repo.owner}/{repo.name}"
+
     def half_taken(self, *, repos: Sequence[Repo]) -> list[Repo]:
         own = self._own_login() if repos else ""
         return [

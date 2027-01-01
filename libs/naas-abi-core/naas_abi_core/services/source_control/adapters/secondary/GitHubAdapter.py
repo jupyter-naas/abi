@@ -920,6 +920,13 @@ class GitHubAdapter(ISourceControlAdapter):
             items = self._paginate("/user/repos")
         return [self._repo_from(r) for r in items]
 
+    def present_name(self, *, repo_id: str) -> str:
+        # The old name of a repository gives a redirect on the API's own origin.
+        repo = self._to_repo(self._on("GET", repo_id))
+        if not (repo.owner and repo.name):
+            raise SourceControlError(f"GitHub did not name the repository {repo_id}")
+        return f"{repo.owner}/{repo.name}"
+
     def _repo_from(self, payload: Any) -> Repo:
         """``Repo`` with ``empty`` set. GitHub gives no flag for an empty
         repository: its ``size`` (KB) is 0, but ``size`` is computed late and a

@@ -22,14 +22,10 @@ endpoints:
     port: ${GIT_PORT}
     protocol: rest
     enforcement: enforce
-    # Git's own routes, and no other: the token is its person's, and the forge's
-    # API would merge, review and change proposals with it. A program that git
-    # starts (an alias, a hook) passes for git.
+    # A path that no forge has: all sandboxes of a workspace share this profile,
+    # and the token is its person's, for each repository that they can write. The
+    # sandbox's own rule (abi_git) opens its repository, and the proxy puts the
+    # token in those requests. GIT_CLOSED in client.py says why a path is here.
     rules:
-      - allow: { method: GET, path: "/**/info/refs" }
-      - allow: { method: POST, path: "/**/git-upload-pack" }
-      - allow: { method: POST, path: "/**/git-receive-pack" }
-      - allow: { method: GET, path: "/**/info/lfs/**" }
-      - allow: { method: POST, path: "/**/info/lfs/**" }
-      - allow: { method: PUT, path: "/**/info/lfs/**" }
+      - allow: { method: GET, path: "/.abi/none" }
 binaries: [/usr/bin/git]
