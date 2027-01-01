@@ -54,12 +54,8 @@ NO_RIGHT_TO_START = (
     "You may not start agents or move tasks here any more, so the agent that waited for a place did not start: ask an "
     "administrator of the workspace."
 )
-NO_FEATURE_TO_LAND = (
-    "You may not use Work in this workspace any more, so nothing merged: ask an administrator of the workspace."
-)
-NO_RIGHT_TO_LAND = (
-    "You may not land this task any more (work:LandTask), so nothing merged: ask an administrator of the workspace."
-)
+NO_FEATURE_TO_LAND = "You may not use Work in this workspace any more, so nothing merged: ask an administrator of the workspace."
+NO_RIGHT_TO_LAND = "You may not land this task any more (work:LandTask), so nothing merged: ask an administrator of the workspace."
 
 
 class IAMClearance:
@@ -120,10 +116,7 @@ class IAMClearance:
         feature = context.user is not None
         try:
             task, switch = self._place(task_id)
-            if (
-                feature
-                and not self._authorizer.check(who, USE_FEATURE, switch).allowed
-            ):
+            if feature and not self._authorizer.check(who, USE_FEATURE, switch).allowed:
                 return Cleared(refused=no_feature)
             if any(
                 self._authorizer.check(who, action, task).allowed for action in actions
