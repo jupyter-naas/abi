@@ -562,3 +562,33 @@ def test_a_pull_request_diff_keeps_the_binary_line() -> None:
     patches = _split_unified_diff(raw)
     assert patches["i.png"] == "Binary files a/i.png and b/i.png differ\n"
     assert patches["a.txt"] == "@@ -1 +1 @@\n-1\n+2\n"
+
+
+def _commit(sha: str, *parents: str) -> dict:
+    return {"sha": sha, "parents": [{"sha": parent} for parent in parents]}
+
+
+def _compare_of(base: str, head: str, *commits: dict) -> tuple[str, dict]:
+    return (
+        f"GET /repos/alice/proj/compare/{base}...{head}",
+        {
+            "status": 200,
+            "body": {"total_commits": len(commits), "commits": list(commits)},
+        },
+    )
+
+
+def test_a_branch_with_two_merge_bases_gives_no_diff() -> None:
+    # The branch merged two lines that main merged too, and kept the old side of
+    # one file: from either merge base the diff hides what the merge changes.
+    branch = _commit("head", "one", "two")
+    forge = Forge(
+        dict(
+            [
+                _compare_of("main", "task", branch),
+                _compare_of("two", "one", _commit("one", "start")),
+            ]
+        )
+    )
+    with pytest.raises(ValidationError, match="more than one merge base"):
+        _adapter(forge).get_diff(repo_id="alice/proj", base="main", head="task")

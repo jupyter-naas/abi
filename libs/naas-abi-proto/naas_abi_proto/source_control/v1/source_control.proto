@@ -786,6 +786,9 @@ message MergeRequest {
   // Merge only while the proposal's head is this commit; else the error
   // PROPOSAL_HEAD_CHANGED, and nothing merges.
   optional string head_sha = 5;
+  // Merge only while the proposal goes into this branch; else the error
+  // PROPOSAL_TARGET_CHANGED.
+  optional string target_branch = 6;
 }
 message MergeResponse {
   oneof result {

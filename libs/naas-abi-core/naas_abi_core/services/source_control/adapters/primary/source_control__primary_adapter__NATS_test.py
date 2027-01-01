@@ -45,6 +45,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     ProposalHeadChangedError,
     ProposalMergedError,
     ProposalNotFoundError,
+    ProposalTargetChangedError,
     Repo,
     RepoExistsError,
     RepoNotFoundError,
@@ -1345,6 +1346,29 @@ def test_proposal_head_changed_maps_to_call_error_with_status():
         source_control_pb2.MergeResponse,
     )
     assert response.error.code == "PROPOSAL_HEAD_CHANGED"
+    assert response.error.retryable is False
+    assert response.error.status == 409
+
+
+def test_proposal_target_changed_maps_to_call_error_with_status():
+    seen: list[str | None] = []
+
+    class _Adapter(_StubAdapter):
+        def merge(self, *, target_branch: str | None = None, **values) -> MergeResult:
+            seen.append(target_branch)
+            raise ProposalTargetChangedError("goes into main", status=409)
+
+    adapter = SourceControlPrimaryAdapterNATS(_Adapter(), SECRET)
+    response = _call(
+        adapter,
+        "merge",
+        source_control_pb2.MergeRequest(
+            repo_id="alice/proj", number=1, method="merge", target_branch="release"
+        ),
+        source_control_pb2.MergeResponse,
+    )
+    assert seen == ["release"]
+    assert response.error.code == "PROPOSAL_TARGET_CHANGED"
     assert response.error.retryable is False
     assert response.error.status == 409
 

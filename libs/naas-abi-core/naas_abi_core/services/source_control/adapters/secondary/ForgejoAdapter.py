@@ -58,6 +58,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     SourceControlError,
     ValidationError,
     WorkflowRun,
+    check_target,
     proposal_update_steps,
 )
 
@@ -1699,7 +1700,7 @@ class ForgejoAdapter(ISourceControlAdapter):
         # Forgejo lists every commit; a shorter list would hide part of the
         # branch and its merge base.
         cut = int(compare.get("total_commits") or 0) > len(commits)
-        tip, start = self._diff_ends(repo_id, commits)
+        tip, start = self._diff_ends(repo_id, commits, one_base=True)
         changes: list[tuple[str, dict | None, dict | None]] = []
         cut = self._tree_changes(repo_id, start, tip, "", changes) or cut
         return Diff(files=self._diff_files(repo_id, changes), truncated=cut)
@@ -1738,10 +1739,15 @@ class ForgejoAdapter(ISourceControlAdapter):
             f"Unknown commit in {repo_id}: {base}...{head}", status=404
         ) from None
 
-    def _diff_ends(self, repo_id: str, commits: list[dict]) -> tuple[str, str | None]:
+    def _diff_ends(
+        self, repo_id: str, commits: list[dict], *, one_base: bool = False
+    ) -> tuple[str, str | None]:
         """The head commit of a compare's commits, and their merge base: the
         newest of the parents outside the list (one for each merge of the base
-        into the branch). None: the branch shares no history with the base."""
+        into the branch). None: the branch shares no history with the base.
+        ``one_base``: refuse a branch with several merge bases (a criss-cross
+        merge). The diff from one of them can hide a file that the merge
+        changes, so who reads it would approve less than what lands."""
         shas = [str(c.get("sha") or "") for c in commits]
         parents: list[str] = []
         for commit in commits:
@@ -1755,18 +1761,36 @@ class ForgejoAdapter(ISourceControlAdapter):
             return tip, None
         best = outside[0]
         for other in outside[1:]:
-            if self._is_ancestor(repo_id, best, other):
-                best = other
-            # Else ``other`` is older than ``best``, or neither holds the
-            # other (a criss-cross merge): git also keeps one of them.
+            newer = self._newer(repo_id, best, other)
+            if newer is not None:
+                best = newer
+            elif one_base:
+                raise ValidationError(
+                    "The branch has more than one merge base with the base "
+                    "branch, so its diff would not show all that the merge "
+                    "changes: merge the base branch into it, then try again.",
+                    status=409,
+                )
+            # Else a criss-cross merge: git also keeps one of them.
         return tip, best
 
-    def _is_ancestor(self, repo_id: str, older: str, newer: str) -> bool:
-        """Whether ``newer`` holds ``older``: ``older`` has no commit that ``newer`` lacks."""
+    def _newer(self, repo_id: str, one: str, other: str) -> str | None:
+        """Which of two commits holds the other one. None: neither does."""
         compare = self._request(
-            "GET", self._repo(repo_id, f"/compare/{_seg(newer)}...{_seg(older)}")
+            "GET", self._repo(repo_id, f"/compare/{_seg(other)}...{_seg(one)}")
         )
-        return isinstance(compare, dict) and not compare.get("commits")
+        commits = compare.get("commits") if isinstance(compare, dict) else None
+        if not commits:
+            return other if isinstance(compare, dict) else None
+        # The commits of ``one`` that ``other`` lacks: ``one`` holds ``other``
+        # when one of them was made on it.
+        made_on = {
+            str((parent or {}).get("sha") or "")
+            for commit in commits
+            if isinstance(commit, dict)
+            for parent in commit.get("parents") or []
+        }
+        return one if other in made_on else None
 
     def _tree(self, repo_id: str, sha: str) -> dict[str, dict]:
         """The entries of one tree (not recursive), by name, page by page."""
@@ -2356,6 +2380,7 @@ class ForgejoAdapter(ISourceControlAdapter):
         number: int,
         method: str = "merge",
         head_sha: str | None = None,
+        target_branch: str | None = None,
         as_user: str | None = None,
     ) -> MergeResult:
         payload: dict[str, Any] = {"Do": method}
@@ -2365,6 +2390,12 @@ class ForgejoAdapter(ISourceControlAdapter):
             payload["head_commit_id"] = head_sha
         path = self._repo(repo_id, f"/pulls/{int(number)}/merge")
         for wait in (*MERGE_CHECKING_WAITS, None):
+            if target_branch is not None:
+                pull = self._request(
+                    "GET", self._repo(repo_id, f"/pulls/{int(number)}")
+                )
+                base = (pull.get("base") if isinstance(pull, dict) else None) or {}
+                check_target(repo_id, number, str(base.get("ref") or ""), target_branch)
             try:
                 result = self._request_as(as_user, "POST", path, json=payload)
                 break

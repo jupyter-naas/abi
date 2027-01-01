@@ -58,6 +58,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     ProposalHeadChangedError,
     ProposalMergedError,
     ProposalNotFoundError,
+    ProposalTargetChangedError,
     Repo,
     RepoExistsError,
     RepoNotFoundError,
@@ -250,6 +251,8 @@ def _raise_for_error(error: common_pb2.CallError) -> None:
         raise MergeConflictError(error.message, status=status)
     if error.code == "PROPOSAL_HEAD_CHANGED":
         raise ProposalHeadChangedError(error.message, status=status)
+    if error.code == "PROPOSAL_TARGET_CHANGED":
+        raise ProposalTargetChangedError(error.message, status=status)
     if error.code == "PROPOSAL_MERGED":
         raise ProposalMergedError(error.message, status=status)
     if error.code == "MERGE_BLOCKED":
@@ -891,6 +894,7 @@ class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapt
         number: int,
         method: str = "merge",
         head_sha: str | None = None,
+        target_branch: str | None = None,
         as_user: str | None = None,
     ) -> MergeResult:
         if as_user is not None:
@@ -906,6 +910,8 @@ class SourceControlSecondaryAdapterNATSClient(NatsRPCClient, ISourceControlAdapt
         )
         if head_sha is not None:
             request.head_sha = head_sha
+        if target_branch is not None:
+            request.target_branch = target_branch
         response = self._call(
             f"{SUBJECT_PREFIX}.merge",
             request,

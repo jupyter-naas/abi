@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Callable
+from types import SimpleNamespace
 
 import pytest
 from naas_abi_core.engine.call_context import (
@@ -45,6 +46,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     AccessDeniedError,
     MergeBlockedError,
     ProposalHeadChangedError,
+    ProposalTargetChangedError,
     SourceControlError,
     ValidationError,
 )
@@ -553,6 +555,52 @@ def test_a_refused_merge_is_not_tried_again_as_the_bot(world: World) -> None:
         ("merge", "alice"),
         ("merge", "alice"),
     ]
+
+
+@pytest.mark.parametrize("lands", [False, True])
+def test_the_bot_merges_for_a_person_only_where_tasks_land(
+    world: World, lands: bool
+) -> None:
+    """The target can have changed to a protected branch, which the forge refuses to the
+    person and not to the bot: the bot merges for them only into a landing branch."""
+    world.on_the_forge(world.alice, "alice")
+    asked = []
+
+    def lands_on(repository: str, branch: str) -> bool:
+        asked.append((repository, branch))
+        return lands
+
+    wire(world.sc, world.iam, work=SimpleNamespace(tasks_land_on=lands_on))
+    world.forge.as_person_only["merge"] = AccessDeniedError("no", status=403)
+    with world.h.as_(actor="api", on_behalf_of=world.alice):
+        number = world.open().number
+        if lands:
+            assert world.merge(number, target_branch="main").merged
+        else:
+            with pytest.raises(MergeBlockedError, match="did not let alice merge"):
+                world.merge(number, target_branch="main")
+    assert (REPO, "main") in asked
+    assert world.forge.seen[-1] == ("merge", None if lands else "alice")
+
+
+def test_a_proposal_that_merged_into_another_branch_is_an_error(
+    world: World, monkeypatch
+) -> None:
+    """Its target changed after the last look at it: no forge pins it."""
+    merge = world.forge.merge
+
+    def moved(**values):
+        values.pop("target_branch")
+        with as_service_account("engine"):
+            world.forge.create_branch(repo_id=REPO, name="other", from_ref="main")
+            world.forge.update_proposal(repo_id=REPO, number=1, target_branch="other")
+        return merge(**values)
+
+    monkeypatch.setattr(world.forge, "merge", moved)
+    with world.h.as_(actor="api", on_behalf_of=world.alice):
+        number = world.open().number
+        with pytest.raises(ProposalTargetChangedError, match="merged into other"):
+            world.merge(number, target_branch="main")
 
 
 # A person does not approve their own proposal

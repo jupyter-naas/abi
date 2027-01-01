@@ -920,18 +920,20 @@ class SetBranchProtectionResponse(_message.Message):
     def __init__(self, error: _Optional[_Union[_common_pb2.CallError, _Mapping]] = ...) -> None: ...
 
 class MergeRequest(_message.Message):
-    __slots__ = ("context", "repo_id", "number", "method", "head_sha")
+    __slots__ = ("context", "repo_id", "number", "method", "head_sha", "target_branch")
     CONTEXT_FIELD_NUMBER: _ClassVar[int]
     REPO_ID_FIELD_NUMBER: _ClassVar[int]
     NUMBER_FIELD_NUMBER: _ClassVar[int]
     METHOD_FIELD_NUMBER: _ClassVar[int]
     HEAD_SHA_FIELD_NUMBER: _ClassVar[int]
+    TARGET_BRANCH_FIELD_NUMBER: _ClassVar[int]
     context: _common_pb2.CallContext
     repo_id: str
     number: int
     method: str
     head_sha: str
-    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., repo_id: _Optional[str] = ..., number: _Optional[int] = ..., method: _Optional[str] = ..., head_sha: _Optional[str] = ...) -> None: ...
+    target_branch: str
+    def __init__(self, context: _Optional[_Union[_common_pb2.CallContext, _Mapping]] = ..., repo_id: _Optional[str] = ..., number: _Optional[int] = ..., method: _Optional[str] = ..., head_sha: _Optional[str] = ..., target_branch: _Optional[str] = ...) -> None: ...
 
 class MergeResponse(_message.Message):
     __slots__ = ("merge_result", "error")

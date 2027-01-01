@@ -63,6 +63,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     SourceControlError,
     ValidationError,
     WorkflowRun,
+    check_target,
     proposal_update_steps,
 )
 
@@ -1450,6 +1451,7 @@ class GitLabAdapter(ISourceControlAdapter):
         number: int,
         method: str = "merge",
         head_sha: str | None = None,
+        target_branch: str | None = None,
         as_user: str | None = None,
     ) -> MergeResult:
         if as_user is not None:
@@ -1461,6 +1463,7 @@ class GitLabAdapter(ISourceControlAdapter):
             raise MergeBlockedError(
                 f"Merge request !{int(number)} is {mr.get('state') or 'not open'}"
             )
+        check_target(repo_id, number, str(mr.get("target_branch") or ""), target_branch)
         head = str(mr.get("sha") or "").lower()
         if head_sha is not None and head != head_sha.lower():
             raise ProposalHeadChangedError(

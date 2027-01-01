@@ -308,6 +308,21 @@ class ProposalHeadChangedError(SourceControlError):
     (``merge(head_sha=...)``): nothing was merged."""
 
 
+class ProposalTargetChangedError(SourceControlError):
+    """The proposal does not go into the branch the merge was meant for
+    (``merge(target_branch=...)``): who can write can change the target."""
+
+
+def check_target(repo_id: str, number: int, target: str, expected: str | None) -> None:
+    """``ProposalTargetChangedError`` when ``expected`` is given and the proposal
+    goes into another branch."""
+    if expected is not None and target != expected:
+        raise ProposalTargetChangedError(
+            f"{repo_id}#{int(number)} goes into {target or 'an unknown branch'}, "
+            f"not {expected}: nothing merged"
+        )
+
+
 class ProposalMergedError(SourceControlError):
     """The proposal is merged: ``update_proposal`` changes nothing on it."""
 
@@ -764,13 +779,17 @@ class ISourceControlAdapter(ABC):
         number: int,
         method: str = "merge",
         head_sha: str | None = None,
+        target_branch: str | None = None,
         as_user: str | None = None,
     ) -> MergeResult:
         """Merge a proposal; raise MergeBlockedError if protection forbids it.
 
         With ``head_sha`` (a full commit id, in lowercase), merge only while
         the proposal's head is that commit; else raise ProposalHeadChangedError
-        and merge nothing. A proposal that is not open raises MergeBlockedError.
+        and merge nothing. With ``target_branch``, merge only while the proposal
+        goes into that branch; else raise ProposalTargetChangedError. No forge
+        pins the target itself, so it is read right before each try.
+        A proposal that is not open raises MergeBlockedError.
         ``as_user``: who merges, as for ``create_proposal``; ``AccessDeniedError``
         when the forge does not let that user merge it: nothing merged then.
         """

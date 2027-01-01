@@ -68,6 +68,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     SourceControlError,
     ValidationError,
     WorkflowRun,
+    check_target,
     proposal_update_steps,
 )
 
@@ -1677,13 +1678,15 @@ class GitHubAdapter(ISourceControlAdapter):
         number: int,
         method: str = "merge",
         head_sha: str | None = None,
+        target_branch: str | None = None,
         as_user: str | None = None,
     ) -> MergeResult:
         if as_user is not None:
             raise NotImplementedError(_NO_USERS)
         if method not in _MERGE_METHODS:
             raise ValidationError(f"Unknown merge method: {method!r}")
-        self._mergeable_on(repo_id, number, self._pull(repo_id, number), head_sha)
+        pull = self._pull(repo_id, number)
+        self._mergeable_on(repo_id, number, pull, head_sha, target_branch)
         payload: dict[str, Any] = {"merge_method": method}
         if head_sha is not None:
             # GitHub merges only while the head is that commit (else 409).
@@ -1706,7 +1709,9 @@ class GitHubAdapter(ISourceControlAdapter):
                     raise MergeConflictError(str(exc), status=409) from None
                 if exc.status != 405:
                     raise
-                self._after_refused_merge(repo_id, number, head_sha, exc, waits)
+                self._after_refused_merge(
+                    repo_id, number, head_sha, target_branch, exc, waits
+                )
         result = result if isinstance(result, dict) else {}
         return MergeResult(
             merged=bool(result.get("merged", True)),
@@ -1715,15 +1720,23 @@ class GitHubAdapter(ISourceControlAdapter):
         )
 
     def _mergeable_on(
-        self, repo_id: str, number: int, pull: dict, head_sha: str | None
+        self,
+        repo_id: str,
+        number: int,
+        pull: dict,
+        head_sha: str | None,
+        target_branch: str | None,
     ) -> bool | None:
-        """``mergeable`` of an open pull request whose head is ``head_sha``
-        (when given): else the error of a merge that cannot be."""
+        """``mergeable`` of an open pull request whose head is ``head_sha`` and
+        which goes into ``target_branch`` (when given): else the error of a
+        merge that cannot be."""
         if pull.get("state") != "open":
             state = (
                 "merged" if pull.get("merged_at") or pull.get("merged") else "closed"
             )
             raise MergeBlockedError(f"{repo_id}#{int(number)} is {state}")
+        base = str((pull.get("base") or {}).get("ref") or "")
+        check_target(repo_id, number, base, target_branch)
         current = str((pull.get("head") or {}).get("sha") or "").lower()
         if head_sha is not None and current != head_sha.lower():
             raise ProposalHeadChangedError(
@@ -1737,6 +1750,7 @@ class GitHubAdapter(ISourceControlAdapter):
         repo_id: str,
         number: int,
         head_sha: str | None,
+        target_branch: str | None,
         refused: SourceControlError,
         waits: Iterator[float],
     ) -> None:
@@ -1748,7 +1762,8 @@ class GitHubAdapter(ISourceControlAdapter):
         again, still pinned to ``head_sha``. After the last wait, or for any
         other 405: ``MergeBlockedError`` with GitHub's reason."""
         pull = self._pull(repo_id, number)
-        if self._mergeable_on(repo_id, number, pull, head_sha) is False:
+        mergeable = self._mergeable_on(repo_id, number, pull, head_sha, target_branch)
+        if mergeable is False:
             raise MergeConflictError(str(refused), status=405) from None
         reason = str(refused).lower()
         wait = (

@@ -70,7 +70,9 @@ def _count(value: str) -> int:
     return int(value) if value.isdigit() else 0
 
 
-def _git_env(author_name: str | None = None, author_email: str | None = None) -> dict[str, str]:
+def _git_env(
+    author_name: str | None = None, author_email: str | None = None
+) -> dict[str, str]:
     env = os.environ.copy()
     if author_name:
         env["GIT_AUTHOR_NAME"] = author_name
@@ -178,7 +180,9 @@ class LocalGitAdapter(ISourceControlAdapter):
         """``main``, which every repository starts on (``init -b main``), else
         the checked-out branch. Not simply the checkout's HEAD: each write checks
         its branch out, so HEAD is the branch written last."""
-        if self._run("for-each-ref", "--format=%(refname)", "refs/heads/main", cwd=path):
+        if self._run(
+            "for-each-ref", "--format=%(refname)", "refs/heads/main", cwd=path
+        ):
             return "main"
         return self._run("rev-parse", "--abbrev-ref", "HEAD", cwd=path)
 
@@ -239,8 +243,12 @@ class LocalGitAdapter(ISourceControlAdapter):
                 # and the next write starts clean; the write's own error is
                 # the one the caller gets.
                 with suppress(SourceControlError):
-                    self._run("reset", "--quiet", "--hard", "HEAD", cwd=repo_path, env=env)
-                    self._run("clean", "-d", "--force", "--quiet", cwd=repo_path, env=env)
+                    self._run(
+                        "reset", "--quiet", "--hard", "HEAD", cwd=repo_path, env=env
+                    )
+                    self._run(
+                        "clean", "-d", "--force", "--quiet", cwd=repo_path, env=env
+                    )
             if previous and previous != branch:
                 if failed:
                     with suppress(SourceControlError):
@@ -249,7 +257,9 @@ class LocalGitAdapter(ISourceControlAdapter):
                     self._checkout(repo_path, previous, env)
 
     def _unsupported(self, feature: str) -> NoReturn:
-        raise NotImplementedError(f"{feature} is not supported by the local_git adapter")
+        raise NotImplementedError(
+            f"{feature} is not supported by the local_git adapter"
+        )
 
     def ensure_user(
         self,
@@ -541,31 +551,51 @@ class LocalGitAdapter(ISourceControlAdapter):
                 rel = self._rel(item.path)
                 if item.delete:
                     self._run(
-                        "update-index", "--force-remove", "--", rel, cwd=repo_path, env=index
+                        "update-index",
+                        "--force-remove",
+                        "--",
+                        rel,
+                        cwd=repo_path,
+                        env=index,
                     )
                     continue
-                staged = self._run("ls-files", "-s", "--", rel, cwd=repo_path, env=index)
+                staged = self._run(
+                    "ls-files", "-s", "--", rel, cwd=repo_path, env=index
+                )
                 mode = staged.split(" ", 1)[0] if staged else "100644"
                 if mode not in ("100644", "100755"):  # a link or a submodule
                     raise ValidationError(f"Invalid path: {item.path!r}")
                 content = item.content
                 raw = content if isinstance(content, bytes) else content.encode("utf-8")
                 blob = self._run(
-                    "hash-object", "-w", "--no-filters", "--stdin",
-                    cwd=repo_path, env=index, data=raw,
+                    "hash-object",
+                    "-w",
+                    "--no-filters",
+                    "--stdin",
+                    cwd=repo_path,
+                    env=index,
+                    data=raw,
                 )
                 try:
                     self._run(
-                        "update-index", "--add", "--cacheinfo", f"{mode},{blob},{rel}",
-                        cwd=repo_path, env=index,
+                        "update-index",
+                        "--add",
+                        "--cacheinfo",
+                        f"{mode},{blob},{rel}",
+                        cwd=repo_path,
+                        env=index,
                     )
                 except SourceControlError:
                     # Under a file, or over a directory, of the tree.
                     raise ValidationError(f"Invalid path: {item.path!r}") from None
             tree = self._run("write-tree", cwd=repo_path, env=index)
-        sha = self._run("commit-tree", tree, "-p", head, "-m", message, cwd=repo_path, env=env)
+        sha = self._run(
+            "commit-tree", tree, "-p", head, "-m", message, cwd=repo_path, env=env
+        )
         try:
-            self._run("update-ref", "-m", message, ref, sha, head, cwd=repo_path, env=env)
+            self._run(
+                "update-ref", "-m", message, ref, sha, head, cwd=repo_path, env=env
+            )
         except SourceControlError:
             current = self._branch_head(repo_path, ref)
             raise HeadMovedError(
@@ -662,7 +692,9 @@ class LocalGitAdapter(ISourceControlAdapter):
                     cwd=repo_path,
                 )
             except SourceControlError:
-                raise ValidationError(f"Unknown commit in {repo_id}: {commit}") from None
+                raise ValidationError(
+                    f"Unknown commit in {repo_id}: {commit}"
+                ) from None
         span = f"{base}...{head}"
         options = ("diff", "-M", "--end-of-options", span)
 
@@ -807,9 +839,10 @@ class LocalGitAdapter(ISourceControlAdapter):
         number: int,
         method: str = "merge",
         head_sha: str | None = None,
+        target_branch: str | None = None,
         as_user: str | None = None,
     ) -> MergeResult:
-        del repo_id, number, method, head_sha, as_user
+        del repo_id, number, method, head_sha, target_branch, as_user
         self._unsupported("merge")
 
     def list_workflow_runs(self, *, repo_id: str, limit: int = 20) -> list[WorkflowRun]:
