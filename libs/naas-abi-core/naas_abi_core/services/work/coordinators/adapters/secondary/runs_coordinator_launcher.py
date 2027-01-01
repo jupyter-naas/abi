@@ -75,8 +75,8 @@ class RunsCoordinatorLauncher:
         return last
 
     async def launch(self, launch: CoordinatorLaunch) -> Launched:
-        """A fresh coordinator gets its brief as its first prompt, and the instructions that apply; a resumed one,
-        nothing: its conversation has them."""
+        """A fresh coordinator gets its brief as its first prompt, which ends with the instructions that apply; a
+        resumed one, nothing: its conversation has them."""
         try:
             if launch.resume is not None:
                 # Its recipe's effort may have changed since: it is given again.
@@ -210,7 +210,6 @@ def _start(
         preset=AgentPreset(launch.provider, launch.model, launch.effort),
         label=launch.label,
         brief=_brief(named or launch, person),
-        instructions=place.instructions,
         organisation_id=place.organisation_id,
     )
 

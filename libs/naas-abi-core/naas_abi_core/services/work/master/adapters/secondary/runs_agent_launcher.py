@@ -17,7 +17,6 @@ from naas_abi_core.services.work.master.domain.models import (
 )
 from naas_abi_core.services.work.runs.domain.briefs import (
     StartedFor,
-    instructions_text,
     master_brief,
 )
 from naas_abi_core.services.work.runs.domain.models import (
@@ -156,7 +155,6 @@ class RunsAgentLauncher:
                 started_for,
                 person=name,
             ),
-            instructions=instructions_text(project.instructions),
         )
 
     async def close(self, session_id: str) -> bool:

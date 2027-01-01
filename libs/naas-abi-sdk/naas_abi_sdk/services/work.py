@@ -91,6 +91,10 @@ AGENT_OPERATION_SECONDS = 125.0
 # ``take_over_work``): the engine answers after 20 s at most, once it has read
 # IAM, the forge and its store.
 SANDBOX_SECONDS = 60.0
+# How long the delete of a project may take (``delete_project``): the sandboxes of
+# its deleted tasks (the work host gives an operation 120 s), then the agents of
+# its coordinators (45 s).
+DELETE_PROJECT_SECONDS = 170.0
 ADD_FILE = "add_file"
 READ_FILE = "read_file"
 ADD_SCHEDULE_FILE = "add_schedule_file"
@@ -352,8 +356,13 @@ class WorkService:
         return decode(response.project)
 
     async def delete_project(self, project_id: int) -> None:
-        """Delete a project with no task (archived ones count)."""
-        await self._call("delete_project", {"project_id": project_id})
+        """Delete a project with no task (archived ones count) and no schedule.
+        The agents of its coordinators end with it."""
+        await self._call(
+            "delete_project",
+            {"project_id": project_id},
+            timeout=DELETE_PROJECT_SECONDS,
+        )
 
     # Tasks.
 

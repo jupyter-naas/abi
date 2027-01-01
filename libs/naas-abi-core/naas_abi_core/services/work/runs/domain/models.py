@@ -567,8 +567,8 @@ class SessionStart:
     `run_id` is the idempotency key: a repeat of the same start gives the same session. `branch` is the task's branch
     it works on (None: the project's checkout as it is); a build cuts it from `base` (None: the remote's default
     branch), or makes it from `new_from` when `new_branch`; a subtask's build cuts it from its `family` branch, itself
-    cut from `base`. `brief` is its first prompt; `instructions` the instructions of its organisation, workspace and
-    project.
+    cut from `base`. `brief` is its first prompt, which ends with the instructions of its organisation, workspace and
+    project; a run with a clone is asked before it to run `setup`.
 
     A coordinator or a Master (`Phase.COORDINATOR`, `Phase.MASTER`) works on no task (`task_id` None): its scope is a
     project, a workspace (`project_id` None) or an organisation (`organisation_id`, and no workspace)."""
@@ -582,7 +582,6 @@ class SessionStart:
     preset: AgentPreset
     label: str
     brief: str
-    instructions: str = ""
     branch: str | None = None
     base: str | None = None
     base_fixed: bool = (
@@ -596,7 +595,9 @@ class SessionStart:
     # An agent that reads a branch built before (a reviewer, a helper, the landing agent): the branches its sandbox cuts
     # it from when the remote lacks it, the first one the remote has, as its build's did.
     cut_from: tuple[str, ...] = ()
-    setup: str = ""  # the project's setup, run once in a new checkout
+    # The project's setup command. The agent runs it, not the platform: the first prompt of a start that clones the
+    # repository asks for it.
+    setup: str = ""
     organisation_id: str | None = None  # an organisation coordinator's scope
     on_behalf_of: str | None = None  # the principal id a Master runs for
     asker: Asker | None = None  # of a start that waited (`PlaceWait.asker`)

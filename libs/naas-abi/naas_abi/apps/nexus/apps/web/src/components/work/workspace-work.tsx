@@ -42,6 +42,8 @@ export interface WorkspaceWork {
   reload: () => void;
   /** A project a page wrote: it shows at once, then the list is read again. */
   noteProject: (project: Project) => void;
+  /** A project a page deleted, or found gone: it goes at once, then the list is read again. */
+  forgetProject: (projectId: number) => void;
   /** Each change and each `sync` of the stream. Returns the unsubscribe. */
   subscribe: (listener: (event: WorkEvent) => void) => () => void;
   /** Say Work is shown (read and followed meanwhile); returns the release. */
@@ -186,6 +188,14 @@ export function WorkspaceWorkProvider({
     [readProjects, workspaceId],
   );
 
+  const forgetProject = useCallback(
+    (projectId: number) => {
+      setProjects((current) => current?.filter((project) => project.id !== projectId) ?? null);
+      readProjects();
+    },
+    [readProjects],
+  );
+
   const value = useMemo<WorkspaceWork | null>(
     () =>
       enabled && workspaceId
@@ -201,6 +211,7 @@ export function WorkspaceWorkProvider({
             live,
             reload,
             noteProject,
+            forgetProject,
             subscribe,
             watch,
           }
@@ -218,6 +229,7 @@ export function WorkspaceWorkProvider({
       live,
       reload,
       noteProject,
+      forgetProject,
       subscribe,
       watch,
     ],

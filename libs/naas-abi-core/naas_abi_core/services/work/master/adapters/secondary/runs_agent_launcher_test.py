@@ -103,8 +103,8 @@ async def test_a_fresh_master_is_an_agent_session_on_no_task_in_its_project_with
         and "acme / web" in spec.brief
     )
     assert (
-        "Write in plain English." in spec.instructions
-        and "Run the tests before you push." in spec.instructions
+        spec.brief.count("Write in plain English.") == 1
+        and spec.brief.count("Run the tests before you push.") == 1
     )
 
 

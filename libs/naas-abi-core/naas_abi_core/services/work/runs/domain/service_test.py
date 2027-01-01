@@ -533,7 +533,7 @@ async def test_a_build_starts_an_agent_session_on_the_task_s_branch_and_links_it
     assert "Users land on /home." in spec.brief and spec.brief.endswith(
         f"\n\n{INSTRUCTIONS}"
     )
-    assert spec.instructions == INSTRUCTIONS
+    assert spec.brief.count(INSTRUCTIONS) == 1
     live = await session(w, run.id)
     assert w.tasks.agents() == (live.session_id,)
     assert (live.status, live.origin, live.branch, live.project_id) == (
