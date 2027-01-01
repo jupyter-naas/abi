@@ -88,7 +88,11 @@ def test_a_path_with_a_fragment_is_refused(path):
 
 @pytest.mark.parametrize(
     "path",
-    ["/api/work/tasks/44/move%0A", "/api/work/tasks/44/move\n", "/api/work/tasks%00"],
+    ["/api/work/tasks/44/move%0A", "/api/work/tasks/44/move\n", "/api/work/tasks%00"]
+    + [
+        '/api/work/tasks/44/move?x=1\n\n{"stage": "qa"}',
+        "/api/work/board?x=\u202e",
+    ],
 )
 def test_a_path_with_a_control_character_is_refused(path):
     """`move%0A` was no move to the gate that asks the person, and a move to the route that ran it."""
