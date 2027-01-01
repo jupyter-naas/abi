@@ -586,7 +586,9 @@ start and resume fails with "agent sessions are not available"); `WorkHost(..., 
   with no clone, and its briefs ask for no push. A brief alone is not enough: the agent's own move checks it (see
   "The call for agents"). The first prompt of a start with a clone
   asks the agent to run the project's setup command first (`SessionStart.setup`, `_first_prompt`), before the brief:
-  the agent runs it, not the platform, so nothing waits for it, and no start fails on it. A start with no clone, or a
+  the agent runs it, not the platform, so nothing waits for it, and no start fails on it. When the command fails,
+  only an agent that builds (`Phase.BUILD`) is asked to correct the cause: a reviewer or the landing agent, which may
+  change no file of the work, says so in a note and goes on. A start with no clone, or a
   project with no command, has no such text.
 
 **The organisations: coordinators, waits and Masters.** Beside the composition of each workspace, the host composes
@@ -646,8 +648,10 @@ composed (the host tests that need none).
   the account can no longer make is the work service's account's (it stops the agents of sessions under a
   `work:project`). The delete of a project closes the sessions of its coordinators (each person's, with their threads'
   agents) once the project is gone and before its IAM container goes (`OrganisationWork.project_deleted`): after that
-  no account may read or stop a session placed in it. While one is left, the container stays, and the coordinators'
-  sweep stops it. A stop gives the agent's place back at once and keeps its session, for a resume. A person's switch is
+  no account may read or stop a session placed in it. They close at the same time, and the delete waits 45 s for them
+  (`AGENTS_END_SECONDS`; over NATS, the whole call waits `DELETE_PROJECT_SECONDS`, 170 s). While a session is left,
+  live or stopped, the container stays: the host's check each minute (`OrganisationWork.check_projects_gone`) closes
+  it, then removes the container. A stop gives the agent's place back at once and keeps its session, for a resume. A person's switch is
   `OrganisationWork.switch` (in their own call: the account made with its reach, the consent stored); the operations
   of `Work` that call it come with the routes.
 - **Their tools.** A coordinator, a thread's agent and a Master call their operations as MCP tools on ABI's MCP route

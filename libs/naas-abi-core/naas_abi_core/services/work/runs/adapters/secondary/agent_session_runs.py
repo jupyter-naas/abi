@@ -116,6 +116,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     NoPlace,
     NotAsked,
     OfferNotRead,
+    Phase,
     Recipient,
     SessionBlocked,
     SessionFailed,
@@ -157,12 +158,16 @@ NOT_READ = "The work service cannot read this agent session, so it was not stopp
 # The starts a repeat is answered for: a repeat comes soon after its start (a retry).
 REMEMBERED_STARTS = 1024
 
-# Before the brief of a run that has a clone, when its project has a setup command.
+# Before the brief of a run that has a clone, when its project has a setup command. `failed`: `SETUP_FAILED_BUILD` for
+# an agent that builds; for any other (a reviewer, the landing agent), whose brief lets it change no file of the work,
+# `SETUP_FAILED_READ`.
 SETUP_FIRST = """Before any other work, run this project's setup command once, at the top of your checkout:
 
 {command}
 
-If it fails, correct the cause if you can, and say in a note on the task that it failed and what you did. Then do the work below."""
+If it fails, {failed} Then do the work below."""
+SETUP_FAILED_BUILD = "correct the cause if you can, and say in a note on the task that it failed and what you did."
+SETUP_FAILED_READ = "change no file of the repository to correct it: say in a note on the task that it failed, and how."
 
 _STATES: dict[AgentState, SessionState] = {
     AgentState.STARTING: SessionState.STARTING,
@@ -626,11 +631,16 @@ def _started(session_id: str, spec: SessionStart) -> SessionStarted:
 
 def _first_prompt(spec: SessionStart, cloned: bool) -> str:
     """The brief, which ends with the instructions of the run's organisation, workspace and project. In a clone, after
-    what asks the agent to run the project's setup command first."""
+    what asks the agent to run the project's setup command first, and says what it may do when that fails."""
     command = spec.setup.strip()
     if not cloned or not command:
         return spec.brief
-    return f"{SETUP_FIRST.format(command=_fenced(command))}\n\n{spec.brief}"
+    builds = spec.phase is Phase.BUILD
+    asked = SETUP_FIRST.format(
+        command=_fenced(command),
+        failed=SETUP_FAILED_BUILD if builds else SETUP_FAILED_READ,
+    )
+    return f"{asked}\n\n{spec.brief}"
 
 
 def _fenced(text: str) -> str:

@@ -17,6 +17,7 @@ from naas_abi_sdk.services.errors import NotFound
 from naas_abi_sdk.services.models import CoordinatorRecipe, LineComment, ScheduleChoice
 from naas_abi_sdk.services.work import (
     AGENT_OPERATION_SECONDS,
+    DELETE_PROJECT_SECONDS,
     WorkBusy,
     WorkConflict,
     WorkInvalid,
@@ -226,10 +227,13 @@ async def _agent_tools(url: str) -> None:
             await work.agent_operation("sess-1", "coordinator_status")
         with pytest.raises(WorkInvalid):
             await work.agent_operation("sess-1", "coordinator status", {})
+        with pytest.raises(NotFound):
+            await work.delete_project(999)
         assert deadlines == [
             transport.timeout,
             AGENT_OPERATION_SECONDS,
             AGENT_OPERATION_SECONDS,
+            DELETE_PROJECT_SECONDS,
         ]
         assert transport.timeout < AGENT_OPERATION_SECONDS
     finally:

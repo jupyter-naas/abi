@@ -265,6 +265,17 @@ def test_a_start_with_a_clone_asks_for_the_setup_command_before_the_brief():
     assert prompt.endswith("\n\nbrief")
 
 
+@pytest.mark.parametrize("phase", list(Phase))
+def test_only_an_agent_that_builds_is_asked_to_correct_a_setup_that_fails(phase):
+    """The briefs of the others say that they change no file: what comes before them must not ask for it."""
+    asked = _prompt(_spec(setup="make install", phase=phase))
+    builds = phase is Phase.BUILD
+    assert ("correct the cause if you can" in asked) is builds
+    assert ("change no file of the repository to correct it" in asked) is not builds
+    assert "say in a note on the task that it failed" in asked
+    assert "Then do the work below." in asked
+
+
 @pytest.mark.parametrize(
     ("changes", "repository"),
     [

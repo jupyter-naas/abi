@@ -268,6 +268,9 @@ _INVALID: tuple[type[BaseException], ...] = (
 MAX_PREVIEW = 20
 # A project whose sandboxes are not all gone yet is not deleted.
 SANDBOXES_LEFT = "The sandboxes of the deleted tasks of project {project} are still being removed: try again in a minute."
+# How long the delete of a project waits for the agents of its coordinators to end; the host's check ends one that is
+# left. In `naas_abi_sdk.services.work.DELETE_PROJECT_SECONDS`.
+AGENTS_END_SECONDS = 45.0
 # Why a coordinator stops when its person may no longer have it act for them. It works again once they may.
 LOST_RIGHT = PersonsRightLost(
     "its person no longer holds work:ConfigureCoordinator on it"
@@ -718,6 +721,14 @@ class WorkService(CoordinatorOperations, ServiceBase):
                 raise WorkNotFound(f"No project {project_id}")
             return found
 
+        async def project_gone(project_id: int) -> bool:
+            return await self.host.project_workspace(project_id) is None
+
+        def forget_project(project_id: int) -> None:
+            if iam is not None:
+                with as_service_account("engine"):
+                    iam.delete_container(SERVICE, PROJECT, str(project_id))
+
         def approvers(ctx: OrganisationContext) -> Any:
             if not in_process:
                 return None
@@ -890,6 +901,8 @@ class WorkService(CoordinatorOperations, ServiceBase):
             history=self._history,
             project_container=project_container if iam is not None else None,
             organisation_container=organisation_container,
+            project_gone=project_gone,
+            forget_project=forget_project,
             notifications=NotificationServiceNotifications(self._notification),
             workspace_container=self._workspace_container,
             master_git=master_git,
@@ -1507,9 +1520,10 @@ class WorkService(CoordinatorOperations, ServiceBase):
         self._in(workspace, delete)
         iam = self._guard.iam
         if not self._coordinators_ended(project_id, workspace):
-            # Its container stays too: without it, no account may stop an agent that is left.
+            # Its container stays too: without it, no account may stop an agent that is left. The organisation's check
+            # ends the agent and removes the container (`OrganisationWork.check_projects_gone`).
             log.warning(
-                "work: an agent of a coordinator of deleted project %s is left; its IAM container stays",
+                "work: an agent of a coordinator of deleted project %s is left; its IAM container stays for now",
                 project_id,
             )
         elif iam is not None:
@@ -1523,11 +1537,10 @@ class WorkService(CoordinatorOperations, ServiceBase):
         self._record("delete_project", workspace, project=project_id)
 
     def _coordinators_ended(self, project_id: int, workspace: str) -> bool:
-        """The agents of the deleted project's coordinators end (`OrganisationWork.project_deleted`): whether none is
-        left. The project is gone: a failure here is never the delete's."""
-        organisation = self.organisation_of(workspace)
+        """The agents of the deleted project's coordinators end (`OrganisationWork.project_deleted`), in
+        `AGENTS_END_SECONDS`: whether none is left. The project is gone: a failure here is never the delete's."""
 
-        async def end() -> bool:
+        async def end(organisation: str) -> bool:
             try:
                 org = await self.host.organisation(organisation)
             except KeyError:
@@ -1535,7 +1548,10 @@ class WorkService(CoordinatorOperations, ServiceBase):
             return await org.project_deleted(project_id)
 
         try:
-            return self._run(end)
+            organisation = self.organisation_of(workspace)
+            return self._run(
+                lambda: asyncio.wait_for(end(organisation), AGENTS_END_SECONDS)
+            )
         except Exception:
             log.exception(
                 "work: the coordinators of deleted project %s did not end", project_id
