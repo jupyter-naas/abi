@@ -21,6 +21,7 @@ export function WorkflowStages({
   graph,
   selection,
   flagged,
+  onSelect,
   onOpen,
 }: {
   graph: WorkflowGraph;
@@ -28,6 +29,8 @@ export function WorkflowStages({
   selection: GraphSelection;
   /** The element that the last refusal names. */
   flagged: GraphSelection | null;
+  /** The focus is on a stage: the keys act on it. */
+  onSelect: (selection: GraphSelection) => void;
   onOpen: (selection: GraphSelection) => void;
 }) {
   const t = useTranslations('work.editor');
@@ -43,6 +46,7 @@ export function WorkflowStages({
               type="button"
               className={cn('work-flow-stage', at === column.id && 'is-selected', wrong && 'is-flagged')}
               aria-current={at === column.id ? 'true' : undefined}
+              onFocus={() => at !== column.id && onSelect({ kind: 'column', id: column.id })}
               onClick={() => onOpen({ kind: 'column', id: column.id })}
               data-stage-row={column.id}
             >

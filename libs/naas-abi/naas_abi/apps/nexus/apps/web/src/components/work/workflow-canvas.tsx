@@ -43,6 +43,7 @@ import {
   flagsColumn,
   sameSelection,
   selectedColumn,
+  selectionExists,
   type GraphSelection,
   type WorkflowGraph,
 } from '@/lib/work/workflow-graph';
@@ -306,6 +307,16 @@ function Canvas({ graph, selection, flagged, editable, onSelect, onOpen, onMove,
       aria-describedby={hintId}
       {...{ [CANVAS_ATTRIBUTE]: '' }}
       data-testid="workflow-canvas"
+      // The keys act on the stage or the link that Tab reaches. A press of the mouse opens it, or drags it.
+      onFocus={(event) => {
+        const on = (event.target as Element).closest<HTMLElement>('.react-flow__node, .react-flow__edge');
+        if (!on || !event.target.matches(':focus-visible')) return;
+        const edge = graph.edges.find((each) => linkKey(each) === on.dataset.id);
+        const next: GraphSelection = edge ? { kind: 'edge', from: edge.from, to: edge.to } : { kind: 'column', id: on.dataset.id ?? '' };
+        const stage = selection.kind === 'edge' ? selection.from : selectedColumn(selection);
+        // The focus that comes back from the sheet to its stage keeps the agent or the link that is selected.
+        if (selectionExists(graph, next) && !sameSelection(next, selection) && !(next.kind === 'column' && stage === next.id)) onSelect(next);
+      }}
     >
       <p id={hintId} className="sr-only">
         {t('help', { editable: String(!!editable) })}

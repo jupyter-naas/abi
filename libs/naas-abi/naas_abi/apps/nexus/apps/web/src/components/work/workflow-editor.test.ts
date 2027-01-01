@@ -342,6 +342,11 @@ describe('the keyboard', () => {
     await press('Enter');
     expect(document.activeElement).toBe(labelled('Name'));
     expect(labelled('Name').value).toBe('Scoping');
+    // Also from a field, where the keys of the page do not act.
+    await press('Escape');
+    expect(sheet()).toBeNull();
+    expect(document.activeElement).toBe(row('scoping'));
+    await press('Enter');
     await press1(sheet()!.querySelector<HTMLElement>('[aria-label="Close the panel"]')!);
     expect(sheet()).toBeNull();
     expect(document.activeElement).toBe(row('scoping'));
@@ -350,6 +355,14 @@ describe('the keyboard', () => {
     expect(document.activeElement).toBe(row('scoping'));
     await press('c');
     expect(document.activeElement).toBe(labelled('Connect to'));
+  });
+
+  it('acts on the row that Tab reaches', async () => {
+    await render(standard());
+    await act(async () => row('qa')!.focus());
+    expect(sheet()).toBeNull();
+    await press('Enter');
+    expect(labelled('Name').value).toBe('QA');
   });
 
   it('a click on a row puts the focus in the sheet, and Escape gives it back', async () => {

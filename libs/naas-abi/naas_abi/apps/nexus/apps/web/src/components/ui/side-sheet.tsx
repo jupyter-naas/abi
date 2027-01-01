@@ -15,6 +15,7 @@ export function SideSheet({
   className,
   ref,
   testId,
+  onFieldEscape,
 }: {
   label: string;
   children: ReactNode;
@@ -23,6 +24,8 @@ export function SideSheet({
   className?: string;
   ref?: Ref<HTMLElement>;
   testId?: string;
+  /** Escape in one of its fields, where no key of the page acts. */
+  onFieldEscape?: () => void;
 }) {
   return (
     <aside
@@ -30,6 +33,10 @@ export function SideSheet({
       aria-label={label}
       tabIndex={-1}
       data-testid={testId}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
+        if ((event.target as Element).matches('input, textarea, select') && event.currentTarget.contains(event.target as Node)) onFieldEscape?.();
+      }}
       className={cn(
         'my-3 me-3 flex w-[min(556px,46%)] shrink-0 flex-col overflow-hidden border border-border bg-background shadow-sm outline-none focus-visible:ring-0',
         'phone:fixed phone:inset-0 phone:z-40 phone:m-0 phone:w-full phone:border-0 phone:shadow-none',

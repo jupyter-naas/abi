@@ -20,16 +20,19 @@
 .work-workflows-row {
   display: grid;
   flex: 1;
-  grid-template-columns: minmax(0, 200px) minmax(0, 1fr) minmax(0, 200px);
+  grid-template-columns: minmax(0, 200px) minmax(0, 1fr) minmax(0, 240px);
   gap: 4px 18px;
   min-width: 0;
   padding-inline: 10px;
   font-size: var(--font-size-sm);
 }
 
+/* The menu of each row is beside its columns. */
 .work-workflows-head {
-  /* The menu of each row. */
-  margin-inline-end: 32px;
+  padding-inline-end: 42px;
+}
+
+.work-workflows-head {
   padding-block: 8px;
   border-bottom: 1px solid var(--border-hex);
   font-size: 13px;

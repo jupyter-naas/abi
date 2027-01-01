@@ -105,7 +105,7 @@ export const WorkflowPanel = forwardRef<HTMLElement, WorkflowPanelProps>(functio
   const here = refusal && refusal.at && sameSelection(refusal.at, selection) ? refusal.message : null;
 
   return (
-    <SideSheet ref={ref} label={`${title}, ${about}`} testId="workflow-panel" className="work-flow-panel w-[340px] max-w-[46%] phone:max-w-none">
+    <SideSheet ref={ref} label={`${title}, ${about}`} testId="workflow-panel" onFieldEscape={onClose} className="work-flow-panel w-[340px] max-w-[46%] phone:max-w-none">
       <header className="work-flow-panel-head">
         {stage && (
           <Button variant="ghost" size="icon" onClick={() => onSelect({ kind: 'column', id: stage })} aria-label={t('backTo', { label: labelOf(graph, stage) })}>
@@ -426,7 +426,7 @@ function StageSettings({
       <Section title={t('goesTo')}>
         {leaving.length > 0 ? links(leaving, (edge) => linkWords(graph, edge)) : <p className="work-flow-hint">{t('noLinkOn')}</p>}
         {editable && (
-          <Field label={t('connectTo')} htmlFor={`${id}-connect`} hint={t('connectHint')}>
+          <Field label={t('connectTo')} htmlFor={`${id}-connect`} hint={<span className="phone:hidden">{t('connectHint')}</span>}>
             <div className="work-flow-pair">
               <Select
                 id={`${id}-connect`}

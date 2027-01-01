@@ -260,7 +260,8 @@ export function WorkflowEditor({ api, workspaceId, workflow, options, others, ed
         select: (arrow) => {
           const next = arrowSelection(draft, selection, arrow);
           select(next);
-          if (view === 'stages') focusStage(next);
+          // In the graph the focus can be on the canvas: it then stays there.
+          if (view === 'stages' || document.activeElement?.closest('.react-flow__node')) focusStage(next);
         },
         edit: () => open(selection, 'field'),
         move: (by) => {
@@ -283,6 +284,8 @@ export function WorkflowEditor({ api, workspaceId, workflow, options, others, ed
   const flagged = refusal?.at ?? null;
   const columns = draft.columns.length;
   const items = menu(dirty);
+  // The header of a phone has no room for it beside a long name.
+  if (phone && canEdit) items.unshift({ id: 'discard', label: t('discard'), disabled: !dirty || saving, onSelect: discard });
   const settings = (
     <Button variant="ghost" size="sm" onClick={() => open(WORKFLOW, 'sheet')} aria-label={phone ? tCommon('settings') : undefined}>
       <Settings size={14} aria-hidden="true" />
@@ -322,7 +325,7 @@ export function WorkflowEditor({ api, workspaceId, workflow, options, others, ed
             </span>
           )}
           {phone && settings}
-          {canEdit && (
+          {canEdit && !phone && (
             <Button variant="ghost" size="sm" onClick={discard} disabled={!dirty || saving}>
               {t('discard')}
             </Button>
@@ -379,7 +382,7 @@ export function WorkflowEditor({ api, workspaceId, workflow, options, others, ed
         </div>
         {view === 'stages' ? (
           <div className="work-flow-scroll">
-            <WorkflowStages graph={draft} selection={selection} flagged={flagged} onOpen={(next) => open(next, 'sheet')} />
+            <WorkflowStages graph={draft} selection={selection} flagged={flagged} onSelect={select} onOpen={(next) => open(next, 'sheet')} />
           </div>
         ) : (
           <>
