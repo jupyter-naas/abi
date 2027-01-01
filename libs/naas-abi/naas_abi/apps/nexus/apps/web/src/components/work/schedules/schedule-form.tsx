@@ -12,9 +12,10 @@
  * list beside it: a change there (its switch, a file, another person's) is taken at once, unless it is
  * about a field that the person edited, which the 409 then says.
  *
- * The page asks before unsaved changes are lost (`onDirty`, `onLeave`); Cancel discards them.
+ * The page asks before unsaved changes are lost (`onDirty`, `onLeave`); Cancel discards them. While a save
+ * runs or a file is on its way (`onBusy`) the form stays open: what fails is said in it.
  */
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Paperclip, X } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { msg, translate } from '@/i18n/message';
@@ -103,6 +104,8 @@ export interface ScheduleFormProps {
   onChanged: (schedule: Schedule) => void;
   /** The form has changes that are not saved, or none any more. */
   onDirty: (dirty: boolean) => void;
+  /** A save runs or a file is on its way, or nothing is any more: the page keeps the form open until then. */
+  onBusy: (busy: boolean) => void;
   /** The person leaves with the close button or Escape: the page asks when there are changes. */
   onLeave: () => void;
   /** The form is done: saved, or canceled. */
@@ -117,6 +120,7 @@ export function ScheduleForm({
   onSaved,
   onChanged,
   onDirty,
+  onBusy,
   onLeave,
   onDone,
 }: ScheduleFormProps) {
@@ -152,7 +156,15 @@ export function ScheduleForm({
     schedule ? draftOf(schedule) : emptyDraft(projectId ?? (projects.length === 1 ? projects[0].id : null)),
   );
   const [draft, setDraft] = useState<ScheduleDraft>(first);
+  /** What the form holds now, for a read that ends later: the person types on while it runs. */
+  const now = useRef({ base, draft });
+  useLayoutEffect(() => {
+    now.current = { base, draft };
+  });
   const [saving, setSaving] = useState(false);
+  /** A file of a stored schedule is on its way. */
+  const [filing, setFiling] = useState(false);
+  const busy = saving || filing;
   const [problem, setProblem] = useState<Problem | null>(null);
   const [touched, setTouched] = useState(false);
   const [profiles, setProfiles] = useState<RecipeOption[] | null>(null);
@@ -205,17 +217,18 @@ export function ScheduleForm({
     return () => controller.abort();
   }, [shared.api, shared.workspaceId]);
 
-  /** The stored schedule under the person's own changes. */
-  const rebase = (read: Schedule, stored: Schedule) => {
-    const next = rebaseDraft(read, stored, draft);
-    if (draft.cron === read.cron && stored.cron !== read.cron) times.follow(stored.cron);
-    setDraft(next);
+  /** The stored schedule under the person's own changes, those of this moment. */
+  const rebase = (stored: Schedule) => {
+    const { base: read, draft: current } = now.current;
+    if (!read) return;
+    if (current.cron === read.cron && stored.cron !== read.cron) times.follow(stored.cron);
+    setDraft(rebaseDraft(read, stored, current));
     setBase(stored);
   };
   // The list beside the form changed it: taken at once, unless it is about a field the person edited.
   const newer = schedule !== null && base !== null && schedule.version > base.version && !saving ? schedule : null;
   useEffect(() => {
-    if (newer && base && !draftCollides(base, newer, draft)) rebase(base, newer);
+    if (newer && base && !draftCollides(base, newer, draft)) rebase(newer);
     // Once for each version: what the person types later does not bring it back.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [newer]);
@@ -250,6 +263,10 @@ export function ScheduleForm({
     onDirty(dirty);
   }, [dirty, onDirty]);
   useEffect(() => () => onDirty(false), [onDirty]);
+  useEffect(() => {
+    onBusy(busy);
+  }, [busy, onBusy]);
+  useEffect(() => () => onBusy(false), [onBusy]);
 
   /** Open the line that holds the field, and go to it. */
   const show = (field: DraftField) => {
@@ -289,7 +306,7 @@ export function ScheduleForm({
 
   const submit = async () => {
     setTouched(true);
-    if (saving || refusal) return;
+    if (busy || refusal) return;
     const missing = (['cron', 'timezone', 'title', 'project'] as const).find((field) => field in problems);
     if (missing) {
       show(missing);
@@ -305,7 +322,12 @@ export function ScheduleForm({
           : await shared.api.updateSchedule(base.id, changes ?? {});
       onSaved(saved);
       if (creating && files.length > 0) await sendFiles(saved);
-      if (alive.current) onDone();
+      if (!alive.current) return;
+      if (!creating && now.current.draft !== draft) {
+        // The person typed on while it was saved: the form stays, with what is not saved yet.
+        rebase(saved);
+        setSaving(false);
+      } else onDone();
     } catch (error) {
       if (!alive.current) return;
       const refused = scheduleWriteError(error);
@@ -314,10 +336,9 @@ export function ScheduleForm({
       if (base && isWorkError(error, 'conflict')) {
         // The next save starts from the stored schedule: the fields the person changed keep the
         // person's values, the others take the stored ones (another person's change stays).
-        const read = base;
-        shared.api.schedule(read.id).then(
+        shared.api.schedule(base.id).then(
           (stored) => {
-            if (alive.current) rebase(read, stored);
+            if (alive.current) rebase(stored);
           },
           () => undefined,
         );
@@ -338,7 +359,7 @@ export function ScheduleForm({
     if (event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return;
     if (event.key === 'Escape') {
       event.preventDefault();
-      if (!saving) onLeave();
+      onLeave();
     } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       void submit();
@@ -372,12 +393,12 @@ export function ScheduleForm({
             </Notice>
           )}
           <div className="work-schedule-buttons">
-            <Button variant="ghost" onClick={onDone} disabled={saving} data-testid="work-schedule-cancel">
+            <Button variant="ghost" onClick={onDone} disabled={busy} data-testid="work-schedule-cancel">
               {tCommon('cancel')}
             </Button>
             <Button
               onClick={() => void submit()}
-              disabled={saving || refusal !== null || (!creating && changes === null)}
+              disabled={busy || refusal !== null || (!creating && changes === null)}
               data-testid="work-schedule-save"
             >
               {creating ? t('make') : tCommon('save')}
@@ -388,7 +409,7 @@ export function ScheduleForm({
     >
       <header className="work-schedule-head">
         <h2>{title}</h2>
-        <Button size="icon" variant="ghost" onClick={onLeave} disabled={saving} aria-label={tPage('close')} data-testid="work-schedule-close">
+        <Button size="icon" variant="ghost" onClick={onLeave} disabled={busy} aria-label={tPage('close')} data-testid="work-schedule-close">
           <X size={16} aria-hidden="true" />
         </Button>
       </header>
@@ -663,7 +684,7 @@ export function ScheduleForm({
                 schedule && (
                   <div>
                     <p className="work-schedule-meta">{t('filesAtOnce')}</p>
-                    <ScheduleFiles shared={shared} schedule={schedule} onChanged={onChanged} />
+                    <ScheduleFiles shared={shared} schedule={schedule} onChanged={onChanged} onBusy={setFiling} />
                   </div>
                 )
               )}

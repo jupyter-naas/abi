@@ -30,7 +30,8 @@
 
 .work-table-head.work-schedules-row,
 .work-schedules-row > :is([data-column='times'], [data-column='next'], [data-column='owner']),
-.work-schedules-project {
+.work-schedules-project,
+.work-schedules-beside {
   display: none;
 }
 
@@ -49,6 +50,11 @@
 
   .work-table[data-beside] .work-schedules-row > [data-column='last'] {
     display: none;
+  }
+
+  /* "Paused" stands in the column of the next run, which is not there. */
+  .work-table[data-beside] .work-schedules-beside {
+    display: inline;
   }
 }
 

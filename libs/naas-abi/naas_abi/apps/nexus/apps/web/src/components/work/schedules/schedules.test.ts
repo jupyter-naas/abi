@@ -249,6 +249,19 @@ describe('the list', () => {
     expect($('work-schedule-file-input')).toBeNull();
   });
 
+  it('says "Paused" in a narrow row too, where the next run has no column', async () => {
+    const reader = { allowed: ['GetSchedule'], next_run: null, paused: true };
+    const { api } = fakeApi([fakeSchedule(1, { allowed: ['GetSchedule'] }), fakeSchedule(2, reader), fakeSchedule(3, { ...reader, paused_reason: 'owner lost' })], VIEWER_PROJECT);
+    await render(api);
+    const narrow = (id: number) => $('work-schedule-narrow', row(id))?.textContent;
+    expect(narrow(1)).not.toContain('Paused');
+    expect(narrow(2)).toMatch(/^Paused · /);
+    expect($('work-schedule-times', row(2))?.querySelector('.work-schedules-beside')?.textContent).toBe('Paused · ');
+    // The note under this row says it, with the reason.
+    expect(narrow(3)).not.toContain('Paused');
+    expect($('work-schedule-paused', row(3))?.textContent).toContain('Paused');
+  });
+
   it('gives an admin every control', async () => {
     const { api } = fakeApi([fakeSchedule(1, { allowed: ADMIN_SCHEDULE })], ADMIN_PROJECT);
     await render(api);
@@ -849,6 +862,116 @@ describe('the lines and the sheet of the form', () => {
       $('work-schedule-title')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }));
     });
     await wait(() => expect(api.updateSchedule).toHaveBeenCalledWith(1, { title: 'Renamed', version: 3 }));
+  });
+
+  /** A promise that the test ends. */
+  function held<T>() {
+    let end!: (value: T) => void;
+    let fail!: (error: unknown) => void;
+    const promise = new Promise<T>((resolve, reject) => {
+      end = resolve;
+      fail = reject;
+    });
+    return { promise, end, fail };
+  }
+  const value = (testId: string) => ($(testId) as HTMLInputElement | null)?.value;
+  const escape = (target: EventTarget) =>
+    act(async () => {
+      target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+  /** Each way out of the form that the page decides on. */
+  const WAYS: [string, () => Promise<unknown>][] = [
+    ['another row', () => mounted!.click($('work-schedule-open', row(2)))],
+    ['New schedule', () => mounted!.click($('work-new-schedule'))],
+    ['n', () => act(async () => void document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true, cancelable: true })))],
+    ['Escape outside', () => escape(document.body)],
+    ['Escape in a field', () => escape($('work-schedule-title')!)],
+  ];
+
+  it('keeps what the person types while the schedule is read again after a 409', async () => {
+    const { api } = await openOne();
+    const read = held<Schedule>();
+    api.updateSchedule.mockRejectedValueOnce(new WorkApiError('conflict', 409, 'changed', { code: 'CONFLICT', version: 4 }));
+    api.schedule.mockImplementationOnce(() => read.promise);
+    await mounted!.type($('work-schedule-title'), 'Renamed');
+    await mounted!.click($('work-schedule-save'));
+    await wait(() => expect(api.schedule).toHaveBeenCalled());
+    await mounted!.type($('work-schedule-description'), 'Typed during the read');
+    await act(async () => read.end(fakeSchedule(1, { allowed: ADMIN_SCHEDULE, title: 'Nightly', timezone: 'Asia/Tokyo', version: 4 })));
+    await wait(() => expect(value('work-schedule-timezone')).toBe('Asia/Tokyo'));
+    expect([value('work-schedule-title'), value('work-schedule-description')]).toEqual(['Renamed', 'Typed during the read']);
+    api.updateSchedule.mockImplementation(async () => fakeSchedule(1, { allowed: ADMIN_SCHEDULE, version: 5 }));
+    await mounted!.click($('work-schedule-save'));
+    await wait(() => expect(api.updateSchedule).toHaveBeenLastCalledWith(1, { title: 'Renamed', description: 'Typed during the read', version: 4 }));
+  });
+
+  it('keeps the times that the person chooses while the schedule is read again after a 409', async () => {
+    const { api } = await openOne({ cron: '0 6 * * *' });
+    const read = held<Schedule>();
+    api.updateSchedule.mockRejectedValueOnce(new WorkApiError('conflict', 409, 'changed', { code: 'CONFLICT', version: 4 }));
+    api.schedule.mockImplementationOnce(() => read.promise);
+    await mounted!.type($('work-schedule-title'), 'Renamed');
+    await mounted!.click($('work-schedule-save'));
+    await wait(() => expect(api.schedule).toHaveBeenCalled());
+    await mounted!.type($('work-schedule-time'), '08:15');
+    await act(async () => read.end(fakeSchedule(1, { allowed: ADMIN_SCHEDULE, title: 'Nightly', cron: '0 9 * * *', timezone: 'Asia/Tokyo', version: 4 })));
+    await wait(() => expect(value('work-schedule-timezone')).toBe('Asia/Tokyo'));
+    expect(value('work-schedule-time')).toBe('08:15');
+  });
+
+  it('stays open with what the person typed during a save that ends well', async () => {
+    const { api } = await openOne();
+    const save = held<Schedule>();
+    api.updateSchedule.mockImplementationOnce(() => save.promise);
+    await mounted!.type($('work-schedule-title'), 'Renamed');
+    await mounted!.click($('work-schedule-save'));
+    await mounted!.type($('work-schedule-description'), 'And this');
+    await act(async () => save.end(fakeSchedule(1, { allowed: ADMIN_SCHEDULE, title: 'Renamed', version: 4 })));
+    await wait(() => expect(($('work-schedule-save') as HTMLButtonElement).disabled).toBe(false));
+    expect(value('work-schedule-description')).toBe('And this');
+    api.updateSchedule.mockImplementation(async () => fakeSchedule(1, { allowed: ADMIN_SCHEDULE, version: 5 }));
+    await mounted!.click($('work-schedule-save'));
+    await wait(() => expect($('work-schedule-form')).toBeNull());
+    expect(api.updateSchedule).toHaveBeenLastCalledWith(1, { description: 'And this', version: 4 });
+  });
+
+  it.each(WAYS)('does not leave during a save, nor ask: %s', async (_name, leave) => {
+    const { api } = await openOne();
+    const save = held<Schedule>();
+    api.updateSchedule.mockImplementationOnce(() => save.promise);
+    await mounted!.type($('work-schedule-title'), 'Renamed');
+    await mounted!.click($('work-schedule-save'));
+    await leave();
+    await mounted!.flush();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(value('work-schedule-title')).toBe('Renamed');
+    // The save fails: its words are in the form. Then the person may leave again.
+    await act(async () => save.fail(new WorkApiError('unavailable', 503, 'The work service does not answer.')));
+    await wait(() => expect($('work-schedule-problem')?.textContent).toContain('does not answer'));
+    await leave();
+    await wait(() => expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Discard your changes?'));
+  });
+
+  it.each(WAYS)('does not leave while a file is on its way, and says that it failed: %s', async (_name, leave) => {
+    const { api } = await openOne();
+    const upload = held<object>();
+    api.addScheduleFile.mockImplementationOnce(() => upload.promise);
+    await openLine('files');
+    const input = $('work-schedule-file-input')!;
+    Object.defineProperty(input, 'files', { value: [new File(['a'], 'a.txt'), new File(['b'], 'b.txt')], configurable: true });
+    await act(async () => {
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(['work-schedule-close', 'work-schedule-cancel', 'work-schedule-save'].map((id) => ($(id) as HTMLButtonElement).disabled)).toEqual([true, true, true]);
+    await leave();
+    await mounted!.flush();
+    expect(value('work-schedule-title')).toBe('Nightly');
+    expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false);
+    await act(async () => upload.fail(new WorkApiError('unavailable', 503, 'No storage')));
+    await wait(() => expect($('work-schedule-files-problem')?.textContent).toContain('No storage'));
+    await wait(() => expect(($('work-schedule-close') as HTMLButtonElement).disabled).toBe(false));
+    await leave();
+    await wait(() => expect(value('work-schedule-title')).not.toBe('Nightly'));
   });
 
   it('takes a change of the row beside it, and keeps what the person wrote', async () => {

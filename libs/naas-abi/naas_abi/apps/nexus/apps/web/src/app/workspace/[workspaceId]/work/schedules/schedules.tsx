@@ -12,6 +12,7 @@
  *
  * The form is a sheet beside the list, which stays usable. While it has changes that are not saved, its
  * close button, Escape, another row and "New schedule" ask first, and so does the browser on a reload.
+ * While a save runs or a file is on its way, those do nothing: its end, or its failure, shows in the form.
  * The focus goes into the sheet, and back to what opened it.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -52,11 +53,16 @@ export default function WorkSchedulesRoute() {
   const onDirty = useCallback((now: boolean) => {
     dirty.current = now;
   }, []);
+  const busy = useRef(false);
+  const onBusy = useCallback((now: boolean) => {
+    busy.current = now;
+  }, []);
   const creatable = (shared?.projects ?? []).filter((project) => may(project.allowed, 'CreateSchedule'));
   const canCreate = creatable.length > 0;
 
   /** `then`, once nothing of the form is lost by it: at once, or after the person says so. */
   const leaveForm = async (then: () => void) => {
+    if (busy.current) return;
     if (dirty.current && !(await confirm({ title: t('leaveTitle'), description: t('leaveDetail'), confirmLabel: t('leave') }))) return;
     then();
   };
@@ -76,7 +82,7 @@ export default function WorkSchedulesRoute() {
 
   useEffect(() => {
     const onUnload = (event: BeforeUnloadEvent) => {
-      if (dirty.current) event.preventDefault();
+      if (dirty.current || busy.current) event.preventDefault();
     };
     window.addEventListener('beforeunload', onUnload);
     return () => window.removeEventListener('beforeunload', onUnload);
@@ -158,6 +164,7 @@ export default function WorkSchedulesRoute() {
             }}
             onChanged={state.note}
             onDirty={onDirty}
+            onBusy={onBusy}
             onLeave={() => void leaveForm(closeForm)}
             onDone={closeForm}
           />

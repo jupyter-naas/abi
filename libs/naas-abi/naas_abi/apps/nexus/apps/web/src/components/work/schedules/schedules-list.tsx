@@ -135,6 +135,7 @@ function ScheduleRow({
   };
   const run = runWords(schedule.last_run, taskWords);
   const stopped = pausedWords(schedule);
+  const pausedByHand = schedule.paused && stopped === null;
   const times = timesWords(schedule.cron);
   const timesText = times ?? <Ltr className="work-schedules-cron">{schedule.cron}</Ltr>;
 
@@ -271,13 +272,16 @@ function ScheduleRow({
           {projectName}
         </span>
       </div>
-      {/* A narrow row says its times and its project in one line. */}
-      <div role="cell" className="work-schedules-narrow work-table-sub">
+      {/* A narrow row says its times and its project in one line, and first that it is paused: the column
+          of the next run is not there. (One that the service paused says so under its row.) */}
+      <div role="cell" className="work-schedules-narrow work-table-sub" data-testid="work-schedule-narrow">
+        {pausedByHand && <>{t('paused')} · </>}
         <bdi>{timesText}</bdi> · <bdi>{projectName}</bdi>
       </div>
       <div role="cell" data-column="times" data-testid="work-schedule-times">
         <span>{timesText}</span>
         <span className="work-table-sub" title={schedule.timezone}>
+          {pausedByHand && <span className="work-schedules-beside">{t('paused')} · </span>}
           {zoneWords(schedule.timezone)}
         </span>
       </div>

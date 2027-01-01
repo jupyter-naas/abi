@@ -235,10 +235,11 @@ export function ProjectRow({
   const workflow = workflows?.find((w) => w.id === project.workflow_id) ?? fallback;
   const settings = workProjectPath(shared.workspaceId, project.id);
   const board = workPath(shared.workspaceId, { project: project.id });
+  const openBoard = workPath(shared.workspaceId, { project: project.id, hideDone: true });
   const named: Known<Workflow> = workflow
     ? { state: 'known', value: workflow }
     : { state: workflows === null && !workflowsFailed ? 'loading' : 'unknown' };
-  const needs = numbers.state === 'known' ? numbers.value.needs : null;
+  const noneNeeds = numbers.state === 'known' && numbers.value.needs === 0;
 
   const pickWorkflow = async (workflowId: number) => {
     if (workflowId === project.workflow_id) return;
@@ -271,10 +272,10 @@ export function ProjectRow({
         </Link>
       </div>
       {/* A narrow row says the workflow and the open tasks in one line. */}
-      <div role="cell" className="work-projects-narrow work-table-sub">
-        {workflow && <bdi>{workflow.name}</bdi>}
-        {workflow && numbers.state === 'known' && ' · '}
-        {numbers.state === 'known' && <bdi>{t('openTasks', { count: numbers.value.open })}</bdi>}
+      <div role="cell" className="work-projects-narrow work-table-sub" data-testid="work-project-narrow">
+        <Cell of={named} className="inline-block w-20 align-middle">{(current) => <bdi>{current.name}</bdi>}</Cell>
+        {' · '}
+        <Cell of={numbers} className="inline-block w-20 align-middle">{({ open }) => <bdi>{t('openTasks', { count: open })}</bdi>}</Cell>
       </div>
       <div role="cell" data-column="workflow">
         <Cell of={named} className="w-20">
@@ -312,13 +313,13 @@ export function ProjectRow({
       <div role="cell" data-column="open" data-testid="work-project-open">
         <Cell of={numbers}>
           {({ open }) => (
-            <Link href={board} className="work-table-link touch-target" aria-label={t('openTasksIn', { count: open, name: project.name })}>
+            <Link href={openBoard} className="work-table-link touch-target" aria-label={t('openTasksIn', { count: open, name: project.name })}>
               {open}
             </Link>
           )}
         </Cell>
       </div>
-      <div role="cell" data-column="needs" data-none={needs ? undefined : ''} data-testid="work-project-needs">
+      <div role="cell" data-column="needs" data-none={noneNeeds ? '' : undefined} data-testid="work-project-needs">
         <Cell of={numbers}>
           {(value) =>
             value.needs > 0 ? (

@@ -150,7 +150,8 @@ describe('the table', () => {
     );
     await render(api);
     expect(cell(1, 'open').textContent).toBe('1');
-    expect(cell(1, 'open').querySelector('a')?.getAttribute('href')).toBe('/workspace/ws/work?project=1');
+    expect(cell(1, 'open').querySelector('a')?.getAttribute('href')).toBe('/workspace/ws/work?project=1&done=0');
+    expect(cell(1, 'narrow').textContent).toBe(`${STANDARD.name} · 1 open task`);
     expect(cell(1, 'repository').textContent).toBe('acme/web');
     expect(cell(1, 'changed').querySelector('time')).not.toBeNull();
     expect($('work-project-workflow', row(1))?.textContent).toBe(STANDARD.name);
@@ -158,6 +159,8 @@ describe('the table', () => {
     expect($('work-project-workflow', row(2))?.textContent).toBe('Research');
     expect(cell(2, 'open').textContent).toBe('0');
     expect(cell(2, 'needs').textContent).toBe('None');
+    // Only a known zero goes from a phone's row.
+    expect(cell(2, 'needs').hasAttribute('data-none')).toBe(true);
     expect(cell(2, 'repository').textContent).toBe('Not connected');
     expect(cell(2, 'changed').textContent).toBe('No task yet');
   });
@@ -212,6 +215,10 @@ describe('what is not known', () => {
     await render(api, false);
     await wait(() => expect(row(1)).not.toBeNull());
     for (const name of ['open', 'needs', 'changed']) expect(cell(1, name).textContent).toBe('');
+    // On a phone too: a bar in the line under the name, and the cell of "needs you" is there.
+    expect(cell(1, 'narrow').textContent).toBe(`${STANDARD.name} · `);
+    expect(cell(1, 'narrow').querySelector('.animate-pulse')).not.toBeNull();
+    expect(cell(1, 'needs').hasAttribute('data-none')).toBe(false);
     expect(document.querySelector('[role="alert"]')).toBeNull();
   });
 
@@ -224,6 +231,8 @@ describe('what is not known', () => {
     await render(api, false);
     await wait(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('The board does not answer.'));
     for (const name of ['open', 'needs', 'changed']) expect(cell(1, name).textContent).toMatch(/^—Not known/);
+    expect(cell(1, 'narrow').textContent).toMatch(new RegExp(`^${STANDARD.name} · —Not known`));
+    expect(cell(1, 'needs').hasAttribute('data-none')).toBe(false);
     api.board.mockImplementation(read);
     await mounted!.click(document.querySelector('[data-action="retry"]'));
     await wait(() => expect(cell(1, 'open').textContent).toBe('1'));
