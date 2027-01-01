@@ -1506,7 +1506,13 @@ class WorkService(CoordinatorOperations, ServiceBase):
 
         self._in(workspace, delete)
         iam = self._guard.iam
-        if iam is not None:
+        if not self._coordinators_ended(project_id, workspace):
+            # Its container stays too: without it, no account may stop an agent that is left.
+            log.warning(
+                "work: an agent of a coordinator of deleted project %s is left; its IAM container stays",
+                project_id,
+            )
+        elif iam is not None:
             try:
                 iam.delete_container(SERVICE, PROJECT, str(project_id))
             except Exception:
@@ -1515,6 +1521,26 @@ class WorkService(CoordinatorOperations, ServiceBase):
                     "work: the IAM container of deleted project %s stays", project_id
                 )
         self._record("delete_project", workspace, project=project_id)
+
+    def _coordinators_ended(self, project_id: int, workspace: str) -> bool:
+        """The agents of the deleted project's coordinators end (`OrganisationWork.project_deleted`): whether none is
+        left. The project is gone: a failure here is never the delete's."""
+        organisation = self.organisation_of(workspace)
+
+        async def end() -> bool:
+            try:
+                org = await self.host.organisation(organisation)
+            except KeyError:
+                return True  # this engine has no coordinators
+            return await org.project_deleted(project_id)
+
+        try:
+            return self._run(end)
+        except Exception:
+            log.exception(
+                "work: the coordinators of deleted project %s did not end", project_id
+            )
+            return False
 
     # Tasks
 

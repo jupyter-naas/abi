@@ -79,6 +79,7 @@ from naas_abi_core.services.work.coordinators.domain.masters import Masters
 from naas_abi_core.services.work.coordinators.domain.models import (
     CoordinatorConfig,
     CoordinatorKey,
+    CoordinatorSession,
     Kind,
     PersonsRightLost,
     Recipe,
@@ -723,6 +724,33 @@ class OrganisationWork:
                 log.info(
                     "work host: %s ends, its sessions closed: %s", key, NOT_A_MEMBER
                 )
+
+    async def project_deleted(self, project_id: int) -> bool:
+        """A project was just deleted: each person's coordinator of it has its agent sessions closed, its main
+        session's and its threads' (`Coordinators.end`), so that their agents and sandboxes stop. Called with the
+        project gone, so that none starts again, and before its IAM container goes: after that no account may read or
+        stop a session placed in it. Whether none is left; the sweep stops what is (`Coordinators.tick`)."""
+
+        def theirs() -> list[CoordinatorSession]:
+            return [
+                s
+                for s in self.coordinators.saved()
+                if s.key.kind is Kind.PROJECT and s.key.project_id == project_id
+            ]
+
+        done = True
+        for key in sorted({s.key for s in theirs()}, key=str):
+            try:
+                if await self.coordinators.end(key):
+                    log.info(
+                        "work host: %s ends, its sessions closed: project %s is deleted",
+                        key,
+                        project_id,
+                    )
+            except Exception:
+                log.warning("work host: %s did not end", key, exc_info=True)
+                done = False
+        return done and not any(s.live or s.launching for s in theirs())
 
     async def _close_requests_of_people_gone(
         self, checked: set[CoordinatorKey]

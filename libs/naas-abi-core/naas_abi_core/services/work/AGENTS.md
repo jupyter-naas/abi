@@ -644,7 +644,10 @@ composed (the host tests that need none).
   their other calls mint a delegation and never change the account. No delegation (`NotActing`, or IAM refusing it:
   the person suspended or deleted, a place gone): a start is refused with the reason, a prompt not delivered. A stop
   the account can no longer make is the work service's account's (it stops the agents of sessions under a
-  `work:project`). A stop gives the agent's place back at once and keeps its session, for a resume. A person's switch is
+  `work:project`). The delete of a project closes the sessions of its coordinators (each person's, with their threads'
+  agents) once the project is gone and before its IAM container goes (`OrganisationWork.project_deleted`): after that
+  no account may read or stop a session placed in it. While one is left, the container stays, and the coordinators'
+  sweep stops it. A stop gives the agent's place back at once and keeps its session, for a resume. A person's switch is
   `OrganisationWork.switch` (in their own call: the account made with its reach, the consent stored); the operations
   of `Work` that call it come with the routes.
 - **Their tools.** A coordinator, a thread's agent and a Master call their operations as MCP tools on ABI's MCP route
