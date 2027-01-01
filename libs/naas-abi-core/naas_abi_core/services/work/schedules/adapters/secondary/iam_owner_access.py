@@ -16,23 +16,12 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 
-from naas_abi_core.engine.call_context import CallContext, Principal
+from naas_abi_core.engine.call_context import CallContext
 from naas_abi_core.services.iam.IAMPorts import IAuthorizer
+from naas_abi_core.services.iam.roles import owner_principal
 
 ACTION = "work:CreateTask"
 USE_FEATURE = "nexus:UseFeature"
-_SERVICE_ACCOUNT_PREFIXES = ("sa_", "module/")
-
-
-def owner_principal(principal_id: str, service_accounts: frozenset[str]) -> Principal:
-    """The principal a stored owner id names, as a call of theirs would carry it."""
-    if principal_id.startswith("sa_"):
-        return Principal(id=principal_id, kind="service_account")
-    if principal_id in service_accounts or principal_id.startswith(
-        _SERVICE_ACCOUNT_PREFIXES
-    ):
-        return Principal(id=principal_id, kind="service_account", name=principal_id)
-    return Principal(id=principal_id, kind="user")
 
 
 class IAMOwnerAccess:

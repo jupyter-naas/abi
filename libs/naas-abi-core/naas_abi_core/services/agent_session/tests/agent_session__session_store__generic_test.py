@@ -261,7 +261,9 @@ class GenericSessionStoreTest:
         later = T0 + timedelta(hours=2)
         waiting = store.create_session(
             a_session("s1", state=SessionState.STOPPED).but(
-                usage_wait=UsageWait(until=later, continue_turn=True)
+                usage_wait=UsageWait(
+                    until=later, continue_turn=True, groups=("grp_1", "grp_2")
+                )
             )
         )
         store.create_session(
@@ -271,7 +273,7 @@ class GenericSessionStoreTest:
         )
         store.create_session(a_session("s3", state=SessionState.STOPPED))
         assert store.get_session("s1").usage_wait == UsageWait(
-            until=later, continue_turn=True
+            until=later, continue_turn=True, groups=("grp_1", "grp_2")
         )
         assert store.get_session("s3").usage_wait is None
         assert list(store.sessions_waiting(T0)) == []

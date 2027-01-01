@@ -27,7 +27,6 @@ from naas_abi_core.engine.call_context import (
     call_subject,
     current_call_context,
     use_call_context,
-    user,
     vouched_by_first_party,
 )
 from naas_abi_core.services.agent_session.access_requests.AccessRequestPorts import (
@@ -189,9 +188,14 @@ from naas_abi_core.services.iam.agent_accounts import (
     principal_name,
 )
 from naas_abi_core.services.iam.guard import ServiceGuard
-from naas_abi_core.services.iam.IAMPorts import IAMError, PermissionDeniedError
+from naas_abi_core.services.iam.IAMPorts import (
+    IAMError,
+    IAMNotFoundError,
+    IIAMService,
+    PermissionDeniedError,
+)
 from naas_abi_core.services.iam.names import PLATFORM, resource_name
-from naas_abi_core.services.iam.roles import WORK_ACCOUNT
+from naas_abi_core.services.iam.roles import WORK_ACCOUNT, owner_principal
 from naas_abi_core.services.ServiceBase import ServiceBase
 
 if TYPE_CHECKING:
@@ -963,9 +967,10 @@ class AgentSessionService(ServiceBase, AgentSessions):
         """Why the live agent of ``session`` may not go on, or None: the
         workspace's offer (``offer_refusal``), then its person, as IAM has them
         now (``PERSON_NOT_ALLOWED``: suspended or gone, without the use of the
-        feature, or without ``Prompt`` on the session). ``context``: of the call
-        that started the agent; only who its person is counts, with the groups of
-        their sign-in, never its token or its scope. Fails to neither side: an
+        feature, or without ``Prompt`` on the session). Its owner may be a service
+        account: it is asked for as one. ``context``: of the call that started the
+        agent; only who its owner is counts, with the groups of their sign-in,
+        never its token or its scope. Fails to neither side: an
         answer that could not be read is a ``ServiceNotRunningError``, and ends
         nothing."""
         model = session.profile.model if session.profile is not None else None
@@ -973,9 +978,14 @@ class AgentSessionService(ServiceBase, AgentSessions):
         iam = self._guard.iam
         if refusal is not None or iam is None:
             return refusal
-        person = context.user
-        if person is None or person.id != session.owner:
-            person = user(session.owner)
+        person = next(
+            (
+                caller
+                for caller in (context.user, context.principal)
+                if caller is not None and caller.id == session.owner
+            ),
+            owner_principal(session.owner),
+        )
         offers = self.offers if self.offer_check else None
         try:
             with use_call_context(
@@ -987,13 +997,16 @@ class AgentSessionService(ServiceBase, AgentSessions):
                 ).allowed and (
                     offers is None or bool(offers.caller_may_use(session.container))
                 )
+            if allowed:
+                return None
+            barred = person.kind != "user" or _barred(iam, person.id)
         except Exception as exc:  # noqa: BLE001 - not known: nothing ends
             logger.warning(
                 f"agent_session {session.id}: its person's rights could not be read "
                 f"({type(exc).__name__})"
             )
             return OfferNotReadError(USE_NOT_READ)
-        return None if allowed else PersonNotAllowedError()
+        return PersonNotAllowedError(barred=barred)
 
     def _model_offered(self, container: str | None, model: str) -> bool:
         """For a list of profiles: whether the workspace offers the model."""
@@ -1957,6 +1970,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
         principal = self._stopper()
         reason = reason.strip()[:MAX_STOP_REASON]
         now = self.clock.now()
+        ended: list[str] = []
         stored = self._write_agents_stop(
             lambda current: AgentsStop(
                 stopped=True,
@@ -1966,32 +1980,44 @@ class AgentSessionService(ServiceBase, AgentSessions):
                 version=current.version,
             )
         )
-        ended = 0
         try:
-            ended = len(self.runner.stop_all(principal))
-            if ended:
-                stored = self._write_agents_stop(
-                    lambda current: (
-                        replace(current, ended=current.ended + ended)
-                        if current.stopped
-                        else current
-                    )
-                )
+            self.runner.stop_all(principal, ended)
+        except TimeoutError:
+            # The stop holds: each agent was told to end, and still does.
+            logger.warning(
+                "agent_session: all agents are stopped, and one of them takes long "
+                "to end"
+            )
         finally:
-            # Also when the end of one agent took too long: the stop holds, and
-            # the next check ends what is left.
+            # Whatever failed since: the agents it ended are in the audit record.
+            count = len(ended)
             self._emit(
                 AllAgentsStopped(
                     user=principal,
                     actor=self._acting_account(),
                     reason=reason or None,
-                    count=ended,
+                    count=count,
                 )
             )
             self._record_activity(
-                "agent_session.stop_all_agents", {"reason": reason, "ended": ended}
+                "agent_session.stop_all_agents", {"reason": reason, "ended": count}
             )
-        return stored
+        if not ended:
+            return stored
+        try:
+            return self._write_agents_stop(
+                lambda current: (
+                    replace(current, ended=current.ended + len(ended))
+                    if current.stopped
+                    else current
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 - the stop itself is stored
+            logger.warning(
+                "agent_session: how many agents the stop ended was not stored with "
+                f"it ({type(exc).__name__})"
+            )
+            return replace(stored, ended=len(ended))
 
     def allow_agents_again(self, reason: str = "") -> AgentsStop:
         """A person ends the stop of all agents. Nothing that it ended starts by
@@ -2396,3 +2422,13 @@ class AgentSessionService(ServiceBase, AgentSessions):
         not the composed one (the reconcile job in NATS mode, the runner's
         thread without NATS; on the engine that owns the service)."""
         return self.policy_ops.reconcile()
+
+
+def _barred(iam: IIAMService, person: str) -> bool:
+    """Whether ``person`` is suspended or gone: no group gives them a right."""
+    with as_service_account("engine"):
+        try:
+            record = iam.resolve_user(person) or iam.get_principal(person)
+        except IAMNotFoundError:
+            return True
+    return record.status != "active"

@@ -237,7 +237,7 @@ import of the TUI's turns. Neither holds a terminal byte.
 | `stop(session)` | Stops the agent and frees its place before it returns: the turn is cancelled as `cancel` does (an agent that does not end it in `takeover_cancel_seconds` is stopped all the same: the turn ends `cancelled`), open requests close, the state is `stopped`. The sandbox and its files stay; a prompt or a resume loads the session again. Checks `Cancel`; the audit event only when a turn was cancelled. An agent that had no ACP session yet: `failed` (nothing can load it), its sandbox goes. A session that waits for a usage limit waits no more, and one that meets the limit during the stop neither waits nor moves to another login. Over NATS the client waits `TERMINAL_CALL_SECONDS`, more than the turn gets to end. An agent that its owner holds in a terminal goes on. A session `stopped`, `closed` or `failed`: nothing. A process that does not run the runner: `UNAVAILABLE`. The work service stops the agent of a run that ended with it. |
 | `resume(session, credential?, effort?)` | A named `credential` is checked first, as at a start. On `stopped`: open the transport, `initialize`, `session/load`. The updates that `session/load` sends again are dropped (they are stored). No `loadSession`: `RESUME_UNSUPPORTED`, the session stays `stopped` and readable. A live agent: nothing. `effort`: the session's from now on, asked of a live agent too (empty: its profile's own, as at a start with none; none: no change). |
 | `close(session)` | Ends a running turn (`cancelled`), closes the waits, stops the agent, state `closed`. Can be done again. |
-| `list_live(workspace_id)` | The sessions of every person in the workspace that hold an agent now (or wait for a usage limit, and would start again by themselves), for a workspace administrator (`EndSessions`): who, which profile, the state, the task and the times, never a title, a content or an agent's detail (`Session.seen_by_an_administrator`). Empty for anyone else. |
+| `list_live(workspace_id)` | The sessions of every person in the workspace that hold an agent now (or wait for a usage limit, and would start again by themselves), for a workspace administrator (`EndSessions`): who, which profile, the state, the number of the task (not its stage nor its agent) and the times, never a title, a content or an agent's detail (`Session.seen_by_an_administrator`). Empty for anyone else. |
 | `stop_all_agents(reason?)`, `allow_agents_again(reason?)`, `agents_stop()` | The stop of all agents of the platform (a platform administrator): see [The stop of all agents](#the-stop-of-all-agents). |
 | `list(workspace_id?, state?, repository?, branch?, cursor, limit)`, `list_all(...)`, `get(session)` | The caller's own sessions, newest first; `list_all` is every user's (admin). `repository` and `branch` are the ones that the start named, letter for letter. |
 | `events(session, after_seq, limit)` | A page of stored events, in `seq` order. |
@@ -2258,20 +2258,26 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
 
 One switch for the whole platform, for an emergency (a leaked key, an agent that
 does harm). `stop_all_agents` **writes the switch first** (`switches`, document
-`agents_stop`, by CAS), then ends each live agent: the turns (`cancelled`), the
+`agents_stop`, by CAS), then ends each live agent: the turns (`interrupted`), the
 terminals, the starts in flight, and each wait for a usage limit that would start
-a session again. It returns the switch with `ended`, how many it ended.
+a session again. It returns the switch with `ended`, how many it ended. An agent
+that still started, with no agent session yet, is `failed`, and its sandbox goes:
+nothing can load it again. Any other sandbox stays.
 
 - **Nothing starts while it holds**, for anyone, a platform admin included: a
   start, a prompt and a resume are `AGENTS_STOPPED`. The runner asks again right
-  before it opens an agent and right after the agent is up, so a start in flight
-  at the stop ends too.
+  before it opens an agent, and an agent that opens is a live one already, so a
+  start in flight at the stop ends too.
 - **A restart changes nothing**: the switch is stored. An engine that did not get
   the call (a handover) finds the switch at its next check.
 - **Only a person ends it** (`allow_agents_again`). No session starts by itself
   then: its owner prompts or resumes it. The work service's queue, schedules,
   coordinators and landings go on (its `AGENTS.md`, "Asked again right before").
-- **Audit**: `AllAgentsStopped` (by, reason, ended) and `AllAgentsAllowedAgain`.
+- **Audit**: `AllAgentsStopped` (by, reason, count) and `AllAgentsAllowedAgain`.
+  An agent counts as soon as it is told to end: a wait that cannot be read, a
+  count that cannot be stored or an agent that takes more than `CALL_TIMEOUT` to
+  end changes nothing in the event, and the call gives no error. The next check
+  ends the waits that are left.
 - **Limits.** A program that an agent left in the background of its sandbox is
   not an agent: the sandbox stays. What an agent already did stays done.
 
@@ -2283,7 +2289,23 @@ agent, idle ones and terminals too, whether it may still run
 stopped, the workspace still offers the feature and the model, the person may
 still use the feature, and still holds `Prompt` on the session (a suspended
 person holds nothing; a cap at `read` takes it). A no ends the agent: the turn
-is `cancelled`, the session `stopped`, and its error says why.
+is `interrupted`, the session `stopped` (`failed`, and its sandbox goes, when it
+had no agent session yet), and its error says why. The agents to end, end
+together. The same question comes at the end of a usage limit, before the session
+starts again by itself.
+
+- **Its owner as what it is.** A session of a service account is asked for as that
+  account (`iam/roles.py`, `owner_principal`).
+- **The groups of a sign-in** count: a live agent has those of the call that
+  started it, and a wait keeps their ids (`UsageWait.groups`, stored, never on the
+  wire), since nobody is signed in when it ends. **Limit**: they are those of that
+  sign-in. A person that the identity provider took out of a group later keeps
+  them until this agent ends. A group that is deleted, or that lost its policy, a
+  Deny, and a suspended person count at once.
+- **Groups that are not known** (`UsageWait.groups` is None: a wait stored before
+  they were kept). A no is final only for a person who is suspended or gone
+  (`PersonNotAllowedError.barred`). For any other person the wait stays and starts
+  nothing: the next check asks again, and their own prompt ends it.
 
 **A read that failed decides nothing**: the agent goes on, it is asked again at
 the next check, and a start or a resume that cannot read is `OFFER_NOT_READ` or

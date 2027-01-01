@@ -12,7 +12,9 @@ check of the live agents").
 
 from __future__ import annotations
 
+import asyncio
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import timedelta
@@ -26,6 +28,7 @@ from naas_abi_core.engine.call_context import (
     service_account,
     use_call_context,
 )
+from naas_abi_core.services.agent_session import AgentSessionRunner as runner_module
 from naas_abi_core.services.agent_session.adapters.secondary.SessionStoreInMemoryAdapter import (
     SessionStoreInMemoryAdapter,
 )
@@ -44,10 +47,12 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     ServiceNotRunningError,
     SessionNotFoundError,
     SessionState,
+    StartedFor,
     StoreConflict,
     UsageWait,
 )
 from naas_abi_core.services.agent_session.AgentSessionRunner import RunnerSettings
+from naas_abi_core.services.agent_session.LoginPorts import UsageWindow
 from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOntology import (
     AgentSessionCancelled,
     AgentSessionClosed,
@@ -61,9 +66,15 @@ from naas_abi_core.services.agent_session.tests.agent_session_access_requests_te
 from naas_abi_core.services.agent_session.tests.agent_session_races_test import (
     SlowTransport,
 )
+from naas_abi_core.services.agent_session.tests.own_logins import (
+    add_login,
+    login_catalog,
+    login_services,
+)
 from naas_abi_core.services.agent_session.tests.support import (
     FAKE,
     FAKE_TUI,
+    Sandboxes,
     assert_numbered,
     of_kind,
     wait_for,
@@ -100,12 +111,12 @@ class Platform(World):
         self.offers = OfferCheckStaticAdapter()
         self.store = options.pop("store", None) or SwitchStore()
         options.setdefault("settings", RunnerSettings(idle_check_seconds=0))
+        options.setdefault("profiles", (FAKE, FAKE_TUI))
+        options.setdefault("clock", FakeClock())
         super().__init__(
             tmp_path,
-            profiles=(FAKE, FAKE_TUI),
             offers=self.offers,
             store=self.store,
-            clock=FakeClock(),
             **options,
         )
         self.root = self.h.user("root")
@@ -655,7 +666,392 @@ def test_the_refusal_of_a_start_stays_the_offer_s(world):
         world.service.start(workspace_id="ws-1", profile_id="fake")
 
 
+# -- a service account that owns a session --------------------------------------------
+
+
+@pytest.fixture
+def module(world):
+    """A module's account that may use agent sessions, and a call it makes for no
+    person."""
+    account = world.h.service_account("module/acme")
+    world.h.grant(account.id, statement("Allow", ["agent_session:*"], ["*"]))
+    principal = world.h.context(account).principal
+    return account, lambda: use_call_context(
+        CallContext(principal=principal, container=world.ws_1)
+    )
+
+
+def of_the_module(world: Platform, call: Any, **options: Any) -> str:
+    with call():
+        session = world.service.start(workspace_id="ws-1", profile_id="fake", **options)
+    world.until(session.id, "running" if options else "idle")
+    return session.id
+
+
+def test_the_check_asks_for_an_account_as_an_account(world, module):
+    account, call = module
+    session_id = of_the_module(world, call, prompt="wait")
+    assert world.service.store.get_session(session_id).owner == account.id
+
+    assert world.service.runner.check_standing() == []
+    assert world.state(session_id) == "running"
+
+    with as_service_account("engine"):
+        world.iam.suspend_principal(account.id)
+    assert world.service.runner.check_standing() == [session_id]
+    assert world.errors(session_id) == ["person_not_allowed"]
+
+
+@pytest.mark.parametrize("stays", [True, False])
+def test_a_wait_of_an_account_goes_on_while_the_account_may(world, module, stays):
+    account, call = module
+    session_id = of_the_module(world, call)
+    with call():
+        world.service.stop(session_id)
+    stored = world.service.store.get_session(session_id)
+    wait = UsageWait(until=world.service.clock.now(), continue_turn=True)
+    world.service.store.put_session(stored.but(usage_wait=wait))
+    if not stays:
+        with as_service_account("engine"):
+            world.iam.suspend_principal(account.id)
+
+    assert world.service.runner.continue_waits() == ([session_id] if stays else [])
+
+    if stays:
+        world.until(session_id, "idle")
+        assert world.service.runner.check_standing() == []
+    assert world.errors(session_id) == ([] if stays else ["person_not_allowed"])
+    assert world.service.store.get_session(session_id).usage_wait is None
+
+
+# -- a person whose right comes from a group of their sign-in ------------------------
+
+
+class SignedIn:
+    """``gina``: a member of ``ws-1`` only by a group that her sign-in carries, on
+    her own login, whose usage limit a prompt ``limit`` meets."""
+
+    def __init__(self, make: Callable[..., Platform], **options: Any) -> None:
+        clock = FakeClock()
+        logins = login_services(clock.now)
+        self.usage = logins["login_usage"]
+        self.world = make(
+            clock=clock, profiles=login_catalog(FAKE), **logins, **options
+        )
+        self.world.offers.logins = True
+        self.person = self.world.h.user("gina")
+        self.group = self.world.h.group("sales")
+        self.world.h.attach(MEMBER, self.group.id, scope=self.world.ws_1)
+        with self.call():
+            self.login = add_login(self.world.service)
+
+    def call(self) -> Any:
+        who = self.world.h.context(self.person, groups=frozenset({self.group.id}))
+        return use_call_context(
+            CallContext(
+                principal=service_account("api"),
+                on_behalf_of=who.principal,
+                container=self.world.ws_1,
+            )
+        )
+
+    def full(self) -> None:
+        resets = self.world.service.clock.now() + timedelta(hours=1)
+        self.usage.windows = (UsageWindow("five_hour", 100.0, resets),)
+
+    def waits(self, session_id: str) -> UsageWait:
+        return wait_for(
+            lambda: self.world.service.store.get_session(session_id).usage_wait,
+            what="its wait for the usage limit",
+        )
+
+    def reset(self) -> None:
+        self.world.service.clock.advance(3601)
+        self.usage.windows = (UsageWindow("five_hour", 10.0),)
+
+    def limited(self) -> str:
+        """A session of hers that met the limit in a turn, and waits."""
+        with self.call():
+            session = self.world.service.start(workspace_id="ws-1", profile_id="fake")
+        self.world.until(session.id, "idle")
+        self.full()
+        with self.call():
+            self.world.service.prompt(session.id, "limit")
+        assert self.waits(session.id).groups == (self.group.id,)
+        return session.id
+
+
+def no_right_of_the_group(signed_in: SignedIn) -> None:
+    world = signed_in.world
+    with as_service_account("engine"):
+        world.iam.delete_group(signed_in.group.id)
+
+
+def person_suspended(signed_in: SignedIn) -> None:
+    with as_service_account("engine"):
+        signed_in.world.iam.suspend_principal(signed_in.person.id)
+
+
+def person_denied(signed_in: SignedIn) -> None:
+    signed_in.world.h.grant(
+        signed_in.person.id, statement("Deny", ["agent_session:Prompt"], ["*"])
+    )
+
+
+LOSSES = [person_suspended, person_denied, no_right_of_the_group]
+
+
+def test_a_right_of_a_sign_in_s_group_counts_at_the_end_of_a_usage_limit(make):
+    signed_in = SignedIn(make)
+    world = signed_in.world
+    session_id = signed_in.limited()
+    signed_in.reset()
+
+    assert world.service.runner.continue_waits() == [session_id]
+
+    world.until(session_id, "idle")
+    # The check of the live agents has the groups too, and a next wait.
+    assert world.service.runner.check_standing() == []
+    assert world.errors(session_id) == ["usage_limit"]
+    signed_in.full()
+    with signed_in.call():
+        world.service.prompt(session_id, "limit")
+    assert signed_in.waits(session_id).groups == (signed_in.group.id,)
+
+
+@pytest.mark.parametrize("lost", LOSSES)
+def test_a_right_lost_during_the_usage_limit_ends_the_wait(make, lost):
+    signed_in = SignedIn(make)
+    world = signed_in.world
+    session_id = signed_in.limited()
+    lost(signed_in)
+    signed_in.reset()
+
+    assert world.service.runner.continue_waits() == []
+
+    assert world.errors(session_id) == ["usage_limit", "person_not_allowed"]
+    assert world.service.store.get_session(session_id).usage_wait is None
+
+
+@pytest.mark.parametrize("lost", LOSSES)
+def test_a_right_lost_after_the_usage_limit_ends_the_agent(make, lost):
+    signed_in = SignedIn(make)
+    world = signed_in.world
+    session_id = signed_in.limited()
+    signed_in.reset()
+    assert world.service.runner.continue_waits() == [session_id]
+    world.until(session_id, "idle")
+    lost(signed_in)
+
+    assert world.service.runner.check_standing() == [session_id]
+    assert world.errors(session_id) == ["usage_limit", "person_not_allowed"]
+
+
+@pytest.mark.parametrize("barred", [False, True])
+def test_a_no_with_unknown_groups_is_final_only_for_a_suspended_person(make, barred):
+    """A wait stored before its groups were kept."""
+    signed_in = SignedIn(make)
+    world = signed_in.world
+    session_id = signed_in.limited()
+    stored = world.service.store.get_session(session_id)
+    wait = replace(stored.usage_wait, groups=None)
+    world.service.store.put_session(stored.but(usage_wait=wait))
+    if barred:
+        person_suspended(signed_in)
+    signed_in.reset()
+
+    for _check in range(2):
+        assert world.service.runner.continue_waits() == []
+
+    left = world.service.store.get_session(session_id).usage_wait
+    assert left == (None if barred else wait)
+    assert world.errors(session_id)[1:] == (["person_not_allowed"] if barred else [])
+    if not barred:  # signed in, their prompt goes on
+        with signed_in.call():
+            world.service.prompt(session_id, "text")
+        world.until(session_id, "idle")
+        assert world.service.store.get_session(session_id).usage_wait is None
+
+
+# -- the sandbox of an agent that never had its agent session --------------------------
+
+
+@pytest.mark.parametrize("how", ["stop of all", "check"])
+def test_the_sandbox_of_an_agent_that_still_starts_goes(make, tmp_path, how):
+    slow, boxes = Opening(tmp_path / "slow", open_delay=0.5), Sandboxes()
+    world = make(transport=slow, sandboxes=boxes)
+    with world.call(world.owner):
+        session = world.service.start(
+            workspace_id="ws-1", profile_id="fake", prompt="text"
+        )
+    assert slow.opening.wait(10)
+    if how == "check":
+        withdrawn(world)
+        assert world.service.runner.check_standing() == [session.id]
+    else:
+        with world.call(world.root):
+            world.service.stop_all_agents(REASON)
+    assert world.state(session.id) == "failed"  # nothing loads it again
+    assert boxes.deleted == [session.id]
+
+
+@pytest.mark.parametrize("how", ["stop of all", "check"])
+def test_the_sandbox_of_an_agent_with_its_session_stays(make, how):
+    boxes = Sandboxes()
+    world = make(sandboxes=boxes)
+    session_id = world.begun("wait")
+    if how == "check":
+        withdrawn(world)
+        world.service.runner.check_standing()
+    else:
+        with world.call(world.root):
+            world.service.stop_all_agents(REASON)
+    assert world.state(session_id) == "stopped"
+    assert boxes.deleted == []
+
+
+def test_the_sandbox_of_a_first_start_that_may_not_go_on_after_its_wait_goes(make):
+    boxes = Sandboxes()
+    signed_in = SignedIn(make, sandboxes=boxes)
+    world = signed_in.world
+    signed_in.limited()  # her login is at its limit
+    with signed_in.call():
+        session = world.service.start(
+            workspace_id="ws-1", profile_id="fake", prompt="text"
+        )
+    signed_in.waits(session.id)
+    boxes.deleted.clear()
+    person_suspended(signed_in)
+    signed_in.reset()
+
+    assert world.service.runner.continue_waits() == []
+    assert world.state(session.id) == "failed"
+    assert boxes.deleted == [session.id]
+
+
+def test_the_sandbox_of_an_agent_that_starts_on_a_removed_login_goes(make, tmp_path):
+    slow, boxes = Opening(tmp_path / "slow", open_delay=0.5), Sandboxes()
+    signed_in = SignedIn(make, transport=slow, sandboxes=boxes)
+    world = signed_in.world
+    with signed_in.call():
+        session = world.service.start(
+            workspace_id="ws-1", profile_id="fake", prompt="text"
+        )
+        assert slow.opening.wait(10)
+        world.service.logins.remove_login(signed_in.login.id)
+    world.until(session.id, "failed")
+    wait_for(lambda: boxes.deleted == [session.id], what="its sandbox deleted")
+
+
+# -- what the audit record says -----------------------------------------------------
+
+
+def counts(world: Platform) -> tuple[int, int]:
+    """Of the event, and of the stored stop."""
+    [event] = world.recorded(AllAgentsStopped)
+    return event.count, world.store.get_agents_stop().ended
+
+
+def test_the_count_stays_when_the_waits_cannot_be_read(world):
+    first, second = world.begun("wait"), world.begun("wait")
+    back = _raises(world.store, "sessions_waiting")
+    with world.call(world.root):
+        stop = world.service.stop_all_agents(REASON)
+    back()
+    assert stop.stopped and stop.ended == 2
+    assert (world.state(first), world.state(second)) == ("stopped", "stopped")
+    assert counts(world) == (2, 2)
+
+
+def test_the_count_stays_when_an_agent_takes_too_long_to_end(world, monkeypatch):
+    slow, quick = world.begun("wait"), world.begun("wait")
+    runner = world.service.runner
+    interrupt, call, go = runner._interrupt, runner._call, asyncio.Event()
+
+    async def late(live: Any, detail: str) -> None:
+        if live.session.id == slow:
+            await go.wait()
+        await interrupt(live, detail)
+
+    monkeypatch.setattr(runner, "_interrupt", late)
+    monkeypatch.setattr(runner, "_call", lambda coro: call(coro, 1.0))
+    with world.call(world.root):
+        stop = world.service.stop_all_agents(REASON)
+    assert stop.stopped and stop.ended == 2
+    assert world.state(quick) == "stopped"
+    assert counts(world) == (2, 2)
+    runner._require_loop().call_soon_threadsafe(go.set)
+    world.until(slow, "stopped")
+
+
+def test_a_count_that_cannot_be_stored_is_in_the_audit_record(world, monkeypatch):
+    world.begun("wait")
+    put, puts = world.store.put_agents_stop, []
+
+    def once(stop: AgentsStop) -> AgentsStop:
+        puts.append(stop)
+        if len(puts) > 1:
+            raise RuntimeError("the store is down")
+        return put(stop)
+
+    monkeypatch.setattr(world.store, "put_agents_stop", once)
+    with world.call(world.root):
+        stop = world.service.stop_all_agents(REASON)
+    assert stop.stopped and stop.ended == 1
+    assert counts(world) == (1, 0)
+
+
+# -- one agent that ends slowly ------------------------------------------------------
+
+
+@pytest.mark.parametrize("how", ["stop of all", "check"])
+def test_the_agents_end_together(world, monkeypatch, how):
+    both = {world.begun("wait"), world.begun("wait")}
+    runner, begun = world.service.runner, set()
+    interrupt, all_began = runner._interrupt, asyncio.Event()
+
+    async def after_the_other(live: Any, detail: str) -> None:
+        begun.add(live.session.id)
+        if begun == both:
+            all_began.set()
+        await asyncio.wait_for(all_began.wait(), 10)
+        await interrupt(live, detail)
+
+    monkeypatch.setattr(runner, "_interrupt", after_the_other)
+    if how == "check":
+        withdrawn(world)
+        assert set(runner.check_standing()) == both
+    else:
+        with world.call(world.root):
+            assert world.service.stop_all_agents(REASON).ended == 2
+    assert {world.state(each) for each in both} == {"stopped"}
+
+
+def test_the_agents_that_stop_already_are_waited_for_together(world, monkeypatch):
+    runner = world.service.runner
+    going = [runner._lives[world.begun()] for _ in range(4)]
+    monkeypatch.setattr(runner_module, "CLOSE_TIMEOUT", 1.0)
+    for live in going:
+        live.stopping = True
+    began = time.monotonic()
+    assert runner.stop_all("root") == []
+    assert time.monotonic() - began < 3
+    for live in going:
+        live.stopping = False  # the fixture ends them
+
+
 # -- a workspace administrator, and the session of another person -------------------
+
+
+def test_the_admin_sees_the_task_of_a_live_run_by_its_number(world):
+    session_id = world.begun(
+        "wait", started_for=StartedFor(42, stage="In progress", agent="Builder")
+    )
+    other = world.begun("wait")
+    with world.call(world.admin):
+        rows = {row.id: row for row in world.service.list_live(workspace_id="ws-1")}
+    assert rows[session_id].started_for == StartedFor(42)  # no stage, no agent
+    assert rows[other].started_for is None
 
 
 @pytest.mark.parametrize("where", ["workspace", "project"])

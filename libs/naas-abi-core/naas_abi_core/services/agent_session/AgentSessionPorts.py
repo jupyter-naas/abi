@@ -385,11 +385,15 @@ class UsageWait:
     the owner's order with room, and sends ``continue_turn`` (the short prompt
     that continues the turn the limit stopped) or the user's own prompt of
     turn ``resend_turn`` (a prompt that never reached the agent); neither:
-    no prompt. Never a value."""
+    no prompt. Never a value. ``groups``: the ids of IAM's groups that the
+    owner's sign-in carried in the call whose agent met the limit. At ``until``
+    nobody is signed in, and the owner's right may come from one of them. None:
+    not known (a wait stored before they were kept)."""
 
     until: datetime
     continue_turn: bool = False
     resend_turn: str | None = None
+    groups: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -504,7 +508,9 @@ class Session:
 
     def seen_by_an_administrator(self) -> Session:
         """What one who may end the session, and not read it, sees of it: whose
-        it is, where, on which profile, its state and its times."""
+        it is, where, on which profile, its state and its times, and the number
+        of its task (never the task's stage nor its agent)."""
+        task = self.started_for
         return Session(
             id=self.id,
             owner=self.owner,
@@ -516,6 +522,7 @@ class Session:
             last_activity_at=self.last_activity_at,
             container=self.container,
             machine_id=self.machine_id,
+            started_for=StartedFor(task.task_id) if task is not None else None,
         )
 
     @property
@@ -888,12 +895,14 @@ class OfferNotReadError(ServiceNotRunningError):
 
 class PersonNotAllowedError(AgentSessionError):
     """The session's person may not use it any more (suspended, or without the
-    right): the periodic check ends its agent."""
+    right): the periodic check ends its agent. ``barred``: suspended or gone, so
+    no group of a sign-in could give them the right."""
 
     code = "PERSON_NOT_ALLOWED"
     status = 403
 
-    def __init__(self, message: str = "") -> None:
+    def __init__(self, message: str = "", barred: bool = False) -> None:
+        self.barred = barred
         super().__init__(
             message
             or "The person of this session may not use agent sessions here any "

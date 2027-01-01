@@ -925,6 +925,8 @@ An act that waited is checked again right before it is done, for the person it a
   branch directly) fails with the reason, for a Retry.
 - **Limits.** A right that a person has only by a group of their sign-in is not stored, so it does not count for a start
   from the queue nor for a landing after a restart. A merge that a person makes by hand on the forge is not ABI's.
+  A task that lands on a new branch, moved into QA again, puts its branch onto its own new branch with no question
+  (`PullRequestService._push_and_open`): that is the person's own move, and nothing reaches the target.
   A right taken away in the moment between the question and its act is seen at the next one; the stop of all agents has
   no such moment for a start, since the runner refuses it too. The `work` feature is Nexus's: on an engine without
   Nexus nobody has it, so a schedule pauses there, as no agent starts there either.

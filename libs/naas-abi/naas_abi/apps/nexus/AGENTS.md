@@ -158,7 +158,7 @@ A list and a start name the workspace; the other routes read the session's own `
 | `PATCH /api/agent-sessions/profiles/{id}?workspace_id=` (the fields that change, `version?`) | update a profile (a workspace admin) | the profile at its next `version`; the fields not given stay |
 | `DELETE /api/agent-sessions/profiles/{id}?workspace_id=&version=` | delete a profile (a workspace admin) | 204 |
 | `GET /api/agent-sessions/agents-stop`, `PUT` (`stopped`, `reason?`) | the stop of all agents (a platform admin: `GetAgentsStop`, `StopAllAgents`) | `{stopped, by, by_name, at, reason, ended}`; while stopped, a start, a prompt and a resume are 503 `AGENTS_STOPPED` |
-| `GET /api/agent-sessions/live?workspace_id=` | the agents that run now in a workspace (its admins: `EndSessions`) | `{items}`: who, the profile, the state, the task and the times; never a title or a content. Empty for anyone else |
+| `GET /api/agent-sessions/live?workspace_id=` | the agents that run now in a workspace (its admins: `EndSessions`) | `{items}`: who, the profile, the state, the number of the task and the times; never a title or a content. Empty for anyone else |
 | `POST /api/agent-sessions/live/{id}/stop?workspace_id=` | end one of them | the same row, `stopped`; 404 when the caller's list does not name it |
 | `POST /api/agent-sessions/mcp` (MCP, streamable HTTP) | ABI's tools for a session's agent (below) | an agent session's key only |
 

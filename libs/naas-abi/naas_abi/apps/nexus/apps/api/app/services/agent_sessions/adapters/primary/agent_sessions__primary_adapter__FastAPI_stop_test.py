@@ -26,6 +26,13 @@ from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.testing import (
 )
 from naas_abi.apps.nexus.apps.api.app.services.iam import authz
 from naas_abi.apps.nexus.apps.api.app.services.iam.testing import NexusIam
+from naas_abi_core.engine.call_context import (
+    CallContext,
+    service_account,
+    use_call_context,
+    user,
+)
+from naas_abi_core.services.agent_session.AgentSessionPorts import StartedFor
 from naas_abi_core.services.agent_session.AgentSessionService import AgentSessionService
 
 pytestmark = pytest.mark.usefixtures("engine_iam")
@@ -147,6 +154,31 @@ def test_a_workspace_admin_lists_and_ends_the_live_agents_of_its_people(world):
         assert world.call("ada", "POST", f"{LIVE}/{other}/stop", ws=ws).status_code == 404
     assert world.call("ada", "GET", LIVE, ws="ws-2").json() == {"items": []}
     assert world.state(other) == "running"
+
+
+def test_the_list_gives_the_number_of_a_run_s_task(world):
+    """Started for a task by another service, as the work service starts a run."""
+    container = world.nexus.workspace("org-1", "ws-1")
+    alice = CallContext(
+        principal=service_account("api"),
+        on_behalf_of=user(world.nexus.principal("alice")),
+        container=container,
+    )
+    with use_call_context(alice):
+        run = world.service.start(
+            workspace_id="ws-1",
+            profile_id="fake",
+            prompt="wait",
+            started_for=StartedFor(42, stage="Secret stage", agent="Secret agent"),
+        )
+    wait_for(lambda: world.state(run.id) == "running", what="its turn")
+    direct = world.started()
+
+    answer = world.call("ada", "GET", LIVE, ws="ws-1")
+
+    tasks = {row["id"]: row["task_id"] for row in answer.json()["items"]}
+    assert tasks == {run.id: 42, direct: None}
+    assert "Secret" not in answer.text
 
 
 @pytest.mark.parametrize("who", ["bob", "carol"])

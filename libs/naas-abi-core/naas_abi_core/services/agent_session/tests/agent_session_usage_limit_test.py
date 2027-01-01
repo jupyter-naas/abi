@@ -420,7 +420,7 @@ def test_with_no_login_with_room_the_session_waits_and_continues_at_the_reset(ri
     resets = _full(rig, hours=1)
     _prompt(rig, session.id, "limit")
     stored = _waiting(rig, session.id)
-    assert stored.usage_wait == UsageWait(until=resets, continue_turn=True)
+    assert stored.usage_wait == UsageWait(until=resets, continue_turn=True, groups=())
     [error] = rig.errors(session.id)
     assert error["code"] == "usage_limit"
     assert error["resets_at"] == resets.isoformat()
@@ -561,7 +561,7 @@ def test_never_the_organisations_key_even_first_in_the_order(rig):
         what="the next wait",
     )
     again = rig.service.store.get_session(session.id)
-    assert again.usage_wait == UsageWait(until=later, continue_turn=True)
+    assert again.usage_wait == UsageWait(until=later, continue_turn=True, groups=())
     assert again.state == SessionState.STOPPED and again.credential == login.id
     assert [e["code"] for e in rig.errors(session.id)] == ["usage_limit"] * 2
     assert rig.delivery.launched == []
@@ -866,7 +866,7 @@ def test_an_early_resume_still_out_keeps_the_continue_prompt(rig):
         what="the second wait",
     )
     again = rig.service.store.get_session(session.id)
-    assert again.usage_wait == UsageWait(until=resets, continue_turn=True)
+    assert again.usage_wait == UsageWait(until=resets, continue_turn=True, groups=())
     rig.world.clock.advance(3601)
     _low(rig)
     assert rig.service.runner.continue_waits() == [session.id]

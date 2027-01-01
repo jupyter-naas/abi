@@ -13,6 +13,9 @@
 - **agent_session**: Each 30 seconds (`standing_check_seconds`) the live agents
   of a suspended person, of a person who lost the right, or of a withdrawn offer
   end. A read of IAM that fails ends nothing.
+  A session of a service account is asked for as that account. A usage wait keeps
+  the groups of its owner's sign-in (`UsageWait.groups`), so a right that comes
+  from one of them counts at its end.
 - **work**: The `work` feature, the right and the stop of all agents are asked
   again right before a start from the queue, a schedule's fire and a merge. A
   read that fails keeps the act waiting.
