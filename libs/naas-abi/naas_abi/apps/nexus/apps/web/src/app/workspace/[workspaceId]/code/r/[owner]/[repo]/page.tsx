@@ -6,6 +6,7 @@ import { useParams, useSearchParams } from 'next/navigation';
 import { useFormatter, useTranslations } from 'next-intl';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { MarkdownImage } from '@/components/markdown/markdown-image';
 import {
   ChevronDown,
   ChevronRight,
@@ -486,7 +487,7 @@ export default function RepoCodePage() {
                 <p className="p-4 text-xs text-muted-foreground">{t('binary')}</p>
               ) : /\.md$/i.test(file.name) ? (
                 <div dir="auto" className="markdown-body p-4 text-sm">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{file.text}</ReactMarkdown>
+                  <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ img: MarkdownImage }}>{file.text}</ReactMarkdown>
                 </div>
               ) : (
                 <div dir="ltr" className="overflow-auto bg-muted/10 font-mono text-[12px] leading-[1.5]">
@@ -553,7 +554,7 @@ export default function RepoCodePage() {
                     README.md
                   </div>
                   <div dir="auto" className="markdown-body p-4 text-sm">
-                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{readme}</ReactMarkdown>
+                    <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ img: MarkdownImage }}>{readme}</ReactMarkdown>
                   </div>
                 </div>
               )}

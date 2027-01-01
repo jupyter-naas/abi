@@ -11,6 +11,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { MarkdownImage } from '@/components/markdown/markdown-image';
 import Link from 'next/link';
 import { SquareTerminal } from 'lucide-react';
 import { useTranslations } from 'next-intl';
@@ -37,6 +38,7 @@ const markdownComponents: Components = {
       {children}
     </a>
   ),
+  img: MarkdownImage,
 };
 
 const Markdown = memo(function Markdown({ text }: { text: string }) {

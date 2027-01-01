@@ -4,6 +4,7 @@
 import { memo } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { MarkdownImage } from '@/components/markdown/markdown-image';
 
 const components: Components = {
   a: ({ href, children }) => (
@@ -11,6 +12,7 @@ const components: Components = {
       {children}
     </a>
   ),
+  img: MarkdownImage,
 };
 
 export const Markdown = memo(function Markdown({ text, className }: { text: string; className?: string }) {

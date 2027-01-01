@@ -7,6 +7,7 @@ import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { useRouter, useParams, usePathname, useSearchParams } from 'next/navigation';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { MarkdownImage } from '@/components/markdown/markdown-image';
 import { Header } from '@/components/shell/header';
 import { 
   FileCode, 
@@ -2051,7 +2052,7 @@ function FilesBrowser() {
                     )}
                     {!textViewerLoading && !textViewerError && !textViewerIsHtml && textViewerMode === 'markdown' && (
                       <div className="files-browse-preview-markdown" dir="auto">
-                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                        <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ img: MarkdownImage }}>
                           {textViewerContent}
                         </ReactMarkdown>
                       </div>

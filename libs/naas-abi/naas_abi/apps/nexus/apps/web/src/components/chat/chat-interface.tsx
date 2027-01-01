@@ -11,6 +11,7 @@ import Image from 'next/image';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { MarkdownImage } from '@/components/markdown/markdown-image';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
@@ -3942,6 +3943,7 @@ const MessageBubble = React.memo(function MessageBubble({
 
   const markdownComponents = useMemo(
     () => ({
+      img: MarkdownImage,
       a: ({
         href,
         children,
