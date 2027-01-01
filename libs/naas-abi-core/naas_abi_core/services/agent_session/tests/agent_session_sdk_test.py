@@ -9,10 +9,12 @@ import asyncio
 import hashlib
 from contextlib import aclosing
 
+import pytest
 from naas_abi_sdk.call_context import inside
 from naas_abi_sdk.client import ABIClient
 from naas_abi_sdk.module import ModuleDependencies, ServicesProxy
 from naas_abi_sdk.services.agent_session import TerminalEnded, TerminalStatus
+from naas_abi_sdk.transport import RPCError
 
 from naas_abi_core.engine.nats_test_tokens import TEST_TOKENS
 from naas_abi_core.services.agent_session.AgentSessionPorts import Profile
@@ -296,6 +298,47 @@ def test_the_sdk_waits_for_a_slow_stop(tmp_path):
         served = Served(service, url)
         try:
             assert asyncio.run(stop(url)) == "stopped"
+        finally:
+            served.stop()
+            service.stop_runner()
+
+
+def test_an_administrator_stops_all_agents_through_the_sdk(tmp_path):
+    async def drive(url: str) -> None:
+        client = ABIClient(url, TEST_TOKENS.token(MODULE))
+        sessions = ServicesProxy(
+            client, ModuleDependencies(services=("agent_session",)), MODULE
+        ).agent_session
+        try:
+            with inside(workspace_container("ws-1")):
+                session = await sessions.start(workspace_id="ws-1", profile_id="fake")
+            for _ in range(300):
+                if (await sessions.get(session.id)).state == "idle":
+                    break
+                await asyncio.sleep(0.05)
+            [live] = await sessions.list_live(workspace_id="ws-1")
+            assert (live.id, live.owner, live.title) == (session.id, MODULE, "")
+            assert (await sessions.agents_stop()).stopped is False
+
+            stop = await sessions.stop_all_agents("A leaked key")
+            assert (stop.stopped, stop.reason, stop.ended) == (True, "A leaked key", 1)
+            assert stop.by == MODULE and stop.at is not None
+            assert await sessions.agents_stop() == stop
+            assert (await sessions.get(session.id)).state == "stopped"
+            assert await sessions.list_live(workspace_id="ws-1") == []
+            with pytest.raises(RPCError) as refused:
+                await sessions.prompt(session.id, "text")
+            assert "AGENTS_STOPPED" in repr(vars(refused.value)) + str(refused.value)
+        finally:
+            await client.close()
+
+    with nats_server() as url:
+        service = build(tmp_path)
+        service.start_runner("engine-1")
+        served = Served(service, url)
+        try:
+            asyncio.run(drive(url))
+            assert service.agents_stop().stopped
         finally:
             served.stop()
             service.stop_runner()

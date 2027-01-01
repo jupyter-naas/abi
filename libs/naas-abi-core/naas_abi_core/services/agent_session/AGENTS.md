@@ -237,6 +237,8 @@ import of the TUI's turns. Neither holds a terminal byte.
 | `stop(session)` | Stops the agent and frees its place before it returns: the turn is cancelled as `cancel` does (an agent that does not end it in `takeover_cancel_seconds` is stopped all the same: the turn ends `cancelled`), open requests close, the state is `stopped`. The sandbox and its files stay; a prompt or a resume loads the session again. Checks `Cancel`; the audit event only when a turn was cancelled. An agent that had no ACP session yet: `failed` (nothing can load it), its sandbox goes. A session that waits for a usage limit waits no more, and one that meets the limit during the stop neither waits nor moves to another login. Over NATS the client waits `TERMINAL_CALL_SECONDS`, more than the turn gets to end. An agent that its owner holds in a terminal goes on. A session `stopped`, `closed` or `failed`: nothing. A process that does not run the runner: `UNAVAILABLE`. The work service stops the agent of a run that ended with it. |
 | `resume(session, credential?, effort?)` | A named `credential` is checked first, as at a start. On `stopped`: open the transport, `initialize`, `session/load`. The updates that `session/load` sends again are dropped (they are stored). No `loadSession`: `RESUME_UNSUPPORTED`, the session stays `stopped` and readable. A live agent: nothing. `effort`: the session's from now on, asked of a live agent too (empty: its profile's own, as at a start with none; none: no change). |
 | `close(session)` | Ends a running turn (`cancelled`), closes the waits, stops the agent, state `closed`. Can be done again. |
+| `list_live(workspace_id)` | The sessions of every person in the workspace that hold an agent now (or wait for a usage limit, and would start again by themselves), for a workspace administrator (`EndSessions`): who, which profile, the state, the task and the times, never a title, a content or an agent's detail (`Session.seen_by_an_administrator`). Empty for anyone else. |
+| `stop_all_agents(reason?)`, `allow_agents_again(reason?)`, `agents_stop()` | The stop of all agents of the platform (a platform administrator): see [The stop of all agents](#the-stop-of-all-agents). |
 | `list(workspace_id?, state?, repository?, branch?, cursor, limit)`, `list_all(...)`, `get(session)` | The caller's own sessions, newest first; `list_all` is every user's (admin). `repository` and `branch` are the ones that the start named, letter for letter. |
 | `events(session, after_seq, limit)` | A page of stored events, in `seq` order. |
 | `stream(session, after_seq)` | An `EventStream`: stored events after `after_seq`, then live ones, with no gap and no duplicate. |
@@ -261,7 +263,10 @@ not take the file), `CAPACITY` 503, `PROFILE_NOT_FOUND` 404,
 built-in profile), `PROFILE_CONFLICT` 409 (a stale `version`),
 `MODEL_NOT_OFFERED` 403 (its message names the model), `FEATURE_NOT_OFFERED`
 403,
-`UNAVAILABLE` 503 (this engine does not run the runner), `OFFER_NOT_READ` 503
+`UNAVAILABLE` 503 (this engine does not run the runner), `AGENTS_STOPPED` 503
+(all agents are stopped), `AGENTS_STOP_NOT_READ` 503 (whether they are could not
+be read), `PERSON_NOT_ALLOWED` 403 (the session's person may not use it any
+more), `OFFER_NOT_READ` 503
 (the workspace's offer could not be read), `GIT_IDENTITY_NOT_READ` 503 and
 `NO_GIT_IDENTITY` 422 (a takeover: the name for the commits), `NO_TURN` 409 (`ask`
 with no turn), `MCP_KEY_REFUSED` 401 (a session key that is not the session's
@@ -2124,6 +2129,9 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
 | read | `GetSession` (`get`), `ReadEvents` (`events`, `stream`): `session` |
 | write | `StartSession`: `session/<the call's principal>/-` (creates, `start`); `Prompt`, `Answer` (`answer`, and `answer_access` for an owner's rejection), `Cancel` (`cancel`, `stop`), `Resume`, `CloseSession`: `session`; `AddFile` (the `add_file` upload, on `transfer.open`): `session`; `ReadFile` (`read_file`, in process only): `session`; `AskUser` (`ask`, in process only): `session`; `TakeOver` (`take_over`, `give_back`, `attach_terminal`): `session` |
 | admin | `ListAllSessions`: each session (`list_all`), read only |
+| admin | `EndSessions`: `<container>/agent_session:live_sessions/-` (`list_live`; and a `cancel`, `stop` or `close` of another person's session) |
+| read | `GetAgentsStop`: `service/-` (`agents_stop`) |
+| admin | `StopAllAgents`: `service/-` (`stop_all_agents`, `allow_agents_again`) |
 | list | `ListMachines`: each of the caller's machines (`list_machines`); and `direct_mode` (whether the workspace's organisation allows direct mode; the service also asks the workspace's offer) |
 | read | `GetMachine` (`get_machine`): `machine` |
 | write | `EnrolMachine`: `machine/<the call's principal>/-` (creates; `create_enrol_code`, `enrol_machine`); `RemoveMachine` (`remove_machine`): `machine` |
@@ -2167,7 +2175,14 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
 - **Only the owner acts.** A write by anyone else, a platform admin included,
   is `NotOwnerError` (a `PermissionDeniedError`; over NATS, a
   `PermissionDeniedError`); a platform admin lists every session and reads
-  it. One exception: a `Cancel` or a `CloseSession` by a built-in account of
+  it. Two exceptions, and both only end something. **An administrator ends a
+  session of another person** (`cancel`, `stop`, `close`) with `EndSessions` on
+  the live sessions of the session's own container (not the call's): a
+  workspace admin in their workspace, a platform admin everywhere. They get
+  the session with no title and no detail, and still cannot read it, write in
+  it, answer for its person or start it again. A session key, which acts for
+  one session, never does. A `stop` ends a terminal that the owner holds too.
+  The audit event names the `owner`. The other exception: a `Cancel` or a `CloseSession` by a built-in account of
   `CANCELS_FOR_OWNERS` (the work service's `work`), in process and for no user,
   needs only its IAM grant. In process, a built-in account's principal id is its name
   (`as_service_account`); a token carries the stored account's id, so a
@@ -2238,6 +2253,41 @@ IAM; the guard is described in [`services/iam/AGENTS.md`](../iam/AGENTS.md).
 - Nexus's `api` and the `engine` hold the service's actions for the users they
   act for (`roles.py`); the group `service:agent_session` shows on Access ›
   Services.
+
+## The stop of all agents
+
+One switch for the whole platform, for an emergency (a leaked key, an agent that
+does harm). `stop_all_agents` **writes the switch first** (`switches`, document
+`agents_stop`, by CAS), then ends each live agent: the turns (`cancelled`), the
+terminals, the starts in flight, and each wait for a usage limit that would start
+a session again. It returns the switch with `ended`, how many it ended.
+
+- **Nothing starts while it holds**, for anyone, a platform admin included: a
+  start, a prompt and a resume are `AGENTS_STOPPED`. The runner asks again right
+  before it opens an agent and right after the agent is up, so a start in flight
+  at the stop ends too.
+- **A restart changes nothing**: the switch is stored. An engine that did not get
+  the call (a handover) finds the switch at its next check.
+- **Only a person ends it** (`allow_agents_again`). No session starts by itself
+  then: its owner prompts or resumes it. The work service's queue, schedules,
+  coordinators and landings go on (its `AGENTS.md`, "Asked again right before").
+- **Audit**: `AllAgentsStopped` (by, reason, ended) and `AllAgentsAllowedAgain`.
+- **Limits.** A program that an agent left in the background of its sandbox is
+  not an agent: the sandbox stays. What an agent already did stays done.
+
+## The check of the live agents
+
+Each `standing_check_seconds` (30), so within 60 s, the runner asks for each live
+agent, idle ones and terminals too, whether it may still run
+(`AgentSessionService.standing`), as its person alone: all agents are not
+stopped, the workspace still offers the feature and the model, the person may
+still use the feature, and still holds `Prompt` on the session (a suspended
+person holds nothing; a cap at `read` takes it). A no ends the agent: the turn
+is `cancelled`, the session `stopped`, and its error says why.
+
+**A read that failed decides nothing**: the agent goes on, it is asked again at
+the next check, and a start or a resume that cannot read is `OFFER_NOT_READ` or
+`AGENTS_STOP_NOT_READ` (503), never a start and never a refusal for good.
 
 ## NATS
 
@@ -3270,6 +3320,10 @@ uv run pytest libs/naas-abi-sdk/tests/test_agent_session.py
   `TURN_RUNNING`, `CAPACITY`, an agent that never asks, a turn with no event
   for more than 600 s (fake clock), the stream with lost live messages,
   truncation, waits.
+- `agent_session_stop_all_test.py`: the stop of all agents (turns, terminals,
+  starts in flight, usage waits, a restart, another engine, who may, the audit),
+  an administrator who ends a session and cannot read it, the check of the live
+  agents (suspended, denied, capped, withdrawn), and each read that fails.
 - `agent_session_stop_test.py`: a stop while idle, during a turn, during a
   request, during the start and during a resume; an agent that does not hear
   the cancel; an idle stop at the same time; a terminal that its owner holds;

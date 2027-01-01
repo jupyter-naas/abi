@@ -7469,6 +7469,19 @@
           "icon": "Icône",
           "descriptionPlaceholder": "Brève description",
           "promptPlaceholder": "Vous êtes un assistant IA serviable…"
+        },
+        "live": {
+          "title": "Agents en cours",
+          "description": "Les sessions des membres de cet espace de travail qui occupent un agent en ce moment. Vous pouvez en arrêter un. Vous ne pouvez ni lire la session ni y écrire.",
+          "state": "{state, select, starting {Démarrage} running {En cours} waiting {En attente d’une réponse} taken_over {Dans un terminal} stopped {En attente de la fin d’une limite d’usage} other {Inactif}}",
+          "task": "Tâche {task}",
+          "since": "Depuis le {when}",
+          "end": "Arrêter l’agent",
+          "endTitle": "Arrêter l’agent de {who} ?",
+          "endBody": "Son tour prend fin maintenant. Ce que l’agent a déjà fait reste. Son propriétaire peut redémarrer la session.",
+          "keep": "Laisser tourner",
+          "ended": "L’agent de {who} est arrêté",
+          "unread": "Impossible de lire les agents en cours."
         }
       },
       "skills": {
@@ -9552,7 +9565,27 @@
           "summary": "{count, plural, one {# exécution affichée} other {# exécutions affichées}} · {running} en cours",
           "intro": "Les exécutions d’agents distants dans les modules qui hébergent des agents.",
           "allRuns": "Toutes les exécutions",
-          "loadOlder": "Charger les exécutions plus anciennes"
+          "loadOlder": "Charger les exécutions plus anciennes",
+          "stopAll": {
+            "title": "Arrêter tous les agents",
+            "running": "Les agents peuvent s’exécuter. En cas d’urgence, arrêtez-les tous : chaque tour et chaque terminal en cours prend fin, et aucune tâche en file d’attente, aucune planification ni aucun coordinateur ne démarre d’agent avant que vous n’autorisiez à nouveau les agents.",
+            "stopped": "Tous les agents sont arrêtés. Rien ne démarre d’agent avant que vous n’autorisiez à nouveau les agents.",
+            "since": "Arrêtés par {who} le {when}.",
+            "reasonGiven": "Motif : {reason}",
+            "someone": "un administrateur",
+            "stop": "Arrêter tous les agents",
+            "stopTitle": "Arrêter tous les agents ?",
+            "stopBody": "Chaque agent de chaque organisation s’arrête maintenant, au milieu de son travail. Ce qu’un agent a déjà fait reste. Aucun agent ne démarre ensuite de lui-même : vous devez autoriser à nouveau les agents. Enregistré dans le journal d’audit.",
+            "reason": "Motif",
+            "reasonHint": "Facultatif. Il est affiché ici et dans le journal d’audit.",
+            "allow": "Autoriser à nouveau les agents",
+            "allowTitle": "Autoriser à nouveau les agents ?",
+            "allowBody": "Chacun peut à nouveau démarrer des agents. La file d’attente, les planifications et les coordinateurs reprennent, et une intégration en attente peut fusionner. Les sessions arrêtées le restent jusqu’à ce que leur propriétaire les redémarre. Enregistré dans le journal d’audit.",
+            "keep": "Ne rien changer",
+            "didStop": "{ended, plural, =0 {Tous les agents sont arrêtés} one {Tous les agents sont arrêtés : # interrompu} other {Tous les agents sont arrêtés : # interrompus}}",
+            "didAllow": "Les agents peuvent à nouveau s’exécuter",
+            "unread": "Impossible de savoir si les agents sont arrêtés : {reason}"
+          }
         },
         "infrastructure": {
           "loading": "Chargement de l’architecture…",

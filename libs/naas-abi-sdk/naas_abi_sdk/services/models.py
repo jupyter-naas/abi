@@ -1226,6 +1226,7 @@ DTO_TYPES = {
     "abi.agent_session.v1.AgentValue": AgentValue,
     "abi.agent_session.v1.TerminalLease": TerminalLease,
     "abi.agent_session.v1.AgentSession": AgentSession,
+    "abi.agent_session.v1.AgentsStop": AgentsStop,
     "abi.agent_session.v1.AgentSessionEvent": AgentSessionEvent,
     "abi.agent_session.v1.ProfileSpec": ProfileSpec,
     "abi.agent_session.v1.AgentProfile": AgentProfile,

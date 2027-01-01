@@ -21,6 +21,8 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     AccessRequestNotFoundError,
     AccessRequestNotOpenError,
     AgentSessions,
+    AgentsStop,
+    AgentsStoppedError,
     Answer,
     EventKind,
     InvalidContentError,
@@ -78,6 +80,10 @@ from naas_abi_core.services.agent_session.tests.support import (
     wait_request,
     wait_state,
     wait_turn_end,
+)
+from naas_abi_core.services.iam.IAMPorts import (
+    PermissionDeniedError,
+    ResourceNotFoundError,
 )
 from naas_abi_core.services.iam.roles import PLATFORM_ADMIN
 from naas_abi_core.services.iam.tests.authorization_contract import nats_server
@@ -203,6 +209,54 @@ class GenericAgentSessionsTest:
         world.h.attach(PLATFORM_ADMIN, root.id)
         with world.call(root):
             assert [s.id for s in sessions.list_all().items] == [session_id]
+
+    def test_an_admin_lists_the_live_sessions_and_ends_one(self, world, sessions):
+        with world.call(world.owner):
+            session_id = self.begun(world, sessions, title="Secret plan")
+            assert sessions.list_live(workspace_id="ws-1") == []  # not an admin
+        root = world.h.user("root")
+        world.h.attach(PLATFORM_ADMIN, root.id)
+        with world.call(root):
+            [live] = sessions.list_live(workspace_id="ws-1")
+            assert (live.id, live.state) == (session_id, SessionState.IDLE)
+            assert "Secret" not in str(live)
+            assert sessions.list_live(workspace_id="ws-2") == []
+            assert sessions.stop(session_id).state == SessionState.STOPPED
+            assert sessions.list_live(workspace_id="ws-1") == []
+
+    def test_all_agents_are_stopped_and_allowed_again(self, world, sessions):
+        root = world.h.user("root")
+        world.h.attach(PLATFORM_ADMIN, root.id)
+        with world.call(world.owner):
+            session_id = self.begun(world, sessions)
+            for refused in (sessions.agents_stop, lambda: sessions.stop_all_agents()):
+                with pytest.raises((PermissionDeniedError, ResourceNotFoundError)):
+                    refused()
+        with world.call(root):
+            assert sessions.agents_stop() == AgentsStop()
+            stop = sessions.stop_all_agents("A leaked key")
+            assert (stop.stopped, stop.by, stop.reason) == (
+                True,
+                root.id,
+                "A leaked key",
+            )
+            assert stop.ended == 1 and stop.at is not None
+            assert stop == world.service.agents_stop() == sessions.agents_stop()
+        with world.call(world.owner):
+            for refused in (
+                lambda: sessions.prompt(session_id, "text"),
+                lambda: sessions.resume(session_id),
+                lambda: sessions.start(workspace_id="ws-1", profile_id="fake"),
+            ):
+                with pytest.raises(AgentsStoppedError):
+                    refused()
+        with world.call(root):
+            again = sessions.allow_agents_again("It is over")
+            assert (again.stopped, again.reason) == (False, "It is over")
+            assert again == sessions.agents_stop()
+        with world.call(world.owner):
+            assert sessions.get(session_id).state == SessionState.STOPPED
+            sessions.prompt(session_id, "text")
 
     def test_prompts_answers_and_cancels(self, world, sessions):
         with world.call(world.owner):

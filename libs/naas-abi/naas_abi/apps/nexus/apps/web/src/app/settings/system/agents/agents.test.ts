@@ -6,6 +6,9 @@ import type { AgentsApi } from './agents-api';
 import type { AgentRunDetail, AgentRunSummary } from './agents-types';
 import { AgentsTab } from './agents';
 
+// The card atop the tab reads its own API (live-agents.test.ts).
+vi.mock('./stop-all', () => ({ StopAllAgents: () => null }));
+
 // Toasts go to the app's one stack (ui/toast): the test checks what was announced.
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }));
 vi.mock('@/components/ui/toast', () => ({ toast }));

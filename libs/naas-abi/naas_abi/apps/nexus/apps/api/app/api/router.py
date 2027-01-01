@@ -33,6 +33,9 @@ from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.handlers import (
     sandbox_policy_router as agent_sandbox_policy_router,
 )
 from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.handlers import (
+    stop_router as agent_stop_router,
+)
+from naas_abi.apps.nexus.apps.api.app.services.agent_sessions.handlers import (
     terminal_router as agent_terminal_router,
 )
 from naas_abi.apps.nexus.apps.api.app.services.agents.handlers import router as agents_router
@@ -180,9 +183,9 @@ api_router.include_router(
     coding_environment_router, prefix="/coding-environments", tags=["coding-environments"]
 )
 # Agent sessions (the core agent_session service): behind the feature agent_session.
-# The MCP route, the profiles and the sandbox policies first: /agent-sessions/mcp,
-# /agent-sessions/profiles and /agent-sessions/access-requests are never read as a
-# session id.
+# The MCP route, the profiles, the sandbox policies and the stop of all agents first:
+# /agent-sessions/mcp, /agent-sessions/profiles, /agent-sessions/access-requests,
+# /agent-sessions/agents-stop and /agent-sessions/live are never read as a session id.
 api_router.include_router(
     agent_sessions_mcp_router, prefix="/agent-sessions", tags=["agent-sessions"]
 )
@@ -190,6 +193,7 @@ api_router.include_router(agent_profiles_router, prefix="/agent-sessions", tags=
 api_router.include_router(
     agent_sandbox_policy_router, prefix="/agent-sessions", tags=["agent-sessions"]
 )
+api_router.include_router(agent_stop_router, prefix="/agent-sessions", tags=["agent-sessions"])
 api_router.include_router(agent_sessions_router, prefix="/agent-sessions", tags=["agent-sessions"])
 # The terminal of a taken-over session: a WebSocket that signs in with the session cookie.
 api_router.include_router(agent_terminal_router, prefix="/agent-sessions", tags=["agent-sessions"])

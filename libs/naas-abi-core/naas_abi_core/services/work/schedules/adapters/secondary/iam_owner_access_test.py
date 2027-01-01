@@ -1,4 +1,5 @@
 import itertools
+from types import SimpleNamespace
 
 import pytest
 
@@ -97,6 +98,35 @@ async def test_a_viewer_does_not_work_on_a_project_and_an_admin_does(h):
     assert not await owners.works_on(viewer.id, 7)
     assert await owners.works_on(admin.id, 7)
     assert not await owners.works_on("usr_nobody", 7)
+
+
+async def test_an_owner_without_the_feature_does_not_work_on_a_project(h):
+    """`feature`: a person also needs the switch of the feature; a service account, which has no feature, does not."""
+    workspace = h.register("ws-1")
+    with as_service_account("engine"):
+        h.iam.register_container(SERVICE, "project", "7", parent=workspace)
+    admin = h.user("admin")
+    h.attach("builtin.admin", admin.id, workspace)
+    asked: list[tuple[str, str]] = []
+
+    class Denied:
+        """IAM, where no one may use the feature."""
+
+        def check(self, context, action, resource):
+            if action == "nexus:UseFeature":
+                asked.append((context.principal.id, resource))
+                return SimpleNamespace(allowed=False)
+            if context.principal.kind == "service_account":
+                return SimpleNamespace(allowed=True)
+            return h.iam.authorizer.check(context, action, resource)
+
+    owners = IAMOwnerAccess(
+        Denied(), new_task(h), feature=lambda project, where: f"{where}/feature"
+    ).in_workspace("abi:ws")
+    assert not await owners.works_on(admin.id, 7)
+    assert asked == [(admin.id, "abi:ws/feature")]
+    assert await owners.works_on("module/acme", 7)
+    assert await IAMOwnerAccess(Denied(), new_task(h)).works_on(admin.id, 7)
 
 
 def test_an_owner_id_names_a_user_unless_it_is_a_service_account_s():

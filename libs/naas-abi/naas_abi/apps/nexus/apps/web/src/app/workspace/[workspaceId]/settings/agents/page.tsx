@@ -51,6 +51,7 @@ import {
 } from './agents-model';
 
 import { AgentAvatar } from './agent-icons';
+import { LiveAgents } from '@/components/agent-session/live-agents';
 import { usePolicyHref } from '@/components/settings/use-policy-href';
 
 const AGENT_KINDS: OfferKind[] = ['agents'];
@@ -244,6 +245,7 @@ export default function AgentsPage() {
           </>
         }
       />
+      {workspaceId ? <LiveAgents workspaceId={workspaceId} nonce={reloadGeneration} /> : null}
       {/* The policy the page sets, under its words, as on every page of Features and Access. */}
       {workspaceId && <WorkspacePolicyPicker workspaceId={workspaceId} row />}
 

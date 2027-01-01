@@ -37,7 +37,7 @@
 
 <http://ontology.naas.ai/abi/service/agent_session> a owl:NamedIndividual , abi:Service ;
     rdfs:label "agent_session"@en ;
-    skos:definition "The agent_session service of the ABI platform (a kernel service of the engine): the publisher of the agent_session IAM action catalog, 33 actions."@en ;
+    skos:definition "The agent_session service of the ABI platform (a kernel service of the engine): the publisher of the agent_session IAM action catalog, 36 actions."@en ;
     abi:hasAction <http://ontology.naas.ai/abi/action/agent_session/AddFile> ,
         <http://ontology.naas.ai/abi/action/agent_session/Answer> ,
         <http://ontology.naas.ai/abi/action/agent_session/ApproveAccess> ,
@@ -48,7 +48,9 @@
         <http://ontology.naas.ai/abi/action/agent_session/CreateProfile> ,
         <http://ontology.naas.ai/abi/action/agent_session/DeleteLogin> ,
         <http://ontology.naas.ai/abi/action/agent_session/DeleteProfile> ,
+        <http://ontology.naas.ai/abi/action/agent_session/EndSessions> ,
         <http://ontology.naas.ai/abi/action/agent_session/EnrolMachine> ,
+        <http://ontology.naas.ai/abi/action/agent_session/GetAgentsStop> ,
         <http://ontology.naas.ai/abi/action/agent_session/GetLogin> ,
         <http://ontology.naas.ai/abi/action/agent_session/GetMachine> ,
         <http://ontology.naas.ai/abi/action/agent_session/GetProfile> ,
@@ -66,6 +68,7 @@
         <http://ontology.naas.ai/abi/action/agent_session/RemoveMachine> ,
         <http://ontology.naas.ai/abi/action/agent_session/Resume> ,
         <http://ontology.naas.ai/abi/action/agent_session/StartSession> ,
+        <http://ontology.naas.ai/abi/action/agent_session/StopAllAgents> ,
         <http://ontology.naas.ai/abi/action/agent_session/TakeOver> ,
         <http://ontology.naas.ai/abi/action/agent_session/UpdateLogin> ,
         <http://ontology.naas.ai/abi/action/agent_session/UpdateProfile> ,
@@ -82,7 +85,9 @@
 <http://ontology.naas.ai/abi/action/agent_session/CreateProfile> abi:isActionOf <http://ontology.naas.ai/abi/service/agent_session> .
 <http://ontology.naas.ai/abi/action/agent_session/DeleteLogin> abi:isActionOf <http://ontology.naas.ai/abi/service/agent_session> .
 <http://ontology.naas.ai/abi/action/agent_session/DeleteProfile> abi:isActionOf <http://ontology.naas.ai/abi/service/agent_session> .
+<http://ontology.naas.ai/abi/action/agent_session/EndSessions> abi:isActionOf <http://ontology.naas.ai/abi/service/agent_session> .
 <http://ontology.naas.ai/abi/action/agent_session/EnrolMachine> abi:isActionOf <http://ontology.naas.ai/abi/service/agent_session> .
+<http://ontology.naas.ai/abi/action/agent_session/GetAgentsStop> abi:isActionOf <http://ontology.naas.ai/abi/service/agent_session> .
 <http://ontology.naas.ai/abi/action/agent_session/GetLogin> abi:isActionOf <http://ontology.naas.ai/abi/service/agent_session> .
 <http://ontology.naas.ai/abi/action/agent_session/GetMachine> abi:isActionOf <http://ontology.naas.ai/abi/service/agent_session> .
 <http://ontology.naas.ai/abi/action/agent_session/GetProfile> abi:isActionOf <http://ontology.naas.ai/abi/service/agent_session> .
@@ -100,6 +105,7 @@
 <http://ontology.naas.ai/abi/action/agent_session/RemoveMachine> abi:isActionOf <http://ontology.naas.ai/abi/service/agent_session> .
 <http://ontology.naas.ai/abi/action/agent_session/Resume> abi:isActionOf <http://ontology.naas.ai/abi/service/agent_session> .
 <http://ontology.naas.ai/abi/action/agent_session/StartSession> abi:isActionOf <http://ontology.naas.ai/abi/service/agent_session> .
+<http://ontology.naas.ai/abi/action/agent_session/StopAllAgents> abi:isActionOf <http://ontology.naas.ai/abi/service/agent_session> .
 <http://ontology.naas.ai/abi/action/agent_session/TakeOver> abi:isActionOf <http://ontology.naas.ai/abi/service/agent_session> .
 <http://ontology.naas.ai/abi/action/agent_session/UpdateLogin> abi:isActionOf <http://ontology.naas.ai/abi/service/agent_session> .
 <http://ontology.naas.ai/abi/action/agent_session/UpdateProfile> abi:isActionOf <http://ontology.naas.ai/abi/service/agent_session> .

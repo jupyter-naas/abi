@@ -309,7 +309,7 @@ def test_another_user_gets_not_found_and_the_owner_acts(world):
         assert service.close(session.id).state == SessionState.CLOSED
 
 
-def test_a_platform_admin_lists_every_session_and_reads_it_only(world):
+def test_a_platform_admin_lists_reads_and_ends_every_session_only(world):
     service, h = world
     alice, admin = h.user("alice"), h.user("root")
     _own_sessions(h, alice.id)
@@ -328,10 +328,7 @@ def test_a_platform_admin_lists_every_session_and_reads_it_only(world):
         assert service.events(session.id)
         for call in (
             lambda: service.prompt(session.id, "text"),
-            lambda: service.cancel(session.id),
-            lambda: service.stop(session.id),
             lambda: service.resume(session.id),
-            lambda: service.close(session.id),
             lambda: service.answer(session.id, "r", Answer(option_id="allow")),
             lambda: service.take_over(session.id),
             lambda: service.give_back(session.id),
@@ -339,7 +336,11 @@ def test_a_platform_admin_lists_every_session_and_reads_it_only(world):
         ):
             with pytest.raises(PermissionDeniedError):
                 call()
-    assert service.store.get_session(session.id).state == SessionState.IDLE
+        assert service.store.get_session(session.id).state == SessionState.IDLE
+        # To end it is theirs: a turn, its agent, the session.
+        assert service.cancel(session.id) is False  # no turn now
+        assert service.stop(session.id).state == SessionState.STOPPED
+        assert service.close(session.id).state == SessionState.CLOSED
 
 
 def test_a_session_is_placed_in_the_container_of_the_start_call(world):

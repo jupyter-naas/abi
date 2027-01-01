@@ -7469,6 +7469,19 @@
           "icon": "Icon",
           "descriptionPlaceholder": "Brief description",
           "promptPlaceholder": "You are a helpful AI assistant..."
+        },
+        "live": {
+          "title": "Agents that run now",
+          "description": "The sessions of people in this workspace that hold an agent now. You can end one. You cannot read it or write in it.",
+          "state": "{state, select, starting {Starting} running {Running} waiting {Waiting for an answer} taken_over {In a terminal} stopped {Waiting for a usage limit to end} other {Idle}}",
+          "task": "Task {task}",
+          "since": "Since {when}",
+          "end": "End agent",
+          "endTitle": "End the agent of {who}?",
+          "endBody": "Its turn ends now. What the agent already did stays. Its owner can start the session again.",
+          "keep": "Keep running",
+          "ended": "The agent of {who} ended",
+          "unread": "The agents that run now could not be read."
         }
       },
       "skills": {
@@ -9552,7 +9565,27 @@
           "summary": "{count, plural, one {# run} other {# runs}} shown · {running} running",
           "intro": "Remote agent runs across the modules that host agents.",
           "allRuns": "All runs",
-          "loadOlder": "Load older runs"
+          "loadOlder": "Load older runs",
+          "stopAll": {
+            "title": "Stop all agents",
+            "running": "Agents may run. In an emergency, stop them all: every live turn and terminal ends, and no queued task, schedule or coordinator starts an agent until you allow agents again.",
+            "stopped": "All agents are stopped. Nothing starts an agent until you allow agents again.",
+            "since": "Stopped by {who} on {when}.",
+            "reasonGiven": "Reason: {reason}",
+            "someone": "an administrator",
+            "stop": "Stop all agents",
+            "stopTitle": "Stop all agents?",
+            "stopBody": "Every agent of every organization ends now, in the middle of its work. What an agent already did stays. No agent starts by itself afterwards: you must allow agents again. Recorded in the audit log.",
+            "reason": "Reason",
+            "reasonHint": "Optional. It is shown here and in the audit log.",
+            "allow": "Allow agents again",
+            "allowTitle": "Allow agents again?",
+            "allowBody": "People can start agents again. The queue, the schedules and the coordinators go on, and a landing that waited may merge. The sessions that were stopped stay stopped until their owner starts them again. Recorded in the audit log.",
+            "keep": "Keep as is",
+            "didStop": "{ended, plural, =0 {All agents are stopped} one {All agents are stopped: # ended} other {All agents are stopped: # ended}}",
+            "didAllow": "Agents may run again",
+            "unread": "Whether agents are stopped could not be read: {reason}"
+          }
         },
         "infrastructure": {
           "loading": "Loading architecture…",

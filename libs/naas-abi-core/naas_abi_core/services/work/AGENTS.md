@@ -907,6 +907,25 @@ while the last one is open (`Schedules.fire`, "The schedules' documents").
   The due index is the platform's: its writes make no event. Nexus's change stream sends a `schedules` document to
   who may `ListSchedules` on that schedule (Nexus `AGENTS.md`, "Work").
 
+## Asked again right before
+
+An act that waited is checked again right before it is done, for the person it acts for (`host/clearance.py`,
+`IAMClearance`; the port `runs/ports.py`, `Clearance`):
+
+| Act | Asked | No | Not read |
+|---|---|---|---|
+| A start from the queue, and a resume from it | the stop of all agents, the `work` feature, one of `StartRun`, `MoveTask`, `CreateTask`, `ApproveStage` on the task | the run fails with the reason; the next one is tried | the run keeps its position |
+| A schedule's fire | the stop of all agents (once for the tick); the owner's `work` feature and `CreateTask` (`IAMOwnerAccess`) | stopped: the whole tick is held (`Ticked.held`); the owner may not: the schedule pauses, as for an owner who left | the tick is held, or that fire is tried again |
+| A merge | the stop of all agents, the `work` feature, `LandTask` on the task; the merge itself asks for the right to merge | the landing fails with the reason, nothing merged | the landing waits and asks again each `HELD_EVERY` (30 s) |
+
+- **While all agents are stopped** (`agent_session`'s `stop_all_agents`) the queue, the ticks and the merges are held, not
+  lost. Once a person allows agents again, the queue goes on in its order, a due schedule fires once (not once for each
+  time it missed), and a held landing merges. The sessions that were stopped stay so.
+- **A restart while stopped.** A landing that waits with a pull request waits again. One with no pull request (it merges a
+  branch directly) fails with the reason, for a Retry.
+- **Limits.** A right that a person has only by a group of their sign-in is not stored, so it does not count for a start
+  from the queue nor for a landing after a restart. A merge that a person makes by hand on the forge is not ABI's.
+
 ## Landing in the host
 
 On an engine with `source_control` (`WorkService.landing_binding`, a `LandingBinding`), `compose` binds the landing of

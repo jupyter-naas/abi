@@ -33,6 +33,7 @@ import { STATUS_FILTERS, isActive, isCancellable, runDuration, splitKey, statusL
 import type { AgentRunDetail, AgentRunSummary } from './agents-types';
 import { systemTracePath } from '../system-tabs';
 import { usePoll } from '../use-poll';
+import { StopAllAgents } from './stop-all';
 
 const RUNS_MS = 5000;
 const LIVE_RUN_MS = 1500;
@@ -427,6 +428,7 @@ export function AgentsTab({ api: injected, nonce = 0 }: { api?: AgentsApi; nonce
               </Hint>
             </div>
           </header>
+          <StopAllAgents nonce={nonce + reloads} />
           <div className="data-toolbar">
             <span className="data-crumb-current">{t('allRuns')}</span>
             <StatusFilter value={statuses} onChange={setStatuses} />
