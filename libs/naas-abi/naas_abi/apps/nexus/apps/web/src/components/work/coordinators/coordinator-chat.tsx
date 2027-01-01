@@ -228,7 +228,7 @@ export function CoordinatorChat({
       <header className="work-coordinators-chat-head">
         {phone && (
           <Button size="icon" variant="ghost" onClick={onBack} aria-label={t('back')}>
-            <ArrowLeft size={16} aria-hidden="true" className="rtl:-scale-x-100" />
+            <ArrowLeft size={16} aria-hidden="true" />
           </Button>
         )}
         <div className="work-coordinators-chat-title">

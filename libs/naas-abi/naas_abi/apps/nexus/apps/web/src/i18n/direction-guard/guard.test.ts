@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import allowlist from './allowlist.json';
@@ -35,6 +36,14 @@ describe('direction guard: nothing tied to a side (#2241)', () => {
       'text-start/end, gap-, marginInlineStart, inset-inline-start) and Radix align="start"|"end" ' +
       `(src/i18n/README.md, "Right to left"):\n${lines.join('\n')}`;
     expect(lines, message).toEqual([]);
+  });
+
+  // `app/globals.css` turns each icon that points a way. A class that turns it too turns it back.
+  it('turns nothing by hand', () => {
+    const src = path.join(WEB_DIR, 'src');
+    const byHand = readdirSync(src, { recursive: true, encoding: 'utf8' })
+      .filter((file) => file.endsWith('.tsx') && /rtl:(?:-scale-x|rotate-180)/.test(readFileSync(path.join(src, file), 'utf8')));
+    expect(byHand, 'The icon turns by itself in Arabic. For another element, use `rtl-mirror`.').toEqual([]);
   });
 
   it('keeps the allowlist reviewed: each entry has a reason and is still used', () => {

@@ -33,7 +33,7 @@ function Stages({ workflow }: { workflow: Workflow }) {
     <span className="work-workflows-stages">
       {workflow.definition.columns.map((column, index) => (
         <span key={column.id}>
-          {index > 0 && <ChevronRight size={12} aria-hidden="true" className="rtl:-scale-x-100" />}
+          {index > 0 && <ChevronRight size={12} aria-hidden="true" />}
           <span dir="auto">{column.label}</span>
         </span>
       ))}

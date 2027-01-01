@@ -109,7 +109,7 @@ export const WorkflowPanel = forwardRef<HTMLElement, WorkflowPanelProps>(functio
       <header className="work-flow-panel-head">
         {stage && (
           <Button variant="ghost" size="icon" onClick={() => onSelect({ kind: 'column', id: stage })} aria-label={t('backTo', { label: labelOf(graph, stage) })}>
-            <ChevronLeft size={16} aria-hidden="true" className="rtl:-scale-x-100" />
+            <ChevronLeft size={16} aria-hidden="true" />
           </Button>
         )}
         <div className="work-flow-panel-title">
@@ -359,9 +359,9 @@ function StageSettings({
         return (
           <li key={`${edge.from}->${edge.to}`}>
             <button type="button" className="touch-target" onClick={() => onSelect({ kind: 'edge', from: edge.from, to: edge.to })}>
-              <Icon size={14} aria-hidden="true" className="rtl:-scale-x-100" />
+              <Icon size={14} aria-hidden="true" className="rtl-mirror" />
               <span>{words(edge)}</span>
-              <ChevronRight size={14} aria-hidden="true" className="rtl:-scale-x-100" />
+              <ChevronRight size={14} aria-hidden="true" />
             </button>
           </li>
         );
@@ -408,7 +408,7 @@ function StageSettings({
                       ].join(' · ')}
                     </small>
                   </span>
-                  <ChevronRight size={14} aria-hidden="true" className="rtl:-scale-x-100" />
+                  <ChevronRight size={14} aria-hidden="true" />
                 </button>
               </li>
             ))}

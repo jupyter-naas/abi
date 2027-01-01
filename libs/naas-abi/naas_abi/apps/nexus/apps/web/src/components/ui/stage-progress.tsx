@@ -46,7 +46,7 @@ export function StageSegments({
     <span
       role="img"
       aria-label={label}
-      className={cn('block h-1 rtl:-scale-x-100', className)}
+      className={cn('block h-1 rtl-mirror', className)}
       style={{ backgroundImage: segmentsBackground(total, at, state) }}
     />
   );

@@ -48,7 +48,7 @@ export function Fold({
         <ChevronRight
           size={14}
           aria-hidden="true"
-          className={cn('mt-1 shrink-0 transition-transform duration-150 ease-[ease]', open ? 'rotate-90' : 'rtl:-scale-x-100')}
+          className={cn('mt-1 shrink-0 transition-transform duration-150 ease-[ease]', open && 'rotate-90')}
         />
         <span className="min-w-0 [overflow-wrap:anywhere]">{summary}</span>
       </button>

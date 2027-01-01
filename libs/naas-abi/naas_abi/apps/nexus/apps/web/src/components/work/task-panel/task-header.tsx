@@ -170,7 +170,7 @@ export function TaskBar({
     <div className="work-panel-bar" role="toolbar" aria-label={t('actions')}>
       {size === 'side' && (
         <Button size="icon" variant="ghost" className="hidden phone:inline-flex" aria-label={t('backToBoard')} onClick={onClose}>
-          <ArrowLeft size={16} aria-hidden="true" className="rtl:-scale-x-100" />
+          <ArrowLeft size={16} aria-hidden="true" />
         </Button>
       )}
       <nav className="work-panel-crumbs" aria-label={t('where')}>

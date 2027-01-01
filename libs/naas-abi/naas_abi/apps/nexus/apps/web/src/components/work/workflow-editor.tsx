@@ -312,7 +312,7 @@ export function WorkflowEditor({ api, workspaceId, workflow, options, others, ed
           <div className="work-flow-name">
             <span className="work-flow-crumb">
               <Link href={listHref}>{tCommon('workflows')}</Link>
-              <ChevronRight size={14} aria-hidden="true" className="rtl:-scale-x-100" />
+              <ChevronRight size={14} aria-hidden="true" />
             </span>
             <h2 className="own-direction" dir="auto">
               {workflow.name}

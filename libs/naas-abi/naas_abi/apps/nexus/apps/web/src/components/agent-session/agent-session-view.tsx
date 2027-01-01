@@ -659,7 +659,7 @@ export function AgentSessionView({
                 onClick={() => setFactsOpen(!factsOpen)}
                 data-testid="agent-session-facts-toggle"
               >
-                <PanelRight size={16} aria-hidden="true" className="rtl:-scale-x-100" />
+                <PanelRight size={16} aria-hidden="true" />
               </Button>
             )}
             {!viewOnly && (

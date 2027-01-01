@@ -60,13 +60,13 @@ export function WorkflowStages({
                   const Icon = isBackward(graph, edge) ? Undo2 : CornerDownRight;
                   return (
                     <span key={edge.to} className={cn('work-flow-stage-link', sameSelection(flagged, { kind: 'edge', from: edge.from, to: edge.to }) && 'is-flagged')}>
-                      <Icon size={13} aria-hidden="true" className="rtl:-scale-x-100" />
+                      <Icon size={13} aria-hidden="true" className="rtl-mirror" />
                       <span>{linkWords(graph, edge)}</span>
                     </span>
                   );
                 })}
               </span>
-              <ChevronRight size={15} aria-hidden="true" className="work-flow-stage-chevron rtl:-scale-x-100" />
+              <ChevronRight size={15} aria-hidden="true" className="work-flow-stage-chevron" />
             </button>
           </li>
         );
