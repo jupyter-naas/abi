@@ -1044,8 +1044,7 @@ class LandingService:
     async def _cleared_to_merge(self, landing: TaskLanding) -> TaskLanding | None:
         """Right before the merge: the landing as it goes on, once its person may still land. None: it ended (refused,
         or the task left while the answer held it). It asks again while the answer holds it, and says why on the
-        landing. Such a wait names no pull request, so a restart ends it for a Retry (`_adopt`): what its branch holds
-        by then is not what was there when the landing began."""
+        landing. Such a wait names no pull request, so a restart ends it for a Retry (`_adopt`)."""
         if self._clearance is None:
             return landing
         wait = _Wait(self, landing)

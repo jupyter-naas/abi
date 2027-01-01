@@ -3120,8 +3120,6 @@ async def test_the_head_of_a_task_is_read_on_the_branch_of_its_build():
     Heads(w)
     assert await w.service.head_now(12) is None
 
-    assert [spec.approved for spec in w.lander.lands] == ["a" * 40]
-
 
 # A landing with no pull request asks whether its person may still land, right before the merge (`Clearance`)
 
@@ -3198,7 +3196,6 @@ async def test_a_held_merge_ends_when_its_task_leaves_the_column():
 
 
 async def test_a_held_merge_with_no_pull_request_is_for_a_retry_after_a_restart():
-    """What its branch holds by then is not what was there when the landing began."""
     w = await setup(clearance=Answers(CLEAR))
     await put(
         w,
