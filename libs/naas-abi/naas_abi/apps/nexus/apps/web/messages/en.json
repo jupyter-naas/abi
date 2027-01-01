@@ -10696,6 +10696,10 @@
             "label": "Checkbox",
             "use": "A yes/no choice in a form or a table row; indeterminate in a select-all header."
           },
+          "switch": {
+            "label": "Switch",
+            "use": "On or off, done at once, with no Save. Its name says what it turns on. Off limits, it stays in the keyboard order and says why."
+          },
           "field": {
             "label": "Field",
             "use": "Label, control, hint or error. Replaces SettingsField, .org-settings-field, .account-profile-field."
@@ -10799,6 +10803,10 @@
           "side-sheet": {
             "label": "Side sheet",
             "use": "A detail beside the page: it takes its own width and covers nothing; on a phone it takes the screen. It is no dialog: the page stays usable."
+          },
+          "fold": {
+            "label": "Fold",
+            "use": "One line that opens: what happened, or what is set, in a sentence; the whole of it on a click. Closed, it still says its value."
           }
         },
         "demo": {
@@ -10958,6 +10966,14 @@
           "sheet": {
             "page": "The page stays usable.",
             "title": "A detail beside the page"
+          },
+          "fold": {
+            "summary": "Branch: the work lands on the project’s default branch.",
+            "detail": "The fields of the branch."
+          },
+          "switch": {
+            "label": "Weekly digest",
+            "reason": "Only an admin changes it."
           }
         }
       },
