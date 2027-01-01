@@ -1725,7 +1725,7 @@ async def test_a_pull_request_record_saved_elsewhere_while_done_pushes_fails_the
     w = await setup()
     opened = w.pulls.open_for_landing
 
-    async def lost(task):
+    async def lost(task, approved):
         raise RunRefused(RECORD_LOST)
 
     w.pulls.open_for_landing = lost

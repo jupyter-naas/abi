@@ -83,6 +83,11 @@ class PullLanding:
     read and the merge, which is pinned to it (the forge refuses it). A Retry refuses again, since the record keeps the
     head that was reviewed: the task goes back through that column first. Each forge call is the caller's.
 
+    A task with no review started there (it skipped the column, or its workflow has none) has no such head: it lands
+    only the head that was approved with its move into the column that lands (`approved`, `TaskLanding.approved`). A
+    branch pushed to since, or an approved head that was not read, opens nothing and merges nothing, and a person's
+    Retry takes the head that the branch has then.
+
     A task that has a pull request keeps it until it lands, whatever the project's switch says now; a task that lands
     on a new branch, a subtask, and a task whose project has pull requests off land through `Lands.land`, which opens a
     pull request and merges it at once. A task that lands on a new branch and started a review there lands only the
@@ -169,9 +174,17 @@ class PullLanding:
         return pull_expected(task, project, build)
 
     async def land(
-        self, task: TaskInfo, project: ProjectInfo, build: Run, wait: LandingWait
+        self,
+        task: TaskInfo,
+        project: ProjectInfo,
+        build: Run,
+        wait: LandingWait,
+        approved: str | LandingFailed | None,
     ) -> PullOutcome | None:
-        """None when the task lands through `Lands.land` after all: the project names no repository, or its target has
+        """`approved`: the head of the task's branch that its landing was approved at, the failure when none was kept,
+        None where no head is read (`LandingService._approved`).
+
+        None when the task lands through `Lands.land` after all: the project names no repository, or its target has
         no branch to open a pull request into, and no review started in the column that opens it."""
         record = await self._pulls.pull_request(task.id)
         has = _followed(record)
@@ -185,7 +198,9 @@ class PullLanding:
                     record,
                 )
             return None
-        return await self._land(task, project, build, record if has else None, wait)
+        return await self._land(
+            task, project, build, record if has else None, wait, approved
+        )
 
     async def _land(
         self,
@@ -194,6 +209,7 @@ class PullLanding:
         build: Run,
         record: PullRequestRecord | None,
         wait: LandingWait,
+        approved: str | LandingFailed | None,
     ) -> PullOutcome | None:
         if record is not None:
             # What the forge says now: the refresh may be 30 seconds behind a hand on the forge.
@@ -215,7 +231,7 @@ class PullLanding:
                     record.opened_base or build.base,
                 )
         try:
-            opened = await self._pulls.open_for_landing(task)
+            opened = await self._pulls.open_for_landing(task, approved)
         except SecretsInPush as stop:
             # An open pull request of an earlier stay holds the value too: the note names it.
             shown = record is not None and record.state is PullState.OPEN
@@ -236,6 +252,8 @@ class PullLanding:
                 record.number if record else None,
                 record.url if record else None,
             )
+        except LandingFailed as unapproved:  # after GitRefused, which is one too
+            return _failed(str(unapproved), record)
         except (
             RunRefused
         ) as lost:  # its record was saved elsewhere meanwhile: a Retry reads it again

@@ -1729,6 +1729,16 @@ class LandingFailed(RunError):
     """Landing stopped, with the reason. Nothing that was committed is lost."""
 
 
+def pushed_since(branch: str, approved: str, head: str | None) -> str:
+    """Why a branch pushed to after its landing was approved lands nothing. `approved` "": it was not on the forge."""
+    was = f"at {approved[:8]}" if approved else "not on the forge"
+    now = f"at {head[:8]}" if head else "gone"
+    return (
+        f"{branch} was {was} when its landing was approved and is {now}, so nothing merged: read what changed, then "
+        "Retry to land it."
+    )
+
+
 class PullFailed(RunError):
     """A forge call for a task's pull request failed: the forge's refusal, or no access. The message is the reason for
     the owner and holds no token."""

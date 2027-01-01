@@ -59,9 +59,16 @@ from naas_abi_core.services.work.runs.adapters.secondary.in_memory_secret_scan i
 from naas_abi_core.services.work.runs.adapters.secondary.in_memory_source_control import (
     SourceControlWorld,
 )
-from naas_abi_core.services.work.runs.domain.landing import LINKED_AFTER_MOVE
+from naas_abi_core.services.work.runs.adapters.secondary.source_control_landing import (
+    SourceControlLands,
+)
+from naas_abi_core.services.work.runs.domain.landing import (
+    LINKED_AFTER_MOVE,
+    NO_HEAD_KEPT,
+)
 from naas_abi_core.services.work.runs.domain.models import (
     CheckState,
+    LandingFailed,
     PullCheck,
     PullState,
     Role,
@@ -1172,9 +1179,13 @@ def _ended(world: World, task_id: int):
     return world.landing(task_id).landing
 
 
-def test_a_task_that_waited_for_another_lands_only_what_was_approved(world, repository):
-    """With pull requests off, no review names a head: the move into Done does, and it waits for its link here."""
-    project = project_on(world, repository, pull_requests=False)
+@pytest.mark.parametrize("pulls", [False, True], ids=["no-pulls", "pulls"])
+def test_a_task_that_waited_for_another_lands_only_what_was_approved(
+    world, repository, pulls
+):
+    """With pull requests off, or with no stay in QA, no review names a head: the move into Done does, and it waits for
+    its link here."""
+    project = project_on(world, repository, pull_requests=pulls)
     world.settled()
     first = world.built_task(project, repository)
     task = world.built_task(project, repository)
@@ -1200,8 +1211,9 @@ def test_a_task_that_waited_for_another_lands_only_what_was_approved(world, repo
     assert world.forge.file(repository, "main", "late.py") == "nobody read it\n"
 
 
-def test_a_coordinator_s_retry_lands_only_what_was_approved(world, repository):
-    project = project_on(world, repository, pull_requests=False)
+@pytest.mark.parametrize("pulls", [False, True], ids=["no-pulls", "pulls"])
+def test_a_coordinator_s_retry_lands_only_what_was_approved(world, repository, pulls):
+    project = project_on(world, repository, pull_requests=pulls)
     world.settled()
     task = world.built_task(project, repository)
     _run_is(world, task.id, RunStatus.RUNNING)
@@ -1222,3 +1234,88 @@ def test_a_coordinator_s_retry_lands_only_what_was_approved(world, repository):
     assert (again.status, again.error) == ("failed", first.error)
     assert again.started_at > first.started_at
     assert world.forge.file(repository, "main", "late.py") is None
+
+
+def _pushes(monkeypatch, answer) -> None:
+    """Each read of a task's branch for its pull request ends with `answer`."""
+
+    async def push(self, spec):
+        raise answer
+
+    monkeypatch.setattr(SourceControlLands, "push", push)
+
+
+def test_a_retry_after_an_early_failure_lands_only_what_was_approved(
+    world, repository, monkeypatch
+):
+    """The forge did not answer before a pull request was opened, so its record names no head: the landing does."""
+    project = project_on(world, repository, pull_requests=True)
+    world.settled()
+    task = world.built_task(project, repository)
+    with monkeypatch.context() as down:
+        _pushes(down, LandingFailed("The forge did not answer."))
+        with world.h.as_(world.people["admin"]):
+            world.work.move_task(task.id, "done")
+        assert _ended(world, task.id).error == "The forge did not answer."
+    world.forge.push(repository, branch(task.id), {"late.py": "nobody read it\n"})
+
+    async def retry(work) -> None:
+        await work.landing.land(task.id, allow_held=False)
+        await work.landing.settled()
+
+    for _ in range(2):  # a second one finds no head on a record either
+        with world.h.as_(world.people["admin"]):
+            world.work._in(WS, retry)
+        again = world.landing(task.id).landing
+        assert again.status == "failed"
+        assert "when its landing was approved" in again.error
+    assert world.forge.proposals(repository) == []
+    assert world.forge.file(repository, "main", "late.py") is None
+
+    with world.h.as_(world.people["admin"]):
+        world.work.land_task(task.id)  # a person read it
+    wait_for(lambda: world.landing(task.id).landing.status == "landed")
+    assert world.forge.file(repository, "main", "late.py") == "nobody read it\n"
+
+
+@pytest.mark.parametrize("pulls", [False, True], ids=["no-pulls", "pulls"])
+def test_a_head_that_was_not_read_at_the_move_lands_nothing_until_a_retry(
+    world, repository, pulls, monkeypatch
+):
+    project = project_on(world, repository, pull_requests=pulls)
+    world.settled()
+    task = world.built_task(project, repository)
+
+    async def head(self, repository, branch):
+        raise LandingFailed("The forge did not answer.")
+
+    with monkeypatch.context() as down:
+        down.setattr(SourceControlLands, "head", head)
+        with world.h.as_(world.people["admin"]):
+            moved = world.work.move_task(task.id, "done")
+    assert moved.stage == "done"
+    ended = _ended(world, task.id)
+    assert ended.status == "failed"
+    assert ended.error in (NO_HEAD_KEPT, "The forge did not answer.")
+    assert world.forge.proposals(repository) == []
+
+    with world.h.as_(world.people["admin"]):
+        world.work.land_task(task.id)
+    wait_for(lambda: world.landing(task.id).landing.status == "landed")
+
+
+def test_a_branch_put_back_or_removed_after_the_approval_is_not_nothing_to_land(
+    world, repository
+):
+    project = project_on(world, repository, pull_requests=True)
+    world.settled()
+    task = world.built_task(project, repository)
+    _run_is(world, task.id, RunStatus.RUNNING)
+    with world.h.as_(world.people["admin"]):
+        world.work.move_task(task.id, "done")
+    double, path = world.forge.double(repository)
+    double.delete_branch(repo_id=path, name=branch(task.id))
+    _run_is(world, task.id, RunStatus.STOPPED)
+    ended = _ended(world, task.id)
+    assert ended.status == "failed"
+    assert "and is gone, so nothing merged" in ended.error

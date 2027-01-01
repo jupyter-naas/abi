@@ -49,6 +49,11 @@ from naas_abi_core.services.work.sizes import human_size
 NOTES_IN_A_BRIEF = 5
 
 
+def _title_on_one_line(named: "TaskBrief | Member | Family") -> None:
+    """The board saves a title on one line, but one saved before it did, or brought by an import, may hold a line break."""
+    object.__setattr__(named, "title", _one_line(named.title))
+
+
 @dataclass(frozen=True)
 class TaskBrief:
     task_id: int
@@ -65,6 +70,9 @@ class TaskBrief:
     workflow_open: bool = (
         False  # its workflow can still change: it is fixed once the build starts
     )
+
+    def __post_init__(self) -> None:
+        _title_on_one_line(self)
 
 
 def columns_of(workflow: Workflow) -> str:
@@ -154,7 +162,7 @@ def _instructions(task: TaskBrief) -> str:
 def _listed(files: Sequence[FileInfo]) -> str:
     """Each file with its size and who attached it: me, or an agent of the workflow."""
     return "\n".join(
-        f"- {f.name}, {human_size(f.size)}, attached by {'me' if f.added_by == 'you' else f.added_by}"
+        f"- {_one_line(f.name)}, {human_size(f.size)}, attached by {'me' if f.added_by == 'you' else f.added_by}"
         for f in files
     )
 
@@ -719,6 +727,9 @@ class Member:
         None  # why it landed with nothing on a branch (`TaskLanding.nothing`)
     )
 
+    def __post_init__(self) -> None:
+        _title_on_one_line(self)
+
     @property
     def range(self) -> str | None:
         """Its landed work, `onto..commit`. None when its landing didn't say what it landed onto (a retry once an
@@ -750,6 +761,9 @@ class Family:
     # With `clone`: the branch of the repository the family branch is cut from (`builds.whole_cut_from`): what the
     # whole job is compared with. None: its default branch.
     cut_from: str | None = None
+
+    def __post_init__(self) -> None:
+        _title_on_one_line(self)
 
     @property
     def no_branch(self) -> bool:
@@ -796,7 +810,7 @@ def _other(link: LinkInfo) -> str:
     if link.title is None:
         return f"#{link.id}"
     project = f" ({link.project})" if link.project else ""
-    return f'#{link.id}{project} "{link.title}"'
+    return f'#{link.id}{project} "{_one_line(link.title)}"'
 
 
 def _job(family: Family) -> str:
@@ -1082,7 +1096,7 @@ def _check_lines(pull: PullRequestRecord) -> str:
         c for c in pull.checks if c.state in (CheckState.FAILING, CheckState.PENDING)
     ]
     lines = [
-        f"- {c.name} ({'failing' if c.state is CheckState.FAILING else 'running'})"
+        f"- {_one_line(c.name)} ({'failing' if c.state is CheckState.FAILING else 'running'})"
         + (f": {c.link}" if c.link else "")
         for c in unsettled
     ]
@@ -2572,7 +2586,7 @@ def thread_brief(
     secrets = "" if kind == "organisation" else _coordinator_secrets(kind, thread=True)
     return f"""You work one thread of {coordinator} in the work service, for me, its person.{me(person)} The work service is the board I pilot my coding agents with: each task moves through the columns of its workflow while agents build, review and land it. {coordinator[:1].upper()}{coordinator[1:]} keeps my agents working, unblocks them and gets tasks to Done; a thread is a focused side conversation of its, one thing to fix or job to run, worked by you beside its main chat and its other threads.
 
-The thread is "{title}", opened by {opener}. Its opening message:
+The thread is "{_one_line(title)}", opened by {opener}. Its opening message:
 
 {quoted}
 
