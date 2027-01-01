@@ -46,6 +46,9 @@ class Tasks:
             task_id, 10, "Fix login", "", (), {}, stage="done", workflow=seeded()[0]
         )
 
+    async def moved_in(self, task_id):
+        return None
+
     async def landing_refused(self, task_id):
         pass
 

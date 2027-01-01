@@ -724,7 +724,8 @@ class TaskEvent:
     edit: int | None = None
     # A move that sent the task back into a column that builds opens a review round (`Round`): `sent_back`, the note
     # of that round (`note_id`: the newest note its mover wrote during the stay it ended, or the one written with the
-    # move), and the head commit of the task's branch then (`head`), recorded once the forge was read.
+    # move), and the head commit of the task's branch then (`head`), recorded once the forge was read. A move into the
+    # column that lands has the head read before it: what its mover approved, and all that its landing lands.
     sent_back: bool = False
     head: str | None = None
     note_id: int | None = None

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import dataclasses
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -1137,3 +1138,80 @@ class _None:
 
 
 _none = _None()
+
+
+# What was pushed after the approval
+
+
+def _run_is(world: World, task_id: int, status: RunStatus) -> None:
+    runs = DocumentRunRepository(world.store)
+
+    async def save(_work) -> None:
+        run = await runs.get(f"b{task_id}")
+        assert run is not None
+        await runs.save(dataclasses.replace(run, status=status))
+
+    world.work._in(WS, save)
+
+
+def _ended(world: World, task_id: int):
+    """The task's landing, once it landed or failed."""
+    wait_for(
+        lambda: (
+            (found := world.landing(task_id).landing) is not None
+            and found.status in ("landed", "failed")
+        )
+    )
+    return world.landing(task_id).landing
+
+
+def test_a_task_that_waited_for_another_lands_only_what_was_approved(world, repository):
+    """With pull requests off, no review names a head: the move into Done does, and it waits for its link here."""
+    project = project_on(world, repository, pull_requests=False)
+    world.settled()
+    first = world.built_task(project, repository)
+    task = world.built_task(project, repository)
+    with world.h.as_(world.people["admin"]):
+        world.work.link_tasks(task.id, first.id, "lands")
+        world.work.move_task(task.id, "done")
+        world.settled()
+    assert world.landing(task.id).landing is None
+
+    world.forge.push(repository, branch(task.id), {"late.py": "nobody read it\n"})
+    with world.h.as_(world.people["admin"]):
+        world.work.move_task(first.id, "done")
+    assert _ended(world, first.id).status == "landed"
+
+    ended = _ended(world, task.id)
+    assert ended.status == "failed"
+    assert "when its landing was approved" in ended.error
+    assert world.forge.file(repository, "main", "late.py") is None
+
+    with world.h.as_(world.people["admin"]):
+        world.work.land_task(task.id)  # a person read it
+    wait_for(lambda: world.landing(task.id).landing.status == "landed")
+    assert world.forge.file(repository, "main", "late.py") == "nobody read it\n"
+
+
+def test_a_coordinator_s_retry_lands_only_what_was_approved(world, repository):
+    project = project_on(world, repository, pull_requests=False)
+    world.settled()
+    task = world.built_task(project, repository)
+    _run_is(world, task.id, RunStatus.RUNNING)
+    with world.h.as_(world.people["admin"]):
+        world.work.move_task(task.id, "done")
+    world.forge.push(repository, branch(task.id), {"late.py": "nobody read it\n"})
+    _run_is(world, task.id, RunStatus.STOPPED)
+    first = _ended(world, task.id)
+    assert first.status == "failed"
+
+    async def retry(work) -> None:  # `BoardTaskAgents.retry_landing`
+        await work.landing.land(task.id, allow_held=False)
+        await work.landing.settled()
+
+    with world.h.as_(world.people["admin"]):
+        world.work._in(WS, retry)
+    again = world.landing(task.id).landing
+    assert (again.status, again.error) == ("failed", first.error)
+    assert again.started_at > first.started_at
+    assert world.forge.file(repository, "main", "late.py") is None

@@ -56,6 +56,7 @@ def landing_data(landing: TaskLanding) -> dict[str, Value]:
         "waiting": landing.waiting,
         "acting_for": landing.acting_for,
         "nothing": landing.nothing,
+        "approved": landing.approved,
     }
 
 
@@ -81,6 +82,7 @@ def landing_of(stored: Stored) -> TaskLanding:
         waiting=data["waiting"],
         acting_for=data.get("acting_for"),
         nothing=data.get("nothing"),
+        approved=data.get("approved"),
         version=stored.version,
     )
 
