@@ -109,6 +109,7 @@ from naas_abi_core.services.agent_session.adapters.agent_session_codec import (
     pb_to_content,
     pb_to_sandbox_policy,
     pb_to_spec_input,
+    pb_to_started_for,
     profile_to_pb,
     sandbox_policy_to_pb,
     session_to_pb,
@@ -742,6 +743,9 @@ class AgentSessionPrimaryAdapterNATS(ServiceWithTransfers):
             credential=req.credential if req.HasField("credential") else None,
             cut_from=tuple(req.cut_from),
             effort=req.effort if req.HasField("effort") else None,
+            started_for=pb_to_started_for(req.started_for)
+            if req.HasField("started_for")
+            else None,
         )
         return pb.StartResponse(session=session_to_pb(session))
 

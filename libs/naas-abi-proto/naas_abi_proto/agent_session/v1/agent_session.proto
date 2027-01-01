@@ -148,6 +148,32 @@ message AgentSession {
   optional google.protobuf.Timestamp usage_wait_until = 26;
   // What its agent works with. None: not known (an old session).
   optional AgentSettings settings = 27;
+  // The context and the cost that its program last reported; none: not known.
+  optional SessionUsage usage = 28;
+  // How its last turn ended (end_turn, error, cancelled, interrupted...); none:
+  // no turn ended yet, or not known (an old session).
+  optional string last_stop_reason = 29;
+  // The task it was started for; none: none, or not known (an old session).
+  optional StartedFor started_for = 30;
+}
+
+// What an agent used. A value that its program did not give is absent.
+message SessionUsage {
+  // The tokens in its context, and how many the context holds.
+  optional int64 context_used = 1;
+  optional int64 context_size = 2;
+  // What the session cost, and in what currency (USD).
+  optional double cost = 3;
+  optional string currency = 4;
+}
+
+// The task a session was started for, in the words of the service that started
+// it. A label: it is not checked and grants nothing.
+message StartedFor {
+  int64 task_id = 1;
+  // The task's stage at the start, and the agent of that stage.
+  string stage = 2;
+  string agent = 3;
 }
 
 // What a session's agent works with: as its program reports it, else as it was
@@ -237,6 +263,8 @@ message StartRequest {
   repeated string cut_from = 11;
   // The effort to set at each start of the agent, in place of the profile's.
   optional string effort = 12;
+  // The task that the caller starts it for: a label, not checked.
+  optional StartedFor started_for = 13;
 }
 
 message StartResponse {

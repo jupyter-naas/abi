@@ -67,6 +67,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionSandboxes,
     SessionState,
     SessionStore,
+    StartedFor,
     StoredSessionNotFound,
     SystemClock,
     TerminalSize,
@@ -1117,6 +1118,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
         credential: str | None = None,
         cut_from: Sequence[str] = (),
         effort: str | None = None,
+        started_for: StartedFor | None = None,
     ) -> Session:
         """Write the session (``starting``) and return at once; the agent starts
         in the background, then takes the first prompt if given.
@@ -1136,6 +1138,9 @@ class AgentSessionService(ServiceBase, AgentSessions):
 
         ``effort``: the level to set at each start of the agent, in place of
         the profile's (a program that refuses it starts all the same).
+
+        ``started_for``: the task that the caller starts it for. A label for
+        its readers: it is not checked and grants nothing.
 
         ``machine_id``: run the agent on that enrolled machine of the caller,
         jailed (in the machine's sandbox) unless ``direct`` is asked and both
@@ -1235,6 +1240,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
                     cut_from=cut_from,
                     started_by=started_by,
                     started_by_name=started_by_name,
+                    started_for=started_for,
                     # None: not recorded, as for a session stored before, or one on an
                     # enrolled machine, whose node gives its own credentials.
                     keys_given=() if machine is None else None,

@@ -24,6 +24,9 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     Session,
     SessionEvent,
     SessionState,
+    SessionUsage,
+    StartedFor,
+    StopReason,
     TerminalLease,
     UsageWait,
 )
@@ -107,6 +110,15 @@ def session_to_data(session: Session) -> dict[str, Any]:
         else _utc(session.usage_wait.until),
         # What its agent works with, as its program reported it.
         "settings": _settings_to_data(session.settings),
+        # The last context and cost, how the last turn ended, and the task it
+        # was started for.
+        "usage": None if session.usage is None else asdict(session.usage),
+        "last_stop_reason": None
+        if session.last_stop_reason is None
+        else session.last_stop_reason.value,
+        "started_for": None
+        if session.started_for is None
+        else asdict(session.started_for),
     }
 
 
@@ -131,6 +143,27 @@ def _settings_from_data(data: Any) -> AgentSettings | None:
         program=str(data.get("program") or ""),
         model=value("model"),
         effort=value("effort"),
+    )
+
+
+def _usage_from_data(data: Any) -> SessionUsage | None:
+    if not data:
+        return None
+    return SessionUsage(
+        context_used=data.get("context_used"),
+        context_size=data.get("context_size"),
+        cost=data.get("cost"),
+        currency=data.get("currency"),
+    )
+
+
+def _started_for_from_data(data: Any) -> StartedFor | None:
+    if not data:
+        return None
+    return StartedFor(
+        task_id=int(data["task_id"]),
+        stage=str(data.get("stage") or ""),
+        agent=str(data.get("agent") or ""),
     )
 
 
@@ -263,6 +296,12 @@ def session_from_data(data: dict[str, Any], version: int) -> Session:
         usage_wait=_wait_from_data(data.get("usage_wait")),
         # Absent in a session stored before they were recorded: as asked for.
         settings=_settings_from_data(data.get("settings")),
+        # Absent in a session stored before they were recorded: not known.
+        usage=_usage_from_data(data.get("usage")),
+        last_stop_reason=None
+        if not data.get("last_stop_reason")
+        else StopReason(data["last_stop_reason"]),
+        started_for=_started_for_from_data(data.get("started_for")),
         version=version,
     )
 

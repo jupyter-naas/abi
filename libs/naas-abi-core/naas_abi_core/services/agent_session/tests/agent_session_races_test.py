@@ -645,6 +645,11 @@ def test_an_outage_after_a_turn_end_ends_it_once_at_the_next_start(make):
     wait_for(lambda: not service.runner._lives, what="the live session to go")
     store.down = False
     assert service.get(session.id).current_turn_id == turn  # left in the store
+    assert service.get(session.id).last_stop_reason is None
+    # The next start of the agent reads how it ended from its event.
+    service.resume(session.id)
+    wait_state(service, session.id, "idle")
+    assert service.get(session.id).last_stop_reason == "end_turn"
     second = service.prompt(session.id, "text")
     wait_turn_end(service, session.id, second)
     assert [e.data["stop_reason"] for e in ends_of(service, session.id, turn)] == [

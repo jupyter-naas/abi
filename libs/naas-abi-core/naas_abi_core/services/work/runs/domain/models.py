@@ -602,6 +602,9 @@ class SessionStart:
     asker: Asker | None = None  # of a start that waited (`PlaceWait.asker`)
     # A start by hand that waited: its person's right to start runs on the task is read again before it.
     ask_right: bool = False
+    # The labels of the task's column and of its agent there, for the session's readers.
+    stage_label: str = ""
+    agent_label: str = ""
 
 
 @dataclass(frozen=True)

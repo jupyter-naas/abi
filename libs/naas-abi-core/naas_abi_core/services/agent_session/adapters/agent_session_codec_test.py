@@ -25,6 +25,9 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     Session,
     SessionEvent,
     SessionState,
+    SessionUsage,
+    StartedFor,
+    StopReason,
     TerminalLease,
     UsageWait,
 )
@@ -114,6 +117,27 @@ def test_a_waiting_session_carries_the_time_it_continues_only():
     assert wire.usage_wait == UsageWait(until=T0)  # what it sends is the engine's
     assert wire.credential == "login-1"
     assert pb_to_session(session_to_pb(session.but(usage_wait=None))).usage_wait is None
+
+
+def test_a_session_carries_its_usage_its_last_end_and_its_task():
+    session = Session(
+        id="s-1",
+        owner="usr_1",
+        workspace_id="ws-1",
+        profile_id="fake",
+        state=SessionState.IDLE,
+        created_at=T0,
+        updated_at=T0,
+        last_activity_at=T0,
+        usage=SessionUsage(0, 200_000, 0.0, "USD"),  # a zero is a value
+        last_stop_reason=StopReason.ERROR,
+        started_for=StartedFor(7, stage="In progress", agent="Build"),
+    )
+    assert pb_to_session(session_to_pb(session)) == session
+    part = session.but(usage=SessionUsage(context_used=5), started_for=StartedFor(7))
+    assert pb_to_session(session_to_pb(part)) == part
+    old = session.but(usage=None, last_stop_reason=None, started_for=None)
+    assert pb_to_session(session_to_pb(old)) == old
 
 
 def test_an_event_keeps_its_integers_and_nested_values():
