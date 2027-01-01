@@ -1,8 +1,9 @@
 """The git tokens that Nexus gives out stay known to the engine by name, on a real database
 with the real migration.
 
-Code makes no environment any more. The ones that exist (``World.environment`` makes one as
-the runtimes do) keep their token until an administrator deletes them (the System page).
+Nexus makes no environment any more. The ones that exist (``World.environment`` makes one
+as the older versions did) keep their token until an administrator deletes them (the
+System page).
 """
 
 from __future__ import annotations
@@ -50,6 +51,13 @@ ADDRESS = "http://runtime-member-dev:8378"
 MIGRATION = Path(git_tokens.__file__).parents[3] / "migrations" / "0093_coding_git_tokens.sql"
 
 
+def environment_token(name: str, *, user_id: str, environment_id: str) -> CodingGitTokenModel:
+    """The row of the token in the clone of an environment."""
+    return CodingGitTokenModel(
+        name=name, user_id=user_id, environment_id=environment_id, created_at=datetime(2026, 1, 1)
+    )
+
+
 class World:
     def __init__(self, client: Client, url: str) -> None:
         self.client = client
@@ -91,15 +99,12 @@ class World:
         )
 
         async def record(db) -> None:
-            await git_tokens.reserve(db, repos, minted.name, user_id=user_id)
             db.add(
                 CodingEnvironmentModel(
                     id=made.id, workspace_id=WS, user_id=user_id, sidecar_base=address
                 )
             )
-            await git_tokens.remember_for_environment(
-                db, minted.name, user_id=user_id, environment_id=made.id
-            )
+            db.add(environment_token(minted.name, user_id=user_id, environment_id=made.id))
 
         self.run(record)
         return made.id
@@ -185,23 +190,6 @@ class _Breaks:
 
 def _environments(w: World) -> list:
     return w.client.environments.adapter.list_all_environments()
-
-
-def test_a_token_that_cannot_be_recorded_is_revoked(w: World, monkeypatch) -> None:
-    broken = _Breaks(w, 1, monkeypatch).sessions
-    repos = w.client.source_control
-    repos.adapter.ensure_user(external_id="member", email="m@e.com", username="member")
-    minted = repos.adapter.mint_revocable_git_token(user_id="member")
-    ended: list[str] = []
-    monkeypatch.setattr(repos, "revoke_git_token", lambda *, name: ended.append(name))
-
-    async def reserve() -> None:
-        async with broken() as db:
-            await git_tokens.reserve(db, repos, minted.name, user_id="member")
-
-    with pytest.raises(git_tokens.TokenNotRecorded):
-        asyncio.run(reserve())
-    assert w.rows() == [] and ended == [minted.name]
 
 
 def test_no_transaction_is_open_while_the_backend_deletes(w: World, monkeypatch) -> None:
@@ -416,9 +404,7 @@ def test_a_token_for_a_computer_is_in_use_until_its_end(w: World) -> None:
 
 def test_an_environment_that_nexus_does_not_know_holds_nothing(w: World) -> None:
     async def add(db) -> None:
-        await git_tokens.remember_for_environment(
-            db, "abi-a-1", user_id="member", environment_id="gone"
-        )
+        db.add(environment_token("abi-a-1", user_id="member", environment_id="gone"))
 
     w.run(add)
     assert w.uses.held_git_tokens() == set()
@@ -428,7 +414,6 @@ def test_a_forge_without_tokens_leaves_no_row(w: World) -> None:
     from naas_abi_core.services.source_control.SourceControlPorts import GitToken
 
     async def add(db):
-        await git_tokens.remember_for_environment(db, None, user_id="member", environment_id="e-1")
         return await git_tokens.remember_for_person(
             db, GitToken(name="", token=""), user_id="member"
         )

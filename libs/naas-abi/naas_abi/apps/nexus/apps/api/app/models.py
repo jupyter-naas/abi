@@ -378,10 +378,8 @@ class WorkspaceModel(Base):
 class CodingEnvironmentModel(Base):
     """Which repository (or office item) an environment was cloned from, and whose it is.
 
-    Code writes no row any more: the ones of older versions keep the environment in
-    its workspace until an administrator deletes it (the System page). For a Documents
-    or Sheets item, ``label`` names it and the sidecar credentials let the chat reach
-    its files. Rows labelled ``slides/...`` are no longer read (#2209).
+    Nothing writes a row any more (#2209, #2351): the ones of older versions keep the
+    environment in its workspace until an administrator deletes it (the System page).
     """
 
     __tablename__ = "coding_environments"
@@ -390,7 +388,7 @@ class CodingEnvironmentModel(Base):
     workspace_id = Column(String, nullable=False, index=True)  # Nexus workspace id
     user_id = Column(String, nullable=False, index=True)  # Nexus user id (provisioner)
     repo_id = Column(String, nullable=True)  # "owner/name" of the cloned repo
-    label = Column(String, nullable=True)  # e.g. documents/<ws>/<slug> for office runtimes
+    label = Column(String, nullable=True)  # e.g. documents/<ws>/<slug>
     sidecar_base = Column(String, nullable=True)  # the address of its exec sidecar
     sidecar_secret = Column(String, nullable=True)  # bearer for abi_sidecar
     created_at = Column(DateTime(timezone=False), nullable=False, default=_utcnow)

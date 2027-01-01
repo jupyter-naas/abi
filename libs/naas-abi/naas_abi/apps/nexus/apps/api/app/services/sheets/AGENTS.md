@@ -3,8 +3,8 @@
 ## Purpose
 
 The workbooks of a workspace: `workbook.html` and `project.json` on the branch
-`sheets/<workspace>/<slug>` of the platform repository, their history, templates and Coder
-runtime. Formulas and the XLSX export are the shared package's (`apps/nexus/sheets`).
+`sheets/<workspace>/<slug>` of the platform repository, their history and templates.
+Formulas and the XLSX export are the shared package's (`apps/nexus/sheets`).
 
 ## Files
 
@@ -18,7 +18,8 @@ runtime. Formulas and the XLSX export are the shared package's (`apps/nexus/shee
 - **A write names the revision it was read at** (`base`), through `save_content`. A workbook that
   changed since answers 409 `{message, base, conflict}`; nothing is written. Decision:
   [docs/adr/20261227_nexus_office_save_conflicts.md](../../../../../../../../../../docs/adr/20261227_nexus_office_save_conflicts.md).
-- **Git is authoritative.** The sidecar's copy is written after the commit, never read back.
+- **Git is the only copy.** The routes and the agent's tools read and commit there. Nothing is started
+  for an open workbook: the Coder runtime (`POST /projects/{slug}/runtime`, the sidecar's copy) is gone (#2351).
 - **Settings alone** (`project.json`) go through `update_meta`, never a plain upsert.
 
 ## Tests

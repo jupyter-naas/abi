@@ -693,21 +693,11 @@ class Settings(BaseSettings):
         """The platform's ontology namespace (``ontology_iri.ontology_namespace``)."""
         return resolve_ontology_namespace(self.tenant.domain, self.ontology_base_uri)
 
-    # ``coding_repo_id``: the platform's repository. The clone host/scheme are what the
-    # runtime of a document or workbook uses to reach Forgejo (not the admin API URL);
-    # docker_network is the network it must join to reach it (empty = don't attach).
+    # The platform's repository.
     coding_repo_id: str = "abi/monorepo"
-    coding_git_clone_scheme: str = "http"
-    coding_git_clone_host: str = "forgejo:3000"
-    coding_workspace_docker_network: str = ""
-    # Externally-reachable Forgejo base (what a developer's laptop uses to push),
-    # distinct from the internal clone host. No trailing slash.
+    # Externally-reachable Forgejo base (what a developer's laptop uses to push).
+    # No trailing slash.
     coding_git_public_base: str = "https://git.nexus.localhost"
-    # For the runtime of a document or workbook only: the Nexus API base it uses to
-    # reach the OpenAI gateway, the default agent, and how long its key lives.
-    coding_agent_api_base: str = "http://abi:9879"
-    coding_default_agent: str = "AbiAgent"
-    coding_agent_token_days: int = 30
 
     # Database
     database_url: str = "postgresql+asyncpg://nexus:nexus@localhost:5432/nexus"  # PostgreSQL only

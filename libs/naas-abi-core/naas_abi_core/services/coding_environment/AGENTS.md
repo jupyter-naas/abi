@@ -3,8 +3,8 @@
 ## Purpose
 
 Provision and manage environments through interchangeable providers: the sandboxes of
-the agent sessions (OpenShell), and the runtimes of Documents and Sheets. Code of Nexus
-starts none: its pages read the forge (`source_control`).
+the agent sessions (OpenShell), and what a module asks for. The Code, Documents, Sheets
+and Slides pages of Nexus start none: they read and write the forge (`source_control`).
 
 ## Files
 

@@ -332,7 +332,4 @@ coding_environment, workflows, maps and search.
   is not shown (it is outside the view), and the containers above the workspace show by id, not by name.
 - A view of the maps does not apply the deployment's seeds: a workspace that was never opened outside a view shows
   what is stored (no seeded layouts, basemaps or layers) until someone opens it.
-- The deck of a slides, documents or sheets project is read from the person's coding-environment sidecar
-  (`lookup_slides_sidecar(user_id=…)`): the project is the workspace's shared content, so it is served as is; serving the
-  stored deck in a view instead would be a refinement.
 - `/api/graph/analyze` (the import's upload) is refused in a view; its multipart body is not judged.

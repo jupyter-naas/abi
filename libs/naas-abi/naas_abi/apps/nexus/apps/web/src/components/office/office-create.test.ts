@@ -42,13 +42,13 @@ describe('officeCreateTemplateId', () => {
 });
 
 describe('officeCreateStatus', () => {
-  it('names the workspace wait first, then the surface', () => {
+  it('names the item that it creates, then the one that it opens', () => {
     const en = (kind: 'document' | 'deck', phase: 'creating' | 'opening') => {
       const message = officeCreateStatus(kind, phase);
       return testText()(message);
     };
-    expect(en('document', 'creating')).toBe('Creating workspace…');
-    expect(en('deck', 'creating')).toBe('Creating workspace…');
+    expect(en('document', 'creating')).toBe('Creating document…');
+    expect(en('deck', 'creating')).toBe('Creating presentation…');
     expect(en('document', 'opening')).toBe('Opening document…');
     expect(en('deck', 'opening')).toBe('Opening presentation…');
   });

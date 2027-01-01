@@ -117,18 +117,6 @@ def tool_scope_refused(tool: object) -> tuple[str, str, str] | None:
     return scope
 
 
-# The exec sidecar of the runtime of an open document or workbook (base URL and bearer
-# secret). Set at the chat's stream boundary and read by the Documents and Sheets tools
-# only: Code has no such runtime (an agent session works in its own sandbox), and neither
-# has a Slides deck (#2209). NOTE: not ``agent_container``, which is the container of the
-# call (a Nexus workspace).
-coder_workspace_base: ContextVar[str | None] = ContextVar(
-    "coder_workspace_base", default=None
-)
-coder_workspace_secret: ContextVar[str | None] = ContextVar(
-    "coder_workspace_secret", default=None
-)
-
 # Open Slides deck in the Nexus UI (pane). Set at the chat stream boundary from
 # client context so Abi tools default to this slug and never ask "which deck?".
 slides_active_slug: ContextVar[str | None] = ContextVar(
