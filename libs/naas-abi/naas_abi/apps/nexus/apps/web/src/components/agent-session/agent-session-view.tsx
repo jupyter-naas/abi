@@ -632,7 +632,7 @@ export function AgentSessionView({
             {!wide && (
               <button type="button" className="agent-session-model touch-target" aria-haspopup="dialog" onClick={() => setFactsDialog(true)} data-testid="agent-session-facts-open">
                 <span className="sr-only">{tFacts('open')}: </span>
-                <span className="agent-session-model-words">{modelShort}</span>
+                <span className="agent-session-model-words" dir="auto">{modelShort}</span>
                 <ChevronDown size={14} aria-hidden="true" />
               </button>
             )}
