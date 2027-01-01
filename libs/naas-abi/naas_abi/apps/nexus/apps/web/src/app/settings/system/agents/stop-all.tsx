@@ -82,7 +82,7 @@ export function StopAllAgents({ api: injected, nonce = 0 }: { api?: AgentsStopAp
   const stopped = state?.stopped === true;
   return (
     <Card
-      className="mx-6 mt-3"
+      className="mx-6 my-3"
       title={t('title')}
       actions={
         // A stop is offered even when the state is not read: in an emergency, it is the safe one.
