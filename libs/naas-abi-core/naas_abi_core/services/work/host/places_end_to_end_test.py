@@ -1027,8 +1027,8 @@ def test_a_person_who_may_no_longer_start_agents_gets_no_start_after_a_wait(
         world.move(asked, "scoping")
         waits(world, asked, "scoping", ahead=0)
 
+        world.host.run_settled()  # no try is in progress: the next one asks after the change
         world.h.grant(world.people["ada"].id, statement("Deny", [lost], [of]))
-        world.host.run_settled()  # a try that asked before has ended
         its_turn(world, ahead)
 
         run = failed(world, asked, "scoping")

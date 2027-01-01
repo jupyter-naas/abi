@@ -93,9 +93,9 @@ LIMITS = [
 
 
 def limit(world: World, how: Any) -> None:
-    """Takes it away. A try of the queue that asked before has ended then: it found no free place."""
-    how(world.h, world.people["ada"].id, world.h.register(WS))
+    """Takes it away while no try of the queue is in progress: the next one asks after the change."""
     world.host.run_settled()
+    how(world.h, world.people["ada"].id, world.h.register(WS))
 
 
 def unread(world: World, name: str = "check") -> Any:
