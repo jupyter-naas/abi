@@ -4,7 +4,7 @@
 import { memo } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { MarkdownImage } from '@/components/markdown/markdown-image';
+import { linkedImages, MarkdownImage } from '@/components/markdown/markdown-image';
 
 const components: Components = {
   a: ({ href, children }) => (
@@ -18,7 +18,7 @@ const components: Components = {
 export const Markdown = memo(function Markdown({ text, className }: { text: string; className?: string }) {
   return (
     <div className={className ? `work-panel-markdown ${className}` : 'work-panel-markdown'}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[linkedImages]} components={components}>
         {text}
       </ReactMarkdown>
     </div>

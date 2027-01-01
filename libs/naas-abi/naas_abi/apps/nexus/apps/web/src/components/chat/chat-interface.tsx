@@ -11,7 +11,7 @@ import Image from 'next/image';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { MarkdownImage } from '@/components/markdown/markdown-image';
+import { linkedImages, MarkdownImage } from '@/components/markdown/markdown-image';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
@@ -4195,7 +4195,7 @@ const MessageBubble = React.memo(function MessageBubble({
           ) : isStillProcessing ? (
             <div dir="auto" className="max-w-full">
               {responseForRender && (
-                <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+                <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[linkedImages]} components={markdownComponents}>
                   {responseForRender as string}
                 </ReactMarkdown>
               )}
@@ -4203,7 +4203,7 @@ const MessageBubble = React.memo(function MessageBubble({
           ) : (
             // The answer follows its own text (D5): English reads left to right in a right-to-left page.
             <div dir="auto">
-              <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+              <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[linkedImages]} components={markdownComponents}>
                 {transformBareUrls(responseForRender as string)}
               </ReactMarkdown>
             </div>
