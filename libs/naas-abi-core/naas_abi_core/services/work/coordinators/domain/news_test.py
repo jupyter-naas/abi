@@ -1,5 +1,6 @@
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 
@@ -44,6 +45,7 @@ class Newsroom:
             self.setup.tasks.tasks[task_id] = replace(
                 self.setup.tasks.tasks[task_id], columns=STANDARD, stage="review"
             )
+        self.sees: Any = None
         self.news = self.build()
 
     def build(self) -> ThreadNews:
@@ -55,7 +57,11 @@ class Newsroom:
             self.threads._conversations,
             clock=lambda: self.setup.now,
             taken=self.taken,
+            sees=self._sees,
         )
+
+    async def _sees(self, person: str, project_id: int) -> bool:
+        return True if self.sees is None else await self.sees(person, project_id)
 
     async def taken(self, thread_id: int, task_id: int, kinds: frozenset[str]) -> bool:
         for wait in self.waits:
@@ -444,3 +450,30 @@ async def test_while_its_coordinator_is_off_a_hold_reads_no_waits_until_it_can_w
     assert await room.heard(thread) == [
         '#44 "A task", which this thread follows:\n- It is held: Held.'
     ]
+
+
+async def test_a_person_who_left_the_place_hears_nothing_of_its_task_until_they_are_back(
+    room,
+):
+    thread = await room.opened()
+    asked = []
+
+    async def left(person: str, project_id: int) -> bool:
+        asked.append((person, project_id))
+        return False
+
+    async def unread(person: str, project_id: int) -> bool:
+        raise TimeoutError("IAM did not answer")
+
+    room.sees = left
+    room.change(title="A new name they may not read", stage="security")
+    await room.news.check()
+    room.sees = unread
+    await room.news.check()
+    assert await room.heard(thread) == []
+    assert asked == [(WEB.person, 3)]
+
+    room.sees = None
+    await room.news.check()
+    [told] = await room.heard(thread)
+    assert "It moved from Review to Security." in told

@@ -464,7 +464,8 @@ class Conversations:
                 key, from_sender(marked, text), task_id, message=True
             )
         except (StartRefused, CoordinatorNotFound) as refused:
-            log.info("%s wasn't told %r: %s", key, text, refused)
+            # Never its text: a person's message stays in their own chat.
+            log.info("%s wasn't told what it was sent: %s", key, refused)
             return None
         entry = NewEntry(
             key,

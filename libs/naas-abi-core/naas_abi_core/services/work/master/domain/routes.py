@@ -28,6 +28,11 @@ def check_route(method: str, path: str) -> tuple[str, str]:
         raise InvalidRequest(f"`master_api` takes {', '.join(METHODS)}, not {method}.")
     route, _, _ = path.partition("?")
     decoded = unquote(route)
+    if any(not char.isprintable() for char in decoded):
+        # `move%0A` would be read as another route by the gate that asks the person, and as `move` by a looser match.
+        raise InvalidRequest(
+            "A path of the work service's API holds no control character."
+        )
     if "#" in path or "#" in decoded:
         # A client drops a fragment before it sends the request: `/api/users#` would reach `/api/users`.
         raise InvalidRequest(

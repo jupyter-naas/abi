@@ -62,6 +62,9 @@ class Lander:
     def __init__(self):
         self.lands = []
 
+    async def head(self, repository, branch):
+        return None
+
     async def land(self, spec):
         self.lands.append(spec.task_id)
         return LandResult("main", "1a2b3c4d5e6f", "origin/main")

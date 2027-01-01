@@ -220,6 +220,9 @@ class Lander:
             None  # told when it lands, to archive the task meanwhile
         )
 
+    async def head(self, repository, branch):
+        return None
+
     async def land(self, spec):
         self.lands.append(spec)
         if self.tasks:
@@ -2153,6 +2156,9 @@ class ActingLander(Lander):
         self.acting = acting
         self.for_whom: list[str | None] = []
 
+    async def head(self, repository, branch):
+        return None
+
     async def land(self, spec):
         self.for_whom.append(self.acting.who())
         return await super().land(spec)
@@ -2907,7 +2913,7 @@ async def test_an_old_subtask_s_build_cloned_when_its_parent_recorded_a_base(
 
 
 async def test_a_subtask_whose_build_recorded_no_base_lands_on_its_family_branch_with_a_retry():
-    w = await setup(dataclasses.replace(BUILD, base=None), projects=OnAForge())
+    w = await setup(dataclasses.replace(BUILD, base=None), projects=NamesAForge())
     a_subtask_of_31(w)
     await w.landings.save(
         TaskLanding(
@@ -2967,3 +2973,57 @@ async def test_the_first_subtask_makes_the_family_branch_from_where_its_family_i
     assert [(spec.base, spec.create_from) for spec in w.lander.lands] == [
         (FAMILY, made_from)
     ]
+
+
+# A push after the approval
+
+
+class NamesAForge(Projects):
+    async def project(self, project_id):
+        return dataclasses.replace(WEB, forge=ForgeInfo("acme/web"))
+
+
+async def test_a_landing_keeps_the_head_read_at_its_approval_while_the_agents_stop():
+    live = dataclasses.replace(
+        BUILD, id="live", status=RunStatus.RUNNING, session_id="s-live", ended_at=None
+    )
+    w = await setup(BUILD, live, projects=NamesAForge())
+    heads = ["a" * 40]
+
+    async def head(repository, branch):
+        assert (repository, branch) == ("acme/web", "work/12-fix-login")
+        return heads[-1]
+
+    w.lander.head = head
+    w.service.task_moved(12, "done", "security")
+    for _ in range(5):
+        await asyncio.sleep(0.002)
+    heads.append("b" * 40)  # its agent pushes while it stops
+    kept = await w.runs.get("live")
+    await w.runs.save(dataclasses.replace(kept, status=RunStatus.STOPPED, ended_at=T0))
+    await w.service.settled()
+
+    assert [spec.approved for spec in w.lander.lands] == ["a" * 40]
+
+
+async def test_a_head_that_is_not_read_at_the_approval_lands_nothing_until_a_retry():
+    w = await setup(projects=NamesAForge())
+
+    async def unread(repository, branch):
+        raise LandingFailed("The forge did not answer.")
+
+    async def head(repository, branch):
+        return "a" * 40
+
+    w.lander.head = unread
+    failed = await entered_done(w)
+    assert (failed.status, failed.error) == (
+        LandingStatus.FAILED,
+        "The forge did not answer.",
+    )
+    assert w.lander.lands == []
+
+    w.lander.head = head
+    await w.service.land(12)
+    await w.service.settled()
+    assert [spec.approved for spec in w.lander.lands] == ["a" * 40]

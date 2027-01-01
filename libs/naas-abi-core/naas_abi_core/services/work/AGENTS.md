@@ -1577,6 +1577,9 @@ read; None until a read finds the branch). `pushed` stays the lease of the next 
   the task's own branch read with it (`PushResult.branch_commit`; the same commit as `reviewed` for any other task).
   - A re-open in QA pins the push to it (`PushSpec.pin`): a branch with work at another head is put nowhere
     (`HeadNotReviewed` before `_put`), and the record fails with the reason, as above.
+  - Every landing in a repository also keeps the head that its branch had when it was approved (`LandSpec.approved`,
+    read before the wait for the task's agents): a branch pushed to since lands nothing, and a Retry lands its head then.
+    A head that is not read fails the landing. Each merge also names the branch it is for (`target_branch`).
   - Done lands such a task through `Lands.land`, its pull request left open, as before, but pinned
     (`PullLanding.reviewed`, `LandSpec.pin`): a task branch at another head, gone, or put back onto the new branch,
     merges nothing and fails with "The task's branch moved after the review at …" (`HeadNotReviewed`, before "nothing
@@ -2389,7 +2392,7 @@ The bindings of the coordinators, waits and Masters (`host/organisation.py`, `Wo
 
 | Port | Bound to |
 |---|---|
-| `coordinators.CoordinatorPlaces` | `CatalogCoordinatorPlaces` over the organisation's composed workspaces |
+| `coordinators.CoordinatorPlaces` | `CatalogCoordinatorPlaces` over the organisation's composed workspaces. A person's organisation place, and the list of places, hold only the workspaces where they have a role: a name tells of work that they may not see. A role that is not read gives no place |
 | `coordinators.CoordinatorModels`, `master.MasterModels` | `OfferCoordinatorModels`, `OfferMasterModels`: the offers of the organisation's workspaces (`ProfileOfferedModels`, as agent_session's `OfferCheck` reads them) |
 | `coordinators.CoordinatorLauncher`, `master.AgentLauncher` | `ActingCoordinatorLauncher` on `RunsCoordinatorLauncher`, `ActingAgentLauncher` on `RunsAgentLauncher`, both on `AgentSessionAgents`; each call as the agent's account for its person |
 | `coordinators.TaskAgents`, `RequestTasks`, `ProposalTasks`, `QuietTasks`, `TaskProgress` | `OrganisationTaskAgents`, ... over each workspace's `BoardTaskAgents`, `BoardRequestTasks`, `BoardProposalTasks`, `BoardQuietTasks`, `BoardTaskProgress`; a run session read and answered as the caller (`AgentSessionRequests`), its owner from the service (`AgentSessionOwners`) |

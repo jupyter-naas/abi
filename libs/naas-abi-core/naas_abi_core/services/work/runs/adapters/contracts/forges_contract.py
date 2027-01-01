@@ -142,7 +142,7 @@ class ForgesContract:
         head = world.push(BRANCH)
         opened = await forges.open_or_update(repo, BRANCH, "main", "Fix login", "one")
 
-        await forges.merge(repo, opened.number, head)
+        await forges.merge(repo, opened.number, head, "main")
 
         assert world.pinned(opened.number) == head
         assert (
@@ -154,7 +154,7 @@ class ForgesContract:
         opened = await forges.open_or_update(repo, BRANCH, "main", "Fix login", "one")
         world.set_checks(opened.number, [PullCheck("test", CheckState.PENDING)])
 
-        await forges.merge(repo, opened.number, head)
+        await forges.merge(repo, opened.number, head, "main")
 
         assert world.pinned(opened.number) == head
 
@@ -172,7 +172,7 @@ class ForgesContract:
         )
 
         with pytest.raises(PullChecksFailed, match="e2e"):
-            await forges.merge(repo, opened.number, head)
+            await forges.merge(repo, opened.number, head, "main")
 
         assert world.pinned(opened.number) is None
 
@@ -182,7 +182,7 @@ class ForgesContract:
         world.set_conflicting(opened.number)
 
         with pytest.raises(PullConflict):
-            await forges.merge(repo, opened.number, head)
+            await forges.merge(repo, opened.number, head, "main")
 
         assert world.pinned(opened.number) is None
 
@@ -192,7 +192,20 @@ class ForgesContract:
         world.push(BRANCH)
 
         with pytest.raises(PullHeadChanged, match="head"):
-            await forges.merge(repo, opened.number, head)
+            await forges.merge(repo, opened.number, head, "main")
+
+        assert world.pinned(opened.number) is None
+        assert (await forges.pull_request(repo, opened.number)).state is PullState.OPEN
+
+    async def test_a_pull_request_into_another_branch_merges_nothing(
+        self, forges, world, repo
+    ):
+        """Who can write can change where a pull request goes after the approval."""
+        head = world.push(BRANCH)
+        opened = await forges.open_or_update(repo, BRANCH, "main", "Fix login", "one")
+
+        with pytest.raises(PullFailed, match="goes into main, not release"):
+            await forges.merge(repo, opened.number, head, "release")
 
         assert world.pinned(opened.number) is None
         assert (await forges.pull_request(repo, opened.number)).state is PullState.OPEN
@@ -205,7 +218,7 @@ class ForgesContract:
         world.change_by_hand(opened.number, PullState.CLOSED)
 
         with pytest.raises(PullGone):
-            await forges.merge(repo, opened.number, head)
+            await forges.merge(repo, opened.number, head, "main")
 
     async def test_the_forge_s_own_refusal_comes_back_with_its_reason(
         self, forges, world, repo
@@ -217,7 +230,7 @@ class ForgesContract:
         with pytest.raises(
             PullFailed, match="2 approving reviews are required"
         ) as refused:
-            await forges.merge(repo, opened.number, head)
+            await forges.merge(repo, opened.number, head, "main")
 
         assert not isinstance(
             refused.value, (PullConflict, PullChecksFailed, PullGone, PullHeadChanged)
@@ -243,7 +256,7 @@ class ForgesContract:
         world.unreachable()
 
         with pytest.raises(PullUnreachable):
-            await forges.merge(repo, 1, "c" * 40)
+            await forges.merge(repo, 1, "c" * 40, "main")
         with pytest.raises(PullUnreachable):
             await forges.close(repo, 1, None)
         with pytest.raises(PullUnreachable):

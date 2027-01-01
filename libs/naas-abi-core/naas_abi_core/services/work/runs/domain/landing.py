@@ -742,6 +742,8 @@ class LandingService:
     ) -> None:
         for listener in self._start_listeners:
             listener(landing.task_id)
+        # Before the wait for the task's agents, which may push while they stop.
+        approved = await self._approved(landing, project)
         if blocker := await self._agents_left(build, landing, "Retry"):
             await self._end_if_still(landing, LandingStatus.FAILED, error=blocker)
             return
@@ -766,12 +768,29 @@ class LandingService:
                 build = dataclasses.replace(build, base=task.base)
             self._at_work.add(landing.task_id)
         try:
-            await self._land_at(landing, build, project, task)
+            await self._land_at(landing, build, project, task, approved)
         finally:
             self._at_work.discard(landing.task_id)
 
+    async def _approved(
+        self, landing: TaskLanding, project: ProjectInfo
+    ) -> str | LandingFailed | None:
+        """The head of the task's branch as its landing starts (`LandSpec.approved`). None with no repository. The
+        failure when it is not read: nothing says then what was approved, so a landing that needs it fails."""
+        if project.forge is None or project.forge.repository is None:
+            return None
+        try:
+            return await self._lander.head(project.forge.repository, landing.branch)
+        except LandingFailed as failed:
+            return failed
+
     async def _land_at(
-        self, landing: TaskLanding, build: Run, project: ProjectInfo, task: TaskInfo
+        self,
+        landing: TaskLanding,
+        build: Run,
+        project: ProjectInfo,
+        task: TaskInfo,
+        approved: str | LandingFailed | None = None,
     ) -> None:
         """A new branch the task made, and a subtask's family branch, are made on the forge from where they start when
         they aren't there. A task that lands on a new branch and started a review in the column that opens its pull
@@ -816,6 +835,11 @@ class LandingService:
         if project.forge is None and pin is None and not await self._cloned(task):
             await self._nothing_lands(landing)
             return
+        if pin is not None:
+            approved = None  # the head that was reviewed says more
+        if isinstance(approved, LandingFailed):
+            await self._end(landing, LandingStatus.FAILED, error=str(approved))
+            return
         family = await self._parent_checkout(task)
         spec = LandSpec(
             landing.task_id,
@@ -832,6 +856,7 @@ class LandingService:
             title=task.title,
             body=pull_body(task),
             pin=pin,
+            approved=approved,
         )
         try:
             result = await self._lander.land(spec)

@@ -701,3 +701,50 @@ class LandsContract:
         assert gone.kept is None and "feat/empty" not in world.branches()
         assert "feat/busy stays" in (kept.kept or "")
         assert "feat/busy" in world.branches()
+
+    async def test_a_branch_pushed_to_after_its_approval_lands_nothing(
+        self, lands, world
+    ):
+        world.push(BRANCH, {"a.py": "reviewed"})
+        approved = await lands.head(world.repository, BRANCH)
+        assert approved == world.head(BRANCH)
+        spec = LandSpec(
+            12,
+            WEB,
+            BRANCH,
+            "main",
+            repository=world.repository,
+            title="Fix login",
+            approved=approved,
+        )
+        main = world.head("main")
+        world.push(BRANCH, {"late.py": "nobody read it"})
+
+        with pytest.raises(LandingFailed, match="when its landing was approved"):
+            await lands.land(spec)
+        assert world.head("main") == main
+        assert world.file("main", "late.py") is None
+
+        # A Retry reads the head again: what it lands then is what the person looked at.
+        again = await lands.head(world.repository, BRANCH)
+        await lands.land(dataclasses.replace(spec, approved=again))
+        assert world.file("main", "late.py") == "nobody read it"
+
+    async def test_a_branch_that_was_not_there_at_the_approval_lands_nothing(
+        self, lands, world
+    ):
+        assert await lands.head(world.repository, BRANCH) == ""
+        world.push(BRANCH, {"late.py": "nobody read it"})
+
+        with pytest.raises(LandingFailed, match="was not on the forge"):
+            await lands.land(
+                LandSpec(
+                    12,
+                    WEB,
+                    BRANCH,
+                    "main",
+                    repository=world.repository,
+                    approved="",
+                )
+            )
+        assert world.file("main", "late.py") is None

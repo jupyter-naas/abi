@@ -558,6 +558,11 @@ class Lands(Protocol):
         SandboxUnreachable, and HeadNotReviewed when the branch is not at `spec.pin`."""
         ...
 
+    async def head(self, repository: str, branch: str) -> str | None:
+        """The head of `branch` there now (`LandSpec.approved`); "" when it has no such branch, None when this adapter
+        doesn't read one. Raises LandingFailed when it is not read."""
+        ...
+
     async def discard(self, spec: DiscardSpec) -> DiscardResult:
         """Raises LandingFailed, SandboxUnreachable."""
         ...
@@ -902,9 +907,11 @@ class Forges(Protocol):
 
     async def pull_request(self, forge: ForgeInfo, number: int) -> PullStatus: ...
 
-    async def merge(self, forge: ForgeInfo, number: int, head_commit: str) -> None:
-        """Merges it, pinned to `head_commit`. Raises PullHeadChanged when its head is another commit, PullConflict,
-        PullChecksFailed too."""
+    async def merge(
+        self, forge: ForgeInfo, number: int, head_commit: str, base: str
+    ) -> None:
+        """Merges it into `base`, pinned to `head_commit`. Raises PullHeadChanged when its head is another commit,
+        PullFailed when it goes into another branch, PullConflict, PullChecksFailed too."""
         ...
 
     async def close(self, forge: ForgeInfo, number: int, comment: str | None) -> None:

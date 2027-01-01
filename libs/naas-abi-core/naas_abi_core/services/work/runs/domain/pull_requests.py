@@ -373,13 +373,14 @@ class PullRequestService:
         project: ProjectInfo,
         record: PullRequestRecord,
         commit: str,
+        base: str,
     ) -> PullStatus:
-        """Merges the task's pull request, pinned to `commit`, then reads what the forge made of it: the record keeps
+        """Merges the task's pull request into `base`, pinned to `commit`, then reads what the forge made of it: the record keeps
         the state. Raises PullHeadChanged, PullConflict, PullChecksFailed, PullGone, PullUnreachable and PullFailed with
         the forge's reason."""
         assert record.number is not None and record.forge is not None
         async with self._lock(task.id):
-            await self._forges.merge(record.forge, record.number, commit)
+            await self._forges.merge(record.forge, record.number, commit, base)
             status = await self._forges.pull_request(record.forge, record.number)
             if (
                 latest := await self._pulls.get(task.id)

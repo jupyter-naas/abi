@@ -142,6 +142,9 @@ class HeldProjects:
 
 
 class Lander:
+    async def head(self, repository, branch):
+        return None
+
     async def land(self, spec):
         return LandResult(spec.base or "main", "1a2b3c4d5e6f", "origin/main")
 

@@ -52,8 +52,8 @@ from naas_abi_core.services.work.WorkPorts import (
     WorkUnavailable,
 )
 
-TASK = re.compile(r"^/api/work/tasks/(\d+)(?:/(\w+)(?:/([\w-]+)(?:/(\w+))?)?)?$")
-PROJECT_TASKS = re.compile(r"^/api/work/projects/(\d+)/tasks$")
+TASK = re.compile(r"^/api/work/tasks/(\d+)(?:/(\w+)(?:/([\w-]+)(?:/(\w+))?)?)?\Z")
+PROJECT_TASKS = re.compile(r"^/api/work/projects/(\d+)/tasks\Z")
 NOT_HERE = "No such route of the work API here: GET /api/work/routes lists the routes you may call."
 # The fields a PATCH of a task changes.
 TASK_FIELDS = ("title", "description", "links", "summary", "versions")

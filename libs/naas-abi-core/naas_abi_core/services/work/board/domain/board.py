@@ -158,7 +158,9 @@ TEXT_FIELDS = ("title", "description")
 
 
 def _title(value: str) -> str:
-    title = value.strip()
+    """One line: agents and coordinators read it inside their own text, where a line of it would look like one more line
+    of what the person or the work service says."""
+    title = " ".join(part for line in value.splitlines() if (part := line.strip()))
     if not title or len(title) > MAX_TITLE:
         raise InvalidTask(f"A title needs 1 to {MAX_TITLE} characters.")
     return title

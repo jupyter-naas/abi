@@ -84,3 +84,13 @@ def test_a_path_with_a_fragment_is_refused(path):
     """A client drops what follows `#`: `/api/users#` would call `/api/users`, which the Master never reaches."""
     with pytest.raises(InvalidRequest, match="holds a `#`"):
         check_route("GET", path)
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/api/work/tasks/44/move%0A", "/api/work/tasks/44/move\n", "/api/work/tasks%00"],
+)
+def test_a_path_with_a_control_character_is_refused(path):
+    """`move%0A` was no move to the gate that asks the person, and a move to the route that ran it."""
+    with pytest.raises(InvalidRequest, match="control character"):
+        check_route("POST", path)

@@ -1023,6 +1023,9 @@ class LandSpec:
     # The head of `branch` that was reviewed (a new-branch task's, read at QA): a branch at another head, or gone, lands
     # nothing (HeadNotReviewed), and the merge is pinned to it. None: the branch lands at its head now.
     pin: str | None = None
+    # The head of `branch` when its landing started, so when its approval was given (`""`: the forge had no such
+    # branch): a branch pushed to since lands nothing (LandingFailed), and a Retry lands its head then. None: not read.
+    approved: str | None = None
 
     @property
     def project(self) -> Checkout:

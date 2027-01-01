@@ -1,12 +1,14 @@
 """Projects and workspaces as coordinators cover them, read afresh from the project catalogs of one organisation each
 time: a renamed project or edited instructions reach the next start. The organisation coordinator covers every project
-of every workspace of its organisation, and no other. A place is the same for every person: each person's coordinator of
+of every workspace of its organisation where its person has a role, and no other: a name of a workspace or a project
+tells a person about work that they may not see. Else a place is the same for every person: each person's coordinator of
 it gets it with its own key."""
 
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
+from naas_abi_core.services.work.coordinators.domain.coordinators import ANYONE
 from naas_abi_core.services.work.coordinators.domain.models import (
     CoordinatorKey,
     Kind,
@@ -64,10 +66,14 @@ class CatalogCoordinatorPlaces:
         self,
         organisation_id: str,
         workspaces: Callable[[], Awaitable[Sequence[CatalogWorkspace]]],
+        member: Callable[[str, str], Awaitable[bool]] | None = None,
     ) -> None:
-        """`workspaces`: the organisation's workspaces, each with its catalog, read at each call."""
+        """`workspaces`: the organisation's workspaces, each with its catalog, read at each call. `member(person,
+        workspace)`: whether the person has a role there; it raises on a read error, and so does the place (None: no
+        IAM, each person sees every workspace)."""
         self._organisation_id = organisation_id
         self._workspaces = workspaces
+        self._member = member
 
     @property
     def organisation_id(self) -> str:
@@ -79,7 +85,8 @@ class CatalogCoordinatorPlaces:
         if key.kind is Kind.ORGANISATION:
             if key.id != self._organisation_id:
                 raise LookupError(key)
-            return self._organisation_place(read, organisation_text, person)
+            seen = await self._seen(read, person)
+            return self._organisation_place(seen, organisation_text, person)
         for workspace in read:
             if key.kind is Kind.WORKSPACE and key.id == workspace.workspace.id:
                 return self._workspace_place(workspace, organisation_text, person)
@@ -93,6 +100,7 @@ class CatalogCoordinatorPlaces:
 
     async def places(self, person: str) -> list[Place]:
         read, organisation_text = await self._read()
+        read = await self._seen(read, person)
         projects = sorted(
             ((p, w) for w in read for p in w.projects), key=lambda pair: pair[0].id
         )
@@ -105,6 +113,12 @@ class CatalogCoordinatorPlaces:
                 for p, w in projects
             ),
         ]
+
+    async def _seen(self, read: list[_Read], person: str) -> list[_Read]:
+        """The workspaces where the person has a role; every one for `ANYONE`, which the work service alone asks."""
+        if self._member is None or person == ANYONE:
+            return read
+        return [w for w in read if await self._member(person, w.workspace.id)]
 
     async def _read(self) -> tuple[list[_Read], str]:
         """Every workspace, by id, with its settings and projects, and the instructions for every project of the

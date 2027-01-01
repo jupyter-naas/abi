@@ -337,7 +337,7 @@ class PullLanding:
             break
         try:
             merged = await self._pulls.merge_for_landing(
-                task, project, record, status.head_commit
+                task, project, record, status.head_commit, base or status.base
             )
         except PullConflict as conflict:
             return _conflict(record, status.base, conflict.detail)
