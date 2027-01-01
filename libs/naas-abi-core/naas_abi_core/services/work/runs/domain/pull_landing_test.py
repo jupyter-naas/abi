@@ -241,6 +241,9 @@ class Sandbox:
             raise self.merge_fails
         return self.merge_result
 
+    async def head(self, repository, branch):
+        return None
+
     async def land(self, spec):
         self.lands.append(spec)
         if spec.pin is not None and self.commit != spec.pin:
@@ -532,10 +535,10 @@ async def test_a_head_that_moved_between_the_read_and_the_merge_merges_nothing_a
     w = await setup()
     real = w.world.merge
 
-    async def moved(forge, number, head_commit):
+    async def moved(forge, number, head_commit, base):
         w.world.push(BRANCH, REBASED)
         w.sandbox.commit = REBASED  # the agent's push: the branch is at it now
-        await real(forge, number, head_commit)
+        await real(forge, number, head_commit, base)
 
     w.world.merge = moved
 
@@ -633,9 +636,9 @@ async def test_the_same_goes_for_a_pull_request_that_merges_between_the_read_and
     w.world.merge_refusal = "Pull request is already merged"
     real = w.world.merge
 
-    async def merged_by_hand(forge, number, head_commit):
+    async def merged_by_hand(forge, number, head_commit, base):
         w.world.change_by_hand(number, PullState.MERGED)
-        await real(forge, number, head_commit)
+        await real(forge, number, head_commit, base)
 
     w.world.merge = merged_by_hand
 
@@ -1722,7 +1725,7 @@ async def test_a_pull_request_record_saved_elsewhere_while_done_pushes_fails_the
     w = await setup()
     opened = w.pulls.open_for_landing
 
-    async def lost(task):
+    async def lost(task, approved):
         raise RunRefused(RECORD_LOST)
 
     w.pulls.open_for_landing = lost

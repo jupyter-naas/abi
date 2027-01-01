@@ -21,6 +21,15 @@ endpoints:
   - host: ${GIT_HOST}
     port: ${GIT_PORT}
     protocol: rest
-    access: read-write
     enforcement: enforce
+    # Git's own routes, and no other: the token is its person's, and the forge's
+    # API would merge, review and change proposals with it. A program that git
+    # starts (an alias, a hook) passes for git.
+    rules:
+      - allow: { method: GET, path: "/**/info/refs" }
+      - allow: { method: POST, path: "/**/git-upload-pack" }
+      - allow: { method: POST, path: "/**/git-receive-pack" }
+      - allow: { method: GET, path: "/**/info/lfs/**" }
+      - allow: { method: POST, path: "/**/info/lfs/**" }
+      - allow: { method: PUT, path: "/**/info/lfs/**" }
 binaries: [/usr/bin/git]

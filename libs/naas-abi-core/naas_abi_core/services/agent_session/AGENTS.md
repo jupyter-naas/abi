@@ -292,6 +292,9 @@ the reads are timed (a quiet time longer than that, then live events, still
 gives them). The quiet time counts from the end of the last store read, and
 the caller's deadline is checked first: a store read slower than
 `stream_poll_seconds` never keeps `read(timeout)` past its deadline.
+It asks for `ReadEvents` again each 30 s, for the caller that opened it: a
+reader who lost the right gets no more events and the stream ends. A check
+that gets no answer decides nothing: it is asked again at the next time.
 
 ## Events
 

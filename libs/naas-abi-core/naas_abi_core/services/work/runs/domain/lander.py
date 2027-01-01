@@ -99,6 +99,10 @@ class Lander:
         self._fetch_timeout = fetch_timeout
         self._scan = scan
 
+    async def head(self, repository: str, branch: str) -> str | None:
+        """None: git lands the branch of the task's own checkout, which no one pushes to."""
+        return None
+
     async def land(self, spec: LandSpec) -> LandResult:
         """It can't pin a landing to the head that was reviewed (`spec.pin`): a pinned spec lands nothing
         (LandingFailed). This git lander is not bound (landing goes through `SourceControlLands`)."""

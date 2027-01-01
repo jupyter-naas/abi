@@ -231,7 +231,7 @@ class BoardTasks:
         by_hand = newest.author == YOU and newest.by is not None
         # The earlier of the event's time and the card's: two reads of the clock, the card's first.
         at = min(newest.at, task.stage_since) if task.stage_since else newest.at
-        return MovedIn(at, newest.by.id if by_hand and newest.by else None)
+        return MovedIn(at, newest.by.id if by_hand and newest.by else None, newest.head)
 
     async def notes(self, task_id: int) -> list[NoteInfo]:
         await self._board.task(task_id)

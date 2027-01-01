@@ -84,3 +84,20 @@ def test_the_rest_of_a_message_stays_readable():
 )
 def test_ordinary_text_is_left_alone(text):
     assert scrub_secrets(text) == text
+
+
+@pytest.mark.parametrize("prefix", ["abi_sk_", "abi_pk_", "abi_gk_"])
+def test_an_abi_key_is_redacted(prefix):
+    key = (
+        prefix + "a1" * 8 + "_" + "Zz9-" * 8
+    )  # made here: no scanner takes it for a real one
+    assert scrub_secrets(f"refused {key} now") == "refused [REDACTED] now"
+
+
+def test_a_gitlab_token_and_a_private_key_are_redacted():
+    assert scrub_secrets("with " + "glpat" + "-" + "x1Y2" * 6) == "with [REDACTED]"
+    for kind in ("OPENSSH PRIVATE KEY", "PGP PRIVATE KEY BLOCK"):
+        block = f"-----BEGIN {kind}-----\nAAAA\nBBBB\n-----END {kind}-----"
+        assert scrub_secrets(f"read {block} there") == "read [REDACTED] there"
+        cut = f"cut -----BEGIN {kind}-----\nAAAA\nBB"
+        assert scrub_secrets(cut) == "cut [REDACTED]"

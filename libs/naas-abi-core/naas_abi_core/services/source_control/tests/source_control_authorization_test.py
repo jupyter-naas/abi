@@ -10,6 +10,7 @@ from typing import ClassVar
 import pytest
 from naas_abi_core.engine.call_context import (
     CallContext,
+    Principal,
     as_service_account,
     service_account,
     use_call_context,
@@ -285,6 +286,26 @@ def test_nobody_takes_the_id_of_another_principal_as_a_name():
         assert adapter.find_user(external_id=alice.id) is None
         sc.ensure_user(email="alice@example.com", username=alice.id)
     assert adapter.find_user(external_id=alice.id) == alice.id
+
+
+def test_a_person_of_the_old_login_takes_their_own_nexus_id_and_nobody_else_does():
+    sc, h, adapter = _service()
+    member, other = h.nexus_user("member"), h.nexus_user("other")
+    assert h.iam.user_name(member) == "member" != member.id
+    with (
+        h.as_(actor="api", on_behalf_of=other),
+        pytest.raises(AccessDeniedError, match="belongs to another"),
+    ):
+        sc.ensure_user(email="other@example.com", username="member")
+    # A session that names them by IAM's id, and a forge name equal to their Nexus id.
+    with use_call_context(
+        CallContext(
+            principal=service_account("api"),
+            on_behalf_of=Principal(id=member.id, kind="user"),
+        )
+    ):
+        sc.ensure_user(email="member@example.com", username="member")
+    assert adapter.find_user(external_id=member.id) == "member"
 
 
 def test_a_token_given_as_a_name_is_not_in_the_error():

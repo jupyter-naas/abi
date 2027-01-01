@@ -9,6 +9,7 @@ from naas_abi_core.services.work.coordinators.adapters.secondary.catalog_coordin
     CatalogCoordinatorPlaces,
     CatalogWorkspace,
 )
+from naas_abi_core.services.work.coordinators.domain.coordinators import ANYONE
 from naas_abi_core.services.work.coordinators.domain.models import (
     organisation_key,
     project_key,
@@ -42,8 +43,8 @@ class Organisation:
     async def workspaces(self) -> list[CatalogWorkspace]:
         return list(reversed(self.listed))  # listed out of order: places sort them
 
-    def places(self) -> CatalogCoordinatorPlaces:
-        return CatalogCoordinatorPlaces("o1", self.workspaces)
+    def places(self, member=None) -> CatalogCoordinatorPlaces:
+        return CatalogCoordinatorPlaces("o1", self.workspaces, member)
 
 
 async def seeded() -> Organisation:
@@ -124,3 +125,48 @@ async def test_another_organisation_and_an_unknown_place_are_not_found():
     ):
         with pytest.raises(LookupError):
             await places.place(key)
+
+
+async def test_an_organisation_place_names_the_workspaces_of_its_person_only():
+    """A project's or a workspace's name, and its instructions, tell of work that the person may not see."""
+    organisation = await seeded()
+    globex = organisation.listed[1].catalog
+    assert isinstance(globex, ProjectCatalog)
+    await globex.add_project("secret-merger")
+    await globex.update_workspace(instructions="Only for globex.")
+    asked = []
+
+    async def member(person: str, workspace: str) -> bool:
+        asked.append((person, workspace))
+        return (person, workspace) == ("ann", "w1")
+
+    places = organisation.places(member)
+    place = await places.place(organisation_key("o1", "ann"))
+    every = await places.places("ann")
+    listed = every[0]
+    assert [str(p.label) for p in every[1:]] == [
+        "Coordinator · acme",
+        "Coordinator · acme/web",
+        "Coordinator · acme/api",
+    ]
+
+    for own in (place, listed):
+        assert [p.name for p in own.projects] == ["web", "api"]
+        assert [w.id for w in own.workspaces] == ["w1"]
+    assert "Only for globex." not in place.instructions
+    assert set(asked) == {("ann", "w1"), ("ann", "w2")}
+    nobody = await places.place(organisation_key("o1", "bob"))
+    assert (nobody.projects, nobody.workspaces) == ((), ())
+    # The work service's own look at every name asks for no person.
+    everyone = await places.place(organisation_key("o1", ANYONE))
+    assert "secret-merger" in [p.name for p in everyone.projects]
+
+
+async def test_a_role_that_is_not_read_gives_no_place():
+    organisation = await seeded()
+
+    async def unread(person: str, workspace: str) -> bool:
+        raise TimeoutError("IAM did not answer")
+
+    with pytest.raises(TimeoutError):
+        await organisation.places(unread).place(organisation_key("o1", "ann"))

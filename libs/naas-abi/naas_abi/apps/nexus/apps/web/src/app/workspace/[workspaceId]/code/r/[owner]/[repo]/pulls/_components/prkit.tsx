@@ -5,6 +5,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { useFormatter, useTranslations } from 'next-intl';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { linkedImages, MarkdownImage } from '@/components/markdown/markdown-image';
 import {
   ChevronDown,
   ChevronRight,
@@ -205,7 +206,7 @@ export function BranchChip({ name }: { name: string }) {
 export function Markdown({ children }: { children: string }) {
   return (
     <div dir="auto" className="prose prose-sm dark:prose-invert max-w-none [&_p]:my-1 [&_ul]:my-1 [&_ol]:my-1 [&_li]:my-0 [&_pre]:my-2 [&_h1]:text-base [&_h2]:text-sm [&_code]:rounded [&_code]:bg-background/60 [&_code]:px-1 [&_code]:text-xs">
-      <ReactMarkdown remarkPlugins={[remarkGfm]}>{children}</ReactMarkdown>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[linkedImages]} components={{ img: MarkdownImage }}>{children}</ReactMarkdown>
     </div>
   );
 }

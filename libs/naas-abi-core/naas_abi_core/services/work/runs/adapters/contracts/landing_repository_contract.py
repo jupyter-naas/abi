@@ -42,11 +42,18 @@ class LandingRepositoryContract:
         nothing = TaskLanding(
             8, 1, LandingStatus.LANDED, "work/8-x", T0, ended_at=T0, nothing=NO_REPOSITORY
         )  # fmt: skip
+        # "": its branch was not on the forge when it was approved, which is not "never read" (None).
+        kept = TaskLanding(9, 2, LandingStatus.FAILED, "work/9-x", T0, approved="")
+        approved = dataclasses.replace(kept, task_id=10, approved="a" * 40)
 
         await repository.save(LANDED)
         await repository.save(conflict)
         await repository.save(nothing)
+        await repository.save(kept)
+        await repository.save(approved)
 
+        assert (await repository.get(9)).approved == ""
+        assert (await repository.get(10)).approved == "a" * 40
         assert (await repository.get(12), await repository.get(7)) == (LANDED, conflict)
         assert await repository.get(8) == nothing
         assert await repository.get(99) is None

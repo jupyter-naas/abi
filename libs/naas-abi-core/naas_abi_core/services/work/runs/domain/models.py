@@ -611,10 +611,13 @@ class SessionStart:
 @dataclass(frozen=True)
 class MovedIn:
     """The newest move of a task into the column it is in, as its history says: when (`at`), and the person who made it
-    (`by`, a principal id); `by` is None when an agent or the work service made it."""
+    (`by`, a principal id); `by` is None when an agent or the work service made it. `head`: the head commit of the
+    task's branch just before a move into the column that lands, which is what that move approved ("" when the forge
+    had no such branch); None when it was not read."""
 
     at: datetime
     by: str | None = None
+    head: str | None = None
 
 
 @dataclass(frozen=True)
@@ -802,6 +805,10 @@ class TaskLanding:
     # Why it is landed with nothing on a branch: `NO_REPOSITORY`. None: its work landed, its branch had no commits, or
     # the landing was stored before the field.
     nothing: str | None = None
+    # The head commit of the task's branch that was approved: read before its move into the column that lands, or when a
+    # person asked for a Retry ("" when the forge had no such branch). Only that head lands, and an agent's retry keeps
+    # it. None: it was not read, or there is no repository.
+    approved: str | None = None
     version: int = field(default=0, compare=False)
 
 
@@ -1023,6 +1030,9 @@ class LandSpec:
     # The head of `branch` that was reviewed (a new-branch task's, read at QA): a branch at another head, or gone, lands
     # nothing (HeadNotReviewed), and the merge is pinned to it. None: the branch lands at its head now.
     pin: str | None = None
+    # The head of `branch` when its landing started, so when its approval was given (`""`: the forge had no such
+    # branch): a branch pushed to since lands nothing (LandingFailed), and a Retry lands its head then. None: not read.
+    approved: str | None = None
 
     @property
     def project(self) -> Checkout:
@@ -1704,6 +1714,16 @@ class NoChanges(RunRefused):
 
 class LandingFailed(RunError):
     """Landing stopped, with the reason. Nothing that was committed is lost."""
+
+
+def pushed_since(branch: str, approved: str, head: str | None) -> str:
+    """Why a branch pushed to after its landing was approved lands nothing. `approved` "": it was not on the forge."""
+    was = f"at {approved[:8]}" if approved else "not on the forge"
+    now = f"at {head[:8]}" if head else "gone"
+    return (
+        f"{branch} was {was} when its landing was approved and is {now}, so nothing merged: read what changed, then "
+        "Retry to land it."
+    )
 
 
 class PullFailed(RunError):

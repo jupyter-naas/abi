@@ -189,7 +189,7 @@ async def test_a_pull_request_the_forge_does_not_call_mergeable_still_merges():
     world.undecided("acme/web", BRANCH)
 
     read = await forges.pull_request(ForgeInfo("acme/web"), opened.number)
-    await forges.merge(ForgeInfo("acme/web"), opened.number, head)
+    await forges.merge(ForgeInfo("acme/web"), opened.number, head, "main")
 
     assert read.mergeable is None
     assert world.pinned("acme/web", opened.number) == head

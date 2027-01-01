@@ -158,7 +158,9 @@ TEXT_FIELDS = ("title", "description")
 
 
 def _title(value: str) -> str:
-    title = value.strip()
+    """One line: agents and coordinators read it inside their own text, where a line of it would look like one more line
+    of what the person or the work service says."""
+    title = " ".join(part for line in value.splitlines() if (part := line.strip()))
     if not title or len(title) > MAX_TITLE:
         raise InvalidTask(f"A title needs 1 to {MAX_TITLE} characters.")
     return title
@@ -439,9 +441,31 @@ class TaskBoard:
         self._base_listeners: list[Callable[[Task], None]] = []
         self._workflow_listeners: list[Callable[[Task, Task], None]] = []
         self._owner_listeners: list[Callable[[Task, str | None], None]] = []
+        self._landing_head: Callable[[int], Awaitable[str | None]] | None = None
         self._leaving_listeners: list[
             Callable[[int, Sequence[str]], Awaitable[None]]
         ] = []
+
+    def read_landing_heads(self, read: Callable[[int], Awaitable[str | None]]) -> None:
+        """`read(task_id)` gives the head commit of the task's branch: asked before each move into the column that lands,
+        and kept on the move (`TaskEvent.head`), so that only what its mover approved lands. None: not read."""
+        self._landing_head = read
+
+    async def _approved_head(self, task: Task, stage: str | None) -> str | None:
+        """The head of the task's branch, read before its move into `stage` (None: an agent's edge, not picked yet), when
+        that move would land it. Never under the board's lock: a push between this and the move is not in the head, so
+        it does not land."""
+        if self._landing_head is None or not task.lands or task.landed:
+            return None
+        workflow = await self.workflow_of(task)
+        landing = workflow.landing
+        if landing is None or task.stage == landing or stage not in (None, landing):
+            return None
+        if stage is None and not any(
+            edge.target == landing for edge in workflow.edges_from(task.stage)
+        ):
+            return None
+        return await self._landing_head(task.id)
 
     def on_change(self, listener: Callable[[], None]) -> None:
         self._listeners.append(listener)
@@ -1949,6 +1973,7 @@ class TaskBoard:
         given, a change whose op is saved already, or whose event is real, is done: the task is returned as it is."""
         repeat = op is not None
         op = op or new_op_id()
+        head = await self._approved_head(await self._on_board(task_id), stage)
         for attempt in range(1, MAX_STAGE_ATTEMPTS + 1):
             async with self._lock:
                 task = await self._on_board(task_id)
@@ -1978,6 +2003,7 @@ class TaskBoard:
                         actor,
                         op,
                         in_flight,
+                        head=head,
                     )
                 except TaskChanged as changed:
                     if changed.won is not None or attempt == MAX_STAGE_ATTEMPTS:
@@ -2015,12 +2041,14 @@ class TaskBoard:
         op: str | None = None,
         in_flight: InFlight | None = None,
         note_id: int | None = None,
+        head: str | None = None,
     ) -> Task:
         """Moves the task into another column, under the lock: its stay there starts now. `actor` made the move, for its
         history, written with it under `op` (a new one without it). A move back into a column that builds opens a
         review round (`sent_back` on its event): its note is `note_id`, or else the newest note `actor` wrote during the
         stay the move ends. The head of the task's branch is recorded on it later (`record_round_head`): no forge is
-        read under the board's lock."""
+        read under the board's lock. `head`: the one read before a move into the column that lands (`_approved_head`),
+        kept on that move only."""
         now = self._clock()
         stays = {
             agent: AgentStay(stage, now, by_hand=True)
@@ -2059,6 +2087,7 @@ class TaskBoard:
             source=task.stage,
             target=stage,
             sent_back=sent_back,
+            head=head if stage == workflow.landing else None,
             note_id=round_note,
         )
         return await self._move(
@@ -2785,6 +2814,7 @@ class TaskBoard:
     ) -> Taken:
         """The agent takes the edge `pick` chooses from the task's column: checked, voted, noted and moved with the board
         locked, so the task can't leave the agent's stay in between."""
+        head = await self._approved_head(await self.task_of_agent(agent), None)
         async with self._lock:
             task = before = await self.task_of_agent(agent)
             if task.archived:
@@ -2848,6 +2878,7 @@ class TaskBoard:
                     taken(task, workflow, edge),
                     False,
                     Doer(who),
+                    head=head,
                 )
         for note in notes:
             self._noted(moved, note)  # as it is now: moved on, or held where it was

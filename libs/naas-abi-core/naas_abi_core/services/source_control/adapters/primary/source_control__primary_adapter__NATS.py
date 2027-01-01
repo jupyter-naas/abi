@@ -71,8 +71,10 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     MergeResult,
     Proposal,
     ProposalHeadChangedError,
+    ProposalMergedElsewhereError,
     ProposalMergedError,
     ProposalNotFoundError,
+    ProposalTargetChangedError,
     Repo,
     RepoExistsError,
     RepoNotFoundError,
@@ -644,6 +646,26 @@ class SourceControlPrimaryAdapterNATS(ServicePrimary):
                 request,
                 response_cls,
                 "PROPOSAL_HEAD_CHANGED",
+                str(exc),
+                retryable=False,
+                status=exc.status,
+            )
+            return
+        except ProposalMergedElsewhereError as exc:
+            await self._respond_error(
+                request,
+                response_cls,
+                "PROPOSAL_MERGED_ELSEWHERE",
+                str(exc),
+                retryable=False,
+                status=exc.status,
+            )
+            return
+        except ProposalTargetChangedError as exc:
+            await self._respond_error(
+                request,
+                response_cls,
+                "PROPOSAL_TARGET_CHANGED",
                 str(exc),
                 retryable=False,
                 status=exc.status,
@@ -1335,6 +1357,11 @@ class SourceControlPrimaryAdapterNATS(ServicePrimary):
             number=req.number,
             method=req.method,
             head_sha=req.head_sha if req.HasField("head_sha") else None,
+            **(
+                {"target_branch": req.target_branch}
+                if req.HasField("target_branch")
+                else {}
+            ),
         )
         return source_control_pb2.MergeResponse(
             merge_result=_merge_result_to_pb(result)

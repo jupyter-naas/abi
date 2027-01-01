@@ -144,7 +144,9 @@ class InMemoryForges:
         self.calls.append(("pull_request", forge, number))
         return self._status(forge, number)
 
-    async def merge(self, forge: ForgeInfo, number: int, head_commit: str) -> None:
+    async def merge(
+        self, forge: ForgeInfo, number: int, head_commit: str, base: str
+    ) -> None:
         self._enter()
         self.calls.append(("merge", forge, number, head_commit))
         status = self._status(forge, number)
@@ -156,6 +158,8 @@ class InMemoryForges:
             raise PullHeadChanged(
                 f"Pull request #{number}'s head is {status.head_commit[:8]}, not {head_commit[:8]}."
             )
+        if status.base != base:
+            raise PullFailed(f"#{number} goes into {status.base}, not {base}.")
         if status.mergeable is False:
             raise PullConflict(f"Pull request #{number} conflicts with {status.base}.")
         if failing := [

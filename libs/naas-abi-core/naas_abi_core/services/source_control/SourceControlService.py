@@ -88,7 +88,9 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     MergeResult,
     Proposal,
     ProposalHeadChangedError,
+    ProposalMergedElsewhereError,
     ProposalNotFoundError,
+    ProposalTargetChangedError,
     Repo,
     RepoNotFoundError,
     RepoToken,
@@ -510,10 +512,9 @@ class SourceControlService(ServiceBase):
         for kind in kinds:
             # By the id only: an account of ABI can have a person's name.
             found = iam.resolve_principal(Principal(id=username.lower(), kind=kind))
-            if found is not None and username.lower() in (
-                found.id.lower(),
-                iam.user_name(found).lower(),
-            ):
+            if found is None or found.id == principal:
+                continue  # nobody's, or the caller's own id
+            if username.lower() in (found.id.lower(), iam.user_name(found).lower()):
                 raise AccessDeniedError(
                     f"Forge user {username} belongs to another principal"
                 )
@@ -1533,6 +1534,7 @@ class SourceControlService(ServiceBase):
         number: int,
         method: str = "merge",
         head_sha: str | None = None,
+        target_branch: str | None = None,
     ) -> MergeResult:
         """Merge a proposal. With ``head_sha``, only while the proposal's head
         is that commit: else ``ProposalHeadChangedError``, and nothing merges.
@@ -1541,25 +1543,57 @@ class SourceControlService(ServiceBase):
         ``Proposal.head_sha`` gives it): a short one could never match. The
         adapter gets it in lowercase.
 
+        With ``target_branch``, only while the proposal goes into that branch:
+        else ``ProposalTargetChangedError``. Who can write to the repository can
+        change the target, also between the approval and the merge. One that
+        merged into another branch all the same (the target changed during the
+        merge) gives ``ProposalMergedElsewhereError``: its code is there.
+
         It merges as the forge user of the call's person where the forge can,
-        else as the forge's own account (``_as_person``)."""
+        else as the forge's own account (``_as_person``). When the forge refuses
+        the person, its own account merges into a branch where tasks land only,
+        as far as ``target_branch`` says where the merge goes: the protection
+        of such a branch names that account alone. The refusal of any other
+        branch stands, since the target can have changed to a protected one."""
         if head_sha is not None:
             if not full_commit_ok(head_sha):
                 raise _invalid("head_sha (a full commit id)", head_sha)
             head_sha = head_sha.lower()
+        if target_branch is not None:
+            _check_ref(target_branch, "target branch")
         adapter, local = self._on_proposal("Merge", repo_id, number)
+        merged = partial(
+            adapter.merge,
+            repo_id=local,
+            number=number,
+            method=method,
+            head_sha=head_sha,
+            **({} if target_branch is None else {"target_branch": target_branch}),
+        )
+
+        def as_person(username: str) -> MergeResult:
+            try:
+                return merged(as_user=username)
+            except AccessDeniedError as refused:
+                if (
+                    target_branch is not None
+                    and refused.status != 401
+                    and not self._tasks_land_on(repo_id, target_branch)
+                ):
+                    raise MergeBlockedError(
+                        f"The forge did not let {username} merge into "
+                        f"{target_branch}: {refused}",
+                        status=refused.status,
+                    ) from refused
+                raise
+
         try:
-            merged = partial(
-                adapter.merge,
-                repo_id=local,
-                number=number,
-                method=method,
-                head_sha=head_sha,
-            )
-            result = self._as_person(
-                adapter, repo_id, lambda username: merged(as_user=username), merged
-            )
-        except (MergeBlockedError, ProposalHeadChangedError) as exc:
+            result = self._as_person(adapter, repo_id, as_person, merged)
+        except (
+            MergeBlockedError,
+            ProposalHeadChangedError,
+            ProposalTargetChangedError,
+        ) as exc:
             self.__publish_event(
                 ProposalMergeBlocked(repo_id=repo_id, number=number, reason=str(exc))
             )
@@ -1568,7 +1602,37 @@ class SourceControlService(ServiceBase):
             self.__publish_event(
                 ProposalMerged(repo_id=repo_id, number=number, sha=result.sha)
             )
+            if target_branch is not None:
+                self._check_merged_into(adapter, local, repo_id, number, target_branch)
         return result
+
+    @staticmethod
+    def _check_merged_into(
+        adapter: ISourceControlAdapter,
+        local: str,
+        repo_id: str,
+        number: int,
+        target_branch: str,
+    ) -> None:
+        """A merged proposal keeps its target: one that is not ``target_branch``
+        changed between the last look and the merge, and is an error to act on."""
+        try:
+            into = adapter.get_proposal(repo_id=local, number=number).target_branch
+        except (SourceControlError, OSError) as exc:
+            logger.warning(
+                f"source_control: {repo_id}#{number} merged, and the forge did not "
+                f"say into which branch ({type(exc).__name__})"
+            )
+            return
+        if into != target_branch:
+            logger.error(
+                f"source_control: {repo_id}#{number} merged into {into}, not "
+                f"{target_branch}: its target changed during the merge"
+            )
+            raise ProposalMergedElsewhereError(
+                f"{repo_id}#{number} merged into {into}, not {target_branch}: its "
+                f"target changed during the merge. Look at {into} now"
+            )
 
     # -- repository tokens -----------------------------------------------------------
 

@@ -54,6 +54,8 @@ WAITS_FOR = {
     HELD: frozenset({"held", "landing"}),
 }
 Taken = Callable[[int, int, frozenset[str]], Awaitable[bool]]
+# Whether a person has a role where a project is. Raises on a read error.
+Sees = Callable[[str, int], Awaitable[bool]]
 
 
 def mark_of(thread_id: int, task: TaskView) -> TaskMark:
@@ -117,10 +119,13 @@ class ThreadNews:
         conversations: Conversations,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         taken: Taken | None = None,
+        sees: Sees | None = None,
     ) -> None:
         """`taken(thread, task, kinds)`: whether the thread holds a wait of one of `kinds` on the task once the waits are
-        read again (routing's `holds`); without it, every change is told."""
+        read again (routing's `holds`); without it, every change is told. `sees(person, project)`: whether the person
+        still has a role where the task is: they hear nothing of it while they have none (None: no IAM, they do)."""
         self._taken = taken
+        self._sees = sees
         self._clock = clock
         self._threads = threads
         self._marks = marks
@@ -197,6 +202,8 @@ class ThreadNews:
                     )  # followed now: as it is, no news
                     continue
                 if changes := news(before, task):
+                    if not await self._may_hear(thread, task):
+                        continue  # unmarked, as when its agent can't start: it hears of it once they see it again
                     if thread_id not in wakes:
                         wakes[thread_id] = await self._can_wake(thread)
                     if not wakes[thread_id]:
@@ -226,6 +233,21 @@ class ThreadNews:
                     )
             lines.append(line)
         return lines
+
+    async def _may_hear(self, thread: CoordinatorThread, task: TaskView) -> bool:
+        """Whether the thread's person may still read the task. A read that fails tells nothing now, and the next check
+        asks again."""
+        if self._sees is None:
+            return True
+        try:
+            return await self._sees(thread.key.person, task.project_id)
+        except Exception:
+            log.exception(
+                "could not read whether the person of thread %s sees #%s",
+                thread.id,
+                task.id,
+            )
+            return False
 
     async def _can_wake(self, thread: CoordinatorThread) -> bool:
         """Whether the thread's agent can start now (its coordinator on):

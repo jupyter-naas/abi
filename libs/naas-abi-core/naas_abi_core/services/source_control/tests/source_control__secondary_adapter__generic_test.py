@@ -47,6 +47,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     ProposalHeadChangedError,
     ProposalMergedError,
     ProposalNotFoundError,
+    ProposalTargetChangedError,
     RepoNotFoundError,
     ValidationError,
 )
@@ -383,8 +384,20 @@ def _proposal_steps(
         service.merge(repo_id=repo_id, number=number, head_sha=base_sha)
     assert service.get_proposal(repo_id=repo_id, number=number).state == PROPOSAL_OPEN
 
-    # 12. A merge pinned to the head merges.
-    result = service.merge(repo_id=repo_id, number=number, head_sha=commit.sha)
+    # 11b. A merge meant for another branch than the proposal's merges nothing.
+    with pytest.raises(ProposalTargetChangedError):
+        service.merge(
+            repo_id=repo_id,
+            number=number,
+            head_sha=commit.sha,
+            target_branch=f"landing/{run}-approved",
+        )
+    assert service.get_proposal(repo_id=repo_id, number=number).state == PROPOSAL_OPEN
+
+    # 12. A merge pinned to the head and to its branch merges.
+    result = service.merge(
+        repo_id=repo_id, number=number, head_sha=commit.sha, target_branch=default
+    )
     assert result.merged is True
     assert service.get_proposal(repo_id=repo_id, number=number).state == PROPOSAL_MERGED
 

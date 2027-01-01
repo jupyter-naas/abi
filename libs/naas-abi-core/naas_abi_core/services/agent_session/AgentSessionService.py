@@ -8,6 +8,7 @@ which runs on the serving engine. See ``AGENTS.md``.
 from __future__ import annotations
 
 import builtins
+import contextvars
 import queue
 import threading
 import time
@@ -310,9 +311,15 @@ class EventStream(SessionEventStream):
     message). It ends after the ``status`` event of ``closed`` or ``failed``,
     and at once when the store has nothing more for a session that is closed or
     failed (a stream that starts after its last event).
+
+    ``may_read`` is asked again each ``CHECK_SECONDS``, in the context of the
+    caller that opened the stream: a reader who lost the right, or whose session
+    is gone, gets no more events and the stream ends. An answer that does not
+    come decides nothing: it is asked again at the next time.
     """
 
     PAGE = 500
+    CHECK_SECONDS = 30.0
 
     def __init__(
         self,
@@ -321,8 +328,12 @@ class EventStream(SessionEventStream):
         session_id: str,
         after_seq: int,
         poll_seconds: float,
+        may_read: Callable[[], object] | None = None,
     ) -> None:
         self._store, self._session_id = store, session_id
+        self._may_read = may_read
+        self._context = contextvars.copy_context()
+        self._checked = time.monotonic()
         self._session_ended = lambda: (
             store.get_session(session_id).state in FINAL_STATES
         )
@@ -356,6 +367,9 @@ class EventStream(SessionEventStream):
         """The next event; None after ``timeout`` seconds, or at the end."""
         deadline = None if timeout is None else time.monotonic() + timeout
         while not self.ended:
+            if not self._still_reads():
+                self.close()
+                return None
             while self._backlog:
                 event = self._backlog.popleft()
                 if event.seq != self._next:
@@ -393,6 +407,9 @@ class EventStream(SessionEventStream):
                 self._read_store = True  # the store is the truth
                 continue
             wait = self._poll - quiet
+            if self._may_read is not None:
+                due = self.CHECK_SECONDS - (now - self._checked)
+                wait = min(wait, max(0.0, due))
             if deadline is not None:
                 wait = min(wait, deadline - now)
             try:
@@ -405,6 +422,24 @@ class EventStream(SessionEventStream):
             elif live.seq > self._next:
                 self._read_store = True  # a gap: the store has it
         return None
+
+    def _still_reads(self) -> bool:
+        """Whether the reader may read on, asked when it is time."""
+        now = time.monotonic()
+        if self._may_read is None or now - self._checked < self.CHECK_SECONDS:
+            return True
+        self._checked = now
+        try:
+            # A copy for each time: a context runs in one thread at a time.
+            self._context.copy().run(self._may_read)
+        except (SessionNotFoundError, PermissionDeniedError):
+            return False
+        except Exception as exc:  # noqa: BLE001 - a failed read ends nothing
+            logger.warning(
+                f"agent_session: the right to read session {self._session_id} was "
+                f"not read ({type(exc).__name__}): asked again later"
+            )
+        return True
 
     def close(self) -> None:
         if not self.ended:
@@ -1847,7 +1882,12 @@ class AgentSessionService(ServiceBase, AgentSessions):
         """Stored events after ``after_seq``, then live ones (close it after use)."""
         self._check("ReadEvents", session_id)
         return EventStream(
-            self.store, self.publisher, session_id, after_seq, self.stream_poll_seconds
+            self.store,
+            self.publisher,
+            session_id,
+            after_seq,
+            self.stream_poll_seconds,
+            may_read=lambda: self._check("ReadEvents", session_id),
         )
 
     # -- ABI tools over MCP (in process: the MCP route of the serving engine) --------

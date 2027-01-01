@@ -765,7 +765,7 @@ async def test_a_refresh_that_comes_back_after_the_merge_leaves_the_pull_request
     await world.asked.wait()  # the forge said "open"
     world.late = False
     task = await w.tasks.task(12)
-    merged = await w.service.merge_for_landing(task, WEB, first, COMMIT)  # the landing merges while that read is on its way  # fmt: skip
+    merged = await w.service.merge_for_landing(task, WEB, first, COMMIT, "main")  # the landing merges while that read is on its way  # fmt: skip
     assert merged.state is PullState.MERGED
     world.gate.set()
     await refreshing

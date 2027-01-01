@@ -18,6 +18,9 @@ from naas_abi_core.services.source_control.adapters.primary.source_control__prim
     SUBJECT_PREFIX,
     SourceControlPrimaryAdapterNATS,
 )
+from naas_abi_core.services.source_control.adapters.secondary.SourceControlSecondaryAdapterNATSClient import (
+    _raise_for_error,
+)
 from naas_abi_core.services.source_control.SourceControlPorts import (
     PROPOSAL_OPEN,
     REVIEW_APPROVED,
@@ -43,13 +46,16 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     MergeResult,
     Proposal,
     ProposalHeadChangedError,
+    ProposalMergedElsewhereError,
     ProposalMergedError,
     ProposalNotFoundError,
+    ProposalTargetChangedError,
     Repo,
     RepoExistsError,
     RepoNotFoundError,
     RepoToken,
     Review,
+    SourceControlError,
     ValidationError,
     WorkflowRun,
 )
@@ -443,6 +449,7 @@ class _StubAdapter(ISourceControlAdapter):
         number: int,
         method: str = "merge",
         head_sha: str | None = None,
+        target_branch: str | None = None,
         as_user: str | None = None,
     ) -> MergeResult:
         repo = self._repo(repo_id)
@@ -1309,6 +1316,7 @@ def test_merge_conflict_maps_to_call_error_with_status():
             number: int,
             method: str = "merge",
             head_sha: str | None = None,
+            target_branch: str | None = None,
             as_user: str | None = None,
         ) -> MergeResult:
             raise MergeConflictError("conflicting changes", status=409)
@@ -1349,6 +1357,39 @@ def test_proposal_head_changed_maps_to_call_error_with_status():
     assert response.error.status == 409
 
 
+@pytest.mark.parametrize(
+    ("refused", "code"),
+    [
+        (ProposalTargetChangedError, "PROPOSAL_TARGET_CHANGED"),
+        (ProposalMergedElsewhereError, "PROPOSAL_MERGED_ELSEWHERE"),
+    ],
+)
+def test_proposal_target_changed_maps_to_call_error_with_status(refused, code):
+    seen: list[str | None] = []
+
+    class _Adapter(_StubAdapter):
+        def merge(self, *, target_branch: str | None = None, **values) -> MergeResult:
+            seen.append(target_branch)
+            raise refused("goes into main", status=409)
+
+    adapter = SourceControlPrimaryAdapterNATS(_Adapter(), SECRET)
+    response = _call(
+        adapter,
+        "merge",
+        source_control_pb2.MergeRequest(
+            repo_id="alice/proj", number=1, method="merge", target_branch="release"
+        ),
+        source_control_pb2.MergeResponse,
+    )
+    assert seen == ["release"]
+    assert response.error.code == code
+    with pytest.raises(SourceControlError) as raised:
+        _raise_for_error(response.error)
+    assert type(raised.value) is refused
+    assert response.error.retryable is False
+    assert response.error.status == 409
+
+
 def test_get_proposal_carries_head_sha():
     stub = _StubAdapter()
     stub.ensure_repo(owner="alice", name="proj")
@@ -1381,6 +1422,7 @@ def test_merge_without_head_sha_passes_none():
             number: int,
             method: str = "merge",
             head_sha: str | None = None,
+            target_branch: str | None = None,
             as_user: str | None = None,
         ) -> MergeResult:
             seen.append(head_sha)
@@ -1573,6 +1615,7 @@ def test_merge_blocked_maps_to_call_error_with_status():
             number: int,
             method: str = "merge",
             head_sha: str | None = None,
+            target_branch: str | None = None,
             as_user: str | None = None,
         ) -> MergeResult:
             raise MergeBlockedError("not enough approvals", status=423)

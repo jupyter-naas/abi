@@ -294,9 +294,15 @@ class SourceControlService(ServiceProxy):
         number: int,
         method: str = "merge",
         head_sha: str | None = None,
+        target_branch: str | None = None,
     ) -> MergeResult:
         return await self._request(
-            "merge", repo_id=repo_id, number=number, method=method, head_sha=head_sha
+            "merge",
+            repo_id=repo_id,
+            number=number,
+            method=method,
+            head_sha=head_sha,
+            target_branch=target_branch,
         )
 
     async def mint_repo_token(

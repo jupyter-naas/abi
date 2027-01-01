@@ -20,6 +20,7 @@ from naas_abi_core.services.work.runs.domain.landing import (
     LAND_BROKE,
     LINKED_AFTER_MOVE,
     NAMED_MEANWHILE,
+    NO_HEAD_KEPT,
     NO_PERSON_LIFTED,
     NOTHING_LANDED,
     SAVED_ELSEWHERE,
@@ -219,6 +220,9 @@ class Lander:
         self.tasks: Tasks | None = (
             None  # told when it lands, to archive the task meanwhile
         )
+
+    async def head(self, repository, branch):
+        return None
 
     async def land(self, spec):
         self.lands.append(spec)
@@ -2153,6 +2157,9 @@ class ActingLander(Lander):
         self.acting = acting
         self.for_whom: list[str | None] = []
 
+    async def head(self, repository, branch):
+        return None
+
     async def land(self, spec):
         self.for_whom.append(self.acting.who())
         return await super().land(spec)
@@ -2907,7 +2914,7 @@ async def test_an_old_subtask_s_build_cloned_when_its_parent_recorded_a_base(
 
 
 async def test_a_subtask_whose_build_recorded_no_base_lands_on_its_family_branch_with_a_retry():
-    w = await setup(dataclasses.replace(BUILD, base=None), projects=OnAForge())
+    w = await setup(dataclasses.replace(BUILD, base=None), projects=NamesAForge())
     a_subtask_of_31(w)
     await w.landings.save(
         TaskLanding(
@@ -2967,3 +2974,145 @@ async def test_the_first_subtask_makes_the_family_branch_from_where_its_family_i
     assert [(spec.base, spec.create_from) for spec in w.lander.lands] == [
         (FAMILY, made_from)
     ]
+
+
+# A push after the approval
+
+
+class NamesAForge(Projects):
+    async def project(self, project_id):
+        return dataclasses.replace(WEB, forge=ForgeInfo("acme/web"))
+
+
+class Heads:
+    """The head of task 12's branch on the forge, which a push moves; None: the forge does not answer."""
+
+    def __init__(self, w, head: str | None = "a" * 40):
+        self.now = head
+        w.lander.head = self.read
+
+    async def read(self, repository, branch):
+        assert (repository, branch) == ("acme/web", "work/12-fix-login")
+        if self.now is None:
+            raise LandingFailed("The forge did not answer.")
+        return self.now
+
+
+async def approved_at(head: str | None, *runs, **given):
+    """Task 12 about to enter Done, by Ada's move at the head `head`, and the forge at that head."""
+    w = await setup(*runs, projects=NamesAForge(), **given)
+    w.tasks.moved = MovedIn(MOVED_AT, "user:ada", head)
+    return w, Heads(w)
+
+
+async def test_a_landing_lands_the_head_kept_with_the_move_and_nothing_pushed_since():
+    live = dataclasses.replace(
+        BUILD, id="live", status=RunStatus.RUNNING, session_id="s-live", ended_at=None
+    )
+    w, heads = await approved_at("a" * 40, BUILD, live)
+    heads.now = "b" * 40  # pushed before the landing looks at the task
+    w.service.task_moved(12, "done", "security")
+    for _ in range(5):
+        await asyncio.sleep(0.002)
+    heads.now = "c" * 40  # its agent pushes while it stops
+    kept = await w.runs.get("live")
+    await w.runs.save(dataclasses.replace(kept, status=RunStatus.STOPPED, ended_at=T0))
+    await w.service.settled()
+
+    assert [spec.approved for spec in w.lander.lands] == ["a" * 40]
+    assert (await w.landings.get(12)).approved == "a" * 40
+
+
+@pytest.mark.parametrize("acting", [None, "user:ada"])
+async def test_a_task_that_waited_for_a_link_lands_the_head_kept_with_its_move(acting):
+    w, heads = await approved_at("a" * 40, acting=acting and Acting(acting))
+    w.tasks.task_info = dataclasses.replace(w.tasks.task_info, lands_after=LANDS_AFTER)
+    await entered_done(w)
+    assert w.lander.lands == []
+
+    heads.now = "b" * 40  # pushed while it waits
+    w.tasks.task_info = dataclasses.replace(w.tasks.task_info, lands_after=None)
+    w.service.links_lifted(12, linked_at=MOVED_AT - timedelta(hours=1))
+    await w.service.settled()
+
+    assert [spec.approved for spec in w.lander.lands] == ["a" * 40]
+
+
+@pytest.mark.parametrize("linked", [False, True])
+async def test_a_move_with_no_head_kept_lands_nothing_until_a_person_s_retry(linked):
+    w, heads = await approved_at(None, acting=Acting("user:ada"))
+    if linked:
+        w.service.links_lifted(12)
+        await w.service.settled()
+        failed = await w.landings.get(12)
+    else:
+        failed = await entered_done(w)
+    assert (failed.status, failed.error) == (LandingStatus.FAILED, NO_HEAD_KEPT)
+
+    # An agent can't say what the person approved.
+    for agent in ({"by": "s-landing"}, {"allow_held": False}):
+        await w.service.land(12, **agent)
+        await w.service.settled()
+        assert (await w.landings.get(12)).error == NO_HEAD_KEPT
+    assert w.lander.lands == []
+
+    await w.service.land(12)
+    await w.service.settled()
+    assert [spec.approved for spec in w.lander.lands] == [heads.now]
+
+
+async def test_a_forge_that_does_not_answer_lands_nothing_and_says_so():
+    w, heads = await approved_at(None)
+    heads.now = None
+    failed = await entered_done(w)
+    assert (failed.status, failed.error) == (
+        LandingStatus.FAILED,
+        "The forge did not answer.",
+    )
+    assert w.lander.lands == []
+    assert await w.service.head_now(12) is None
+
+
+@pytest.mark.parametrize("agent", [{"by": "s-landing"}, {"allow_held": False}])
+async def test_only_a_person_s_retry_takes_a_new_head(agent):
+    """`by`: the landing agent's `task.land`. `allow_held=False`: a coordinator's retry."""
+    w, heads = await approved_at("a" * 40)
+    w.lander.fail = LandingFailed("It was pushed to.")
+    await entered_done(w)
+    heads.now = "b" * 40
+
+    await w.service.land(12, **agent)
+    await w.service.settled()
+    await w.service.land(12)  # a person read what changed
+    await w.service.settled()
+    heads.now = "c" * 40
+    await w.service.land(12, **agent)
+    await w.service.settled()
+
+    assert [spec.approved for spec in w.lander.lands] == [
+        "a" * 40,
+        "a" * 40,
+        "b" * 40,
+        "b" * 40,
+    ]
+
+
+async def test_an_agent_s_retry_lands_the_head_of_a_move_that_came_after_the_last_landing():
+    w, _ = await approved_at("a" * 40)
+    w.lander.fail = LandingFailed("It was pushed to.")
+    await entered_done(w)
+    # Sent back, built again, and moved into Done again, where a link held it: no landing was recorded.
+    w.tasks.moved = MovedIn(T0 + timedelta(hours=1), "user:ada", "b" * 40)
+    await w.service.land(12, allow_held=False)
+    await w.service.settled()
+    assert w.lander.lands[-1].approved == "b" * 40
+
+
+async def test_the_head_of_a_task_is_read_on_the_branch_of_its_build():
+    w, heads = await approved_at("a" * 40)
+    assert await w.service.head_now(12) == heads.now
+    assert await (await setup()).service.head_now(12) is None  # no repository
+    never = dataclasses.replace(BUILD, branch=None)
+    w = await setup(never, projects=NamesAForge())
+    Heads(w)
+    assert await w.service.head_now(12) is None

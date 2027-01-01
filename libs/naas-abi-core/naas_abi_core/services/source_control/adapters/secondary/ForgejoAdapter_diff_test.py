@@ -562,3 +562,54 @@ def test_a_pull_request_diff_keeps_the_binary_line() -> None:
     patches = _split_unified_diff(raw)
     assert patches["i.png"] == "Binary files a/i.png and b/i.png differ\n"
     assert patches["a.txt"] == "@@ -1 +1 @@\n-1\n+2\n"
+
+
+def _commit(sha: str, *parents: str) -> dict:
+    return {"sha": sha, "parents": [{"sha": parent} for parent in parents]}
+
+
+def _compare_of(base: str, head: str, *commits: dict) -> tuple[str, dict]:
+    return (
+        f"GET /repos/alice/proj/compare/{base}...{head}",
+        {
+            "status": 200,
+            "body": {"total_commits": len(commits), "commits": list(commits)},
+        },
+    )
+
+
+def test_a_branch_with_two_merge_bases_gives_no_diff() -> None:
+    # The branch merged two lines that main merged too, and kept the old side of
+    # one file: from either merge base the diff hides what the merge changes.
+    branch = _commit("head", "one", "two")
+    forge = Forge(
+        dict(
+            [
+                _compare_of("main", "task", branch),
+                _compare_of("two", "one", _commit("one", "start")),
+            ]
+        )
+    )
+    with pytest.raises(ValidationError, match="more than one merge base"):
+        _adapter(forge).get_diff(repo_id="alice/proj", base="main", head="task")
+
+
+def test_a_later_parent_that_holds_two_others_is_the_one_merge_base() -> None:
+    # ``main`` merged two long-lived branches, then the branch took ``main``:
+    # the two do not hold each other, and the merge of both on ``main`` holds
+    # each. git gives one merge base.
+    branch = [_commit("head", "work", "both"), _commit("work", "one", "two")]
+    forge = Forge(
+        dict(
+            [
+                _compare_of("two", "one", _commit("one", "start")),
+                _compare_of("one", "both", _commit("both", "one", "two")),
+                _compare_of("two", "both", _commit("both", "one", "two")),
+                _compare_of("both", "one"),
+                _compare_of("both", "two"),
+            ]
+        )
+    )
+    for commits in (branch, branch[::-1]):  # whatever parent is read first
+        ends = _adapter(forge)._diff_ends("alice/proj", commits, one_base=True)
+        assert ends == ("head", "both")

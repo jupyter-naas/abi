@@ -90,6 +90,7 @@ from naas_abi_core.services.coding_environment.CodingEnvironmentPorts import (
 )
 from naas_abi_core.services.secret.SecretPorts import SECRET_KEY_PATTERN
 from naas_abi_sdk.openshell.client import (
+    GIT_ROUTES,
     INVALID_CODES,
     PROCESS_MARKER_ENV,
     PROFILES_DIR,
@@ -450,8 +451,11 @@ def _forge_git_profile(name: str, forge: _Forge) -> dict[str, Any]:
                 "host": forge.host,
                 "port": forge.port,
                 "protocol": "rest",
-                "access": "read-write",
                 "enforcement": "enforce",
+                "rules": [
+                    {"allow": {"method": method, "path": path}}
+                    for method, path in GIT_ROUTES
+                ],
             }
         ],
         "binaries": ["/usr/bin/git"],

@@ -43,6 +43,7 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     SourceControlError,
     ValidationError,
     WorkflowRun,
+    check_target,
     proposal_update_steps,
 )
 
@@ -782,6 +783,7 @@ class InMemoryAdapter(ISourceControlAdapter):
         number: int,
         method: str = "merge",
         head_sha: str | None = None,
+        target_branch: str | None = None,
         as_user: str | None = None,
     ) -> MergeResult:
         repo = self._repo(repo_id)
@@ -790,6 +792,7 @@ class InMemoryAdapter(ISourceControlAdapter):
         if record["state"] != PROPOSAL_OPEN:
             # As a forge does: a merged or closed proposal merges no more.
             raise MergeBlockedError(f"{repo_id}#{number} is {record['state']}")
+        check_target(repo_id, number, record["target_branch"], target_branch)
         base, head = self._heads(repo_id, record)
         if head_sha is not None and head_sha != head:
             raise ProposalHeadChangedError(

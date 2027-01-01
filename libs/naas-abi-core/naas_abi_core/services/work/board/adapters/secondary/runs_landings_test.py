@@ -46,6 +46,9 @@ class Tasks:
             task_id, 10, "Fix login", "", (), {}, stage="done", workflow=seeded()[0]
         )
 
+    async def moved_in(self, task_id):
+        return None
+
     async def landing_refused(self, task_id):
         pass
 
@@ -61,6 +64,9 @@ class Projects:
 class Lander:
     def __init__(self):
         self.lands = []
+
+    async def head(self, repository, branch):
+        return None
 
     async def land(self, spec):
         self.lands.append(spec.task_id)

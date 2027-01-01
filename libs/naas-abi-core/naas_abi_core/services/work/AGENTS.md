@@ -1569,14 +1569,28 @@ read; None until a read finds the branch). `pushed` stays the lease of the next 
   with a pull request whose project turned pull requests off, or names no repository, gets no new review in QA: its
   text says to turn them on again (or name the repository again) first.
 - Only a task that never started a review (`pull_requests` off at QA, or QA skipped) has no head that was reviewed:
-  Done opens the pull request and merges it at once, pinned to the head it reads. Done saves that head as `reviewed`
-  when it opens the pull request, so a Retry (failing checks, a slow forge) or a resume after a restart merges only it. A record from before repositories (a
+  Done opens the pull request and merges it at once, but only at the head that its landing was approved at
+  (`TaskLanding.approved`, below). A branch pushed to, put back or deleted since, or a head that was not read, opens and
+  merges nothing, and the record keeps no head: a person's Retry takes the new one. Done saves the head as `reviewed`
+  when it opens the pull request, so a Retry (failing checks, a slow forge) or a resume after a restart merges only it.
+  A record from before repositories (a
   number, no repository) counts as none. A record of shape 2 reads with `reviewed` = `pushed` (`_reviewed_as_pushed`).
 - A task that lands on a new branch: QA puts its branch onto the new branch (`SourceControlLands._put`), so `reviewed`
   is the new branch's head, a merge commit after the first round. The record also keeps `reviewed_from`, the head of
   the task's own branch read with it (`PushResult.branch_commit`; the same commit as `reviewed` for any other task).
   - A re-open in QA pins the push to it (`PushSpec.pin`): a branch with work at another head is put nowhere
     (`HeadNotReviewed` before `_put`), and the record fails with the reason, as above.
+  - Every landing in a repository also keeps the head that its branch had when it was approved (`LandSpec.approved`): a
+    branch pushed to since lands nothing. The board reads that head just before it saves the move into the column that
+    lands (`TaskBoard.read_landing_heads`, `LandingService.head_now`), not under its lock, and keeps it on the move's
+    event (`TaskEvent.head`, `MovedIn.head`). So a landing that a link holds lands, when the link lifts, the head of the
+    move and not a later one. The landing keeps it too (`TaskLanding.approved`), for a restart and a retry.
+  - Only a person's Retry takes the head that the branch has now. A retry by an agent (`task.land` of a landing agent,
+    `coordinator_retry_landing`) lands the head that was approved last, and fails again when the branch moved.
+  - A head that was not read (the forge did not answer, or the move is older than this rule) fails the landing for a
+    person's Retry (`NO_HEAD_KEPT`). The move itself is not refused.
+  - Each merge also names the branch it is for (`target_branch`). One that went into another branch all the same fails
+    the landing, which says that the code is on that branch (`ProposalMergedElsewhereError`).
   - Done lands such a task through `Lands.land`, its pull request left open, as before, but pinned
     (`PullLanding.reviewed`, `LandSpec.pin`): a task branch at another head, gone, or put back onto the new branch,
     merges nothing and fails with "The task's branch moved after the review at …" (`HeadNotReviewed`, before "nothing
@@ -2389,7 +2403,7 @@ The bindings of the coordinators, waits and Masters (`host/organisation.py`, `Wo
 
 | Port | Bound to |
 |---|---|
-| `coordinators.CoordinatorPlaces` | `CatalogCoordinatorPlaces` over the organisation's composed workspaces |
+| `coordinators.CoordinatorPlaces` | `CatalogCoordinatorPlaces` over the organisation's composed workspaces. A person's organisation place, and the list of places, hold only the workspaces where they have a role: a name tells of work that they may not see. A role that is not read gives no place |
 | `coordinators.CoordinatorModels`, `master.MasterModels` | `OfferCoordinatorModels`, `OfferMasterModels`: the offers of the organisation's workspaces (`ProfileOfferedModels`, as agent_session's `OfferCheck` reads them) |
 | `coordinators.CoordinatorLauncher`, `master.AgentLauncher` | `ActingCoordinatorLauncher` on `RunsCoordinatorLauncher`, `ActingAgentLauncher` on `RunsAgentLauncher`, both on `AgentSessionAgents`; each call as the agent's account for its person |
 | `coordinators.TaskAgents`, `RequestTasks`, `ProposalTasks`, `QuietTasks`, `TaskProgress` | `OrganisationTaskAgents`, ... over each workspace's `BoardTaskAgents`, `BoardRequestTasks`, `BoardProposalTasks`, `BoardQuietTasks`, `BoardTaskProgress`; a run session read and answered as the caller (`AgentSessionRequests`), its owner from the service (`AgentSessionOwners`) |

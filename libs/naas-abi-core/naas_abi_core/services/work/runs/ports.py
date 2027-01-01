@@ -462,8 +462,8 @@ class TaskSource(Protocol):
         ...
 
     async def moved_in(self, task_id: int) -> MovedIn | None:
-        """The newest move of the task into the column it is in, as its history says, with the person who made it;
-        None when none is recorded. A task that lands once its links lift lands for that person, when nothing landed it
+        """The newest move of the task into the column it is in, as its history says, with the person who made it and
+        the head of its branch they approved; None when none is recorded. A task that lands once its links lift lands for that person, when nothing landed it
         since and the link was there before. Raises LookupError."""
         ...
 
@@ -556,6 +556,11 @@ class Lands(Protocol):
     async def land(self, spec: LandSpec) -> LandResult:
         """Raises GitRefused (the landing agent can clear the way: a branch it did not push), LandingFailed,
         SandboxUnreachable, and HeadNotReviewed when the branch is not at `spec.pin`."""
+        ...
+
+    async def head(self, repository: str, branch: str) -> str | None:
+        """The head of `branch` there now (`LandSpec.approved`); "" when it has no such branch, None when this adapter
+        doesn't read one. Raises LandingFailed when it is not read."""
         ...
 
     async def discard(self, spec: DiscardSpec) -> DiscardResult:
@@ -902,9 +907,11 @@ class Forges(Protocol):
 
     async def pull_request(self, forge: ForgeInfo, number: int) -> PullStatus: ...
 
-    async def merge(self, forge: ForgeInfo, number: int, head_commit: str) -> None:
-        """Merges it, pinned to `head_commit`. Raises PullHeadChanged when its head is another commit, PullConflict,
-        PullChecksFailed too."""
+    async def merge(
+        self, forge: ForgeInfo, number: int, head_commit: str, base: str
+    ) -> None:
+        """Merges it into `base`, pinned to `head_commit`. Raises PullHeadChanged when its head is another commit,
+        PullFailed when it goes into another branch, PullConflict, PullChecksFailed too."""
         ...
 
     async def close(self, forge: ForgeInfo, number: int, comment: str | None) -> None:

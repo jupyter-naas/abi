@@ -43,8 +43,10 @@ from naas_abi_core.services.source_control.SourceControlPorts import (
     MergeResult,
     Proposal,
     ProposalHeadChangedError,
+    ProposalMergedElsewhereError,
     ProposalMergedError,
     ProposalNotFoundError,
+    ProposalTargetChangedError,
     RepoNotFoundError,
     SourceControlError,
 )
@@ -80,6 +82,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     SecretFound,
     SecretsUnopened,
     forge_says,
+    pushed_since,
 )
 from naas_abi_core.services.work.runs.domain.scan import (
     added_lines,
@@ -178,6 +181,7 @@ class SourceControl(Protocol):
         number: int,
         method: str = "merge",
         head_sha: str | None = None,
+        target_branch: str | None = None,
     ) -> MergeResult: ...
 
 
@@ -194,6 +198,14 @@ def _unreachable(exc: BaseException) -> bool:
     if isinstance(exc, (OSError, TimeoutError)):
         return True
     return isinstance(exc, SourceControlError) and exc.status in (502, 503, 504)
+
+
+def merged_into_another(branch: str, number: int, base: str, said: Exception) -> str:
+    """Why a landing failed whose proposal merged, but not into `base`: its code is on the forge, on another branch."""
+    return (
+        f"PR #{number} merged, but not into {base}: the code of {branch} is on the other branch now ({said}). Undo it "
+        f"there if it must not stay, then Retry to land it on {base}."
+    )
 
 
 def _branches(source_control: SourceControl, repository: str) -> dict[str, str]:
@@ -312,7 +324,9 @@ class SourceControlForges:
 
         return await self._pull(call, repo, number)
 
-    async def merge(self, forge: ForgeInfo, number: int, head_commit: str) -> None:
+    async def merge(
+        self, forge: ForgeInfo, number: int, head_commit: str, base: str
+    ) -> None:
         repo = forge.repository
 
         def call() -> None:
@@ -338,11 +352,14 @@ class SourceControlForges:
                     number=number,
                     method=self._method,
                     head_sha=head_commit,
+                    target_branch=base,
                 )
             except ProposalHeadChangedError:
                 raise PullHeadChanged(
                     f"Pull request #{number}'s head is not {head_commit[:SHORT]} any more: nothing merged."
                 ) from None
+            except ProposalTargetChangedError as moved:
+                raise PullFailed(str(moved)) from None
             except MergeConflictError as conflict:
                 raise PullConflict(
                     f"Pull request #{number} conflicts with {proposal.target_branch}.",
@@ -506,6 +523,11 @@ class SourceControlLands:
             head=target, base=spec.base, commit=commit, branch_commit=head
         )
 
+    async def head(self, repository: str, branch: str) -> str | None:
+        return await self._landing(
+            lambda: _branches(self._source_control, repository).get(branch, "")
+        )
+
     async def land(self, spec: LandSpec) -> LandResult:
         repo = _repository(spec.repository)
         if not spec.base:
@@ -518,6 +540,8 @@ class SourceControlLands:
             if spec.pin is not None and head != spec.pin:
                 # Before "nothing to land": a branch put back onto its base after the review isn't what was reviewed.
                 raise HeadNotReviewed(None, spec.pin, head)
+            if spec.approved is not None and (head or "") != spec.approved:
+                raise LandingFailed(pushed_since(spec.branch, spec.approved, head))
             if head is None:
                 raise NotPushed(not_pushed(spec.branch, repo))
             if (onto := branches.get(base)) is None:
@@ -557,6 +581,7 @@ class SourceControlLands:
                     number=proposal.number,
                     method=self._method,
                     head_sha=head,
+                    target_branch=base,
                 )
             except MergeConflictError as conflict:
                 return LandResult(
@@ -588,7 +613,11 @@ class SourceControlLands:
                     # Pushed to between the read and the merge: what it holds now was not reviewed.
                     raise HeadNotReviewed(None, spec.pin, now) from None
                 raise LandingFailed(f"{moved}: Retry.") from None
-            except MergeBlockedError as blocked:
+            except ProposalMergedElsewhereError as elsewhere:
+                raise LandingFailed(
+                    merged_into_another(spec.branch, proposal.number, base, elsewhere)
+                ) from None
+            except (MergeBlockedError, ProposalTargetChangedError) as blocked:
                 raise LandingFailed(
                     f"The forge refused to merge PR #{proposal.number}: {blocked}"
                 ) from None
@@ -716,7 +745,11 @@ class SourceControlLands:
             )
         try:
             self._source_control.merge(
-                repo_id=repo, number=proposal.number, method=self._method, head_sha=head
+                repo_id=repo,
+                number=proposal.number,
+                method=self._method,
+                head_sha=head,
+                target_branch=name,
             )
         except MergeConflictError as conflict:
             self._close(repo, proposal.number)
@@ -730,7 +763,11 @@ class SourceControlLands:
             raise LandingFailed(
                 f"{branch} moved after it was read at {head[:SHORT]}, so {name} did not take it: Retry."
             ) from None
-        except MergeBlockedError as blocked:
+        except ProposalMergedElsewhereError as elsewhere:
+            raise LandingFailed(
+                merged_into_another(branch, proposal.number, name, elsewhere)
+            ) from None
+        except (MergeBlockedError, ProposalTargetChangedError) as blocked:
             raise LandingFailed(
                 f"The forge refused to merge {branch} into {name} (PR #{proposal.number}): {blocked}"
             ) from None

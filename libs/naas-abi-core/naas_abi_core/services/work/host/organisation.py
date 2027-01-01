@@ -919,7 +919,14 @@ def compose_organisation(
     async def workspace_ids() -> list[str]:
         return [work.workspace for work in await scope.workspaces()]
 
-    places = CatalogCoordinatorPlaces(organisation, catalog_workspaces)
+    async def has_role(person: str, workspace: str) -> bool:
+        return member is None or await asyncio.to_thread(member, person, workspace)
+
+    async def sees(person: str, project_id: int) -> bool:
+        work = await scope.of_project(project_id)
+        return work is not None and await has_role(person, work.workspace)
+
+    places = CatalogCoordinatorPlaces(organisation, catalog_workspaces, has_role)
 
     async def home() -> tuple[str, int] | None:
         project_id = (await settings.settings()).home_project
@@ -945,6 +952,7 @@ def compose_organisation(
         history=binding.history,
     )
     context = OrganisationContext(organisation, scope, acting, workspace_ids, home)
+    member = binding.members(context)
 
     entries = DocumentConversationLog(store, organisation)
     proposal_store = DocumentProposalStore(store, organisation)
@@ -1076,6 +1084,7 @@ def compose_organisation(
         conversations,
         clock=clock,
         taken=_taken(routing),
+        sees=sees,
     )
     api = binding.api(context)
     secrets = binding.secrets(context)
@@ -1121,7 +1130,6 @@ def compose_organisation(
     )
     master_cell.append(master_agent)
     context.master_agent = master_agent
-    member = binding.members(context)
 
     async def master_gone(request: MasterRequest) -> str | None:
         """Why a Master's request may not run: its coordinator is halted, or its person may no longer have it act for
