@@ -225,6 +225,8 @@ describe('a request in the session', () => {
     );
     const change = $('agent-session-asked-change')!;
     expect(change.textContent).toContain('The change, as the agent wrote it');
+    // Code reads from left to right, in each language of the page.
+    expect(change.querySelector('.agent-session-diff-line')?.closest('[dir="ltr"]')).not.toBeNull();
     expect([...change.querySelectorAll('.agent-session-diff-line')].map((line) => line.querySelector('.agent-session-diff-text')?.textContent)).toEqual(['check(user)', 'pass']);
   });
 
