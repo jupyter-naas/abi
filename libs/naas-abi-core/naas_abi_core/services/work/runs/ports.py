@@ -19,6 +19,7 @@ from naas_abi_core.services.work.runs.domain.models import (
     Brief,
     Caller,
     Checkout,
+    Cleared,
     CommitChange,
     DiscardResult,
     DiscardSpec,
@@ -950,15 +951,33 @@ class Acting(Protocol):
         ...
 
 
+class Clearance(Protocol):
+    """Asked again right before each act that waited, in the call context of whom it acts for (`IAMClearance`). Each
+    one never raises: what can't be read holds the act (`Cleared.unread`), and refuses nothing."""
+
+    async def agents(self) -> Cleared:
+        """Whether agents may start at all: held while a platform administrator stopped them all."""
+        ...
+
+    async def start(self, task_id: int) -> Cleared:
+        """A start, or a resume, that waited in the queue."""
+        ...
+
+    async def merge(self, task_id: int) -> Cleared:
+        """The merge of the task's branch, asked right before the forge merges it."""
+        ...
+
+
 # What records an operation that took place on a run, by its ids: never raises, called in a worker thread.
 RunAudit = Callable[[str, dict[str, Any]], None]
 
 
 class LandingWait(Protocol):
-    """A landing through a pull request waiting for its checks: what it tells the landing while it waits."""
+    """A landing that waits (for the checks of its pull request, or for its merge to be allowed): what it tells the
+    landing while it waits."""
 
-    async def waiting(self, number: int, url: str | None, text: str) -> bool:
-        """It waits, saying `text`: False when the landing ended meanwhile (the task left the column)."""
+    async def waiting(self, number: int | None, url: str | None, text: str) -> bool:
+        """It waits, saying `text` (`number`, `url`: of its pull request, if it has one): False when the landing ended meanwhile (the task left the column)."""
         ...
 
     async def resume(self) -> bool:

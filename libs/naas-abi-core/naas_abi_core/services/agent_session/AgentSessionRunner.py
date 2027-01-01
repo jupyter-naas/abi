@@ -101,13 +101,16 @@ from naas_abi_core.services.agent_session.agent_reports import (
     reports_of,
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    ALL_STOPPED,
     ASKED_STOP,
     ENGINE_RESTART,
     ENGINE_SHUTDOWN,
+    EVERY_WAIT_DAYS,
     FINAL_STATES,
     IDLE_STOP,
     LIVE_STATES,
     MACHINE_LOST,
+    NOT_ALLOWED_NOW,
     ORGANISATION_CREDENTIAL,
     PLACEMENT_ENVIRONMENT,
     PLACEMENT_WORKDIR,
@@ -120,6 +123,8 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     AgentInfo,
     AgentSessionError,
     AgentSettings,
+    AgentsStopNotReadError,
+    AgentsStoppedError,
     AgentTransport,
     Answer,
     CapacityError,
@@ -141,6 +146,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     McpKeyRef,
     NotTakenOverError,
     NoTurnError,
+    PersonNotAllowedError,
     Profile,
     ProfileResolver,
     RequestNotOpenError,
@@ -215,6 +221,10 @@ from naas_abi_core.services.agent_session.terminal import (
 # ``(container, model) -> the refusal, or None``: the session's workspace offer.
 OfferRefusal = Callable[[str | None, str | None], AgentSessionError | None]
 
+# ``(session, context of its live agent) -> the refusal, or None``: whether its
+# agent may go on, by the workspace's offer and by its person's rights now.
+Standing = Callable[[Session, CallContext], AgentSessionError | None]
+
 CLIENT_NAME = "naas-abi"
 STDERR_IN_ERRORS = 2048
 CLOSE_TIMEOUT = 30.0
@@ -251,11 +261,22 @@ MIN_WAIT_SECONDS = 60.0
 EFFORT_SECONDS = 10.0
 
 
+# How many live agents one check asks IAM and the offers about at a time.
+STANDING_CHECKS = 8
+# The seconds before each new try of a read of the stop of all agents that failed,
+# for an agent that comes up.
+STOP_READ_WAITS = (0.2, 1.0, 3.0)
+
+
 @dataclass(frozen=True)
 class RunnerSettings:
     max_live_agents: int = 8
     idle_stop_seconds: float = 1800.0
     idle_check_seconds: float = 30.0
+    # How often each live agent is checked again: no stop of all agents, the
+    # workspace still offers it, and its person may still use it. No timer here
+    # with ``idle_check_seconds`` 0: the host runs the checks itself.
+    standing_check_seconds: float = 30.0
     text_merge_seconds: float = 0.25
     text_merge_bytes: int = 4096
     max_event_bytes: int = 256 * 1024
@@ -828,6 +849,7 @@ class AcpRunner:
         mcp_keys: McpSessionKey | None = None,
         mcp_url: str | None = None,
         git_identity: GitIdentityReader | None = None,
+        standing: Standing | None = None,
     ) -> None:
         self.store, self.transport, self.publisher = store, transport, publisher
         self.waits, self.profiles, self.clock, self.ids = waits, profiles, clock, ids
@@ -835,6 +857,10 @@ class AcpRunner:
         # ``(container, model) -> refusal or None``: the offer of the session's
         # workspace, asked before a resume and before each turn.
         self.offer_refusal = offer_refusal
+        # ``(session, context) -> refusal or None``: whether its agent may go on
+        # (the workspace's offer, and its person), asked for each live agent at
+        # each check. ``ServiceNotRunningError``: not known, and nothing ends.
+        self.standing = standing
         self.credentials = credentials
         self.audit = audit
         # One sandbox for each session that runs on ABI (not on a machine).
@@ -857,6 +883,7 @@ class AcpRunner:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
         self._idle_task: Future[None] | None = None
+        self._standing_task: Future[None] | None = None
         # Agents that still open (``_open``): stop() closes them too.
         self._opening: set[asyncio.Future[AgentConnection]] = set()
         # A sandbox that should be gone stays (a delete or a sweep failed): the
@@ -912,6 +939,13 @@ class AcpRunner:
             self._call(self._adopt_leftovers(), timeout=None)
         if self.settings.idle_check_seconds > 0:
             self._idle_task = asyncio.run_coroutine_threadsafe(self._idle_loop(), loop)
+        if (
+            min(self.settings.idle_check_seconds, self.settings.standing_check_seconds)
+            > 0
+        ):
+            self._standing_task = asyncio.run_coroutine_threadsafe(
+                self._standing_loop(), loop
+            )
 
     def stop(self) -> None:
         """End each running turn with ``interrupted``, close the waits, stop the
@@ -921,6 +955,8 @@ class AcpRunner:
             return
         if self._idle_task is not None:
             self._idle_task.cancel()
+        if self._standing_task is not None:
+            self._standing_task.cancel()
         try:
             with as_service_account("engine"):
                 self._call(self._interrupt_all(ENGINE_SHUTDOWN), timeout=CALL_TIMEOUT)
@@ -1181,10 +1217,46 @@ class AcpRunner:
                 return False
         return bool(self._call(self._cancel(live, by)))
 
-    def stop_agent(self, session: Session, by: str) -> tuple[Session, bool]:
+    def stop_agent(
+        self, session: Session, by: str, *, terminal: bool = False
+    ) -> tuple[Session, bool]:
         """Stop the session's agent and free its place before it returns; the
-        session, and whether a turn was cancelled."""
-        return self._call(self._stop_agent(session, by))
+        session, and whether a turn was cancelled. ``terminal``: also one that
+        its owner holds in a terminal (an administrator's stop)."""
+        return self._call(self._stop_agent(session, by, terminal))
+
+    # -- the stop of all agents, and the check of the live ones ------------------
+
+    def require_agents(self) -> None:
+        """Refuse while all agents are stopped (``AGENTS_STOPPED``), or while
+        that is not known (``AGENTS_STOP_NOT_READ``): nothing starts. Read from
+        the store each time, never from memory."""
+        try:
+            stop = self.store.get_agents_stop()
+        except Exception as exc:
+            logger.warning(
+                "agent_session: the stop of all agents could not be read "
+                f"({type(exc).__name__})"
+            )
+            raise AgentsStopNotReadError() from exc
+        if stop.stopped:
+            raise AgentsStoppedError()
+
+    def stop_all(self, by: str) -> list[str]:
+        """End every live agent here, the terminals too, and each wait of a
+        session that would start again by itself: the ids of the sessions ended.
+        The stop is stored first (the caller's), so that an agent that comes up
+        after this read of the live ones finds it. Nothing when no runner runs
+        here: the engine that runs one finds the stop at its next check."""
+        if not self.running:
+            return []
+        return cast(list[str], self._call(self._stop_all(by)))
+
+    def check_standing(self) -> list[str]:
+        """The check of the live agents, now (a host may run it on its own
+        timer): the ids of the sessions whose agent it ended."""
+        with as_service_account("engine"):
+            return cast(list[str], self._call(self._check_standing()))
 
     def close(self, session: Session, by: str) -> Session:
         return self._call(self._close(session, by))
@@ -2089,6 +2161,12 @@ class AcpRunner:
         session = live.session
         if session.usage_wait is not None:
             live.prior_wait = session.usage_wait
+        # After the place was reserved: a stop of all agents either finds this
+        # live session, or is read here.
+        halted = await self._agents_refused(STOP_READ_WAITS)
+        if halted is not None:
+            await self._refuse_all_stopped(live, halted)
+            return False
         if load or live.recheck_offer:
             # A resume, or a prompt on ``stopped``: the offer first. A refusal
             # starts no agent and no turn.
@@ -3003,23 +3081,30 @@ class AcpRunner:
         not_known = isinstance(refusal, ServiceNotRunningError)
         if not_known and offered:
             return None
-        if refusal is not None and not not_known and self.audit is not None:
-            from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOntology import (
-                AgentSessionOfferRefused,
-            )
-
-            self.audit(
-                AgentSessionOfferRefused(
-                    user=session.owner,
-                    session_id=session.id,
-                    workspace_id=session.workspace_id,
-                    profile_id=session.profile_id,
-                    model=model,
-                    reason=refusal.code.lower(),
-                    at=at,
-                )
-            )
+        if refusal is not None and not not_known:
+            self._audit_refused(session, refusal, at)
         return refusal
+
+    def _audit_refused(
+        self, session: Session, refusal: AgentSessionError, at: str
+    ) -> None:
+        if self.audit is None:
+            return
+        from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOntology import (
+            AgentSessionOfferRefused,
+        )
+
+        self.audit(
+            AgentSessionOfferRefused(
+                user=session.owner,
+                session_id=session.id,
+                workspace_id=session.workspace_id,
+                profile_id=session.profile_id,
+                model=session.profile.model if session.profile is not None else None,
+                reason=refusal.code.lower(),
+                at=at,
+            )
+        )
 
     async def _login_withdrawn(self, live: _Live, turn_id: str) -> bool:
         """An agent on a login whose workspace no longer offers own logins:
@@ -3098,6 +3183,59 @@ class AcpRunner:
 
         await asyncio.gather(*(stop(live) for live in lives))
         return [live.session.id for live in lives]
+
+    async def _agents_refused(
+        self, waits: tuple[float, ...] = ()
+    ) -> ServiceNotRunningError | None:
+        """Why no agent may start now, or None. ``waits``: the seconds before
+        each new try of a read that failed."""
+        for wait in (*waits, None):
+            try:
+                await asyncio.to_thread(self.require_agents)
+                return None
+            except AgentsStopNotReadError as not_read:
+                if wait is None:
+                    return not_read
+                await asyncio.sleep(wait)
+            except ServiceNotRunningError as refusal:
+                return refusal
+        return None
+
+    async def _refuse_all_stopped(
+        self, live: _Live, refusal: ServiceNotRunningError
+    ) -> None:
+        """An agent that was to come up while all agents are stopped (or while
+        that is not known): none starts. The error, and the state of a session
+        with no agent. One that waited for a usage limit waits again when the
+        stop was not read; else it waits no more: only a person starts it."""
+        with self._lock:
+            live.stopping = True
+        wait = None
+        if not isinstance(refusal, AgentsStoppedError) and live.prior_wait is not None:
+            wait = self._wait_again(live, live.prior_wait)
+        try:
+            await self._stop_connection(live)
+            self._emit(live, EventKind.ERROR, _refusal_data(refusal, live.turn_id))
+            self._end_unstarted_turn(live, StopReason.ERROR)
+            final = SessionState.STOPPED if wait else self._without_agent(live)
+            if final in FINAL_STATES:
+                await self._delete_sandbox(live.session)
+            self._status(
+                live,
+                final,
+                "usage limit"
+                if wait
+                else ALL_STOPPED
+                if isinstance(refusal, AgentsStoppedError)
+                else START_FAILED,
+                runner=None,
+                current_turn_id=None,
+                usage_wait=wait,
+            )
+        except _Fenced:
+            pass  # another engine holds it now: it writes the state
+        finally:
+            self._forget(live)
 
     def _offer_error(
         self, live: _Live, refusal: AgentSessionError, turn_id: str | None
@@ -3782,15 +3920,19 @@ class AcpRunner:
         elif mark is not None or session.lease is not None:
             self._save(live, lease=None, import_mark=None)
 
-    async def _stop_agent(self, session: Session, by: str) -> tuple[Session, bool]:
-        stopped, cancelled = await self._stop_live(session, by)
+    async def _stop_agent(
+        self, session: Session, by: str, terminal: bool = False
+    ) -> tuple[Session, bool]:
+        stopped, cancelled = await self._stop_live(session, by, terminal)
         if stopped.usage_wait is not None and session.id not in self._lives:
             # It met a usage limit just before: it must not start again by
             # itself at the reset.
             stopped = await self._stop_without_agent(session, by)
         return stopped, cancelled
 
-    async def _stop_live(self, session: Session, by: str) -> tuple[Session, bool]:
+    async def _stop_live(
+        self, session: Session, by: str, terminal: bool = False
+    ) -> tuple[Session, bool]:
         with self._lock:
             live = self._lives.get(session.id)
             going = live is not None and live.stopping
@@ -3799,6 +3941,11 @@ class AcpRunner:
         if going:
             # It stops already (idle, a close): its place is free once it is down.
             await asyncio.wait_for(live.down.wait(), CLOSE_TIMEOUT)
+            return self._fresh(session.id), False
+        if live.terminal and terminal:
+            with self._lock:
+                live.stopping = True
+            await self._interrupt(live, ASKED_STOP)
             return self._fresh(session.id), False
         if live.terminal:
             # Its owner holds it, or takes it over now: not this stop's to end.
@@ -3918,6 +4065,118 @@ class AcpRunner:
                 logger.warning(f"agent_session: an opening agent did not stop: {exc}")
 
         await asyncio.gather(*(stop_opening(o) for o in list(self._opening)))
+
+    async def _end_live(
+        self, lives: list[_Live], data: dict[str, Any], detail: str
+    ) -> None:
+        """End each of ``lives`` (``stopping`` already) now: the error that says
+        why, its turn ``interrupted``, its agent or terminal stopped, its
+        credentials taken away, and the session ``stopped``."""
+
+        async def end(live: _Live) -> None:
+            with use_call_context(live.context):
+                try:
+                    self._emit(live, EventKind.ERROR, data, turn_id=live.active_turn)
+                except _Fenced:
+                    pass
+                except Exception as exc:  # noqa: BLE001 - the agent still stops
+                    logger.warning(
+                        f"agent_session {live.session.id}: {data.get('code')} not "
+                        f"written ({type(exc).__name__})"
+                    )
+                await self._interrupt(live, detail)
+
+        await asyncio.gather(*(end(live) for live in lives))
+
+    async def _stop_all(self, by: str) -> list[str]:
+        with self._lock:
+            lives = [live for live in self._lives.values() if not live.stopping]
+            ended = list(lives)
+            # One that stops already is waited for: it may be a restart's first
+            # half (a key renewal), whose second half finds the stop.
+            going = [live for live in self._lives.values() if live.stopping]
+            for live in lives:
+                live.stopping = True  # a prompt now starts a new agent: refused
+        await self._end_live(ended, _refusal_data(AgentsStoppedError()), ALL_STOPPED)
+        for live in going:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(live.down.wait(), CLOSE_TIMEOUT)
+        await self._end_waits(by)
+        return [live.session.id for live in ended]
+
+    async def _end_waits(self, by: str) -> None:
+        """No session starts again by itself at the end of a usage limit."""
+        waiting = await asyncio.to_thread(
+            lambda: list(
+                self.store.sessions_waiting(
+                    self.clock.now() + timedelta(days=EVERY_WAIT_DAYS)
+                )
+            )
+        )
+        for session in waiting:
+            try:
+                await self._stop_without_agent(session, by)
+            except Exception as exc:  # noqa: BLE001 - the others still end
+                # Not lost: a wait that ends while all agents are stopped starts none.
+                logger.warning(
+                    f"agent_session {session.id}: its usage wait was not ended "
+                    f"({type(exc).__name__})"
+                )
+
+    async def _standing_loop(self) -> None:
+        """On its own timer: what the other checks wait for (a sandbox, a login's
+        vendor) never makes this one late."""
+        while True:
+            await asyncio.sleep(self.settings.standing_check_seconds)
+            try:
+                with as_service_account("engine"):
+                    await self._check_standing()
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    f"agent_session: the check of the live agents failed ({type(exc).__name__})"
+                )
+
+    async def _check_standing(self) -> list[str]:
+        """Each live agent, checked again. All agents stopped (by this engine or
+        by another one): each one ends. Else one ends when its workspace does
+        not offer it any more, or its person may not use it any more (suspended,
+        a right taken away). A check that could not be made ends nothing: the
+        next one asks again."""
+        halted = await self._agents_refused()
+        if isinstance(halted, AgentsStoppedError):
+            return await self._stop_all(SERVICE_ACTOR)
+        check = self.standing
+        if check is None:
+            return []
+        with self._lock:
+            lives = [live for live in self._lives.values() if not live.stopping]
+        gate = asyncio.Semaphore(STANDING_CHECKS)
+
+        async def ask(live: _Live) -> AgentSessionError | None:
+            async with gate:
+                try:
+                    return await asyncio.to_thread(check, live.session, live.context)
+                except Exception as exc:  # noqa: BLE001 - not known: nothing ends
+                    logger.warning(
+                        f"agent_session {live.session.id}: whether it may go on could "
+                        f"not be checked ({type(exc).__name__})"
+                    )
+                    return None
+
+        ended: list[str] = []
+        for live, refusal in zip(
+            lives, await asyncio.gather(*(ask(live) for live in lives)), strict=True
+        ):
+            if refusal is None or isinstance(refusal, ServiceNotRunningError):
+                continue
+            with self._lock:
+                if live.stopping or self._lives.get(live.session.id) is not live:
+                    continue
+                live.stopping = True
+            self._audit_refused(live.session, refusal, "check")
+            await self._end_live([live], _refusal_data(refusal), NOT_ALLOWED_NOW)
+            ended.append(live.session.id)
+        return ended
 
     async def _adopt_leftovers(self) -> None:
         """Sessions in a live state that no live runner holds (a crashed engine,
@@ -4302,7 +4561,10 @@ class AcpRunner:
     async def _restart_for_key(self, live: _Live) -> bool:
         """No rotation under a live agent: between turns only (no turn, no
         open request), stop it and load its session again; the new agent gets
-        a new key in its header. With a turn, the next check tries again."""
+        a new key in its header. With a turn, the next check tries again, and
+        while it is not known that an agent may start."""
+        if await self._agents_refused() is not None:
+            return False
         with self._lock:
             if live.turn_id is not None or live.requests or live.stopping:
                 return False
@@ -4566,6 +4828,8 @@ class AcpRunner:
             return
         if target is None or target.login is None:
             return
+        if await self._agents_refused() is not None:
+            return  # no agent may start, or it is not known: this one stays
         with self._lock:
             if live.stopping or live.turn_id is not None or live.requests:
                 return
@@ -4592,6 +4856,8 @@ class AcpRunner:
         a second run, or a resume that came first, finds none."""
         if self.session_credentials is None:
             return []
+        if await self._agents_refused() is not None:
+            return []  # all agents are stopped, or it is not known: each wait stays
         now = self.clock.now()
         waiting = await asyncio.to_thread(
             lambda: list(self.store.sessions_waiting(now))
@@ -4627,6 +4893,15 @@ class AcpRunner:
                     self.store.put_session, session.but(usage_wait=None)
                 )
             return False
+        if self.standing is not None:
+            refusal = await asyncio.to_thread(
+                self.standing, session, _engine_for(session)
+            )
+            if isinstance(refusal, ServiceNotRunningError):
+                return False  # not known: it waits, and the next check asks again
+            if isinstance(refusal, PersonNotAllowedError):
+                self._end_wait(session, refusal)
+                return False
         content: list[dict[str, Any]] | None = None
         lost = False  # the person's prompt to send again was not found
         if wait.continue_turn:
@@ -4689,6 +4964,20 @@ class AcpRunner:
             started_turn = turn_id
             self._submit(live, lambda: self._turn(live, started_turn))
         return True
+
+    def _end_wait(self, session: Session, refusal: AgentSessionError) -> None:
+        """A session that would start again now, and may not: it waits no more."""
+        live = _Live(session=session, context=_engine_for(session))
+        self._audit_refused(session, refusal, "check")
+        with contextlib.suppress(_Fenced):  # a resume came first, or it is closed
+            self._emit(live, EventKind.ERROR, _refusal_data(refusal))
+            self._status(
+                live,
+                self._without_agent(live),
+                NOT_ALLOWED_NOW,
+                runner=None,
+                usage_wait=None,
+            )
 
     def _prompt_of(self, session: Session, turn_id: str) -> list[dict[str, Any]] | None:
         """The person's prompt of ``turn_id``, from its ``user_message`` (a
@@ -5276,6 +5565,16 @@ def _prompt_meta(profile: Profile, session: Session) -> dict[str, Any]:
     if profile.prompt and profile.prompt_method == "acp_meta":
         meta["systemPrompt"] = {"append": profile.prompt}
     return meta
+
+
+def _refusal_data(
+    refusal: AgentSessionError, turn_id: str | None = None
+) -> dict[str, Any]:
+    """The ``error`` event of an agent that may not run (now, or any more)."""
+    data: dict[str, Any] = {"code": refusal.code.lower(), "message": str(refusal)}
+    if turn_id is not None:
+        data["turn_id"] = turn_id
+    return data
 
 
 def _resolve(future: asyncio.Future[Any], value: Any) -> None:

@@ -5,9 +5,11 @@ from __future__ import annotations
 import copy
 import threading
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import datetime
 
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    AgentsStop,
     Session,
     SessionEvent,
     SessionPage,
@@ -22,7 +24,19 @@ class SessionStoreInMemoryAdapter(SessionStore):
     def __init__(self) -> None:
         self._sessions: dict[str, Session] = {}
         self._events: dict[str, dict[int, SessionEvent]] = {}
+        self._agents_stop = AgentsStop()
         self._lock = threading.Lock()
+
+    def get_agents_stop(self) -> AgentsStop:
+        with self._lock:
+            return self._agents_stop
+
+    def put_agents_stop(self, stop: AgentsStop) -> AgentsStop:
+        with self._lock:
+            if stop.version != self._agents_stop.version:
+                raise StoreConflict("The stop of all agents is at another version")
+            self._agents_stop = replace(stop, version=stop.version + 1)
+            return self._agents_stop
 
     def create_session(self, session: Session) -> Session:
         with self._lock:

@@ -419,6 +419,16 @@ class AgentSession:
 
 
 @dataclass
+class AgentsStop:
+    stopped: bool = False
+    by: str | None = None
+    at: datetime | None = None
+    reason: str = ""
+    ended: int = 0
+    version: int = 0
+
+
+@dataclass
 class AgentSessionEvent:
     session_id: str = ""
     seq: int = 0

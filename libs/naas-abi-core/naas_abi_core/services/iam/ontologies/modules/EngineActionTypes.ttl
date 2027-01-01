@@ -53,7 +53,7 @@
     abi:iamAction "activity_log:Shutdown" ;
     abi:actionLevel "admin" .
 
-# agent_session: 33 actions.
+# agent_session: 36 actions.
 
 <http://ontology.naas.ai/abi/action/agent_session/AddFile> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
@@ -132,6 +132,14 @@
     abi:iamAction "agent_session:DeleteProfile" ;
     abi:actionLevel "admin" .
 
+<http://ontology.naas.ai/abi/action/agent_session/EndSessions> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:EndSessions"@en ;
+    skos:definition "A run of the IAM action agent_session:EndSessions, a admin action on live_sessions."@en ;
+    rdfs:comment "List the live sessions of every person in a container, without their titles and contents, and cancel, stop or close one."@en ;
+    abi:iamAction "agent_session:EndSessions" ;
+    abi:actionLevel "admin" .
+
 <http://ontology.naas.ai/abi/action/agent_session/EnrolMachine> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
     rdfs:label "agent_session:EnrolMachine"@en ;
@@ -139,6 +147,14 @@
     rdfs:comment "Make a one-time code that enrols one's next machine."@en ;
     abi:iamAction "agent_session:EnrolMachine" ;
     abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/agent_session/GetAgentsStop> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:GetAgentsStop"@en ;
+    skos:definition "A run of the IAM action agent_session:GetAgentsStop, a read action on service."@en ;
+    rdfs:comment "Read whether all agents are stopped, by whom and why."@en ;
+    abi:iamAction "agent_session:GetAgentsStop" ;
+    abi:actionLevel "read" .
 
 <http://ontology.naas.ai/abi/action/agent_session/GetLogin> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;
@@ -270,6 +286,14 @@
     skos:definition "A run of the IAM action agent_session:StartSession, a write action on session."@en ;
     abi:iamAction "agent_session:StartSession" ;
     abi:actionLevel "write" .
+
+<http://ontology.naas.ai/abi/action/agent_session/StopAllAgents> a owl:Class ;
+    rdfs:subClassOf abi:ActionType ;
+    rdfs:label "agent_session:StopAllAgents"@en ;
+    skos:definition "A run of the IAM action agent_session:StopAllAgents, a admin action on service."@en ;
+    rdfs:comment "Stop every live agent and let none start, and allow them again."@en ;
+    abi:iamAction "agent_session:StopAllAgents" ;
+    abi:actionLevel "admin" .
 
 <http://ontology.naas.ai/abi/action/agent_session/TakeOver> a owl:Class ;
     rdfs:subClassOf abi:ActionType ;

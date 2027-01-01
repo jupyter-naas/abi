@@ -562,6 +562,19 @@ class SessionState(StrEnum):
 
 
 @dataclass(frozen=True)
+class Cleared:
+    """Whether an act that waited may take place now (`Clearance`). `refused`: it may not, and why. `held`: not now, and
+    why; it is asked again. `unread` with it: what decides could not be read. None of them: it may."""
+
+    refused: str | None = None
+    held: str | None = None
+    unread: bool = False
+
+
+CLEAR = Cleared()
+
+
+@dataclass(frozen=True)
 class SessionStart:
     """What the stage engine asks the agent session service for: one agent session on a task, in the task's sandbox.
     `run_id` is the idempotency key: a repeat of the same start gives the same session. `branch` is the task's branch

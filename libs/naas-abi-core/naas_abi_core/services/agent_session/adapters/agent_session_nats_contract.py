@@ -48,6 +48,11 @@ OPERATIONS = (
     "close",
     "list",
     "list_all",
+    "list_live",
+    # The stop of all agents of the platform.
+    "stop_all_agents",
+    "allow_agents_again",
+    "agents_stop",
     "get",
     "events",
     # Enrolled machines.
@@ -122,7 +127,13 @@ def read_terminal_control(data: bytes) -> dict[str, Any] | None:
 # Refusals a caller can try again later: no runner here, no room for an agent, or
 # an offer or a git name that could not be read.
 RETRYABLE = frozenset(
-    {"CAPACITY", "UNAVAILABLE", "OFFER_NOT_READ", "GIT_IDENTITY_NOT_READ"}
+    {
+        "CAPACITY",
+        "UNAVAILABLE",
+        "OFFER_NOT_READ",
+        "GIT_IDENTITY_NOT_READ",
+        "AGENTS_STOP_NOT_READ",
+    }
 )
 
 

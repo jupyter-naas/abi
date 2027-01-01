@@ -56,6 +56,7 @@ from naas_abi_sdk.services.models import (
     AgentSession,
     AgentSessionEvent,
     AgentSessionPage,
+    AgentsStop,
     EffectiveSandboxPolicy,
     ProfileSpec,
     ProfileView,
@@ -83,7 +84,7 @@ Content = str | list[dict[str, Any]]
 
 # A terminal message, both ways, and a control message (agent_session.proto).
 TERMINAL_MESSAGE_BYTES = 1024 * 1024
-# How long ``take_over``, ``give_back`` and ``stop`` wait: more than the engine's own
+# How long ``take_over``, ``give_back``, ``stop`` and ``stop_all_agents`` wait: more than the engine's own
 # bound (90 s, then ``TERMINAL_TIMEOUT``: the work goes on).
 TERMINAL_CALL_SECONDS = 120.0
 SUBJECT_PREFIX = "abi.svc.agent_session.v1"
@@ -501,6 +502,32 @@ class AgentSessionService:
         """Every user's sessions (a platform admin), newest first."""
         request = pb.ListAllRequest(filter=_filter(workspace_id, state, cursor, limit))
         return _page(await self._call("list_all", request))
+
+    async def list_live(self, *, workspace_id: str) -> builtins.list[AgentSession]:
+        """The live sessions of every person in the workspace, for an
+        administrator who may ``stop`` or ``close`` them: whose, which profile,
+        the state and the times; never a title or a content."""
+        request = pb.ListLiveRequest(workspace_id=workspace_id)
+        return [decode(item) for item in (await self._call("list_live", request)).items]
+
+    async def stop_all_agents(self, reason: str = "") -> AgentsStop:
+        """Stop every agent of the platform, and let none start until
+        ``allow_agents_again`` (a platform administrator; also after a restart
+        of the engine)."""
+        request = pb.StopAllAgentsRequest(reason=reason)
+        response = await self._long_call(
+            "stop_all_agents", request, pb.StopAllAgentsResponse
+        )
+        return decode(response.stop)
+
+    async def allow_agents_again(self, reason: str = "") -> AgentsStop:
+        """End the stop of all agents: no stopped session starts by itself."""
+        request = pb.AllowAgentsAgainRequest(reason=reason)
+        return decode((await self._call("allow_agents_again", request)).stop)
+
+    async def agents_stop(self) -> AgentsStop:
+        """Whether all agents are stopped, by whom, when and why."""
+        return decode((await self._call("agents_stop", pb.AgentsStopRequest())).stop)
 
     async def get(self, session_id: str) -> AgentSession:
         request = pb.GetRequest(session_id=session_id)

@@ -8,22 +8,26 @@ which runs on the serving engine. See ``AGENTS.md``.
 from __future__ import annotations
 
 import builtins
+import contextlib
 import contextvars
 import queue
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import replace
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 from naas_abi_core import logger
 from naas_abi_core.engine.call_context import (
     ANONYMOUS_PRINCIPAL,
+    CallContext,
     as_service_account,
     call_subject,
     current_call_context,
     use_call_context,
+    user,
     vouched_by_first_party,
 )
 from naas_abi_core.services.agent_session.access_requests.AccessRequestPorts import (
@@ -40,10 +44,12 @@ from naas_abi_core.services.agent_session.access_requests.AccessRequestWatchers 
     AccessRequestWatchers,
 )
 from naas_abi_core.services.agent_session.AgentSessionPorts import (
+    EVERY_WAIT_DAYS,
     FINAL_STATES,
     LIVE_STATES,
     AgentSessionError,
     AgentSessions,
+    AgentsStop,
     AgentTransport,
     Answer,
     Clock,
@@ -57,6 +63,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     ModelNotOfferedError,
     NotOwnerError,
     OfferNotReadError,
+    PersonNotAllowedError,
     RandomIds,
     ServiceNotRunningError,
     Session,
@@ -69,6 +76,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     SessionState,
     SessionStore,
     StartedFor,
+    StoreConflict,
     StoredSessionNotFound,
     SystemClock,
     TerminalSize,
@@ -82,7 +90,11 @@ from naas_abi_core.services.agent_session.AgentSessionRunner import (
     RunnerSettings,
 )
 from naas_abi_core.services.agent_session.git_identity import identity_in_iam
-from naas_abi_core.services.agent_session.iam_catalog import CATALOG
+from naas_abi_core.services.agent_session.iam_catalog import (
+    CATALOG,
+    LIVE_SESSIONS,
+    SERVICE,
+)
 from naas_abi_core.services.agent_session.LoginPorts import (
     LoginSealer,
     LoginStore,
@@ -120,6 +132,8 @@ from naas_abi_core.services.agent_session.ontologies.modules.AgentSessionEventOn
     AgentSessionResumed,
     AgentSessionStarted,
     AgentSessionStartedDirectly,
+    AllAgentsAllowedAgain,
+    AllAgentsStopped,
     AllSessionsListed,
 )
 from naas_abi_core.services.agent_session.paste_files import (
@@ -175,7 +189,8 @@ from naas_abi_core.services.iam.agent_accounts import (
     principal_name,
 )
 from naas_abi_core.services.iam.guard import ServiceGuard
-from naas_abi_core.services.iam.IAMPorts import PermissionDeniedError
+from naas_abi_core.services.iam.IAMPorts import IAMError, PermissionDeniedError
+from naas_abi_core.services.iam.names import PLATFORM, resource_name
 from naas_abi_core.services.iam.roles import WORK_ACCOUNT
 from naas_abi_core.services.ServiceBase import ServiceBase
 
@@ -204,12 +219,34 @@ DIRECT_MISSING = {
 CANCELS_FOR_OWNERS = frozenset({WORK_ACCOUNT})
 # The actions an account of ``CANCELS_FOR_OWNERS`` takes on a session it does not own.
 FOR_OWNERS_ACTIONS = frozenset({"Cancel", "CloseSession"})
+# What an administrator of the session's container does with ``EndSessions`` on a
+# session of another person: end its turn, its agent, or the session. Nothing else.
+ENDING_ACTIONS = FOR_OWNERS_ACTIONS
+MAX_STOP_REASON = 500
+STOP_WRITES = 20
+ONLY_A_PERSON = "Only a person stops all agents, or allows them again"
 NO_OFFER_CHECK = (
     "Agent sessions do not start now: no offer check is registered on this engine "
     "(the host that knows the workspaces' offers registers it at its start; "
     "in NATS mode the Nexus API must be the serving engine)"
 )
 OFFER_NOT_READ = "The workspace's offer could not be read: try again later"
+
+
+@contextlib.contextmanager
+def _rights_read() -> Iterator[None]:
+    """Around the checks of a start that may be tried again later (a work run that
+    waits for its place): an answer of IAM, or of this service, goes through as it
+    is. Any other error is a right that could not be read: nobody said no, and
+    nothing was made (``OfferNotReadError``)."""
+    try:
+        yield
+    except (IAMError, AgentSessionError):
+        raise
+    except Exception as exc:
+        raise OfferNotReadError(USE_NOT_READ) from exc
+
+
 USE_NOT_READ = (
     "Whether you may use agent sessions in this workspace could not be read: try "
     "again later"
@@ -564,6 +601,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
             mcp_keys=mcp_keys,
             mcp_url=mcp_url,
             git_identity=lambda person: identity_in_iam(self._guard.iam, person),
+            standing=self.standing,
         )
         self._guard = ServiceGuard.of(CATALOG, self)
         self.profile_ops = ProfileService(
@@ -919,6 +957,44 @@ class AgentSessionService(ServiceBase, AgentSessions):
                 "UseFeature", "agent_session", message=FEATURE_NOT_USABLE
             )
 
+    def standing(
+        self, session: Session, context: CallContext
+    ) -> AgentSessionError | None:
+        """Why the live agent of ``session`` may not go on, or None: the
+        workspace's offer (``offer_refusal``), then its person, as IAM has them
+        now (``PERSON_NOT_ALLOWED``: suspended or gone, without the use of the
+        feature, or without ``Prompt`` on the session). ``context``: of the call
+        that started the agent; only who its person is counts, with the groups of
+        their sign-in, never its token or its scope. Fails to neither side: an
+        answer that could not be read is a ``ServiceNotRunningError``, and ends
+        nothing."""
+        model = session.profile.model if session.profile is not None else None
+        refusal = self.offer_refusal(session.container, model)
+        iam = self._guard.iam
+        if refusal is not None or iam is None:
+            return refusal
+        person = context.user
+        if person is None or person.id != session.owner:
+            person = user(session.owner)
+        offers = self.offers if self.offer_check else None
+        try:
+            with use_call_context(
+                CallContext(principal=person, container=session.container)
+            ):
+                allowed = iam.authorize(
+                    self._guard.action("Prompt"),
+                    self._guard.name("session", [session.owner, session.id]),
+                ).allowed and (
+                    offers is None or bool(offers.caller_may_use(session.container))
+                )
+        except Exception as exc:  # noqa: BLE001 - not known: nothing ends
+            logger.warning(
+                f"agent_session {session.id}: its person's rights could not be read "
+                f"({type(exc).__name__})"
+            )
+            return OfferNotReadError(USE_NOT_READ)
+        return None if allowed else PersonNotAllowedError()
+
     def _model_offered(self, container: str | None, model: str) -> bool:
         """For a list of profiles: whether the workspace offers the model."""
         if not self.offer_check:
@@ -1119,6 +1195,55 @@ class AgentSessionService(ServiceBase, AgentSessions):
         )
         return session
 
+    def _may_end(self, session: Session) -> bool:
+        """The caller is an administrator who may end the sessions of other
+        people where this one is (``EndSessions`` on its container's
+        ``live_sessions/-``)."""
+        iam = self._guard.iam
+        if iam is None:
+            return True
+        try:
+            name = resource_name(
+                SERVICE,
+                LIVE_SESSIONS,
+                kind="singleton",
+                container=session.container or PLATFORM,
+            )
+        except ValueError:
+            return False  # it names no container that anyone administers
+        return bool(iam.authorize(self._guard.action("EndSessions"), name).allowed)
+
+    def _end(self, action: str, session_id: str) -> tuple[Session, str, bool]:
+        """``_act`` for ``cancel``, ``stop`` and ``close``, and whether the call
+        is an administrator's on a session of another person (``_may_end``). To
+        anyone else, such a session is not found, or not theirs, as before."""
+        assert action in ENDING_ACTIONS
+        try:
+            return (*self._act(action, session_id), False)
+        except (SessionNotFoundError, PermissionDeniedError):
+            # ``NotOwnerError`` is one: who reads every session owns only theirs.
+            try:
+                session = self.store.get_session(session_id)
+            except StoredSessionNotFound:
+                raise SessionNotFoundError(session_id) from None
+            principal = self._principal(action)
+            if principal == session.owner or not self._may_end(session):
+                raise
+            return session, principal, True
+
+    def _seen(self, session: Session) -> Session:
+        """The session as its ender may see it: whole with ``GetSession`` on it."""
+        iam = self._guard.iam
+        if (
+            iam is None
+            or iam.authorize(
+                self._guard.action("GetSession"),
+                self._guard.name("session", [session.owner, session.id]),
+            ).allowed
+        ):
+            return session
+        return session.seen_by_an_administrator()
+
     def _act(self, action: str, session_id: str) -> tuple[Session, str]:
         """A write: IAM, then only the owner (a platform admin reads only). A
         ``Cancel`` or a ``CloseSession`` by an account of ``CANCELS_FOR_OWNERS``
@@ -1184,12 +1309,13 @@ class AgentSessionService(ServiceBase, AgentSessions):
         active (``MACHINE_REMOVED``), it is online (``MACHINE_OFFLINE``); then
         the mode."""
         principal = self._principal("StartSession")
-        self._guard.create(
-            "StartSession",
-            "session",
-            [principal, "-"],
-            not_found=lambda: SessionNotFoundError("-"),
-        )
+        with _rights_read():
+            self._guard.create(
+                "StartSession",
+                "session",
+                [principal, "-"],
+                not_found=lambda: SessionNotFoundError("-"),
+            )
         content = text_content(prompt) if prompt else None
         iam = self._guard.iam
         container = iam.call_container() if iam is not None else None
@@ -1218,6 +1344,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
         cut_from = tuple(cut_from or ())
         self._check_clone(repository, branch, machine_id, cut_from)
         self._require_use(container)
+        self.runner.require_agents()
         self.profile_ops.require("UseProfile", container, profile_id)
         effort = self._effort(effort)
         profile = self.profiles.resolve(profile_id, workspace)  # PROFILE_NOT_FOUND
@@ -1508,6 +1635,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
         self._require_use(session.container)
         if session.state in FINAL_STATES:
             raise SessionClosedError(f"Session {session_id} is {session.state.value}")
+        self.runner.require_agents()
         blocks = prompt_content(
             content,
             folder=self._paste_folder(session) if _has_links(content) else None,
@@ -1662,7 +1790,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
         False when no turn runs. A process that does not run the runner gives
         ``UNAVAILABLE``, as ``prompt`` does. The audit event is emitted only
         when a turn was cancelled."""
-        session, principal = self._act("Cancel", session_id)
+        session, principal, for_another = self._end("Cancel", session_id)
         self.runner._require_loop()  # UNAVAILABLE
         cancelled = self.runner.cancel(session.id, principal)
         if cancelled:
@@ -1671,6 +1799,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
                     user=principal,
                     actor=self._acting_account(),
                     session_id=session_id,
+                    owner=session.owner if for_another else None,
                 )
             )
         return cancelled
@@ -1682,21 +1811,27 @@ class AgentSessionService(ServiceBase, AgentSessions):
         prompt or a resume loads it again. One whose agent had no agent session
         yet is ``failed``: nothing can load it. An agent that its owner holds
         in a terminal goes on, and an ended session does not change. A process
-        that does not run the runner gives ``UNAVAILABLE``, as ``cancel``."""
-        session, principal = self._act("Cancel", session_id)
+        that does not run the runner gives ``UNAVAILABLE``, as ``cancel``.
+        An administrator who may end the sessions of other people
+        (``EndSessions``) ends the terminal too, and reads nothing of the
+        session in the answer."""
+        session, principal, for_another = self._end("Cancel", session_id)
         self.runner._require_loop()  # UNAVAILABLE
         if session.state in FINAL_STATES:
-            return session
-        stopped, cancelled = self.runner.stop_agent(session, principal)
-        if cancelled:
+            return self._seen(session) if for_another else session
+        stopped, cancelled = self.runner.stop_agent(
+            session, principal, terminal=for_another
+        )
+        if cancelled or for_another:
             self._emit(
                 AgentSessionCancelled(
                     user=principal,
                     actor=self._acting_account(),
                     session_id=session_id,
+                    owner=session.owner if for_another else None,
                 )
             )
-        return stopped
+        return self._seen(stopped) if for_another else stopped
 
     def resume(
         self,
@@ -1710,9 +1845,11 @@ class AgentSessionService(ServiceBase, AgentSessions):
         the session's own, else the owner's order. ``effort``: the session's
         from now on (a live agent gets it too); empty: its profile's own, as
         at a start with none; None: no change."""
-        session, principal = self._act("Resume", session_id)
+        with _rights_read():
+            session, principal = self._act("Resume", session_id)
         effort = self._effort(effort)
         self._require_use(session.container)
+        self.runner.require_agents()
         credential = self.session_credentials.checked(credential)
         if credential is not None:
             profile = session.profile or self.profiles.resolve(
@@ -1746,18 +1883,145 @@ class AgentSessionService(ServiceBase, AgentSessions):
 
     def close(self, session_id: str) -> Session:
         """Stop the agent, close the waits, state ``closed``. Can be done again."""
-        session, principal = self._act("CloseSession", session_id)
+        session, principal, for_another = self._end("CloseSession", session_id)
         if session.state in FINAL_STATES:
-            return session
+            return self._seen(session) if for_another else session
         closed = self.runner.close(session, principal)
         self._close_access_requests(session_id)
         self._release_on_machine(closed)
         self._emit(
             AgentSessionClosed(
-                user=principal, actor=self._acting_account(), session_id=session_id
+                user=principal,
+                actor=self._acting_account(),
+                session_id=session_id,
+                owner=session.owner if for_another else None,
             )
         )
-        return closed
+        return self._seen(closed) if for_another else closed
+
+    # -- the stop of all agents, and the sessions of other people ---------------------
+
+    def list_live(self, *, workspace_id: str) -> builtins.list[Session]:
+        """The live sessions of the workspace, and those that start again by
+        themselves, where the caller may end them (``EndSessions``, checked on
+        the container of each), newest first. Never more than an administrator
+        sees of one (``Session.seen_by_an_administrator``). One that runs on an
+        engine is in the list however many others the workspace had."""
+        found = {s.id: s for s in self.store.sessions_in_states(LIVE_STATES)}
+        for waiting in self.store.sessions_waiting(
+            self.clock.now() + timedelta(days=EVERY_WAIT_DAYS)
+        ):
+            found.setdefault(waiting.id, waiting)
+        rows = [
+            session.seen_by_an_administrator()
+            for session in found.values()
+            if session.workspace_id == workspace_id and self._may_end(session)
+        ]
+        return sorted(rows, key=lambda s: s.created_at, reverse=True)
+
+    def _stopper(self) -> str:
+        """Who stops all agents or allows them again: a person, never an account
+        (a module's or an agent's) for no one."""
+        self._guard.require("StopAllAgents", "service")
+        principal = self._principal("StopAllAgents")
+        if self._guard.enforcing and current_call_context().user is None:
+            raise PermissionDeniedError(
+                CATALOG.qualified("StopAllAgents"),
+                self._guard.name("service"),
+                message=ONLY_A_PERSON,
+            )
+        return principal
+
+    def _write_agents_stop(
+        self, change: Callable[[AgentsStop], AgentsStop]
+    ) -> AgentsStop:
+        """``change`` of what is stored, as it is then: a change made meanwhile
+        is read, never lost."""
+        for _ in range(STOP_WRITES):
+            try:
+                return self.store.put_agents_stop(change(self.store.get_agents_stop()))
+            except StoreConflict:
+                continue
+        raise ServiceNotRunningError(
+            "The stop of all agents is changed by others now: try again"
+        )
+
+    def stop_all_agents(self, reason: str = "") -> AgentsStop:
+        """Stop every agent of the platform, and start none until
+        ``allow_agents_again``. The stop is stored first: from then on no start,
+        no prompt and no resume is taken, and an agent that comes up finds it.
+        Then each live agent ends, the terminals too, with its turn
+        ``interrupted`` and its credentials taken away, and no session starts
+        again by itself after a usage limit. An agent of another engine ends at
+        that engine's next check. Can be done again."""
+        principal = self._stopper()
+        reason = reason.strip()[:MAX_STOP_REASON]
+        now = self.clock.now()
+        stored = self._write_agents_stop(
+            lambda current: AgentsStop(
+                stopped=True,
+                by=principal,
+                at=now,
+                reason=reason,
+                version=current.version,
+            )
+        )
+        ended = 0
+        try:
+            ended = len(self.runner.stop_all(principal))
+            if ended:
+                stored = self._write_agents_stop(
+                    lambda current: (
+                        replace(current, ended=current.ended + ended)
+                        if current.stopped
+                        else current
+                    )
+                )
+        finally:
+            # Also when the end of one agent took too long: the stop holds, and
+            # the next check ends what is left.
+            self._emit(
+                AllAgentsStopped(
+                    user=principal,
+                    actor=self._acting_account(),
+                    reason=reason or None,
+                    count=ended,
+                )
+            )
+            self._record_activity(
+                "agent_session.stop_all_agents", {"reason": reason, "ended": ended}
+            )
+        return stored
+
+    def allow_agents_again(self, reason: str = "") -> AgentsStop:
+        """A person ends the stop of all agents. Nothing that it ended starts by
+        itself: who wants a session again prompts or resumes it."""
+        principal = self._stopper()
+        reason = reason.strip()[:MAX_STOP_REASON]
+        if not self.store.get_agents_stop().stopped:
+            return self.store.get_agents_stop()
+        now = self.clock.now()
+        stored = self._write_agents_stop(
+            lambda current: AgentsStop(
+                stopped=False,
+                by=principal,
+                at=now,
+                reason=reason,
+                version=current.version,
+            )
+        )
+        self._emit(
+            AllAgentsAllowedAgain(
+                user=principal, actor=self._acting_account(), reason=reason or None
+            )
+        )
+        self._record_activity("agent_session.allow_agents_again", {"reason": reason})
+        return stored
+
+    def agents_stop(self) -> AgentsStop:
+        """Whether all agents are stopped, as stored now."""
+        self._guard.require("GetAgentsStop", "service")
+        return self.store.get_agents_stop()
 
     # -- terminal takeover ------------------------------------------------------------
 
@@ -1769,6 +2033,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
         on a machine: ``TAKEOVER_UNSUPPORTED``."""
         session, principal = self._act("TakeOver", session_id)
         self._require_use(session.container)
+        self.runner.require_agents()
         return self.runner.take_over(session, principal, cancel_turn=cancel_turn)
 
     def give_back(self, session_id: str) -> Session:
@@ -1776,6 +2041,7 @@ class AgentSessionService(ServiceBase, AgentSessions):
         TUI's turns become events (``source: terminal``). Not taken over:
         ``NOT_TAKEN_OVER``."""
         session, principal = self._act("TakeOver", session_id)
+        self.runner.require_agents()
         return self.runner.give_back(session, principal)
 
     def attach_terminal(

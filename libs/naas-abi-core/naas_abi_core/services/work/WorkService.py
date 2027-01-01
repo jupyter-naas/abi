@@ -111,6 +111,7 @@ from naas_abi_core.services.work.board.domain.workflow import (
 )
 from naas_abi_core.services.work.coordinators.domain.models import PersonsRightLost
 from naas_abi_core.services.work.host import agent_tools as host_agent_tools
+from naas_abi_core.services.work.host.clearance import IAMClearance
 from naas_abi_core.services.work.host.composition import (
     ClosingBinding,
     LandingBinding,
@@ -483,6 +484,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
             heads=heads,
             delegation=self._delegation,
             closing=self.closing_binding(heads),
+            clearance=self.clearance(),
         )
         host.bind_audit(self._audit_run)
         if sessions is not None and services.bus_available():
@@ -1149,8 +1151,8 @@ class WorkService(CoordinatorOperations, ServiceBase):
         return read
 
     def owner_access(self) -> IAMOwnerAccess | None:
-        """Whether a schedule's owner works on a project: `work:CreateTask` there, asked of IAM's authorizer for the
-        owner. None without IAM, or with an IAM that has no authorizer here (a client's): owners always do."""
+        """Whether a schedule's owner works on a project: `work:CreateTask` there, and the `work` feature in its
+        workspace, asked of IAM's authorizer for the owner. None without IAM, or with an IAM that has no authorizer here (a client's): owners always do."""
         iam = self._iam()
         authorizer = getattr(iam, "authorizer", None)
         if iam is None or authorizer is None:
@@ -1158,8 +1160,45 @@ class WorkService(CoordinatorOperations, ServiceBase):
         from naas_abi_core.services.iam.roles import SERVICE_ACCOUNTS
 
         return IAMOwnerAccess(
-            authorizer, self._new_task_name, frozenset(SERVICE_ACCOUNTS)
+            authorizer,
+            self._new_task_name,
+            frozenset(SERVICE_ACCOUNTS),
+            feature=self._owner_switch,
         )
+
+    def clearance(self) -> IAMClearance:
+        """What the host asks again right before a start from the queue, a tick's fires and a merge: IAM for the
+        person it acts for, and the stop of all agents of the `agent_session` service."""
+        services = self.services
+        sessions = (
+            services.agent_session if services.agent_session_available() else None
+        )
+
+        def place(task_id: int) -> tuple[str, str]:
+            card, workspace = self._task_place(task_id)
+            return (
+                self._task_name(card.id, card.project_id, workspace),
+                self._work_switch(workspace),
+            )
+
+        return IAMClearance(
+            place,
+            getattr(self._iam(), "authorizer", None),
+            sessions.agents_stop if sessions is not None else None,
+        )
+
+    def _work_switch(self, workspace: str) -> str:
+        """The switch of the `work` feature in the workspace, which `nexus:UseFeature` is checked on."""
+        return resource_name(
+            WORKSPACE_SERVICE,
+            "feature",
+            WORK_FEATURE,
+            container=self._workspace_name(workspace),
+        )
+
+    def _owner_switch(self, project_id: int, workspace: str | None) -> str:
+        """The same, of a project's workspace, for the check of a schedule's owner."""
+        return self._work_switch(workspace or self._project_workspace(project_id))
 
     def _owners_in(self, workspace: str) -> IAMOwnerAccess | None:
         owners = self.owner_access()
@@ -3021,12 +3060,7 @@ class WorkService(CoordinatorOperations, ServiceBase):
         iam = self._iam()
         if iam is None:
             return
-        switch = resource_name(
-            WORKSPACE_SERVICE,
-            "feature",
-            WORK_FEATURE,
-            container=self._workspace_name(workspace),
-        )
+        switch = self._work_switch(workspace)
         if not iam.authorize(USE_FEATURE, switch).allowed:
             raise PermissionDeniedError(
                 USE_FEATURE, switch, message=WORK_FEATURE_NOT_USABLE

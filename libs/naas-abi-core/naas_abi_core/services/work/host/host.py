@@ -102,7 +102,12 @@ from naas_abi_core.services.work.runs.domain.models import (
     SessionUnavailable,
 )
 from naas_abi_core.services.work.runs.domain.places import EVERY_SECONDS, StartQueue
-from naas_abi_core.services.work.runs.ports import BranchHeads, RunAudit, Runs
+from naas_abi_core.services.work.runs.ports import (
+    BranchHeads,
+    Clearance,
+    RunAudit,
+    Runs,
+)
 from naas_abi_core.services.work.schedules.adapters.secondary.document_schedule_jobs import (
     SCHEDULE_JOBS,
     DocumentScheduleJobs,
@@ -195,13 +200,15 @@ class Ticked:
     """What one tick did: the due entries whose schedule it fired (a fire makes a task only for a due time that
     passed), the fires that raised (tried again later: `failed_retry`), the entries it removed (a schedule gone or
     paused), and whether it started a check of the schedules paused for their owner (`owners_checking`). `busy`:
-    another tick still ran, and this one did nothing."""
+    another tick still ran, and this one did nothing. `held`: all agents are stopped, or whether they are could not be
+    read: no schedule fired, and each one that is due stays so."""
 
     fired: int = 0
     failed: int = 0
     removed: int = 0
     owners_checking: bool = False
     busy: bool = False
+    held: bool = False
 
 
 class WorkHost:
@@ -227,8 +234,10 @@ class WorkHost:
         places_every: float = EVERY_SECONDS,
         delegation: Delegation | None = None,
         closing: ClosingBinding | None = None,
+        clearance: Clearance | None = None,
     ) -> None:
-        """`closing`: how the sessions of finished runs close, and who left a workspace. `delegation`: the token of a service account for its person (`CallActing`), for a start that it asked for
+        """`clearance`: what is asked again right before a start that waited, the fires of a tick and each merge
+        (`IAMClearance`); None: nothing more than the act itself asks. `closing`: how the sessions of finished runs close, and who left a workspace. `delegation`: the token of a service account for its person (`CallActing`), for a start that it asked for
         and that waited. `places_every`: how often the starts that wait for a free place are tried with no report of one.
         `landing`: how tasks land (`source_control`); None: no task lands.
         `sessions`: the agent sessions of runs (`RefusingRuns` by default). `heads`: the branches of projects'
@@ -245,6 +254,7 @@ class WorkHost:
         self._binding = organisations
         self.landing = landing
         self.closing = closing
+        self._clearance = clearance
         self._heads = heads
         self._places_every = places_every
         self._acting = CallActing(delegation)
@@ -319,6 +329,10 @@ class WorkHost:
         self._run_written: dict[str, int] = {}
 
     # Life
+
+    def bind_clearance(self, clearance: Clearance | None) -> None:
+        """What is asked again before an act that waited, before `start`."""
+        self._clearance = clearance
 
     def bind_access(
         self, owners: OwnerAccess | None, revision: Callable[[], int] | None = None
@@ -489,6 +503,7 @@ class WorkHost:
                     acting=self._acting,
                     closing=self.closing,
                     audit=self._audit,
+                    clearance=self._clearance,
                 )
                 work.runs.on_back(partial(self._came_back, workspace))
                 await work.adopt()
@@ -887,12 +902,19 @@ class WorkHost:
         domain records nothing): its entry's next check is the tick's minute plus `failed_retry` (by CAS), so that
         entries that fail each time never fill a tick; one schedule that fails never stops the others. After them, it
         starts the check of the schedules paused for their owner when one is due (`_start_owner_scan`), in a task of
-        its own: the tick does not wait for it. One tick at a time: a tick while one runs does nothing (`busy`)."""
+        its own: the tick does not wait for it. One tick at a time: a tick while one runs does nothing (`busy`). While
+        all agents are stopped, or that can't be read, it fires nothing (`held`): a schedule that came due meanwhile
+        fires once, late, when agents may start again."""
         if self._ticking is None:
             self._ticking = asyncio.Lock()
         if self._ticking.locked():
             return Ticked(busy=True)
         async with self._ticking:
+            if (
+                self._clearance is not None
+                and (await self._clearance.agents()).held is not None
+            ):
+                return Ticked(held=True)
             now = self._clock()
             due_at = now if at is None else max(now, at)
             entries = await self._due.due(due_at, limit)

@@ -36,6 +36,18 @@ session's key.
 its own TUI, gives it back, and attaches a browser tab to the TUI's terminal.
 ``ListAllSessions`` gives no terminal: an admin reads a session, never its TUI.
 
+``StopAllAgents`` (admin, on ``agent_session:service/-`` at the platform) stops
+every live agent and lets none start until it is used again to allow them; no
+role of a workspace or an organisation reaches it: a platform admin holds it.
+``GetAgentsStop`` (read, same resource) tells whether they are stopped.
+
+``EndSessions`` (admin) is on ``<container>/agent_session:live_sessions/-``, not
+on a session: a session is its owner's, and a Workspace Admin never reads one of
+another person or writes in it. With it, the admin lists the live sessions of the
+container (whose, which profile, the state, never a title or a content), and
+cancels, stops or closes one (the subjects of ``Cancel`` and ``CloseSession``,
+which their owner holds on their own).
+
 A sandbox policy is placed, one for each container (an organisation, a
 workspace, a project): ``<container>/agent_session:sandbox_policy/-``.
 ``GetSandboxPolicy`` (read) reads it and its effective policy;
@@ -110,6 +122,8 @@ EVENTS_OF: dict[str, tuple[str, ...]] = {
     "EnrolMachine": ("MachineEnrolled",),
     "RemoveMachine": ("MachineRemoved",),
     "ListAllMachines": ("AllMachinesListed",),
+    "StopAllAgents": ("AllAgentsStopped", "AllAgentsAllowedAgain"),
+    "EndSessions": ("AgentSessionCancelled", "AgentSessionClosed"),
     "ListAllSessions": ("AllSessionsListed",),
     "ApproveAccess": ("AccessRequestAnswered",),
     "UpdateSandboxPolicy": ("SandboxPolicyUpdated",),
@@ -122,6 +136,7 @@ MACHINE = "machine"
 PROFILE = "profile"
 LOGIN = "login"
 SANDBOX_POLICY = "sandbox_policy"
+LIVE_SESSIONS = "live_sessions"
 # What every user may do on their own machines (``roles.PLATFORM_TYPES``).
 MACHINE_SELF_ACTIONS = ("ListMachines", "GetMachine", "EnrolMachine", "RemoveMachine")
 # What every user may do on their own logins (``roles.PLATFORM_TYPES``).
@@ -168,7 +183,7 @@ def _action(
 
 CATALOG = ActionCatalog(
     service=SERVICE,
-    version=12,
+    version=13,
     resource_types=(
         ResourceType(
             "session",
@@ -214,6 +229,15 @@ CATALOG = ActionCatalog(
             description=(
                 "login/<owner principal id>/<login id>: one person's own "
                 "credential for one agent kind, stored sealed."
+            ),
+        ),
+        ResourceType(
+            LIVE_SESSIONS,
+            id="singleton",
+            placement="placed",
+            description=(
+                "live_sessions/-: the live sessions of every person in a container "
+                "(an organisation, a workspace, a project), to end them."
             ),
         ),
         ResourceType("service", id="singleton", placement="platform"),
@@ -278,6 +302,36 @@ CATALOG = ActionCatalog(
             ("session",),
             "list_all",
             description="Every user's sessions, read only.",
+        ),
+        _action(
+            "EndSessions",
+            "admin",
+            (LIVE_SESSIONS,),
+            "list_live",
+            "cancel",
+            "stop",
+            "close",
+            description=(
+                "List the live sessions of every person in a container, without "
+                "their titles and contents, and cancel, stop or close one."
+            ),
+        ),
+        _action(
+            "StopAllAgents",
+            "admin",
+            ("service",),
+            "stop_all_agents",
+            "allow_agents_again",
+            description=(
+                "Stop every live agent and let none start, and allow them again."
+            ),
+        ),
+        _action(
+            "GetAgentsStop",
+            "read",
+            ("service",),
+            "agents_stop",
+            description="Read whether all agents are stopped, by whom and why.",
         ),
         _action(
             "ListMachines",

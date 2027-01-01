@@ -166,6 +166,7 @@ from naas_abi_core.services.work.runs.domain.service import STOP_WAIT, RunServic
 from naas_abi_core.services.work.runs.ports import (
     Acting,
     BranchHeads,
+    Clearance,
     LandingRepository,
     OfferedModels,
     RunAudit,
@@ -451,6 +452,7 @@ def compose(
     acting: Acting | None = None,
     closing: ClosingBinding | None = None,
     audit: RunAudit | None = None,
+    clearance: Clearance | None = None,
 ) -> WorkspaceWork:
     """`sessions`: the agent sessions runs start (`AgentSessionRuns`, or `RefusingRuns` without the `agent_session`
     service).
@@ -462,7 +464,8 @@ def compose(
     rounds record no head. `places`: the queue of the starts that wait for a free place, one for every workspace of the
     host. `acting`: whom each start is for (`CallActing`), so that one that waited acts for that person. `closing`: what
     closes the sessions of finished runs; None: no look into a sandbox, and no one is found to have left. `audit`: the
-    record of each start of a run (`WorkService._audit_run`)."""
+    record of each start of a run (`WorkService._audit_run`). `clearance`: what is asked again right before a start that
+    waited and before each merge (`IAMClearance`); None: nothing more than the act itself asks."""
     recipes = recipes or RecipeBinding()
     workflow_catalog: list[
         WorkflowCatalog
@@ -560,6 +563,7 @@ def compose(
         places=places,
         acting=acting,
         audit=partial(_in_workspace, audit, workspace) if audit is not None else None,
+        clearance=clearance,
     )
     engines.append(engine)
     _follow(board, order, engine)
@@ -611,8 +615,11 @@ def compose(
                 head_every=landing.head_every,
                 head_tries=landing.head_tries,
                 checks_grace=landing.checks_grace,
+                clearance=clearance,
             ),
             acting=landing.acting,
+            clearance=clearance,
+            held_every=landing.check_every,
         )
         retarget = RetargetService(
             SourceControlRetargeting(source_control),

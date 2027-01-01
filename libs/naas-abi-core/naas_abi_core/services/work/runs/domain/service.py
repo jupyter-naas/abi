@@ -141,6 +141,7 @@ from naas_abi_core.services.work.runs.domain.recipes import with_choice
 from naas_abi_core.services.work.runs.ports import (
     Acting,
     BranchHeads,
+    Clearance,
     DefaultBranches,
     LandingRepository,
     ProjectSource,
@@ -282,6 +283,7 @@ class RunService:
         places: StartQueue | None = None,
         acting: Acting | None = None,
         audit: RunAudit | None = None,
+        clearance: Clearance | None = None,
     ) -> None:
         """Each task follows its own workflow: its columns' agents start, stop and resume as it moves. A session
         leaving its column is stopped once its agent's turn ends, `stop_wait` seconds at most. `recipes` say what each
@@ -295,7 +297,9 @@ class RunService:
         project that names no branch starts (without them, its sandbox chooses, and no base is recorded). `places`: the
         queue of the starts that wait for a free place, one for every workspace of the host (one of its own without
         it). `acting`: whom each start is for, so that one that waited acts for that person, with their rights then.
-        `audit`: the record of each start that took place (`_audited`)."""
+        `audit`: the record of each start that took place (`_audited`). `clearance`: whether a start that waited may
+        still take place, asked before each of its tries (without it, only the start itself is checked)."""
+        self._clearance = clearance
         self._rounds = rounds
         self._heads = heads
         self._defaults = defaults
@@ -1028,6 +1032,12 @@ class RunService:
         )
         if not trying and self._others_wait():
             return await self._wait(run, wait, spec.workspace_id)
+        if trying and (held := await self._not_cleared(run.task_id)) is not None:
+            tried = await self._waits_again(run, wait, held, spec.workspace_id)
+            if tried is not None:
+                return tried
+            await self._fail(run.id, str(held), asked)
+            return Tried.FAILED
         if not await self._record_recipient(run, spec, asked):
             return Tried.UNREAD if trying else Tried.FAILED
         try:
@@ -1295,6 +1305,19 @@ class RunService:
             self._acting is None
             or (self._acting.who() is not None and self._acting.caller() is not None)
         )
+
+    async def _not_cleared(self, task_id: int) -> SessionFailed | None:
+        """Before each try from the queue: its person may still use Work and start agents here, and agents may start at
+        all. None: it may. Else what the start itself would raise: SessionFailed (it may not, so the run fails with the
+        reason), NotAsked (not read), SessionUnavailable (all agents are stopped): the last two keep its position."""
+        if self._clearance is None:
+            return None
+        answer = await self._clearance.start(task_id)
+        if answer.refused is not None:
+            return SessionFailed(answer.refused)
+        if answer.held is not None:
+            return (NotAsked if answer.unread else SessionUnavailable)(answer.held)
+        return None
 
     async def _waits_again(
         self,
@@ -2170,6 +2193,8 @@ class RunService:
         if run.wait is None and self._others_wait() and self._its_own(ended):
             return await self._wait(run, wait, resuming.workspace_id)
         try:
+            if run.wait is not None and (held := await self._not_cleared(run.task_id)):
+                raise held
             resumed = await self._sessions.resume(
                 run.session_id,
                 resuming.note,

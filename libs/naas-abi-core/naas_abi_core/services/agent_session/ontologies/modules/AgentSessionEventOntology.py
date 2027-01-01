@@ -146,21 +146,45 @@ class AgentSessionAnswered(_AgentSessionEvent):
 
 
 class AgentSessionCancelled(_AgentSessionEvent):
-    """A person cancelled the running turn."""
+    """A person cancelled the running turn: its owner, or an administrator of its
+    workspace (``owner`` says whose it is)."""
 
     _class_uri: ClassVar[str] = f"{_NS}AgentSessionCancelled"
     _name: ClassVar[str] = "AgentSessionCancelled"
-    _property_uris: ClassVar[dict] = _uris()
+    _property_uris: ClassVar[dict] = _uris("owner")
     _object_properties: ClassVar[set[str]] = set()
+
+    owner: (
+        Annotated[
+            str,
+            Field(
+                description="The session's owner, when another person ended it (an "
+                "administrator); none when its owner did."
+            ),
+        ]
+        | None
+    ) = None
 
 
 class AgentSessionClosed(_AgentSessionEvent):
-    """A person closed the session."""
+    """A person closed the session: its owner, or an administrator of its
+    workspace (``owner`` says whose it is)."""
 
     _class_uri: ClassVar[str] = f"{_NS}AgentSessionClosed"
     _name: ClassVar[str] = "AgentSessionClosed"
-    _property_uris: ClassVar[dict] = _uris()
+    _property_uris: ClassVar[dict] = _uris("owner")
     _object_properties: ClassVar[set[str]] = set()
+
+    owner: (
+        Annotated[
+            str,
+            Field(
+                description="The session's owner, when another person ended it (an "
+                "administrator); none when its owner did."
+            ),
+        ]
+        | None
+    ) = None
 
 
 class AgentSessionStartedDirectly(_AgentSessionEvent):
@@ -251,8 +275,9 @@ class AgentSessionProfileDeleted(_ProfileEvent):
 
 
 class AgentSessionOfferRefused(_AgentSessionEvent):
-    """A start, a prompt or a resume refused: the workspace does not offer
-    agent sessions, or the profile's model."""
+    """A start, a prompt or a resume refused, or a live agent ended by the
+    periodic check: the workspace does not offer agent sessions, or the profile's
+    model, or the session's person may not use them any more."""
 
     _class_uri: ClassVar[str] = f"{_NS}AgentSessionOfferRefused"
     _name: ClassVar[str] = "AgentSessionOfferRefused"
@@ -269,11 +294,23 @@ class AgentSessionOfferRefused(_AgentSessionEvent):
         Annotated[str, Field(description="The profile's model (canonical id).")] | None
     ) = None
     reason: (
-        Annotated[str, Field(description="model_not_offered or feature_not_offered.")]
+        Annotated[
+            str,
+            Field(
+                description="model_not_offered, feature_not_offered, or "
+                "person_not_allowed (its person is suspended or lost the right)."
+            ),
+        ]
         | None
     ) = None
     at: (
-        Annotated[str, Field(description="What was refused: start, prompt or resume.")]
+        Annotated[
+            str,
+            Field(
+                description="What was refused: start, prompt or resume; or check, the "
+                "periodic check that ended a live agent."
+            ),
+        ]
         | None
     ) = None
 
@@ -550,6 +587,32 @@ class AllSessionsListed(_AgentSessionEvent):
     ) = None
     state: Annotated[str, Field(description="The state filter, if any.")] | None = None
     count: Annotated[int, Field(description="How many sessions it got.")] | None = None
+
+
+class AllAgentsStopped(_AgentSessionEvent):
+    """A platform administrator stopped all agents: every live agent ended, and
+    none starts until they are allowed again."""
+
+    _class_uri: ClassVar[str] = f"{_NS}AllAgentsStopped"
+    _name: ClassVar[str] = "AllAgentsStopped"
+    _property_uris: ClassVar[dict] = _uris("reason", "count")
+    _object_properties: ClassVar[set[str]] = set()
+
+    reason: Annotated[str, Field(description="Why, in their words.")] | None = None
+    count: (
+        Annotated[int, Field(description="How many live agents it ended.")] | None
+    ) = None
+
+
+class AllAgentsAllowedAgain(_AgentSessionEvent):
+    """A platform administrator allowed the agents again after a stop of all."""
+
+    _class_uri: ClassVar[str] = f"{_NS}AllAgentsAllowedAgain"
+    _name: ClassVar[str] = "AllAgentsAllowedAgain"
+    _property_uris: ClassVar[dict] = _uris("reason")
+    _object_properties: ClassVar[set[str]] = set()
+
+    reason: Annotated[str, Field(description="Why, in their words.")] | None = None
 
 
 class AllMachinesListed(_AgentSessionEvent):

@@ -1,5 +1,18 @@
 # CHANGELOG
 
+## Next release: the stop of all agents
+
+- **agent_session**: `stop_all_agents(reason)`, `allow_agents_again(reason)` and
+  `agents_stop()`: a platform administrator stops every agent and lets none start,
+  and a person allows them again. `list_live(workspace_id)`: the live sessions of
+  every person in a workspace, for an administrator who may `cancel`, `stop` or
+  `close` them. New refusals: `AGENTS_STOPPED` and `AGENTS_STOP_NOT_READ` (try
+  again), on a start, a prompt, a resume and a takeover.
+- **permissions**: a default manifest denies `agent_session:StopAllAgents` and
+  `agent_session:EndSessions`. A module that uses `agent_session` submits a new
+  version, which an administrator approves; the approved one stays in force until
+  then, and the service refuses an account that acts for no person.
+
 ## Next release: a forge user's access ends
 
 - **source_control**: `remove_collaborator`, `list_collaborators` (a `Collaborator`

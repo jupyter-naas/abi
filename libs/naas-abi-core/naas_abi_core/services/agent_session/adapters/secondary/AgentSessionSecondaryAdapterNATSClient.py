@@ -70,6 +70,7 @@ from naas_abi_core.services.agent_session.adapters.agent_session_codec import (
     block_to_content,
     content_to_pb,
     pb_to_access_request,
+    pb_to_agents_stop,
     pb_to_effective,
     pb_to_event,
     pb_to_login,
@@ -104,6 +105,7 @@ from naas_abi_core.services.agent_session.AgentSessionPorts import (
     TERMINAL_CALL_SECONDS,
     AgentSessionError,
     AgentSessions,
+    AgentsStop,
     Answer,
     FileTooBigError,
     FileWriteError,
@@ -485,6 +487,39 @@ class AgentSessionSecondaryAdapterNATSClient(AgentSessions):
         )
         response = self._rpc.call("list_all", request, pb.ListAllResponse, None)
         return self._page(response)
+
+    def list_live(self, *, workspace_id: str) -> builtins.list[Session]:
+        request = pb.ListLiveRequest(workspace_id=workspace_id)
+        response = self._rpc.call("list_live", request, pb.ListLiveResponse, None)
+        return [pb_to_session(item) for item in response.items]
+
+    # -- the stop of all agents ----------------------------------------------------
+
+    def stop_all_agents(self, reason: str = "") -> AgentsStop:
+        # Longer than each agent takes to stop, as ``stop``.
+        response = self._rpc.call(
+            "stop_all_agents",
+            pb.StopAllAgentsRequest(reason=reason),
+            pb.StopAllAgentsResponse,
+            None,
+            timeout_seconds=TERMINAL_CALL_SECONDS,
+        )
+        return pb_to_agents_stop(response.stop)
+
+    def allow_agents_again(self, reason: str = "") -> AgentsStop:
+        response = self._rpc.call(
+            "allow_agents_again",
+            pb.AllowAgentsAgainRequest(reason=reason),
+            pb.AllowAgentsAgainResponse,
+            None,
+        )
+        return pb_to_agents_stop(response.stop)
+
+    def agents_stop(self) -> AgentsStop:
+        response = self._rpc.call(
+            "agents_stop", pb.AgentsStopRequest(), pb.AgentsStopResponse, None
+        )
+        return pb_to_agents_stop(response.stop)
 
     def get(self, session_id: str) -> Session:
         request = pb.GetRequest(session_id=session_id)

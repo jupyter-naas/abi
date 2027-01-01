@@ -43,7 +43,12 @@ from naas_abi_core.services.work.runs.domain.pull_requests import (
     opening_label,
     pull_expected,
 )
-from naas_abi_core.services.work.runs.ports import LandingWait, Lands, RunRepository
+from naas_abi_core.services.work.runs.ports import (
+    Clearance,
+    LandingWait,
+    Lands,
+    RunRepository,
+)
 
 log = logging.getLogger(__name__)
 
@@ -92,7 +97,11 @@ class PullLanding:
         head_every: float = HEAD_EVERY,
         head_tries: int = HEAD_TRIES,
         checks_grace: float = CHECKS_GRACE,
+        clearance: Clearance | None = None,
     ) -> None:
+        """`clearance`: whether its person may still land, asked right before each merge (None: only the forge's own
+        check of the right to merge)."""
+        self._clearance = clearance
         self._pulls = pulls
         self._runs = runs
         self._lander = lander
@@ -280,6 +289,13 @@ class PullLanding:
                 record,
             )
         while True:
+            if self._clearance is not None:
+                # The forge calls ask IAM too: while it can't be read, none is made, and the landing does not fail on it.
+                answer = await self._clearance.merge(task.id)
+                if answer.unread and answer.held is not None:
+                    if not await self._held(wait, record, answer.held):
+                        return PullOutcome(Ending.LEFT)
+                    continue
             try:
                 status = await self._pulls.read_for_landing(task, project, record)
             except PullGone:
@@ -334,6 +350,15 @@ class PullLanding:
                 if not await wait.resume():
                     return PullOutcome(Ending.LEFT)
                 continue
+            # Last, right before the merge: the landing may have waited for hours since its person moved the task.
+            if self._clearance is not None:
+                answer = await self._clearance.merge(task.id)
+                if answer.refused is not None:
+                    return _failed(answer.refused, record)
+                if answer.held is not None:
+                    if not await self._held(wait, record, answer.held):
+                        return PullOutcome(Ending.LEFT)
+                    continue  # the pull request is read again: it may have changed meanwhile
             break
         try:
             merged = await self._pulls.merge_for_landing(
@@ -375,6 +400,16 @@ class PullLanding:
                 record,
             )
         return await self._local(task, project, build, record, merged, base)
+
+    async def _held(
+        self, wait: LandingWait, record: PullRequestRecord, why: str
+    ) -> bool:
+        """The landing waits, saying why, until it asks again. False when it ended meanwhile."""
+        assert record.number is not None
+        if not await wait.waiting(record.number, record.url, why):
+            return False
+        await asyncio.sleep(self._check_every)
+        return await wait.resume()
 
     async def _local(
         self,

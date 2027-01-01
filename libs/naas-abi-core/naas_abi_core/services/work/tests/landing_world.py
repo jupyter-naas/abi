@@ -790,6 +790,7 @@ def landing_world(
         )
         work._host = host
         host.bind_audit(work._audit_run)  # as `WorkService._build_host` does
+        host.bind_clearance(work.clearance())
         AgentSessionRunEvents(bus).follow(host.session_reported, freed=host.place_free)
         host.start()  # with its own short sweep (`Times.sweep_every`), which tries a missed stop again
         wait_for(lambda: host.serving, what="the work lease")

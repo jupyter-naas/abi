@@ -48,6 +48,34 @@ class AgentSessionClient:
             "abi.svc.agent_session.v1.list", request, pb.ListResponse
         )
 
+    async def list_live(self, request: pb.ListLiveRequest) -> pb.ListLiveResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.list_live", request, pb.ListLiveResponse
+        )
+
+    async def stop_all_agents(
+        self, request: pb.StopAllAgentsRequest
+    ) -> pb.StopAllAgentsResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.stop_all_agents",
+            request,
+            pb.StopAllAgentsResponse,
+        )
+
+    async def allow_agents_again(
+        self, request: pb.AllowAgentsAgainRequest
+    ) -> pb.AllowAgentsAgainResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.allow_agents_again",
+            request,
+            pb.AllowAgentsAgainResponse,
+        )
+
+    async def agents_stop(self, request: pb.AgentsStopRequest) -> pb.AgentsStopResponse:
+        return await self._transport.call(
+            "abi.svc.agent_session.v1.agents_stop", request, pb.AgentsStopResponse
+        )
+
     async def list_all(self, request: pb.ListAllRequest) -> pb.ListAllResponse:
         return await self._transport.call(
             "abi.svc.agent_session.v1.list_all", request, pb.ListAllResponse
