@@ -826,3 +826,39 @@ def test_a_sandbox_policy_call_names_its_own_container_over_nats(tmp_path):
                 client.get_sandbox_policy()
         finally:
             served.stop()
+
+
+def test_an_open_stream_ends_when_its_reader_loses_the_right_and_not_on_a_failed_read(
+    world, monkeypatch
+):
+    """A stream opened with the right is read for hours: the right is asked again."""
+    from naas_abi_core.services.agent_session import AgentSessionService as module
+
+    monkeypatch.setattr(module.EventStream, "CHECK_SECONDS", 0.05)
+    service, h = world
+    alice, root = h.user("alice"), h.user("root")
+    _own_sessions(h, alice.id)
+    h.attach(PLATFORM_ADMIN, root.id)
+    with h.as_(actor="api", on_behalf_of=alice):
+        session = service.start(workspace_id="ws-1", profile_id=FAKE.id)
+    wait_state(service, session.id, "idle")
+    with h.as_(actor="api", on_behalf_of=root):
+        stream = service.stream(session.id)
+    # The reader's loop runs outside the call that opened it, as a response does.
+    while stream.read(timeout=0.3) is not None:
+        pass
+    assert not stream.ended
+
+    check = service._check
+    monkeypatch.setattr(
+        service, "_check", lambda *a: (_ for _ in ()).throw(TimeoutError())
+    )
+    assert stream.read(timeout=0.3) is None and not stream.ended
+    monkeypatch.setattr(service, "_check", check)
+
+    h.admin("detach_policy", PLATFORM_ADMIN, root.id)
+    assert stream.read(timeout=1) is None
+    assert stream.ended
+    with h.as_(actor="api", on_behalf_of=alice):
+        service.prompt(session.id, "text for alice alone")
+    assert stream.read(timeout=0.3) is None
