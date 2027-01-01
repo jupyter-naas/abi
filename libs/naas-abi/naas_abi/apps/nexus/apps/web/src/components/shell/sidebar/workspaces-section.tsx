@@ -5,6 +5,7 @@ import { Check, ChevronRight, Search } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
+import { mayLeave } from '@/lib/leave-guard';
 import {
   groupByOrganization,
   listWorkspaces,
@@ -51,10 +52,12 @@ export function WorkspacesSection({ onPicked }: { onPicked?: () => void }) {
       onPicked?.();
       return;
     }
-    setActiveConversation(null);
-    setCurrentWorkspace(workspace.id);
-    router.push(getWorkspaceHomePath(workspace.id));
-    onPicked?.();
+    mayLeave(() => {
+      setActiveConversation(null);
+      setCurrentWorkspace(workspace.id);
+      router.push(getWorkspaceHomePath(workspace.id));
+      onPicked?.();
+    });
   };
 
   return (

@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { Search } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { mayLeave } from '@/lib/leave-guard';
 import { getWorkspacePath } from '@/components/shell/sidebar/utils';
 import { useFeature } from '@/hooks/use-feature';
 import { useFeatureEntryPath } from '@/hooks/use-feature-entry-path';
@@ -251,7 +252,7 @@ export function QuickOpen() {
     node?.scrollIntoView({ block: 'nearest' });
   }, [activeIndex, open]);
 
-  const run = useCallback(
+  const goTo = useCallback(
     (item: QuickOpenItem) => {
       if (!currentWorkspaceId) return;
       const action = item.action;
@@ -307,6 +308,13 @@ export function QuickOpen() {
       setActiveSource,
       close,
     ],
+  );
+  const run = useCallback(
+    (item: QuickOpenItem) => {
+      close();
+      mayLeave(() => goTo(item));
+    },
+    [close, goTo],
   );
 
   const onInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {

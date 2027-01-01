@@ -1,97 +1,103 @@
 /* The workflows page: one row for each workflow. The page frame (.work-page) is in ../work.css. */
 
-.work-workflows-list {
-  display: flex;
-  flex-direction: column;
+.work-workflows {
+  container-type: inline-size;
+}
+
+.work-workflows > ul {
   margin: 0;
   padding: 0;
-  border: 1px solid var(--border-hex);
   list-style: none;
 }
 
-.work-workflows-list > li + li {
-  border-top: 1px solid var(--border-hex);
+.work-workflows li {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--border-hex);
+}
+
+.work-workflows-head,
+.work-workflows-row {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 200px) minmax(0, 1fr) minmax(0, 200px);
+  gap: 4px 18px;
+  min-width: 0;
+  padding-inline: 10px;
+  font-size: var(--font-size-sm);
+}
+
+.work-workflows-head {
+  /* The menu of each row. */
+  margin-inline-end: 32px;
+  padding-block: 8px;
+  border-bottom: 1px solid var(--border-hex);
+  font-size: 13px;
+  color: var(--muted-foreground-hex);
 }
 
 .work-workflows-row {
-  display: flex;
   align-items: center;
-  gap: var(--space-3);
-  min-height: 44px;
-  padding: var(--space-2) var(--space-3);
-  font-size: var(--font-size-sm);
+  min-height: 64px;
+  padding-block: 12px;
   color: var(--foreground-hex);
-  text-decoration: none;
 }
 
-.work-workflows-row > svg {
-  flex-shrink: 0;
-  color: var(--muted-foreground-hex);
-}
-
-.work-workflows-row:hover {
-  background: var(--muted-bg-hex);
+.work-workflows li:hover {
+  --muted-foreground-hex: var(--muted-on-tint);
+  background: color-mix(in srgb, var(--muted-bg-hex) 55%, transparent);
 }
 
 .work-workflows-row:focus-visible {
-  outline: 2px solid var(--workspace-accent, var(--color-primary));
-  outline-offset: -2px;
+  outline: 1.5px solid var(--foreground-hex);
+  outline-offset: -1.5px;
 }
 
 .work-workflows-name {
-  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
   font-weight: var(--font-weight-medium);
 }
 
-.work-workflows-columns {
-  flex: 1;
+.work-workflows-name > :first-child {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--font-size-xs);
+  overflow-wrap: anywhere;
+}
+
+/* One line when it fits; the last stages are on a second line, never cut. */
+.work-workflows-stages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  min-width: 0;
   color: var(--muted-foreground-hex);
 }
 
-@media (max-width: 767px) {
-  .work-workflows-row {
-    flex-wrap: wrap;
-  }
-
-  .work-workflows-columns {
-    flex-basis: 100%;
-  }
-}
-
-/* A row and its actions menu (⋯) side by side. */
-.work-workflows-item {
-  display: flex;
+.work-workflows-stages > span {
+  display: inline-flex;
   align-items: center;
-}
-
-.work-workflows-item > .work-workflows-row {
-  flex: 1;
+  gap: 6px;
   min-width: 0;
-}
-
-.work-workflows-menu {
-  flex-shrink: 0;
-  margin-inline-end: var(--space-2);
 }
 
 .work-workflows-uses {
-  flex-shrink: 0;
-  max-width: 40%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--font-size-xs);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--muted-foreground-hex);
 }
 
-@media (max-width: 767px) {
-  .work-workflows-uses {
-    flex-basis: 100%;
-    max-width: none;
+/* A phone, or a narrow page: the stages and the uses are below the name. */
+@container (max-width: 720px) {
+  .work-workflows-head {
+    display: none;
+  }
+
+  .work-workflows-row {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

@@ -494,16 +494,6 @@
     "reason": "An example host in a placeholder: a technical identifier."
   },
   {
-    "text": "Alt+←",
-    "file": "src/components/work/workflow-panel.tsx",
-    "reason": "A key of the keyboard, or its symbol: the same in every language."
-  },
-  {
-    "text": "Alt+→",
-    "file": "src/components/work/workflow-panel.tsx",
-    "reason": "A key of the keyboard, or its symbol: the same in every language."
-  },
-  {
     "text": "Ctrl",
     "file": "src/lib/work/shortcuts.ts",
     "reason": "A key of the keyboard, or its symbol: the same in every language."

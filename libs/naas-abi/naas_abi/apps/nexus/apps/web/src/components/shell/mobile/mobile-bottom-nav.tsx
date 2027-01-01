@@ -4,6 +4,7 @@ import { MoreHorizontal } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { usePathname, useRouter } from 'next/navigation';
 import { cn } from '@/lib/utils';
+import { mayLeave } from '@/lib/leave-guard';
 import { useFeatureEntryPath } from '@/hooks/use-feature-entry-path';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { isNavFeaturePath, navHomePath, useNavText, type NavFeature } from '../nav-registry';
@@ -33,7 +34,9 @@ export function MobileBottomNav({ moreOpen, onMoreToggle }: MobileBottomNavProps
   const featureEntryPath = useFeatureEntryPath();
   const tabs = usePhoneNavEntries('phone-tabs');
 
-  const handleTab = (tab: NavFeature) => {
+  const handleTab = (tab: NavFeature) => mayLeave(() => goToTab(tab));
+
+  const goToTab = (tab: NavFeature) => {
     if (moreOpen) onMoreToggle();
     if (tab.id === 'chat') {
       // The list, unless the page Chat was left on is a thread.

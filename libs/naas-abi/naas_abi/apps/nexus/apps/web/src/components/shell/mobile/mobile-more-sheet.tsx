@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl';
 import { Dialog } from '@/components/ui/dialog';
 import { useFeatureEntryPath } from '@/hooks/use-feature-entry-path';
 import { settingsLevelReturnPath } from '@/lib/settings-scope-path';
+import { mayLeave } from '@/lib/leave-guard';
 import { useWorkspaceStore } from '@/stores/workspace';
 import { shellTokens } from '../tokens';
 import { navHomePath, useNavText, type NavFeature } from '../nav-registry';
@@ -31,6 +32,10 @@ export function MobileMoreSheet({ open, onClose }: MobileMoreSheetProps) {
 
   const handleItem = (item: NavFeature) => {
     onClose();
+    mayLeave(() => goToItem(item));
+  };
+
+  const goToItem = (item: NavFeature) => {
     if (item.id === 'settings') {
       // On a phone, Settings is Account (#2094, D3): its last page in this tab, else its list.
       router.push(settingsLevelReturnPath('account') ?? '/account');

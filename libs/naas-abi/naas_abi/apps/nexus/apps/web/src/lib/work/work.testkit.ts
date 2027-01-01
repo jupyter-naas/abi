@@ -231,3 +231,74 @@ export function fakeLanding(id: number, extra: Partial<Landing> = {}): Landing {
     ...extra,
   };
 }
+
+const standardAgent = (id: string, label: string, role: WorkflowAgent['role'], start: WorkflowAgent['start'] = 'on_entry'): WorkflowAgent => ({
+  id,
+  label,
+  role,
+  start,
+  recipe: { provider: 'claude', model: null, effort: null, prompt: '' },
+});
+
+const STANDARD_COLUMNS: WorkflowColumn[] = [
+  column('incoming', 'Incoming', { incoming: true }),
+  column('scoping', 'Scoping', { agents: [standardAgent('scoping', 'Scoping', 'plans')], split: true }),
+  column('ready', 'Ready'),
+  column('in_progress', 'In progress', { agents: [standardAgent('build', 'Build', 'builds')] }),
+  column('review', 'Review', { agents: [standardAgent('review', 'Review', 'reviews')] }),
+  column('security', 'Security', { agents: [standardAgent('security', 'Security', 'reviews')] }),
+  column('qa', 'QA', { agents: [standardAgent('qa', 'QA helper', 'helps')], pull_request: true }),
+  column('done', 'Done', { agents: [standardAgent('landing', 'Landing', 'lands', 'on_landing_refusal')], lands: true, final: true }),
+];
+
+/** Standard as the API gives it: the core work service's `workflows/domain/standard.py`. */
+export const FAKE_STANDARD: WorkflowDefinition = {
+  id: 1,
+  name: 'Standard',
+  columns: STANDARD_COLUMNS,
+  edges: [
+    edge('incoming', 'scoping', { by: 'you' }),
+    edge('scoping', 'ready'),
+    edge('ready', 'in_progress', { by: 'you' }),
+    edge('in_progress', 'review'),
+    edge('review', 'security'),
+    edge('review', 'in_progress', { note: true }),
+    edge('security', 'qa', { approves: true }),
+    edge('security', 'in_progress', { note: true }),
+    edge('qa', 'in_progress', { note: true }),
+    edge('qa', 'done', { by: 'you' }),
+    edge('done', 'in_progress'),
+  ],
+  send_back_limit: 5,
+  subtasks: 2,
+  go: 'in_progress',
+  final_review: 'review',
+  start: null,
+  default: true,
+  owner_id: null,
+  version: 1,
+};
+
+/** The workflow of Standard's subtasks. */
+export const FAKE_STANDARD_SUBTASKS: WorkflowDefinition = {
+  id: 2,
+  name: 'Standard · subtasks',
+  columns: STANDARD_COLUMNS.filter(({ id }) => !['incoming', 'scoping', 'qa'].includes(id)),
+  edges: [
+    edge('ready', 'in_progress', { by: 'you' }),
+    edge('in_progress', 'review'),
+    edge('review', 'security'),
+    edge('review', 'in_progress', { note: true }),
+    edge('security', 'done', { approves: true }),
+    edge('security', 'in_progress', { note: true }),
+    edge('done', 'in_progress'),
+  ],
+  send_back_limit: 5,
+  subtasks: null,
+  go: null,
+  final_review: null,
+  start: 'in_progress',
+  default: false,
+  owner_id: null,
+  version: 1,
+};

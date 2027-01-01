@@ -36,12 +36,26 @@ export function standardOf(workflows: readonly Workflow[]): Workflow | null {
   );
 }
 
-/** "Used by A, B and 3 more", or what an unused workflow says. */
-export function usedBy(projects: readonly Project[], shown = 3): string {
-  if (!projects.length) return translate(msg('work.workflows.unused'));
-  const names = projects.slice(0, shown).map((project) => project.name);
-  const more = projects.length - names.length;
-  if (more > 0) return translate(msg('work.workflows.usedByMore', { names: names.join(', '), more }));
-  if (names.length === 1) return translate(msg('work.workflows.usedBy', { names: names[0] }));
-  return translate(msg('work.workflows.usedBy', { names: formatter().list(names) }));
+/** The names, the first ones when they are many: "A, B, C and 2 more". */
+function namesOf(items: readonly { name: string }[], shown = 3): string {
+  const names = items.slice(0, shown).map((item) => item.name);
+  const more = items.length - names.length;
+  return more > 0 ? translate(msg('work.workflows.usedByMore', { names: names.join(', '), more })) : formatter().list(names);
+}
+
+/**
+ * What uses a workflow, one line each: its projects ("Data exports and Storefront"), then the
+ * workflows whose subtasks follow it ("Subtasks of Standard"). Says so when nothing does.
+ */
+export function usedBy(projects: readonly Project[], parents: readonly Workflow[] = []): string[] {
+  const lines = [
+    ...(projects.length ? [namesOf(projects)] : []),
+    ...(parents.length ? [translate(msg('work.workflows.subtasksOf', { names: namesOf(parents) }))] : []),
+  ];
+  return lines.length ? lines : [translate(msg('work.workflows.unused'))];
+}
+
+/** The workflows whose subtasks follow the workflow `id`, in the order of the list. */
+export function parentsOf(workflows: readonly Workflow[], id: number): Workflow[] {
+  return workflows.filter((workflow) => workflow.definition.subtasks === id);
 }

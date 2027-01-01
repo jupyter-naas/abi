@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Project, Workflow } from './types';
-import { projectsByWorkflow, standardOf, usedBy, workflowOrder } from './workflow-list';
+import { parentsOf, projectsByWorkflow, standardOf, usedBy, workflowOrder } from './workflow-list';
 import { registerTestCatalog } from '@/i18n/testing';
 
 registerTestCatalog();
@@ -59,9 +59,21 @@ describe('the workflows page', () => {
 
   it('says which projects use a workflow', () => {
     const named = (...names: string[]) => names.map((name, i) => project(i, name, 1));
-    expect(usedBy([])).toBe('No project uses it');
-    expect(usedBy(named('Web'))).toBe('Used by Web');
-    expect(usedBy(named('Api', 'Web'))).toBe('Used by Api and Web');
-    expect(usedBy(named('A', 'B', 'C', 'D', 'E'))).toBe('Used by A, B, C and 2 more');
+    expect(usedBy([])).toEqual(['No project uses it']);
+    expect(usedBy(named('Web'))).toEqual(['Web']);
+    expect(usedBy(named('Api', 'Web'))).toEqual(['Api and Web']);
+    expect(usedBy(named('A', 'B', 'C', 'D', 'E'))).toEqual(['A, B, C and 2 more']);
+  });
+});
+
+describe('the workflows whose subtasks follow one', () => {
+  it('are named with its projects', () => {
+    const workflow = (id: number, name: string, subtasks: number | null): Workflow =>
+      ({ id, name, default: false, workspace_id: 'ws', owner_id: null, version: 1, allowed: [], definition: { columns: [], edges: [], subtasks } });
+    const all = [workflow(1, 'Standard', 3), workflow(2, 'Small change', null), workflow(3, 'Part of a task', null)];
+    expect(parentsOf(all, 3).map((w) => w.name)).toEqual(['Standard']);
+    expect(parentsOf(all, 1)).toEqual([]);
+    expect(usedBy([], parentsOf(all, 3))).toEqual(['Subtasks of Standard']);
+    expect(usedBy([{ name: 'Web' } as never], parentsOf(all, 3))).toEqual(['Web', 'Subtasks of Standard']);
   });
 });

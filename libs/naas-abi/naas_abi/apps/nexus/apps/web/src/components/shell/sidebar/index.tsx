@@ -6,6 +6,7 @@ import { MoreHorizontal } from 'lucide-react';
 import { useRouter, usePathname } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { cn } from '@/lib/utils';
+import { mayLeave } from '@/lib/leave-guard';
 import { useFeatures } from '@/hooks/use-feature';
 import { useWorkspaceStore, type SidebarSection } from '@/stores/workspace';
 import { useFilesStore } from '@/stores/files';
@@ -284,8 +285,10 @@ export function Sidebar() {
     const navigates = !!path && path.split('?')[0] !== pathname;
     const navigate = () => {
       if (!path) return;
-      setPendingSection({ id: section.id, from: pathname });
-      router.push(path);
+      mayLeave(() => {
+        setPendingSection({ id: section.id, from: pathname });
+        router.push(path);
+      });
     };
     const shown = intendedPanelRef.current;
     // Query-only change (e.g. a feature's remembered route): the pathname stays

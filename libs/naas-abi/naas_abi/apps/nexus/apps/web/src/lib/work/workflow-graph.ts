@@ -69,7 +69,6 @@ export const STARTS: { start: AgentStart; label: Message; detail: Message }[] = 
   { start: 'on_landing_refusal', label: msg('work.graph.starts.on_landing_refusal.label'), detail: msg('work.graph.starts.on_landing_refusal.detail') },
 ];
 
-/** The draft of a workflow as read. */
 /**
  * The profile a recipe's `provider` names: a profile of `profiles` by its id, else the one the
  * engine's map gives the agent provider (`claude`, as Standard was seeded before recipes named
@@ -84,6 +83,7 @@ export function profileOfRecipe(
   return Object.prototype.hasOwnProperty.call(providers, provider) ? providers[provider] : provider;
 }
 
+/** The draft of a workflow as read. */
 export function graphOf(workflow: Workflow): WorkflowGraph {
   const d = workflow.definition;
   return {
@@ -352,6 +352,23 @@ export function updateEdge(
   return {
     ...graph,
     edges: graph.edges.map((edge) => (edge.from === from && edge.to === to ? { ...edge, ...changes } : edge)),
+  };
+}
+
+/**
+ * The link from `from` to `to` goes to `target` now, with its conditions, at its place in the list.
+ * Only a link that goes on approves: one that goes back now loses it (`lost`). Why not, when it
+ * cannot go there.
+ */
+export function retarget(graph: WorkflowGraph, from: string, to: string, target: string): { graph: WorkflowGraph; lost: boolean } | string {
+  const edge = edgeOf(graph, from, to);
+  if (!edge || target === to) return { graph, lost: false };
+  const check = connect(graph, from, target);
+  if (typeof check === 'string') return check;
+  const lost = edge.approves && isBackward(graph, { from, to: target });
+  return {
+    graph: { ...graph, edges: graph.edges.map((other) => (other === edge ? { ...edge, to: target, approves: edge.approves && !lost } : other)) },
+    lost,
   };
 }
 

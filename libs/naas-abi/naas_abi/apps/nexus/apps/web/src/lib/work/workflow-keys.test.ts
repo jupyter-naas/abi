@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createShortcutRegistry } from './shortcuts';
-import { CANVAS_ATTRIBUTE, onCanvas, workflowEditorShortcuts, type WorkflowEditorActions } from './workflow-keys';
+import { CANVAS_ATTRIBUTE, onCanvas, workflowEditorShortcuts, type EditorView, type WorkflowEditorActions } from './workflow-keys';
 
 function actions(): { [K in keyof WorkflowEditorActions]: ReturnType<typeof vi.fn> } {
   return {
@@ -29,10 +29,10 @@ function element(html: string): HTMLElement {
   return holder.firstElementChild as HTMLElement;
 }
 
-function editor(editable = true) {
+function editor(editable = true, view: EditorView = 'graph') {
   const done = actions();
   const registry = createShortcutRegistry();
-  registry.register(workflowEditorShortcuts(done as unknown as WorkflowEditorActions, editable));
+  registry.register(workflowEditorShortcuts(done as unknown as WorkflowEditorActions, editable, view));
   return { done, registry };
 }
 
@@ -64,6 +64,25 @@ describe('the workflow editor keys', () => {
     registry.handle(press('Delete'));
     registry.handle(press('Backspace'));
     expect(done.remove).toHaveBeenCalledTimes(2);
+  });
+
+  it('go up and down through the stages of the list, also with j and k, and move one with Alt', () => {
+    const { done, registry } = editor(true, 'stages');
+    for (const key of ['ArrowUp', 'k']) {
+      expect(registry.handle(press(key))).toBe(true);
+      expect(done.select).toHaveBeenLastCalledWith('ArrowLeft');
+    }
+    for (const key of ['ArrowDown', 'j']) {
+      expect(registry.handle(press(key))).toBe(true);
+      expect(done.select).toHaveBeenLastCalledWith('ArrowRight');
+    }
+    registry.handle(press('ArrowUp', { altKey: true }));
+    registry.handle(press('ArrowDown', { altKey: true }));
+    expect(done.move.mock.calls).toEqual([[-1], [1]]);
+    for (const key of ['c', 'Delete', 'Enter', 'Escape']) expect(registry.handle(press(key))).toBe(true);
+    for (const act of [done.connect, done.remove, done.edit, done.close]) expect(act).toHaveBeenCalledOnce();
+    // The arrows of the page stay the browser's.
+    expect(registry.handle(press('ArrowRight'))).toBe(false);
   });
 
   it('save with ⌘S or Ctrl+S, also while the focus is in a field', () => {
