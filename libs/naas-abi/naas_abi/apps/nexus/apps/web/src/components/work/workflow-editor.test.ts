@@ -342,9 +342,12 @@ describe('a refused id', () => {
     await press1(button('Save'));
     expect(field()).toBe(labelled('Internal name'));
     expect([field().value, field().getAttribute('aria-invalid')]).toEqual(['work', 'true']);
+    // The reason is at the field too: the notice of the sheet can be out of sight.
+    expect(field().parentElement!.querySelector('[role="alert"]')!.textContent).toContain('Give it another id');
     await type(field(), 'worker');
     expect(field().value).toBe('worker');
     expect(field().getAttribute('aria-invalid')).toBeNull();
+    expect(field().parentElement!.querySelector('[role="alert"]')).toBeNull();
     expect(button('Internal name: worker')).toBeDefined();
   });
 

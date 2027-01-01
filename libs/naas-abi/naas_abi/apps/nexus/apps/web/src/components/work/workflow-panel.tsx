@@ -159,7 +159,9 @@ function useInternalName(refusal: PanelRefusal | null, here: GraphSelection, id:
     setSeen({ refusal: mine, id });
     setOpen(true);
   }
-  return { open, setOpen, refused: mine !== null && seen?.refusal === mine && seen.id === id };
+  // Until the name changes. The notice of the sheet can be out of sight above the field.
+  const error = mine && seen?.refusal === mine && seen.id === id ? mine.message : undefined;
+  return { open, setOpen, error };
 }
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -515,7 +517,7 @@ function StageSettings({
         <Field
           label={t('internalName')}
           htmlFor={`${id}-id`}
-          error={taken ? t('idTaken', { id: idText }) : undefined}
+          error={taken ? t('idTaken', { id: idText }) : name.error}
           hint={fixed ? t('idFixed') : t('idHint')}
           className="[&>label]:sr-only"
         >
@@ -523,7 +525,7 @@ function StageSettings({
             id={`${id}-id`}
             value={idText}
             readOnly={fixed}
-            aria-invalid={name.refused || taken || undefined}
+            aria-invalid={taken || name.error !== undefined || undefined}
             disabled={off}
             spellCheck={false}
             maxLength={MAX_ID}
@@ -612,11 +614,11 @@ function AgentSettings({
       </Field>
       <RecipeFields recipe={agent.recipe} profiles={profiles} providers={providers} disabled={off} onChange={(recipe) => set({ recipe })} />
       <Fold summary={t('internalNameIs', { id: agent.id })} className="work-flow-internal" open={name.open} onOpenChange={name.setOpen}>
-        <Field label={t('internalName')} htmlFor={`${id}-id`} hint={t('agentIdHint')} className="[&>label]:sr-only">
+        <Field label={t('internalName')} htmlFor={`${id}-id`} hint={t('agentIdHint')} error={name.error} className="[&>label]:sr-only">
           <Input
             id={`${id}-id`}
             value={agent.id}
-            aria-invalid={name.refused || undefined}
+            aria-invalid={name.error !== undefined || undefined}
             maxLength={MAX_ID}
             spellCheck={false}
             disabled={off}
