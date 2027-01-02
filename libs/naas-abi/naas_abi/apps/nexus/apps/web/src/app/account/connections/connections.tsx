@@ -6,7 +6,7 @@
  * keys beside it (`api-keys.css`).
  */
 import { useCallback, useEffect, useState } from 'react';
-import { useFormatter, useTranslations } from 'next-intl';
+import { useTranslations } from 'next-intl';
 import { Cable, RefreshCw, Trash2 } from 'lucide-react';
 import { ConnectionDialog } from '@/components/connections/connection-dialog';
 import { Badge } from '@/components/ui/badge';
@@ -16,8 +16,8 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { Ltr } from '@/components/ui/ltr';
 import { LoadError } from '@/components/ui/notice';
 import { Loading } from '@/components/ui/spinner';
+import { isoDateTime } from '@/i18n/format';
 import { useText, type Text } from '@/i18n/message';
-import { formatKeyDate } from '@/lib/api-keys';
 import {
   deleteConnection,
   listConnections,
@@ -32,6 +32,17 @@ import { AccountSectionCard } from '../components/account-section-card';
 import '../api-keys/api-keys.css';
 import './connections.css';
 
+/** When, to the minute, or `none`. Where it lacks room, it breaks between the date and the time. */
+function When({ at, none }: { at: string | null; none: string }) {
+  const [day, time] = isoDateTime(at).split(' ');
+  if (!time) return <>{none}</>;
+  return (
+    <Ltr className="account-connections-when">
+      <span>{day}</span> <span>{time}</span>
+    </Ltr>
+  );
+}
+
 const nameOf = (connection: Connection) => `${connection.namespace} › ${connection.table}`;
 
 type Asked = { what: 'regenerate' | 'delete'; connection: Connection };
@@ -40,7 +51,6 @@ export default function ConnectionsPage() {
   const t = useTranslations('connections');
   const tc = useTranslations('common');
   const text = useText();
-  const format = useFormatter();
   const workspaces = useWorkspaceStore((s) => s.workspaces);
   const [connections, setConnections] = useState<Connection[] | null>(null);
   const [loadError, setLoadError] = useState<Text | null>(null);
@@ -120,7 +130,7 @@ export default function ConnectionsPage() {
                 const expires = connection.expired ? (
                   <Badge>{t('expired')}</Badge>
                 ) : (
-                  formatKeyDate(format, connection.expires_at, '—')
+                  <When at={connection.expires_at} none="—" />
                 );
                 const workspace = workspaces.find((w) => w.id === connection.workspace_id)?.name;
                 return (
@@ -133,13 +143,13 @@ export default function ConnectionsPage() {
                       </div>
                     </td>
                     <td className="account-api-keys-table-cell account-api-keys-table-cell-meta account-connections-wide">
-                      {formatKeyDate(format, connection.created_at, '—')}
+                      <When at={connection.created_at} none="—" />
                     </td>
                     <td className="account-api-keys-table-cell account-api-keys-table-cell-meta account-connections-wide">
                       {expires}
                     </td>
                     <td className="account-api-keys-table-cell account-api-keys-table-cell-meta">
-                      {formatKeyDate(format, connection.last_read_at, tc('never'))}
+                      <When at={connection.last_read_at} none={tc('never')} />
                     </td>
                     <td className="account-api-keys-table-cell account-api-keys-table-cell-actions">
                       <span className="account-connections-actions">

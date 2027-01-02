@@ -12,6 +12,10 @@
   color: hsl(var(--muted-foreground));
 }
 
+.account-connections-when span {
+  white-space: nowrap;
+}
+
 .account-connections-actions {
   display: inline-flex;
   align-items: center;

@@ -59,6 +59,14 @@ describe('Account › Connections', () => {
     expect(mounted.host.textContent).not.toContain('abi_pk_');
   });
 
+  it('dates are ISO, to the minute, in the time zone of the reader', async () => {
+    const readAt = new Date(2026, 11, 30, 9, 5);
+    replies['GET /api/iam/connections'] = () => [200, [{ ...ORDERS, last_read_at: readAt.toISOString() }]];
+    mounted = await mount(ConnectionsPage, {});
+    await mounted.waitFor(() => expect(mounted!.host.textContent).toContain('2026-12-30 09:05'));
+    expect(mounted.host.textContent).toMatch(/2027-12-01 \d\d:\d\d/);
+  });
+
   it('says how to connect a table when there is none', async () => {
     replies['GET /api/iam/connections'] = () => [200, []];
     mounted = await mount(ConnectionsPage, {});
