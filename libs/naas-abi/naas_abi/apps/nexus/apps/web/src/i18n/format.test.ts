@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { testFormatter } from '@/i18n/testing';
-import { dateTime, duration, fileSize, formatter, mediumDate, parseDate, relativeTime, shortDate } from './format';
+import { dateTime, duration, fileSize, formatter, isoDateTime, mediumDate, parseDate, relativeTime, shortDate } from './format';
 
 const en = testFormatter();
 const fr = testFormatter('fr');
@@ -29,6 +29,13 @@ describe('formatting in the page’s language (#2138)', () => {
     expect(mediumDate(fr, '2026-12-21T10:00:00Z')).toBe('21 déc. 2026');
     expect(plain(dateTime(en, '2026-12-21T15:04:00Z'))).toBe('Dec 21, 2026, 3:04 PM');
     expect(plain(dateTime(fr, '2026-12-21T15:04:00Z'))).toBe('21 déc. 2026, 15:04');
+  });
+
+  it('writes an ISO date and time, in the reader’s time zone', () => {
+    expect(isoDateTime(new Date(2026, 0, 5, 9, 4, 59))).toBe('2026-01-05 09:04');
+    expect(isoDateTime(new Date(2026, 11, 21, 0, 0).toISOString())).toBe('2026-12-21 00:00');
+    expect(isoDateTime('not a date')).toBe('');
+    expect(isoDateTime(null)).toBe('');
   });
 
   it('writes sizes and durations with the language’s units and decimal mark', () => {

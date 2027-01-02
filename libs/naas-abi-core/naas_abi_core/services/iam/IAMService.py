@@ -40,6 +40,7 @@ from naas_abi_core.engine.nats_auth import (
     API_KEY_AUDIENCE,
     APP_AUDIENCE,
     CODING_AUDIENCE,
+    CONNECTION_AUDIENCE,
     DELEGATED_AUDIENCES,
     KERNEL_AUDIENCES,
     NATS_AUDIENCE,
@@ -5749,9 +5750,11 @@ class IAMService(IIAMService, PolicySource):
           never do.
         * A user's key is ``personal`` (default): an API key for
           ``abi:delegated:api-key``, or a coding environment's with
-          ``audience=abi:delegated:coding`` and the environment as ``resource``.
-          It always expires, in a year at most (the default). Five active API
-          keys, fifty coding keys.
+          ``audience=abi:delegated:coding`` and the environment as ``resource``,
+          or a connection's (the password of Excel or Power BI) with
+          ``audience=abi:delegated:connection``, the table it reads as
+          ``resource`` and a ``scope``. It always expires, in a year at most (the
+          default). Five active API keys, fifty coding keys, fifty connections.
         * ``kind="grant"``: the link of an app or a preview (audience app or
           preview), always expiring, in 8 hours at most.
 
@@ -6902,8 +6905,16 @@ def _platform_companion(
 
 
 # Keys a principal may hold at once, per bucket: a service account's keys, a
-# user's API keys, coding keys (one per environment), grants (one per open link).
-_KEY_LIMITS = {"service": 5, "api-key": 5, "coding": 50, "grant": 1000}
+# user's API keys, coding keys (one per environment), connections (one per table
+# read from Excel or Power BI), grants (one per open link).
+_KEY_LIMITS = {
+    "service": 5,
+    "api-key": 5,
+    "coding": 50,
+    "connection": 50,
+    "grant": 1000,
+}
+_PERSONAL_BUCKETS = {CODING_AUDIENCE: "coding", CONNECTION_AUDIENCE: "connection"}
 _PERSONAL_YEAR = timedelta(days=365)
 _GRANT_LIFE = timedelta(hours=8)
 _GRANT_RETENTION = timedelta(days=1)
@@ -6922,7 +6933,7 @@ class _KeySpec:
             return "service"
         if self.kind == "grant":
             return "grant"
-        return "coding" if self.audience == CODING_AUDIENCE else "api-key"
+        return _PERSONAL_BUCKETS.get(self.audience or "", "api-key")
 
     @property
     def limit(self) -> int:
@@ -6984,10 +6995,15 @@ def _key_spec(
             raise ValueError("A grant's audience is app or preview")
         return _KeySpec("grant", audience, resource, narrowed)
     audience = audience or API_KEY_AUDIENCE
-    if audience not in (API_KEY_AUDIENCE, CODING_AUDIENCE):
-        raise ValueError("A personal key's audience is api-key or coding")
+    if audience not in (API_KEY_AUDIENCE, *_PERSONAL_BUCKETS):
+        raise ValueError("A personal key's audience is api-key, coding or connection")
     if audience == CODING_AUDIENCE and not resource:
         raise ValueError("A coding key names its environment: say the resource")
+    if audience == CONNECTION_AUDIENCE and (not resource or not narrowed):
+        raise ValueError(
+            "A connection names the table it reads and is narrowed to it: "
+            "say the resource and the scope"
+        )
     return _KeySpec("personal", audience, resource, narrowed)
 
 

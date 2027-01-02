@@ -163,7 +163,7 @@ export function ConfirmDialog({
         </>
       }
     >
-      {description ? <p className="whitespace-pre-line text-muted-foreground">{description}</p> : null}
+      {description ? <p className="whitespace-pre-line break-words text-muted-foreground">{description}</p> : null}
       {children}
       {confirmText ? (
         <Field

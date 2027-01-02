@@ -1272,6 +1272,7 @@
       "profile": "Profile",
       "appearance": "Appearance",
       "apiKeys": "API Keys",
+      "connections": "Connections",
       "usage": "Usage",
       "backToSettings": "Back to settings"
     },
@@ -6145,7 +6146,9 @@
       "row": "Row",
       "sheetName": "Data",
       "rowsLabel": "Rows",
-      "noun": "rows"
+      "noun": "rows",
+      "connect": "Connect to Excel / Power BI",
+      "connectNote": "Stays up to date with the table"
     },
     "csv": {
       "noHeader": "Start with a header row naming the columns, e.g. id,name.",
@@ -6195,6 +6198,56 @@
     "page": {
       "newTable": "New table",
       "loadFailed": "Failed to load datasets"
+    }
+  },
+  "connections": {
+    "title": "Connections",
+    "subtitle": "Tables you read from Excel and Power BI. They stay up to date at each refresh.",
+    "loading": "Loading your connections…",
+    "empty": "No table is connected yet",
+    "emptyHint": "Open a table in Datasets, then Export › Connect to Excel / Power BI.",
+    "columns": {
+      "table": "Table",
+      "created": "Created",
+      "expires": "Expires",
+      "lastRead": "Last read"
+    },
+    "expired": "Expired",
+    "regenerate": "New password",
+    "regenerateLabel": "New password for {table}",
+    "deleteLabel": "Delete the connection to {table}",
+    "dialog": {
+      "title": "Connect <table>{name}</table> to Excel / Power BI",
+      "titleText": "Connect {name} to Excel / Power BI",
+      "preparing": "Preparing the connection…",
+      "address": "Address",
+      "username": "User name",
+      "password": "Password",
+      "copy": "Copy: {what}",
+      "once": "Shown only once. You can generate another one later.",
+      "already": "This table is already connected. Its password was shown only once: use it again, or generate a new one. The files that use the current one will then stop refreshing.",
+      "generate": "Generate a new password",
+      "generating": "Generating…",
+      "excel": "<b>Excel</b>: Data › Get Data › From Other Sources › From OData Feed",
+      "powerBi": "<b>Power BI</b>: Get data › OData feed",
+      "signIn": "When asked to sign in, choose <b>Basic</b>, and the longest address in the list of levels.",
+      "whole": "The connection gives the whole table: filter it in Excel or Power BI.",
+      "manage": "My connections"
+    },
+    "confirm": {
+      "regenerateTitle": "Generate a new password?",
+      "regenerate": "The files connected to {table} will stop refreshing until you enter the new password in them.",
+      "regenerateAction": "Generate",
+      "deleteTitle": "Delete this connection?",
+      "delete": "The files connected to {table} will stop refreshing. The data they already hold stays in them."
+    },
+    "errors": {
+      "load": "Could not load your connections.",
+      "connect": "Could not connect this table.",
+      "regenerate": "Could not generate a new password.",
+      "delete": "Could not delete the connection.",
+      "tooMany": "You have too many connections: delete one in My account › Connections.",
+      "unavailable": "Connections are not available on this server."
     }
   },
   "vectors": {
@@ -11056,6 +11109,7 @@
           "ontology": "Ontology",
           "maps": "Maps",
           "datasets": "Datasets",
+          "connections": "Connections",
           "vectors": "Vectors",
           "code": "Code",
           "settings": {
@@ -11728,6 +11782,7 @@
           "profile": "Your name, photo and contact details",
           "appearance": "Light or dark theme",
           "api-keys": "Your keys to call the API",
+          "connections": "Your tables read from Excel and Power BI",
           "usage": "Your activity across organizations and workspaces"
         },
         "scope": {

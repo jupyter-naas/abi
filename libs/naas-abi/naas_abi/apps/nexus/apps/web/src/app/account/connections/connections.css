@@ -1,0 +1,38 @@
+/* Account › Connections: what differs from the API keys' table it is drawn as (api-keys.css). */
+
+/* A table's name may have no place to break: anywhere rather than push the actions out. */
+.account-connections-name {
+  overflow-wrap: anywhere;
+}
+
+.account-connections-note {
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 400;
+  color: hsl(var(--muted-foreground));
+}
+
+.account-connections-when span {
+  white-space: nowrap;
+}
+
+.account-connections-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.account-connections-phone {
+  display: none;
+}
+
+/* On a phone the dates give their columns to the actions: the expiry is read under the name. */
+@media (max-width: 767px) {
+  .account-connections-wide {
+    display: none;
+  }
+
+  .account-connections-phone {
+    display: block;
+  }
+}

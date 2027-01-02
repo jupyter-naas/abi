@@ -17,6 +17,9 @@ an API key on ``/api/auth/*``) names nobody either, and is marked so
 context: its scope is the context's ``scope``, intersected with the user's own
 policy.
 
+On the OData feeds (``/api/odata/``, ``services/connections``) the credential is the
+password of HTTP Basic: a connection's key, the one kind those routes take.
+
 Without a bearer token, the session cookie of a sign-in through an identity
 provider names the user (``services/oidc``): its IAM principal id, with the
 IAM groups its provider's groups claim maps to. A cookie request that changes
@@ -64,9 +67,11 @@ from dataclasses import replace
 from urllib.parse import parse_qs
 
 from naas_abi.apps.nexus.apps.api.app.services.auth.credentials import (
+    ODATA_PREFIX,
     Credential,
     CredentialKind,
     accepted_kinds,
+    basic_credentials,
     bearer_credential,
 )
 from naas_abi.apps.nexus.apps.api.app.services.view_as.active import use_view
@@ -78,6 +83,7 @@ from naas_abi_core.engine.call_context import (
     use_call_context,
 )
 from naas_abi_core.engine.correlation import request_trace_id
+from naas_abi_core.engine.nats_auth import PERSONAL_KEY_PREFIX
 from naas_abi_core.services.iam.names import UNRESOLVED
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -88,8 +94,13 @@ _WORKSPACE_PATH = re.compile(r"/workspaces/([^/?#]+)")
 NEXUS_IDENTITY = "api"
 
 
-def _bearer(headers: Headers) -> str | None:
+def _bearer(headers: Headers, path: str = "") -> str | None:
+    """The request's token: the bearer's; on the OData feeds, which Excel and Power BI
+    read with a user name and a password, the password of HTTP Basic, a key only."""
     auth = headers.get("authorization") or ""
+    if path.startswith(ODATA_PREFIX):
+        basic = basic_credentials(auth)
+        return basic[1] if basic and basic[1].startswith(PERSONAL_KEY_PREFIX) else None
     scheme, _, token = auth.partition(" ")
     if scheme.lower() != "bearer" or not token.strip():
         return None
@@ -103,7 +114,7 @@ async def verified_credential(
     or an engine token: ``(credential, None)``; or
     ``(None, kind)`` for a valid credential of a kind ``path`` does not take;
     or ``(None, None)``. Fails closed."""
-    token = _bearer(headers)
+    token = _bearer(headers, path)
     if token is None:
         return None, None
     credential = await bearer_credential(token)

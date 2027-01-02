@@ -186,6 +186,21 @@ describe('DatasetTablePage', () => {
     expect(view?.host.querySelector('[data-data-table] [data-sort="row"]')).not.toBeNull();
   });
 
+  it('Export connects the table to Excel and Power BI, from a workspace', async () => {
+    nav.search = 'tab=data';
+    await open({ connectFrom: 'ws-1' });
+    await act(async () => {
+      view!.host
+        .querySelector('[data-data-table] [data-action="export"]')!
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect([...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual([
+      'CSV',
+      'Excel (.xlsx)',
+      'Connect to Excel / Power BIStays up to date with the table',
+    ]);
+  });
+
   it('shows "—" for unknown rows and the tab from the URL', async () => {
     nav.search = 'tab=schema';
     await open();

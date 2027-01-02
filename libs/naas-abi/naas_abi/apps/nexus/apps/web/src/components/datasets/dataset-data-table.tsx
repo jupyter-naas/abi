@@ -3,9 +3,10 @@
 /**
  * The Data tab: the table's first rows (a preview) as a settings table, as the Schema tab: its
  * headers sort and filter, 100 a page, Export (CSV, Excel) of the rows shown. No search: the
- * preview is a sample, SQL is where the table is searched.
+ * preview is a sample, SQL is where the table is searched. Export also connects the whole table to
+ * Excel and Power BI, from a workspace (`connect`).
  */
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import {
   SettingsTableClear,
@@ -17,6 +18,8 @@ import {
 import { TablePager } from '@/components/settings/users-table/table-pager';
 import { UsersExportMenu } from '@/components/settings/users-table/users-table-actions';
 import { downloadTableExport, type UsersExportFormat } from '@/components/settings/users-table/users-table-export';
+import { ConnectTableDialog } from '@/components/connections/connection-dialog';
+import type { ConnectedTable } from '@/lib/connections';
 import { DataGridCell, useGridFooter } from './data-grid';
 
 const ROW = 'row';
@@ -38,6 +41,7 @@ export function DatasetDataTable({
   rows,
   total,
   exportName,
+  connect = null,
 }: {
   columns: { name: string; type?: string }[];
   rows: unknown[][];
@@ -45,7 +49,10 @@ export function DatasetDataTable({
   total?: number | null;
   /** The export's file name, before its date. */
   exportName: string;
+  /** The table to read live from Excel or Power BI; null offers no connection. */
+  connect?: ConnectedTable | null;
 }) {
+  const [connecting, setConnecting] = useState(false);
   const t = useTranslations('datasets.grid');
   const gridFooter = useGridFooter();
   // '#' first: the preview opens in its own order, a header click sorts it otherwise.
@@ -94,8 +101,15 @@ export function DatasetDataTable({
             </>
           ) : null}
         </p>
-        <UsersExportMenu onExport={exportShown} disabled={shown.length === 0} />
+        <UsersExportMenu
+          onExport={exportShown}
+          disabled={shown.length === 0}
+          connect={
+            connect ? { label: t('connect'), note: t('connectNote'), onSelect: () => setConnecting(true) } : undefined
+          }
+        />
       </div>
+      {connect && connecting ? <ConnectTableDialog table={connect} onClose={() => setConnecting(false)} /> : null}
       <div className="org-settings-users-table-wrap">
         <table className="org-settings-users-table" aria-label={t('rowsLabel')}>
           <SettingsTableHead table={table} />

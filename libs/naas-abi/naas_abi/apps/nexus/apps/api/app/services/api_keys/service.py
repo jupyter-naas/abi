@@ -92,7 +92,7 @@ class ApiKeyService:
         coding environment, a link) are not API keys and are not listed."""
         iam = self._engine()
         read_only = self._read_only(iam)
-        with _acting_for(user_id):
+        with acting_for(user_id):
             found = iam.list_keys(user_id)
         keys = [
             _view(key, read_only)
@@ -123,7 +123,7 @@ class ApiKeyService:
             raise ValueError("A key needs a name")
         iam = self._engine()
         narrowing = self._scope_of(iam, access, scope)
-        with _acting_for(user_id):
+        with acting_for(user_id):
             created = iam.create_key(
                 user_id,
                 description=name,
@@ -136,7 +136,7 @@ class ApiKeyService:
         """Revoke one of the owner's keys; it stops at the next request.
         ``IAMNotFoundError`` for a key that is not theirs."""
         iam = self._engine()
-        with _acting_for(user_id):
+        with acting_for(user_id):
             record = iam.revoke_key(user_id, key_id)
         return _view(record, self._read_only(iam))
 
@@ -192,7 +192,7 @@ class ApiKeyService:
         )
 
 
-def _acting_for(user_id: str):
+def acting_for(user_id: str):
     return use_call_context(
         CallContext(principal=service_account("api"), on_behalf_of=user(user_id))
     )

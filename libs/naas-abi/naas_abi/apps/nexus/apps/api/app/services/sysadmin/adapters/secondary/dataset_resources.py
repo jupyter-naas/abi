@@ -42,6 +42,7 @@ from naas_abi.apps.nexus.apps.api.app.services.datasets.csv_tables import (
     typed_rows,
 )
 from naas_abi.apps.nexus.apps.api.app.services.datasets.row_counts import count_rows
+from naas_abi.apps.nexus.apps.api.app.services.datasets.sql_safe import quote_ident
 from naas_abi.apps.nexus.apps.api.app.services.sysadmin.resources import (
     Action,
     InvalidResource,
@@ -69,10 +70,6 @@ SUMMARY_NAMES = 6
 SUMMARY_COLUMNS = 8
 WRITE_FORMAT = "CSV with a header row. Writing to an existing table replaces every row."
 IDENTIFIER = re.compile(IDENTIFIER_PATTERN)
-
-
-def _quote(identifier: str) -> str:
-    return '"' + identifier.replace('"', '""') + '"'
 
 
 def _split(resource_id: str) -> tuple[str, str] | None:
@@ -151,7 +148,7 @@ class DatasetResources:
 
     def _count(self, info: DatasetInfo) -> int:
         result = self._datasets.query(
-            f"SELECT COUNT(*) AS n FROM {_quote(info.name)}",  # nosec B608 - identifier quoted
+            f"SELECT COUNT(*) AS n FROM {quote_ident(info.name)}",  # nosec B608 - identifier quoted
             namespace=info.namespace,
         )
         return int(result.rows[0]["n"]) if result.rows else 0
@@ -247,7 +244,7 @@ class DatasetResources:
         return replace(page, entries=tables_shown)
 
     def _rows(self, info: DatasetInfo, limit: int | None) -> tuple[list[str], list[dict[str, Any]]]:
-        sql = f"SELECT * FROM {_quote(info.name)}"  # nosec B608 - identifier quoted
+        sql = f"SELECT * FROM {quote_ident(info.name)}"  # nosec B608 - identifier quoted
         if limit is not None:
             sql += f" LIMIT {int(limit)}"
         result = self._datasets.query(sql, namespace=info.namespace)

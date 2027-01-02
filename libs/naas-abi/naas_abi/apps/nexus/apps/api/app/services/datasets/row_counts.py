@@ -21,11 +21,8 @@ import weakref
 from collections.abc import Iterable
 from typing import Any
 
+from naas_abi.apps.nexus.apps.api.app.services.datasets.sql_safe import quote_ident
 from naas_abi_core import logger
-
-
-def _quote(identifier: str) -> str:
-    return '"' + identifier.replace('"', '""') + '"'
 
 
 class _Counted:
@@ -78,7 +75,7 @@ def _version(datasets: Any, namespace: str) -> int | None:
 def _count(datasets: Any, namespace: str, tables: list[str]) -> dict[str, int] | None:
     sql = " UNION ALL ".join(
         "SELECT '{}' AS t, COUNT(*) AS n FROM {}".format(  # nosec B608 - identifiers
-            name.replace("'", "''"), _quote(name)
+            name.replace("'", "''"), quote_ident(name)
         )
         for name in tables
     )

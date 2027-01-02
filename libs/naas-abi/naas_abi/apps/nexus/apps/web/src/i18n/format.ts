@@ -58,6 +58,18 @@ export function dateTime(format: Formatter, value: string | number | Date | null
   return date ? format.dateTime(date, { dateStyle: 'medium', timeStyle: 'short' }) : '';
 }
 
+/**
+ * "2026-12-21 15:04": ISO 8601 to the minute, the same in every language, in the reader's time zone.
+ * Inside right-to-left text it needs `<Ltr>`, or the time is drawn before the date.
+ */
+export function isoDateTime(value: string | number | Date | null | undefined): string {
+  const date = parseDate(value);
+  if (!date) return '';
+  const two = (n: number) => String(n).padStart(2, '0');
+  const day = `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
+  return `${day} ${two(date.getHours())}:${two(date.getMinutes())}`;
+}
+
 const SIZE_UNITS = ['byte', 'kilobyte', 'megabyte', 'gigabyte', 'terabyte'] as const;
 
 /** "1.3 MB", "1,3 Mo": a size in bytes, in the largest unit under 1,000 (decimal, as the API counts). */

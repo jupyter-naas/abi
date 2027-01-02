@@ -129,6 +129,7 @@ export const ACCOUNT_PAGE_DESCRIPTIONS: Record<string, Message> = {
   '/account/profile': dm('account.profile'),
   '/account/appearance': dm('account.appearance'),
   '/account/api-keys': dm('account.api-keys'),
+  '/account/connections': dm('account.connections'),
   '/account/usage': dm('account.usage'),
 };
 

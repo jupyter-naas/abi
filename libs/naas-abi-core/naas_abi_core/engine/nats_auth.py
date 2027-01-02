@@ -75,8 +75,18 @@ DELEGATED_AUDIENCES = (
 # vouched for to that app; it is not a delegated audience, so no session or
 # delegation is ever exchanged into it and it is exchanged into nothing.
 RELYING_APP_AUDIENCE = "abi:delegated:relying-app"
+# A connection (#2371): the personal key a person pastes in Excel or Power BI as
+# a password, bound to the one table it reads (``resource``) and narrowed to
+# reading it. Like a relying app's token it is not a delegated audience: no
+# session becomes one, only the key itself.
+CONNECTION_AUDIENCE = "abi:delegated:connection"
 # What token exchange may issue; key exchange issues none of these.
-EXCHANGE_AUDIENCES = (SESSION_AUDIENCE, *DELEGATED_AUDIENCES, RELYING_APP_AUDIENCE)
+EXCHANGE_AUDIENCES = (
+    SESSION_AUDIENCE,
+    *DELEGATED_AUDIENCES,
+    RELYING_APP_AUDIENCE,
+    CONNECTION_AUDIENCE,
+)
 # What every kernel NATS endpoint accepts: a service's own token, or a module
 # acting for a user.
 KERNEL_AUDIENCES = (NATS_AUDIENCE, AGENT_AUDIENCE)

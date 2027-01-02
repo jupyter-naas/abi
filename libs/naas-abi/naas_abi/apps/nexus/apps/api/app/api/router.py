@@ -43,6 +43,12 @@ from naas_abi.apps.nexus.apps.api.app.services.code_review.handlers import (
 from naas_abi.apps.nexus.apps.api.app.services.coding_environment.handlers import (
     router as coding_environment_router,
 )
+from naas_abi.apps.nexus.apps.api.app.services.connections.handlers import (
+    odata_router,
+)
+from naas_abi.apps.nexus.apps.api.app.services.connections.handlers import (
+    router as connections_router,
+)
 from naas_abi.apps.nexus.apps.api.app.services.datasets.handlers import (
     router as datasets_router,
 )
@@ -137,6 +143,8 @@ api_router = APIRouter()
 api_router.include_router(auth_router, prefix="/auth", tags=["auth"])
 # Personal API keys and their token endpoint: session-only, like the account.
 api_router.include_router(api_keys_router, prefix="/iam", tags=["iam"])
+api_router.include_router(connections_router, prefix="/iam", tags=["iam"])
+api_router.include_router(odata_router, prefix="/odata", tags=["odata"])
 # The IAM admin pages: policies, attachments, groups, service accounts, approvals.
 api_router.include_router(iam_admin_router, prefix="/iam/admin", tags=["iam-admin"])
 # View as another person, read-only: session only like the rest of /iam.

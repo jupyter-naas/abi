@@ -189,8 +189,9 @@ belongs (`auth/credentials.py`, `accepted_kinds(path, method)`):
 
 | Kind | Credential | Accepted by |
 |---|---|---|
-| `session` | the cookie of an identity-provider login, or a session token the engine issued (`abi:session`, ES256) | every route, and the WebSocket |
-| `api-key` | a personal API key (`abi_pk_...`), or the `abi:delegated:api-key` token it is exchanged for | `/api/*` except the session-only prefixes `/api/auth/` and `/api/iam/` |
+| `session` | the cookie of an identity-provider login, or a session token the engine issued (`abi:session`, ES256) | every route but `/api/odata/`, and the WebSocket |
+| `api-key` | a personal API key (`abi_pk_...`), or the `abi:delegated:api-key` token it is exchanged for | `/api/*` except the session-only prefixes `/api/auth/` and `/api/iam/`, and the feed `/api/odata/` |
+| `connection` | the password of a table connected to Excel or Power BI (`abi_pk_...`, audience `abi:delegated:connection`, #2371), as HTTP Basic | `/api/odata/*` only, for its own table ([connections/AGENTS.md](../connections/AGENTS.md)) |
 | `coding` | a coding environment's key (`abi_pk_...`, audience `abi:delegated:coding`) | the OpenAI gateway only, `/api/v1/*`, which also takes a session and an API key |
 | `relying-app` | a person's token for a registered third-party app (`abi:delegated:relying-app`, #2046) | the OpenAI gateway, `/api/v1/*`, and the file reads `GET /api/files/` (list) and `GET /api/files/raw/*` (download); nothing else, not the WebSocket |
 

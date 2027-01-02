@@ -50,6 +50,7 @@ from naas_abi_core.engine.nats_auth import (
     API_KEY_AUDIENCE,
     APP_AUDIENCE,
     CODING_AUDIENCE,
+    CONNECTION_AUDIENCE,
     PREVIEW_AUDIENCE,
     SESSION_AUDIENCE,
 )
@@ -152,6 +153,12 @@ def credentials_of(iam, record) -> dict[str, str]:
             resource=SIDECAR,
             expires_at=datetime.now(UTC) + timedelta(days=30),
         ).value
+        connection = iam.create_key(
+            record.id,
+            audience=CONNECTION_AUDIENCE,
+            resource="datasets/ws-1/sales/orders",
+            scope=[{"effect": "Allow", "actions": ["dataset:Query"], "resources": ["*"]}],
+        ).value
     with _acting_for(record):
         app_link, _ = mint_app_html_access_token(user_id=record.id)
         preview = mint_preview_token(user_id=record.id, workspace_id="ws-1", slug="demo")
@@ -162,6 +169,7 @@ def credentials_of(iam, record) -> dict[str, str]:
         "api_key": personal,
         "api_key_token": _engine_token(iam, record, API_KEY_AUDIENCE),
         "coding_key": coding,
+        "connection_password": connection,
         "coding_token": _engine_token(iam, record, CODING_AUDIENCE),
         "legacy_coding_jwt": _legacy_jwt(sub=record.id, ws_base=SIDECAR, ws_secret="secret"),
         "app_html_link": app_link,
@@ -199,6 +207,7 @@ NO_SESSION = [
     "legacy_session_jwt",
     "coding_key",
     "coding_token",
+    "connection_password",
     "legacy_coding_jwt",
     "app_html_link",
     "legacy_app_html_jwt",

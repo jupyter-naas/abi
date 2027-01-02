@@ -10,6 +10,8 @@ only where it belongs:
 | api-key   | a personal API key (``abi_pk_``) or the ``abi:delegated:api-key`` | ``/api/*`` but the session-only routes       |
 |           | token it is exchanged for                                         |                                              |
 | coding    | a coding environment's key or its ``abi:delegated:coding`` token  | the OpenAI gateway, ``/api/v1/*``            |
+| connec-   | the password of a connection (``abi:delegated:connection``,         | the OData feeds, ``/api/odata/*``, as the    |
+| tion      | #2371): one table, read from Excel or Power BI                    | password of HTTP Basic, for its table only   |
 | relying-  | a person's token for a registered third-party app                 | the OpenAI gateway, ``/api/v1/*``, and the   |
 | app       | (``abi:delegated:relying-app``, #2046), bought at ``/api/iam/token``   | file reads: ``GET /api/files/`` (list) and     |
 |           | with the person's ID token and the app's service key              | ``GET /api/files/raw/*`` (download)            |
@@ -35,6 +37,8 @@ default: a route that does not name the kind refuses it, the WebSocket too.
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import weakref
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -46,6 +50,7 @@ from naas_abi_core.engine.call_context import as_service_account, current_call_c
 from naas_abi_core.engine.nats_auth import (
     API_KEY_AUDIENCE,
     CODING_AUDIENCE,
+    CONNECTION_AUDIENCE,
     PERSONAL_KEY_PREFIX,
     RELYING_APP_AUDIENCE,
     SESSION_AUDIENCE,
@@ -60,22 +65,27 @@ from naas_abi_core.services.iam.IAMPorts import (
     TokenExchange,
 )
 
-CredentialKind = Literal["session", "api-key", "coding", "relying-app"]
+CredentialKind = Literal["session", "api-key", "coding", "relying-app", "connection"]
 SESSION: CredentialKind = "session"
 API_KEY: CredentialKind = "api-key"
 CODING: CredentialKind = "coding"
 RELYING_APP: CredentialKind = "relying-app"
+CONNECTION: CredentialKind = "connection"
 
 _KIND_OF_AUDIENCE: dict[str, CredentialKind] = {
     SESSION_AUDIENCE: SESSION,
     API_KEY_AUDIENCE: API_KEY,
     CODING_AUDIENCE: CODING,
     RELYING_APP_AUDIENCE: RELYING_APP,
+    CONNECTION_AUDIENCE: CONNECTION,
 }
 # The routes that take no key at all: the account, and the credentials' own
 # administration.
 SESSION_ONLY_PREFIXES = ("/api/auth/", "/api/iam/")
 GATEWAY_PREFIX = "/api/v1/"
+# The feeds Excel and Power BI read (services/connections): a connection's password
+# and nothing else, not even a session.
+ODATA_PREFIX = "/api/odata/"
 API_PREFIX = "/api/"
 # The file reads a relying app's token takes: the list of a folder, a download.
 FILES_LIST_PATHS = ("/api/files", "/api/files/")
@@ -97,6 +107,8 @@ def accepted_kinds(path: str, method: str | None = None) -> frozenset[Credential
     read, so no relying app)."""
     if path.startswith(GATEWAY_PREFIX):
         return frozenset({SESSION, API_KEY, CODING, RELYING_APP})
+    if path.startswith(ODATA_PREFIX):
+        return frozenset({CONNECTION})
     if path.startswith(SESSION_ONLY_PREFIXES):
         return frozenset({SESSION})
     if _file_read(path, method):
@@ -201,6 +213,19 @@ async def bearer_credential(
     except Exception as exc:  # noqa: BLE001 - fail closed
         logger.warning(f"A credential could not be checked; it names no user: {exc}")
         return None
+
+
+def basic_credentials(authorization: str | None) -> tuple[str, str] | None:
+    """``(user name, password)`` of an HTTP Basic header (UTF-8), or None."""
+    scheme, _, value = (authorization or "").partition(" ")
+    if scheme.lower() != "basic":
+        return None
+    try:
+        decoded = base64.b64decode(value.strip(), validate=True).decode("utf-8")
+    except (binascii.Error, UnicodeDecodeError, ValueError):
+        return None
+    name, separator, password = decoded.partition(":")
+    return (name, password) if separator else None
 
 
 def _is_engine_token(token: str) -> bool:

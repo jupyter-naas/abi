@@ -236,6 +236,30 @@ async def require_datasets(
             await AUTHZ.require(action, user=user, workspace=workspace_id, id=[namespace, name])
 
 
+def read_scope(workspace_container: str, namespace: str, name: str) -> tuple[dict[str, Any], ...]:
+    """A key's limit to reading one dataset, for Nexus (what ``require_datasets`` asks for
+    ``QueryDataset``) and for the kernel. Nexus asks about its workspace's own namespaces as
+    one (``OWN``): what separates two datasets of one is the kernel's side here."""
+    spelled = list(dict.fromkeys(_spellings([(namespace, name)])))
+    asked = [OWN, *dict.fromkeys(ns for ns, _ in spelled), *(list(pair) for pair in spelled)]
+    return (
+        _allow(
+            ["nexus:UseFeature"],
+            [nexus_resource("feature", container=workspace_container, id="datasets")],
+        ),
+        _allow(["nexus:QueryDataset"], [nexus_resource("dataset", id=id) for id in asked]),
+        _allow(
+            ["dataset:Describe", "dataset:Query", "dataset:QueryStream"],
+            # Wherever its namespace is placed: a workspace's container or the platform.
+            [f"abi:*dataset:dataset/{namespace}/{name}"],
+        ),
+    )
+
+
+def _allow(actions: list[str], resources: list[str]) -> dict[str, Any]:
+    return {"effect": "Allow", "actions": actions, "resources": resources}
+
+
 def _spellings(datasets: Sequence[tuple[str, str]]) -> list[tuple[str, str]]:
     """Each ``(namespace, name)`` as the kernel may read it: as spelled and in lower
     case, each part."""

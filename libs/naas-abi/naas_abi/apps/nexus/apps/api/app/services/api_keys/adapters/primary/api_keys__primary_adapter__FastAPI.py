@@ -19,8 +19,6 @@ grants (``invalid_grant``) count per person, else per app (``_relying_app_token`
 
 from __future__ import annotations
 
-import base64
-import binascii
 import time
 from datetime import datetime
 from typing import Any, Literal
@@ -39,6 +37,7 @@ from naas_abi.apps.nexus.apps.api.app.services.api_keys.service import (
     ApiKeyService,
     ApiKeysUnavailable,
 )
+from naas_abi.apps.nexus.apps.api.app.services.auth.credentials import basic_credentials
 from naas_abi.apps.nexus.apps.api.app.services.iam.guards import declares
 from naas_abi.apps.nexus.apps.api.app.services.rate_limit import (
     ensure_under_limit,
@@ -260,19 +259,14 @@ def _client_credentials(request: Request, fields: dict[str, str]) -> tuple[str |
     """``(client_id, client_secret)``: HTTP Basic (RFC 6749 §2.3.1, each part
     form-encoded), else the body's fields. Both at once is a bad request."""
     header = request.headers.get("authorization", "")
-    scheme, _, value = header.partition(" ")
-    if scheme.lower() != "basic":
+    if header.partition(" ")[0].lower() != "basic":
         return fields.get("client_id") or None, fields.get("client_secret", "")
     if fields.get("client_secret"):
         raise HTTPException(status_code=400, detail="invalid_request")
-    try:
-        decoded = base64.b64decode(value.strip(), validate=True).decode("utf-8")
-    except (binascii.Error, UnicodeDecodeError, ValueError):
-        raise HTTPException(status_code=400, detail="invalid_request") from None
-    client_id, separator, secret = decoded.partition(":")
-    if not separator:
+    given = basic_credentials(header)
+    if given is None:
         raise HTTPException(status_code=400, detail="invalid_request")
-    return unquote_plus(client_id) or None, unquote_plus(secret)
+    return unquote_plus(given[0]) or None, unquote_plus(given[1])
 
 
 class _GrantAttempts(GrantAttempts):

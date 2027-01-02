@@ -357,6 +357,21 @@
   outline: none;
 }
 
+.org-settings-users-export-item[data-disabled] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.org-settings-users-export-connect {
+  flex-direction: column;
+  gap: 2px;
+  border-top: 1px solid var(--border-hex);
+}
+
+.org-settings-users-export-note {
+  color: var(--muted-foreground-hex);
+}
+
 .org-settings-users-export-item[data-highlighted] {
   background-color: color-mix(in srgb, var(--muted-foreground-hex) 8%, transparent);
 }
