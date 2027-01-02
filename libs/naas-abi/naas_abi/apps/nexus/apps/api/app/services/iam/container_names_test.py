@@ -165,6 +165,16 @@ def _before(fixture: dict) -> dict[tuple[str, str, str], bool]:
     }
 
 
+@pytest.fixture(autouse=True)
+def _reset_pending_names():
+    """Tests that stop before the move of the names leave ``pending()`` on."""
+    was = container_names.pending()
+    try:
+        yield
+    finally:
+        container_names.set_pending(was)
+
+
 @pytest.fixture
 def fixture() -> dict:
     return json.loads((ARTIFACTS / "decisions.json").read_text())
